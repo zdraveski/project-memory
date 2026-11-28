@@ -649,6 +649,16 @@ See [[nonexist-${GH}]]
   ok(/before answering/i.test(d) && /last week/.test(d) && /earlier work/.test(d), `the skill description names answering and relative dates (got ${d})`);
 }
 
+// 1.7.0: a quote inside a double-quoted front-matter value ends it, and the skill loads with no front matter at all
+// (`claude plugin validate --strict` caught `--command "<command>"` in argument-hint).
+{
+  const head = readFileSync(new URL('../skills/memory/SKILL.md', import.meta.url), 'utf8').split(/^---$/m)[1];
+  for (const line of head.trim().split('\n')) {
+    const v = line.replace(/^[\w-]+: /, '');
+    ok(!v.startsWith('"') || /^"(?:[^"\\]|\\.)*"$/.test(v), `front matter value is one quoted string: ${line.slice(0, 60)}`);
+  }
+}
+
 // 1.5.3 holes: word forms, edge by edge (each word picked so one rule of cutEn/starts/stem is the only thing that finds or misses it).
 {
   const sd = join(root, 'C--stem', 'memory'); mkdirSync(sd, { recursive: true });
