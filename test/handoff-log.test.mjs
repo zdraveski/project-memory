@@ -8,7 +8,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { join, dirname, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert';
-import { ROOT, tool, tempHome, tempDir, storeFor, quick, fastClock } from './harness.mjs';
+import { ROOT, tool, tempHome, tempDir, storeFor, fastClock } from './harness.mjs';
 
 // A Stop is run as the hook runs it, memory-tier.mjs --stop (its tidy-up inline: harness.mjs); LOG is the module, for its exports.
 const LOG = tool('src/handoff-log.mjs'), BRIEFING = tool('src/briefing.mjs'), TIER = tool('src/memory-tier.mjs'), STOP = [TIER, '--stop'];
@@ -77,8 +77,8 @@ const section = () => { const d = doc(); return d.slice(d.lastIndexOf('<!-- auto
 const bare = (s) => s.replace(/^Shared memory: lessons that hold in every project[^\n]*\n/m, '');
 const entries = () => (section().match(/\*\*asked\*\*/g) || []).length;
 
-// sectionOf of text with no marker returns at once. A mutant of it looped for
-// ever there, in the suite's first check: so a child with a watchdog asks, and
+// sectionOf of text with no marker returns at once. A version of it that looped for
+// ever hung there, in the suite's first check: so a child with a watchdog asks, and
 // the suite fails in seconds instead of hanging until CI gives up.
 {
   // Text with no section: no marker, no START, a START (at the start, or later) with no END, a START or an END not alone on its line.
@@ -168,7 +168,7 @@ for (const [name, breakIt] of Object.entries({
 // 11. The handoff write and the tiering pass, in parallel, twenty rounds: no lost write, no temp file.
 writeFileSync(join(dir, 'MEMORY.md'), '# Index\n\n- [handoff](handoff.md) — the rolling handoff\n');
 let lost = 0, leaks = 0;
-for (let i = quick ? 19 : 0; i < 20; i++) {
+for (let i = 0; i < 20; i++) {
   append(user(`race question ${i}`, { ts: `2026-09-11T09:${String(i).padStart(2, '0')}:00Z` }), asst(`race answer ${i}`));
   const input = JSON.stringify({ cwd, transcript_path: transcript });
   const procs = [spawn(process.execPath, STOP, { env }), spawn(process.execPath, [TIER, '--dir', dir], { env })];
@@ -289,7 +289,7 @@ ok(/a question before the gate\n  \*\*did:\*\* its answer$/m.test(section()), 'a
 
 // 18. Sessions ending a turn at the same moment. Without the store lock, 8 at
 // once lost 22 of 40 turns (2026-10-26).
-if (!quick) {
+{
   const cwdP = 'C:\\handoff-parallel';
   const dirP = storeFor(home, cwdP);
   mkdirSync(dirP, { recursive: true });
@@ -336,7 +336,7 @@ if (!quick) {
   ok(heldSays === 'busy', `and the writer says busy, not nothing to write (got ${heldSays})`);
   rmSync(join(dirP, '.lock'), { recursive: true });
 }
-// The same held store on a fast clock, which a run under --mutant sees too.
+// The same held store on a fast clock.
 {
   const cwdH = 'C:\\handoff-held', dirH = storeFor(home, cwdH), tH = join(dirH, 'h.jsonl');
   mkdirSync(join(dirH, '.lock'), { recursive: true });
@@ -594,7 +594,7 @@ ok(/: ## a question with \*\*marks\*\* \| kept$/m.test(docM), 'an ask is the use
 for (const s of ['2**32 and 2**64', '**kwargs and **opts', '__init__.py', 'a || b', 'a ** b ** c', 'x**y** z']) ok(plain(s) === s, `only marks go: "${s}" keeps its meaning`);
 ok(plain('**The 3 parties:** 1. **You**, the (**owner**)') === 'The 3 parties: 1. You, the (owner)', 'and bold that hugs its words is dropped');
 // Sized so the cubic pattern this replaced takes seconds, not hours: it fails
-// the check instead of hanging the mutation run, and 2 s holds under its load.
+// the check instead of hanging, and 2 s holds under load.
 {
   const [good, how] = linear((m) => { plain(' \n'.repeat(150 * m) + 'x'); plain('-\n'.repeat(150 * m) + 'x'); plain(' - '.repeat(2000 * m) + 'x'); plain('**a '.repeat(2000 * m)); }, 2000);
   ok(good, `blank, dash and unclosed-bold runs are read in linear time (${how}; a pattern across newlines was cubic)`);
@@ -1298,10 +1298,10 @@ const { off, OFF } = await import('../src/privacy.mjs');
 const root = join(home, '.claude', 'projects'), list = join(root, OFF);
 const tags = () => { try { return readFileSync(list, 'utf8').split(/\r?\n/).filter(Boolean); } catch { return []; } };
 mkdirSync(root, { recursive: true });
-// Another hook holds the lock: the tag waits for it (under --mutant on a fast
+// Another hook holds the lock: the tag waits for it (on a fast
 // clock), and is not said written.
 mkdirSync(join(root, '.lock'));
-let held; try { held = (quick ? fastClock : (f) => f())(() => off({ session_id: 'heldlock-0000' })); } finally { rmSync(join(root, '.lock'), { recursive: true }); }
+let held; try { held = ((f) => f())(() => off({ session_id: 'heldlock-0000' })); } finally { rmSync(join(root, '.lock'), { recursive: true }); }
 ok(held === false && !tags().includes('heldlock'), `a tag waits for the projects' lock, and one it could not write is reported unwritten (got ${held}, ${tags()})`);
 // Every SessionStart while auto memory is off: no briefing, and the tag, so no
 // backfill imports a conversation whose first reply got no Stop (P1 hunt, 2026-10-29).
@@ -1336,7 +1336,7 @@ for (const args of [STOP, [BRIEFING, '--print']]) {
 // A resumed conversation, auto memory on: nothing printed (it was read as a compaction).
 ok(await started('resume', 'nnnnnnnn-1') === '', 'a resumed conversation gets no briefing');
 // Twelve at once lose none.
-if (!quick) {
+{
   process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1';
   try {
     await Promise.all(Array.from({ length: 12 }, (_, i) => new Promise((done) => {
@@ -1956,7 +1956,7 @@ for (const [s, gone] of [['aws configure set aws_secret_access_key ' + k('wJalrX
   const p = 'use the redis-cli AUTH option to log in';
   ok(red(p) === p, `"redis-cli AUTH option" in prose is kept (got ${red(p)})`);
   // Each --option read one way only: read two ways, 24 of them took seconds and each one more doubled it (fix re-review 3).
-  // Sized so the slow forms take seconds, not hours: a mutant that times out counts as survived. The fix takes under 50 ms; the quadratic one 5 s here, so a fast runner still fails it.
+  // Sized so the slow forms take seconds, not hours: a version that times out fails. The fix takes under 50 ms; the quadratic one 5 s here, so a fast runner still fails it.
   // The best of up to 3 runs under 1 s: one run under 300 ms failed on busy runners. Each run gets a text of its own (redact remembers one).
   for (const [s, n] of [[' --tls', 24], [' -x =v', 25], [' -a redis-cli', 12000]]) {
     let m = Infinity;
@@ -3104,7 +3104,7 @@ require('node:module').syncBuiltinESMExports();
   ok(/failure/.test(refused || ''), 'a red run stops the deploy');
 }
 
-// The whole run, in a repo of its own: the suites, the mutants, the soak and the
+// The whole run, in a repo of its own: the suites, the soak and the
 // break harness are stubs that obey a control file (what they print, whether they
 // fail, what they do to the repo), and HOME is the throwaway one, so nothing here
 // can reach the real hooks-live or the real repo.
@@ -3129,7 +3129,7 @@ process.exit(s.code || 0);
 `;
   mkdirSync(join(dep, 'test'), { recursive: true });
   mkdirSync(join(dep, 'tools'), { recursive: true });
-  for (const f of ['store', 'handoff-log', 'journal', 'recall', 'compact-gate', 'memory-tier', 'memory-cli', 'enforce', 'enforce-hook', 'timing', 'page'].map((t) => `test/${t}.test.mjs`).concat(['tools/mutate.mjs', 'test/memory-tier.soak.mjs', 'test/memory-tier.break.mjs', 'src/memory-tier.mjs'])) writeFileSync(join(dep, f), STUB);
+  for (const f of ['store', 'handoff-log', 'journal', 'recall', 'compact-gate', 'memory-tier', 'memory-cli', 'enforce', 'enforce-hook', 'timing', 'page'].map((t) => `test/${t}.test.mjs`).concat(['test/memory-tier.soak.mjs', 'test/memory-tier.break.mjs', 'src/memory-tier.mjs'])) writeFileSync(join(dep, f), STUB);
   const g2 = (...a) => execFileSync('git', ['-C', dep, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
   g2('init', '-q', '-b', 'master'); g2('add', '-A'); g2('commit', '-qm', 'base');
   const deploy = (c, ...args) => {
@@ -3148,7 +3148,7 @@ process.exit(s.code || 0);
     writeFileSync(join(plug, 'known_marketplaces.json'), JSON.stringify({ 'project-memory': { source: marketplace } }));
   };
   const sum = (r) => `${r.status} ${JSON.stringify(r.stdout)} ${JSON.stringify(r.stderr)}`;
-  const ALL = 'the suites, here ... ok\nmutation check ... skipped\n';
+  const ALL = 'the suites, here ... ok\n';
   process.env.DEPLOY_CTL = ctl;
   try {
     // A failing suite stops the deploy, its last three lines named (stderr, then stdout).
@@ -3170,11 +3170,11 @@ process.exit(s.code || 0);
       ok(r.status === 1 && r.stderr === 'deploy: the repo changed during the check: deploy again\n' && !existsSync(liveD), `a repo ${how} during the check is not deployed (${sum(r)})`);
       rmSync(join(dep, 'junk.txt'), { force: true });
     }
-    // The first deploy: no live copy, nothing installed: no mutants, no dry run.
+    // The first deploy: no live copy, nothing installed: no dry run.
     let c = g2('rev-parse', '--short', 'HEAD');
     r = deploy({ 'memory-tier.break.mjs': [{ out: ' x ok (1)\n\ny ok (2)\n' }] });
     ok(r.status === 0 && r.stdout === `${ALL}soak ... ok\nbreak harness ... ok\ndeployed ${c} to ${liveD}\n` && r.stderr === '', `the first deploy (${sum(r)})`);
-    ok(r.calls.join('|') === 'memory-tier.soak.mjs|memory-tier.break.mjs', `soak and break harness run once each, no mutants (${r.calls})`);
+    ok(r.calls.join('|') === 'memory-tier.soak.mjs|memory-tier.break.mjs', `soak and break harness run once each (${r.calls})`);
     ok(manifest().commit === c && JSON.parse(readFileSync(join(liveD, '.claude-plugin', 'plugin.json'), 'utf8')).version.endsWith(`.${g2('rev-list', '--count', 'HEAD')}`)
       && Object.values(JSON.parse(readFileSync(join(liveD, 'hooks', 'hooks.json'), 'utf8')).hooks).flat().flatMap((e) => e.hooks).every((x) => x.command === process.execPath.replace(/\\/g, '/')), 'the live copy names the commit, stamps its number and runs the deploying node');
     // A later deploy: the dry run agrees; the plugin runs this commit.
@@ -3184,14 +3184,14 @@ process.exit(s.code || 0);
     r = deploy({ 'memory-tier.mjs@live': [{ out: 'plan\n' }], 'memory-tier.mjs': [{ out: 'plan\n' }] });
     ok(r.status === 0 && r.stdout === `${ALL}soak ... ok\nbreak harness ... ok\ndry run same as live ... ok\n`
       + `deployed ${c} to ${liveD}\nthe plugin runs ${c} from ${liveD}\n`, `a later deploy, the dry run agrees (${sum(r)})`);
-    ok(r.calls.join('|') === 'memory-tier.soak.mjs|memory-tier.break.mjs|memory-tier.mjs@live --dry-run|memory-tier.mjs --dry-run', `no mutants, one dry run each side (${r.calls})`);
-    // --full: every mutant although the live commit is known; --tiering-change: no dry run; an older plugin copy is named.
+    ok(r.calls.join('|') === 'memory-tier.soak.mjs|memory-tier.break.mjs|memory-tier.mjs@live --dry-run|memory-tier.mjs --dry-run', `one dry run each side (${r.calls})`);
+    // --tiering-change: no dry run; an older plugin copy is named.
     mkdirSync(join(home, 'cache-b'), { recursive: true });
     writeFileSync(join(home, 'cache-b', '.deployed.json'), JSON.stringify({ commit: 'old1234' }));
     installed(join(home, 'cache-b'), { source: 'github' });
-    r = deploy({}, '--full', '--tiering-change');
-    ok(r.status === 0 && r.stdout === `the suites, here ... ok\nmutation check (all, ~65 min) ... ok\nsoak ... ok\nbreak harness ... ok\ndeployed ${c} to ${liveD}\nwarning: the plugin runs old1234 from ${join(home, 'cache-b')}, not ${c}: node src/memory.mjs doctor says why\n`, `--full checks every mutant, --tiering-change skips the dry run, an older plugin copy is named (${sum(r)})`);
-    ok(r.calls.join('|') === 'mutate.mjs|memory-tier.soak.mjs|memory-tier.break.mjs', `no dry run, every mutant (${r.calls})`);
+    r = deploy({}, '--tiering-change');
+    ok(r.status === 0 && r.stdout === `the suites, here ... ok\nsoak ... ok\nbreak harness ... ok\ndeployed ${c} to ${liveD}\nwarning: the plugin runs old1234 from ${join(home, 'cache-b')}, not ${c}: node src/memory.mjs doctor says why\n`, `--tiering-change skips the dry run, an older plugin copy is named (${sum(r)})`);
+    ok(r.calls.join('|') === 'memory-tier.soak.mjs|memory-tier.break.mjs', `no dry run (${r.calls})`);
     // A dry run that differs once and agrees on the second look passes; a plugin copy with no manifest is unknown.
     installed(join(home, 'cache-c'), { source: 'github' });
     r = deploy({ 'memory-tier.mjs@live': [{ out: 'a' }, { out: 'b' }], 'memory-tier.mjs': [{ out: 'b' }] });
@@ -3241,7 +3241,7 @@ process.exit(s.code || 0);
 // A turn whose prompt is more than 32 MB back (a long browser task's screenshots): the read stopped there with no prompt,
 // and the turn's own Stops never wrote it (audit H-F6). The prompt is found by a look back from there, a line at a time,
 // and the turn is written with the tail's tools. Slow: 33 MB written and read.
-if (!quick) {
+{
   const cwdB = 'C:\\handoff-big-turn', dirB = storeFor(home, cwdB), tB = join(dirB, 'big.jsonl');
   mkdirSync(dirB, { recursive: true });
   writeFileSync(tB, [user('an earlier question', { ts: '2026-09-12T06:00:00Z' }), asst('an earlier answer', { ts: '2026-09-12T06:01:00Z' }),
@@ -3355,7 +3355,7 @@ if (!quick) {
   const { FORGETS } = await import('../src/transcript.mjs');
   // 1.4.2 S: each rule costs under 200 ms/MB on its own hostile opener run (bound: 3 times a pass over plain prose), and a forget
   // after more than 64 options is seen.
-  if (!quick) {
+  {
     let nth = 0; // redact remembers a repeated text (1.5.1), so each timed call gets a text of its own
     // The best of up to 5 runs, stopping once one is under lim: one run past the bound failed on busy runners.
     const perMB = (s, f, lim = 0) => { f(s.slice(0, 20000)); let m = Infinity; for (let k = 0; k < 5 && m >= lim; k++) { const t = performance.now(); f(`${s} ${++nth}`); m = Math.min(m, (performance.now() - t) / (s.length / 1e6)); } return m; };
@@ -3384,7 +3384,7 @@ if (!quick) {
   for (const t of ['at 14:05 Deploy:started', 'ratio 16:9 Aspect:widescreen', 'score 3:1 Winner:Arsenal', 'app.js:42:7 Error:Unexpected', 'src/app.js:42 Error:Unexpected token', 'foo.py:10 Warning:unused import',
     'redis-cli -a $REDIS_PASS ping', 'curl -u $USER:$PASS https://x', 'curl -u admin:${API_PASS} https://x']) ok(redact(t) === t, 'kept: ' + t);
   ok(!redact(`x db.example.com:587 bob:${S}`).includes(S), 'a real host:port user:pass is still redacted');
-  if (!quick) {
+  {
     // The best of up to 5 runs, stopping once one is under lim: the best of 3 of each still failed on busy runners.
     const best = (s, lim = 0) => { redact(s.slice(0, 20000)); let m = 1e9; for (let k = 0; k < 5 && m >= lim; k++) { const t = performance.now(); redact(`${s} ${k}`); m = Math.min(m, performance.now() - t); } return m; };
     const floor = best('the quick brown fox '.repeat(5e4)), ms = best('//a:'.repeat(250000), 3 * floor + 50);   // the floor: a pass over plain prose

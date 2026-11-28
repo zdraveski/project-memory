@@ -5,12 +5,8 @@ import { tmpdir, homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { format } from 'node:util';
 
-// mutate.mjs runs a suite with --mutant: its slow blocks (big fixtures, a held
-// lock waited out, races, timing) are skipped, and a mutant only they kill is
-// marked { full: true } there. CI and deploy run every block.
-export const quick = process.argv.includes('--mutant');
 // fn on a clock that runs 500 ms a call: a held lock is given up on in a few
-// looks, not after 2 s, so a check of it need not be skipped under --mutant.
+// looks, not after 2 s.
 export function fastClock(fn) {
   const clock = Date.now;
   let t = clock();
@@ -21,7 +17,7 @@ export function fastClock(fn) {
 // A tool's main() run in this process, its console.log lines as its stdout:
 // a process a call cost ~0.2 s. Through util.format, as console.log writes,
 // and then through UTF-8, as a process's output reaches the reader: half an
-// emoji is U+FFFD there (GitHub's mutate run, 2026-10-30). value is what fn
+// emoji is U+FFFD there (seen on GitHub, 2026-10-30). value is what fn
 // returned, awaited; a throw passes through. One at a time: two at once
 // would each put back the other's console.log.
 export async function capture(fn) {
@@ -41,7 +37,7 @@ export const slug = (cwd) => cwd.replace(/[^A-Za-z0-9]/g, '-');
 export const storeFor = (home, cwd) => join(home, '.claude', 'projects', slug(cwd), 'memory');
 
 // Throwaway folders go when the process does -- an assertion that throws
-// included. A cleanup line at the end of a test never ran for a killed mutant,
+// included. A cleanup line at the end of a test never ran for a killed test,
 // and 1,202 such folders had piled up in TEMP by 2026-10-26.
 const made = new Set();
 process.on('exit', () => { for (const d of made) try { rmSync(d, { recursive: true, force: true }); } catch {} });

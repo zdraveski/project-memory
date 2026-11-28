@@ -802,8 +802,8 @@ async function execute(steps, meta) {
   if (brief.status !== 0) problems.push(`the startup briefing exited ${brief.status ?? brief.signal}`);
   // The briefing's limit as the code defines it (text.mjs fit()): 9,500 characters in all, whatever the source, and at a
   // startup or a /clear no line over 1,000 plus the ellipsis a cut line ends with (so 1,001). Copies of SAY (text.mjs; kept as copies so a drift fails
-  // here) and of the `fit(.., 1000)` call; a drift is caught by the big rounds, which meet both limits (the mutants with no cap
-  // and no line cut fail them).
+  // here) and of the `fit(.., 1000)` call; a drift is caught by the big rounds, which meet both limits (a version with no cap
+  // and no line cut fails them).
   const SAY = 9500, LINE = 1001;
   if (brief.out.length > SAY) problems.push(`the ${briefing.source} briefing is ${brief.out.length} characters, over ${SAY}`);
   if (['startup', 'clear'].includes(briefing.source) && brief.out.split('\n').some((l) => l.length > LINE)) problems.push(`a line of the ${briefing.source} briefing is over ${LINE} characters`);

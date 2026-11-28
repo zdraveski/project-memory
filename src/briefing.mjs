@@ -226,7 +226,7 @@ async function print(input, { dry = false, run, info } = {}) {
     const say = (ex) => fit([...lines, ...(ex.length ? ['Its last exchanges, oldest first:', ...ex] : []), ...rest].join('\n') + '\n', 1000);
     // The most that fit, from the newest back; none when not even it does.
     // Found, not looped: a while on the length, its && made ||, never ended
-    // when the rest alone was over BRIEF, and no test could fail it (a mutant).
+    // when the rest alone was over BRIEF, and no test could fail it.
     // The budget is BRIEF, or what is there without them plus a reserve of their own: a full shared index left no room for any.
     const room = Math.max(BRIEF, say([]).length + EXCHANGES);
     const from = theirs.findIndex((_, i) => say(theirs.slice(i)).length <= room);

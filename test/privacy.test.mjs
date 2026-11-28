@@ -6,7 +6,7 @@ import fs, { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import assert from 'node:assert';
-import { tempHome, tempDir, quick } from './harness.mjs';
+import { tempHome, tempDir } from './harness.mjs';
 
 const { home } = tempHome('privacy-test-');
 const { norm, projectsRoot, tag } = await import('../src/store.mjs');
@@ -86,7 +86,7 @@ for (const [what, list, dirOf] of [['private conversation', QUIET, () => store('
   ok(off({ session_id: 'newtag99-bbbb' }) === true && readFileSync(join(root, OFF), 'utf8').trim().split('\n').length === 102, 'a tag already there is marked once');
   ok(off({ transcript_path: join(proj, 'fromfile-cccc.jsonl') }) === true && readFileSync(join(root, OFF), 'utf8').includes('fromfile\n'), 'the tag is read from the transcript path when there is no session id');
   // Up to 10,000: each of 10,050 tags has a transcript on disk, so none is dropped as stale, and the cap alone cuts the oldest.
-  if (!quick) {
+  {
     const many = join(root, 'C--many'), big = Array.from({ length: 10_050 }, (_, i) => `b${String(i).padStart(7, '0')}`);
     mkdirSync(many, { recursive: true });
     for (const t of big) writeFileSync(join(many, `${t}.jsonl`), '');

@@ -30,6 +30,10 @@ A feature release: project-memory now learns from mistakes. A lesson note can sa
 
 - **A git rule you allow can stop its command and say what to do instead (`memory enforce block <note> --yes`).** Only a rule with an `instead:` line, in a note of this project, that you allowed after reading its replay: its command is denied with that line, unless your latest request names the command itself or the turn is private (then it only watches, silently), or 3 calls of the turn were blocked already (then it says the line and the command runs). Any other rule with an `instead:` says the line and the command runs, and the `did` field of `.enforce-log` records blocked, said or watched. The said line is silent when your request names the command or the turn is private, and follows `PROJECT_MEMORY_LESSONS` and its `command` trigger. A changed rule is watch-only again until you allow it again; `memory enforce unblock <note>` and `PROJECT_MEMORY_ENFORCE=watch` take it back, and any doubt or error lets the command run. The rules you allowed are in `.enforce-block` (note names and rule hashes only). Every hook still exits 0 and prints nothing on an error.
 
+### For contributors
+
+- **Mutation testing is removed.** `tools/mutate.mjs` and its mutant tables are gone, and CI and `check.mjs` run the tests only.
+
 ### Search
 
 - **`memory search` lists exact matches first.** A flag (`-A`), a path, a dotted name, an error code or a quoted phrase is matched as typed, in notes and in the journal (request, files, commands and answer), and its hits carry an `exact:` line. `--words` gives the old word ranking alone.

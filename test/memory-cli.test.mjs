@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert';
-import { tool, tempHome, quick, capture } from './harness.mjs';
+import { tool, tempHome, capture } from './harness.mjs';
 
 const CLI = tool('src/memory.mjs'), TIER = tool('src/memory-tier.mjs');
 const { home, env } = tempHome('memcli-');
@@ -179,7 +179,7 @@ ok(r.status === 1 && /already matches/.test(r.stdout), `a restore that would cha
   r = await cli('restore', 'deploy-notes', '--force');
   ok(r.status === 1 && readFileSync(join(dir, 'deploy-notes.md'), 'utf8') === again && /could not be copied into the snapshots first; nothing restored/.test(r.stdout), `--force replaces nothing when it cannot keep a copy, and says so (got ${r.stdout.trim()})`);
   // Other text, whose copy goes to another object folder: on Windows the one just removed can stay unusable a moment
-  // while a scanner holds it (1.3.1 mutant run).
+  // while a scanner holds it (1.3.1).
   let other = 'scribbled thrice';
   while (spawnSync('git', ['hash-object', '--stdin'], { input: other, encoding: 'utf8' }).stdout.slice(0, 2) === sha.slice(0, 2)) other += '!';
   writeFileSync(join(dir, 'deploy-notes.md'), other);
@@ -449,7 +449,7 @@ r = await cli('search', 'a ? I');
 ok(r.status === 0 && /^nothing to search for: "a \? I" has no word that says which memory$/m.test(r.stdout), `a query with no word at all says so, not "nothing matches" (got ${r.stdout})`);
 
 // 4b. Promote and restore take the store's lock: one held by a hook is busy, and nothing moves.
-if (!quick) {
+{
   memory(dir, 'locked-out', 'a memory to move');
   mkdirSync(join(dir, '.lock'));
   r = await cli('promote', 'locked-out');

@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert';
-import { tool, tempHome, tempDir, storeFor, quick, capture, fastClock } from './harness.mjs';
+import { tool, tempHome, tempDir, storeFor, capture, fastClock } from './harness.mjs';
 
 const CLI = tool('src/memory.mjs'), TIER = tool('src/memory-tier.mjs');
 const { home, env } = tempHome('memcli-');
@@ -400,7 +400,7 @@ ok(r.status === 0 && /late-lesson\.md[^\n]*\n[\s\S]*\]\(MEMORY-archive\.md\)/.te
 
 // Round 6. A huge index (300,000 lines naming no note) takes status a second
 // or so: read the folder once a line, it hung past a minute.
-if (!quick) {
+{
   const big = join(root, 'C--big16', 'memory'); mkdirSync(big, { recursive: true });
   writeFileSync(join(big, 'MEMORY.md'), Array.from({ length: 300000 }, (_, i) => `- [n](n${i}.md) — h`).join('\n') + '\n');
   const t16 = Date.now(), s16 = spawnSync(process.execPath, [CLI, 'status', '--store', big], { env, encoding: 'utf8', timeout: 25000 });
@@ -408,7 +408,7 @@ if (!quick) {
   rmSync(join(root, 'C--big16'), { recursive: true, force: true });
 }
 // The folder listed once, not once a line, counted on 50 lines: what the
-// 300,000 time, a run under mutate.mjs (--mutant) sees too.
+// 300,000 time.
 {
   const few = join(root, 'C--few16', 'memory'); mkdirSync(few, { recursive: true });
   writeFileSync(join(few, 'MEMORY.md'), Array.from({ length: 50 }, (_, i) => `- [n](n${i}.md) — h`).join('\n') + '\n');
@@ -503,7 +503,7 @@ if (!quick) {
   const t23 = Date.now();
   const s23 = (await run(['status', '--store', d23])).stdout;
   ok(/ N06 four\.md links to \[\[ghosto\]\]/.test(s23) && / N06 four\.md links to \[\[ghostu\]\]/.test(s23) && !/ghostf/.test(s23), `a \`\`\`\` fence holding a \`\`\` one hides its links, one never closed hides none (got ${s23})`);
-  ok(quick || Date.now() - t23 < 3000, `a long run of tildes does not slow status down (${Date.now() - t23} ms)`);
+  ok(Date.now() - t23 < 3000, `a long run of tildes does not slow status down (${Date.now() - t23} ms)`);
   // The shared store has its own index: this one's, deleted, was not promoted.
   tier();
   const h23 = await run(['history', 'MEMORY', '--store', d23]);
@@ -811,11 +811,10 @@ ${r.stdout}`, 'stop words with a range list the range, naming the dropped words'
     `a date range under --all names each entry's project (got ${r.stdout})`);
 
   // A year of journal, ~30 MB: one entry rendered once, each day written in one
-  // call. Under --mutant the same 5,111 entries, short (an ask still long
-  // enough to collapse): ~3 MB.
+  // call.
   const big = join(root, 'C--big', 'memory'), bcli = (...a) => run([...a, '--store', big]);
-  const tpl = render(entry('2025-01-01 12:00', 'plan the lorem rollout '.repeat(quick ? 4 : 90).slice(0, 2000), { answered: 'the lorem build passed '.repeat(quick ? 1 : 131).slice(0, 3000),
-    changed: Array.from({ length: quick ? 1 : 20 }, (_, i) => `src/lorem/module${i}.mjs`), ran: Array.from({ length: quick ? 1 : 10 }, (_, i) => `npm run build -- --filter lorem${i}`) }));
+  const tpl = render(entry('2025-01-01 12:00', 'plan the lorem rollout '.repeat(90).slice(0, 2000), { answered: 'the lorem build passed '.repeat(131).slice(0, 3000),
+    changed: Array.from({ length: 20 }, (_, i) => `src/lorem/module${i}.mjs`), ran: Array.from({ length: 10 }, (_, i) => `npm run build -- --filter lorem${i}`) }));
   const year = Array.from({ length: 365 }, (_, i) => new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10)), last = year.at(-1);
   mkdirSync(join(big, 'journal'), { recursive: true });
   for (const d of year) writeFileSync(join(big, 'journal', `${d}.md`), `# Journal ${d}\n\n${[...Array(14).fill(tpl.replaceAll('2025-01-01', d)),
@@ -1159,7 +1158,7 @@ ${r.stdout}`, 'stop words with a range list the range, naming the dropped words'
   ok(!/no store here yet/.test(out) && /^  journal: 1 days? since 2026-10-05, /m.test(out), `a store whose only memory is its journal shows it (got ${out})`);
 }
 
-// The edges the blocks above pass over (the automatic mutants of memory.mjs,
+// The edges the blocks above pass over (memory.mjs,
 // Task 8): scores, a stretch's exact length, the week's changes, restore and
 // promote at their limits, doctor's limits, forget's failures.
 {

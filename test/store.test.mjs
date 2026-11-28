@@ -8,7 +8,7 @@ import { join, isAbsolute, basename, dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert';
 import { createHmac } from 'node:crypto';
-import { tool, tempHome, quick, fastClock, slug } from './harness.mjs';
+import { tool, tempHome, slug, fastClock } from './harness.mjs';
 
 const { home, env } = tempHome('store-test-');
 const { storeOf, withLock, replaceIfUnchanged, sharedStore, isShared, budgetOf, local, front, frontEnd, isIndex, reason, allStores, pointerLine, POINTER, inProjects, transcriptKey, listOf, opener, same, sleep, lockBudget, sweepTemps, appendCapped, keyed, offSince, tag, indexLines, eolOf, wraps, archiveLine, emptyArchive, mark, unmark } = await import('../src/store.mjs'), { gitWhy } = await import('../src/snapshot.mjs'), { wasOff, OFF_PERIODS } = await import('../src/privacy.mjs');
@@ -82,7 +82,7 @@ process.stdout.write(String(withLock(process.argv[1], () => 'got')));
 }
 
 // 2. Six processes contend for one store: never two inside at once.
-if (!quick) {
+{
   const log = join(home, 'lock.log');
   writeFileSync(log, '');
   const child = `
@@ -106,13 +106,13 @@ mkdirSync(join(dir, '.lock'));
 const old = new Date(Date.now() - 60_000);
 utimesSync(join(dir, '.lock'), old, old);
 ok(withLock(dir, () => 'got') === 'got' && !existsSync(join(dir, '.lock')), 'a lock older than 30 s is taken over');
-if (!quick) {
+{
   mkdirSync(join(dir, '.lock'));
   const t0 = Date.now();
   ok(withLock(dir, () => 'got') === null && Date.now() - t0 >= 1900, 'a held lock is given up on after about 2 s, with null');
   rmdirSync(join(dir, '.lock'));
 }
-// The same wait on a fast clock, which a run under --mutant sees too.
+// The same wait on a fast clock.
 mkdirSync(join(dir, '.lock'));
 const gaveUp = fastClock(() => withLock(dir, () => 'got'));
 ok(gaveUp === null && existsSync(join(dir, '.lock')), `a held lock is given up on when the wait is up, and the holder's lock kept (got ${gaveUp})`);
@@ -218,7 +218,7 @@ ok(withLock(dir, () => 'got') === 'got', 'and one that is a folder with somethin
 // One that cannot be removed -- on Windows another process's working folder,
 // elsewhere one in a read-only folder -- throws once the wait is up, so the
 // pass that fails says so in .health. Busy every turn was silence.
-if (!quick) {
+{
   mkdirSync(join(dir, '.lock'));
   let holder = null;
   if (process.platform === 'win32') {
@@ -260,11 +260,11 @@ fs.mkdirSync = realMkdir; syncBuiltinESMExports();
 ok(refusedAll === 'EACCES', `a folder that refuses every new entry throws, not busy (got ${refusedAll})`);
 
 // 4. A junction to the store is the same store: one lock between both names
-// (the inner wait on a fast clock under --mutant).
+// (the inner wait on a fast clock).
 const alias = join(root, 'C--some-project-alias');
 mkdirSync(alias);
 symlinkSync(dir, join(alias, 'memory'), 'junction');
-ok((quick ? fastClock : (f) => f())(() => withLock(join(alias, 'memory'), () => withLock(dir, () => 'inner'))) === null, 'a lock taken through a junction holds the real path too');
+ok(((f) => f())(() => withLock(join(alias, 'memory'), () => withLock(dir, () => 'inner'))) === null, 'a lock taken through a junction holds the real path too');
 
 // A capped log (.stop-ran, .timing, .enforce-log): appended, cut back past its limit, never over a line appended meanwhile.
 {
@@ -333,7 +333,7 @@ ok(full === 'ENOSPC' && readFileSync(f, 'utf8') === 'the model wrote this' && !r
   // Timed at 5,000 blanks and at 50,000 (a linear read costs ten times the first; the old 12 s one a hundred): a slow runner slows both, the old
   // fixed 1 s stays as the floor (audit #18).
   const read = (n) => { const blanks = ' '.repeat(n), t = performance.now(); const g = front(`---\nname: n${blanks}x\ndescription: d${blanks}\nsuperseded-by: ${blanks}#\ntype:\n ${blanks}\n---\n`); return [performance.now() - t, g]; };
-  // The fastest of three small reads: one slow sample on a busy CI runner once pulled a quadratic read under 50x (1.3.1 mutant run).
+  // The fastest of three small reads: one slow sample on a busy CI runner once pulled a quadratic read under 50x (1.3.1).
   read(5_000);
   const small = Math.min(...[1, 2, 3].map(() => read(5_000)[0])), [big, f] = read(50_000);
   ok(big < Math.max(1000, 50 * small) && f.desc === 'd' && f.superseded === '', `a value with 50,000 blanks is read in linear time (${big.toFixed(0)} ms, ${small.toFixed(1)} ms at a tenth, ${JSON.stringify(f).slice(0, 80)})`);
@@ -654,7 +654,7 @@ ok(gitWhy({ code: 'ENOENT', syscall: 'unlink', message: "ENOENT: no such file or
   ok(f6('superseded-by: null\nmetadata:\n  tier: hot').tier === 'hot', 'a null superseded-by leaves a pin a pin');
 }
 
-// The automatic mutants that lived (store.mjs, Task 8).
+// Edge cases (store.mjs, Task 8).
 {
   const patch = (name, make) => { const real = fs[name]; fs[name] = make(real); syncBuiltinESMExports(); return () => { fs[name] = real; syncBuiltinESMExports(); }; };
   const err = (code) => Object.assign(new Error(code), { code });
@@ -831,7 +831,7 @@ ok(gitWhy({ code: 'ENOENT', syscall: 'unlink', message: "ENOENT: no such file or
   const gone = spawnSync(process.execPath, ['-e', '']).pid, old = new Date(Date.now() - 60_000);
   const put = (p, aged = false) => { writeFileSync(p, 'the vault word'); if (aged) utimesSync(p, old, old); return p; };
   const deadDay = put(join(j, `2026-11-01.md.tmp${gone}`)), deadHandoff = put(join(d, `handoff.md.tmp${gone}`));
-  // This process is the live writer: no other process is asked about (a mutant that sends a real signal hits only this one).
+  // This process is the live writer: no other process is asked about (a version that sends a real signal hits only this one).
   const mine = put(join(d, `MEMORY.md.tmp${process.pid}`)), live = put(join(j, `.imported.tmp${process.pid}`)), stale = put(join(d, `MEMORY-archive.md.tmp${process.pid}`), true);
   const note = put(join(d, 'tmp123.md')), deadList = put(join(j, `.forgotten.tmp${gone}`));
   // Only this tool's names (a note, an index, a day: `.md`; a list: a dotfile): a user's own file of that shape is theirs.
