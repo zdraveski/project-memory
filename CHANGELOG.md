@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### For contributors
+
+- **`check.mjs` stops on conflict markers.** Any file in the tree with a line starting `<<<<<<< `, `>>>>>>> ` or `|||||||` fails the check and is named as `file:line`; a 1.7.1 merge left them in `src/memory.mjs`, and they were caught only by hand before the push. `=======` is not looked for (Markdown underlines headings with it).
+
 ## 1.7.1 (2026-11-28)
 
 A bug-fix release: secrets in two more shapes are cut, lessons show for the usual spellings of a risky command and no longer vanish when the block is long, `memory forget` only looks unless you add `--yes`, and the doctor reads the worktree you are in.

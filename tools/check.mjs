@@ -2,6 +2,7 @@
 // The quick check, for every edit: what CI would say about the files changed
 // since the last commit (or since --base <ref>), in seconds to a minute or two. In order, each step
 // stopping the check when it fails:
+//   0. no file in the tree holds a merge-conflict marker line;
 //   1. every .mjs and every .json parses;
 //   2. no file imports a name it never uses;
 //   3. the suites of the changed files, in UTC and in New
@@ -125,12 +126,22 @@ export const baseOf = (argv) => {
 };
 // What changed from `base` to the working tree, as a Map of new path -> the path it had at base. -M pairs a rename, so a moved file counts only its real edits.
 export const changesOf = (git, base) => new Map(git('diff', '-M', '--name-status', base).split('\n').filter(Boolean).map((l) => { const [st, a, b] = l.split('\t'); return st[0] === 'R' ? [b, a] : [a, a]; }));
+// The 1-based lines of a text that start a merge-conflict marker (<<<<<<<, >>>>>>>, diff3's |||||||), CRLF or not.
+export const markersOf = (text) => text.split('\n').flatMap((l, i) => (/^(?:<{7}|>{7}|\|{7})(?: |\r?$)/.test(l) ? [i + 1] : []));
 assert.equal(baseOf(['--full']), 'HEAD');
 assert.equal(baseOf(['--base', 'v1.5.5', '--full']), 'v1.5.5');
 assert.equal(baseOf(['--full', '--base=v1.5.5']), 'v1.5.5');
 assert.throws(() => baseOf(['--base=']), /--base wants a ref/);
 assert.throws(() => baseOf(['--full', '--base']), /--base wants a ref/);
 assert.throws(() => baseOf(['--base', '--full']), /--base wants a ref/);
+// Conflict markers (1.7.1: a merge commit held them): the 1-based lines that start one. `=======` is left alone, Markdown underlines a heading with it.
+assert.deepEqual(markersOf('a\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch\nz\n'), [2, 6]);
+assert.deepEqual(markersOf('a\n<<<<<<< HEAD\nmine\n||||||| base\nold\n=======\ntheirs\n>>>>>>> b\n'), [2, 4, 8]);
+assert.deepEqual(markersOf('Title\n=======\n\ntext\n'), []);
+assert.deepEqual(markersOf('x <<<<<<< HEAD\n  >>>>>>> b\na >>>>>>>\n'), []);   // inside a line, or indented: not a marker
+assert.deepEqual(markersOf('<<<<<<<\n>>>>>>>\n|||||||\n'), [1, 2, 3]);   // a bare marker, no text after it
+assert.deepEqual(markersOf('<<<<<<<< x\n>>>>>>>x\n||||||||\n<<<<<< x\n'), []);   // not seven exactly, or text glued on
+assert.deepEqual(markersOf('a\r\n<<<<<<< HEAD\r\nm\r\n=======\r\n>>>>>>> b\r\n|||||||\r\n'), [2, 5, 6]);   // CRLF
 // A file moved to another folder with one line edited: a rename, not a new file.
 {
   const d = mkdtempSync(join(tmpdir(), 'check-base-')), g = (...a) => execFileSync('git', ['-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
@@ -181,6 +192,14 @@ if (base !== 'HEAD') { try { base = git('merge-base', base, 'HEAD').trim(); } ca
 const changes = changesOf(git, base);
 const changed = [...new Set([...changes.keys(), ...untracked].filter(Boolean))];
 console.log(`changed since ${base === 'HEAD' ? 'the last commit' : base}: ${changed.length ? changed.join(', ') : 'nothing'}`);
+
+// 0. No conflict marker left in any file of the tree, not only the changed ones, so CI's run (where nothing has
+// changed) catches a merge committed with its markers. A file that is gone or not text (a NUL byte) is skipped.
+// A fixture or doc that needs a marker at a line's start builds it, e.g. '<'.repeat(7). -z keeps non-ASCII paths unquoted.
+step('no conflict markers in the tree', git('ls-files', '-z', '-co', '--exclude-standard').split('\0').filter(Boolean).flatMap((f) => {
+  let b; try { b = readFileSync(join(repo, f)); } catch { return []; }
+  return b.includes(0) ? [] : markersOf(b.toString('utf8')).map((n) => `${f}:${n}`);
+}));
 
 // 1. Every file parses.
 step('every .mjs parses', (await pool(files, WIDTH, (f) => new Promise((done) => execFile(process.execPath, ['--check', join(repo, f)], (e, _o, err) => done(e ? `${f}: ${String(err).trim().split('\n').slice(0, 4).join(' | ')}` : null))))).filter(Boolean));
