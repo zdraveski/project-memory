@@ -60,6 +60,20 @@ export function dropMistakes(store) {
   }
   return bad ?? there;
 }
+// <store>/.lessons.json (lessons.mjs) lists the conversations (their tags) that earned a note's counters: a conversation that takes itself
+// back (incognito, `s`), or a project that is forgotten (every tag), leaves no tag there; the counts stay. store null: every project's.
+// Written only if the file is as read (a lessons write in between wins, and this tries again). Never throws.
+export function dropLessonTags(store, s) {
+  let stores = [store]; if (!store) try { stores = readdirSync(projectsRoot()).map((p) => join(projectsRoot(), p, 'memory')); } catch { stores = []; }
+  for (const d of stores) for (let i = 0; i < 3; i++) try {
+    const file = join(d, '.lessons.json'), before = raw(file);
+    if (before === null) break;
+    const j = JSON.parse(before.replace(/^\uFEFF/, ''));
+    let changed = false;
+    for (const c of Object.values(j?.notes ?? {})) if (Array.isArray(c?.sessions) && (s ? c.sessions.includes(s) : c.sessions.length)) { c.sessions = s ? c.sessions.filter((x) => x !== s) : []; changed = true; }
+    if (!changed || replaceIfUnchanged(file, before, `${JSON.stringify(j)}\n`) !== 'conflict') break;
+  } catch { break; }
+}
 // The day the cache was last tried, whether the build went through or not (`.mistakes.json.tried`, a date, so dropMistakes takes it
 // too): a build that fails leaves no cache, and without it every Stop would start the tidy child again, all day. One small read at
 // each Stop, no JSON; it lives here so the Stop need not load mistakes.mjs.

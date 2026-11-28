@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert';
 import { tempHome, storeFor } from './harness.mjs';
-import { TRIGGERS, DEFAULTS, lessonsOn, lessonsOff, lessonsFor, relPath, matchPath, matchFamily, order, blockText, wilson, readCounters, lessonLine, parseLesson, whyPath, atStop, revOf, retiredLines } from '../src/lessons.mjs';
-import { sessionsOf, sessionLine } from '../src/sessions.mjs';
+import { TRIGGERS, DEFAULTS, lessonsOn, lessonsOff, lessonsFor, relPath, matchPath, matchFamily, order, blockText, wilson, readCounters, lessonLine, parseLesson, whyPath, atStop, revOf, retiredLines, updateCounters } from '../src/lessons.mjs';
+import { sessionsOf, sessionLine, dropSessions } from '../src/sessions.mjs';
 import { PROJECT_OFF, QUIET } from '../src/privacy.mjs';
-import { lessonOf } from '../src/enforce.mjs';
+import { lessonOf, ruleOf } from '../src/enforce.mjs';
 import { cleanPath } from '../src/recall.mjs';
 import { projectsRoot, sharedStore, foldCase, keyed, MISTAKES } from '../src/store.mjs';
 
@@ -172,6 +172,7 @@ ok(wilson(0, 0).join() === '0,0' && wilson(0, 5)[0] === 0 && wilson(5, 5)[1] ===
 
 // atStop (L13 verdicts, L4 earn or lose): a made-up turn and session file in, the counters and one `judged` line out.
 { const AK = 'applies_to: [src/a.mjs]\n', RULE = `${AK}enforce:\n  on: git add\n  has: [-A]\n`, REV = revOf(lessonOf(note(AK)).lesson);
+  const revIn = (keys, opt) => revOf(lessonOf(note(keys, opt)).lesson, ruleOf(note(keys, opt))?.rule);
   const proj = (notes = { 'a.md': AK }) => {
     const cwd = mkdtempSync(join(tmpdir(), 'stop-')), store = storeFor(home, cwd), at = join(sessionsOf(store), 'abcd1234');
     mkdirSync(cwd, { recursive: true }); mkdirSync(store, { recursive: true }); mkdirSync(sessionsOf(store), { recursive: true });
@@ -205,7 +206,7 @@ ok(wilson(0, 0).join() === '0,0' && wilson(0, 5)[0] === 0 && wilson(5, 5)[1] ===
     const q = proj({ 'a.md': keys }); q.put(ASK(), L('a.md', on));
     const r = await q.stop(q.turn(t)), c = q.c();
     ok(r.say === '' && c && JSON.stringify(row(c)) === JSON.stringify({ shown: 1, followed: 0, broken: 0, na: 0, unknown: 0, [KEY[want]]: 1 }, ['shown', 'followed', 'broken', 'na', 'unknown']), `${what}: verdict ${want} (got ${JSON.stringify(c)})`);
-    ok(judged(q).length === 1 && judged(q)[0].endsWith(` a.md:${want}`) && c.rev === revOf(lessonOf(note(keys)).lesson) && c.sessions.join() === 'abcd1234' && c.last === '2026-11-27' && c.retired === '' && c.told === false, `${what}: the judged line, rev, session and day (got ${judged(q)})`);
+    ok(judged(q).length === 1 && judged(q)[0].endsWith(` a.md:${want}`) && c.rev === revIn(keys) && c.sessions.join() === 'abcd1234' && c.last === '2026-11-27' && c.retired === '' && c.told === false, `${what}: the judged line, rev, session and day (got ${judged(q)})`);
   }
   // A co-change lesson (L9): its B path changed, followed; else unknown. It has no note, so the pair is its name.
   { const q = proj(); q.put(ASK(), L('cochange:ab12cd34', 'pair:test/a.test.mjs'));
@@ -245,7 +246,7 @@ ok(wilson(0, 0).join() === '0,0' && wilson(0, 5)[0] === 0 && wilson(5, 5)[1] ===
     ['2 of 4', { shown: 3, broken: 1, unknown: 2 }, ''], ['3 of 4', { shown: 3, broken: 2, unknown: 1 }, 'broken 3 of 4'], ['2 of 2', { shown: 1, broken: 1 }, 'broken 2 of 2'],
     ['2 of 3 with one not applicable', { shown: 2, broken: 1, na: 1 }, 'broken 2 of 2'], ['3 of 12', { shown: 11, broken: 2, followed: 9 }, 'broken 3 of 12'], ['1 of 1', { shown: 0 }, ''],
   ]) {
-    const q = proj({ 'a.md': RULE }); q.counters({ 'a.md': blank(was) }); q.put(ASK(), L('a.md', 'edit:src/a.mjs'));
+    const q = proj({ 'a.md': RULE }); q.counters({ 'a.md': blank({ rev: revIn(RULE), ...was }) }); q.put(ASK(), L('a.md', 'edit:src/a.mjs'));
     await q.stop(q.turn({ ran: ['git add -A'] })); ok(q.c().retired === goes && q.c().broken === (was.broken || 0) + 1, `${what}: retired ${JSON.stringify(goes)} (got ${JSON.stringify(q.c())})`);
   }
   // A retired lesson matches nothing; editing its description brings it back with empty counters, at the next show.
@@ -257,6 +258,12 @@ ok(wilson(0, 0).join() === '0,0' && wilson(0, 5)[0] === 0 && wilson(5, 5)[1] ===
     ok(lessonsFor(q.store).some((x) => x.name === 'a.md') && matchPath(lessonsFor(q.store), 'src/a.mjs').length === 1 && retiredLines(q.store).names.length === 0, 'editing the description brings it back, and it is not told as retired');
     q.put(ASK(), L('a.md', 'edit:src/a.mjs')); await q.stop();
     ok(JSON.stringify(row(q.c())) === JSON.stringify({ shown: 1, followed: 0, broken: 0, na: 0, unknown: 1 }) && q.c().retired === '' && q.c().told === false && q.c().sessions.join() === 'abcd1234' && q.c().rev !== REV, `a new rev starts with empty counters (got ${JSON.stringify(q.c())})`); }
+  // Fix B2: the rule is part of the rev. A lesson retired under one rule is shown again once its rule is rewritten.
+  { const R1 = `${AK}enforce:\n  on: git add\n  has: [-A]\n`, R3 = `${AK}enforce:\n  on: git add\n  has: [--all]\n`, rev1 = revIn(R1);
+    const q = proj({ 'a.md': R1 }); q.counters({ 'a.md': blank({ rev: rev1, shown: 4, broken: 3, retired: 'broken 3 of 4' }) });
+    ok(!lessonsFor(q.store).some((x) => x.name === 'a.md') && retiredLines(q.store).names.join() === 'a.md', 'retired under its rule: not shown, told');
+    writeFileSync(join(q.store, 'a.md'), note(R3));
+    ok(lessonsFor(q.store).some((x) => x.name === 'a.md') && retiredLines(q.store).names.length === 0, 'the rule rewritten: the lesson is shown again and not told as retired'); }
   // Another rev with the same text twice: the same rev (keyed is stable).
   ok(revOf(lessonOf(note(AK)).lesson) === REV && revOf(lessonOf(note(AK, { desc: 'x' })).lesson) !== REV && revOf(lessonOf(note('applies_to: [src/b.mjs]\n')).lesson) !== REV && /^[0-9a-f]{8}$/.test(REV), 'rev: 8 hex, the same lesson the same rev, another description or path another');
   // Sessions: at most 20 tags, newest last, none twice.
@@ -288,10 +295,26 @@ ok(wilson(0, 0).join() === '0,0' && wilson(0, 5)[0] === 0 && wilson(5, 5)[1] ===
     // This turn's own verdicts and the correction in one Stop, with the counter file as it was.
     p = proj({ 'a.md': AK, 'b.md': 'applies_to: [src/b.mjs]\n' }); p.counters({ 'a.md': blank({ shown: 1, unknown: 1 }) }); p.put(ASK('first'), sessionLine('judged', 'a.md:u'), ASK(FIX), L('b.md', 'edit:src/b.mjs'));
     await p.stop(p.turn({ raw: FIX, changed: [] })); ok(p.c().broken === 1 && p.c('b.md').na === 1 && judged(p)[1].endsWith(' b.md:n'), 'the verdicts of the turn and the correction go together'); }
+  // Fix B4: Esc runs no Stop, so a lesson shown in an interrupted turn has no judged line; a correction right after still counts it as broken.
+  { const FIX = 'no, I said always stage by name';
+    let p = proj(); p.put(ASK('first'), L('a.md', 'edit:src/a.mjs'), ASK(FIX)); await p.stop(p.turn({ raw: FIX, changed: [] }));
+    ok(p.c() && p.c().shown === 1 && p.c().broken === 1 && p.c().followed === 0 && p.c().unknown === 0 && p.c().sessions.join() === 'abcd1234' && judged(p).length === 1, `a lesson shown in an interrupted turn, then a correction: broken (got ${JSON.stringify(p.c())})`);
+    await p.stop(p.turn({ raw: FIX, changed: [] })); ok(p.c().shown === 1 && p.c().broken === 1 && judged(p).length === 1, 'the same Stop again counts nothing more');
+    p = proj(); p.put(ASK('first'), L('a.md', 'edit:src/a.mjs'), ASK('thanks, that looks good')); await p.stop(p.turn({ raw: 'thanks, that looks good', changed: [] }));
+    ok(p.c() === undefined, 'an interrupted turn and no correction: not counted');
+    p = proj(); p.put(ASK('first'), L('a.md', 'edit:src/a.mjs', 'h1'), ASK(FIX)); await p.stop(p.turn({ raw: FIX, changed: [] })); ok(p.c() === undefined, 'a helper\'s line in the interrupted turn is not counted');
+    p = proj(); p.put(ASK('first'), L('a.md', 'edit:src/a.mjs'), ASK('go on'), ASK(FIX)); await p.stop(p.turn({ raw: FIX, changed: [] })); ok(p.c() === undefined, 'only the turn just before counts'); }
   // The counters of two notes are kept when the file holds others, and one that will not write is not judged.
-  { const q = proj(); q.counters({ 'other.md': blank({ shown: 7 }) }); q.put(ASK(), L('a.md', 'edit:src/a.mjs')); await q.stop(); ok(q.c('other.md').shown === 7 && q.c().shown === 1, 'the other notes\' counters stay');
+  { const q = proj({ 'a.md': AK, 'other.md': AK }); q.counters({ 'other.md': blank({ shown: 7 }) }); q.put(ASK(), L('a.md', 'edit:src/a.mjs')); await q.stop(); ok(q.c('other.md').shown === 7 && q.c().shown === 1, 'the other notes\' counters stay');
     const w = proj(); w.put(ASK(), L('a.md', 'edit:src/a.mjs')); mkdirSync(join(w.store, '.lessons.json'));
     ok((await w.stop()).say === '' && judged(w).length === 0, 'a counter file that will not write: no judged line, no throw'); }
+  // Fix B5: the counters file keeps no counter of a note that is gone, and no tag of a conversation that took itself back.
+  { const q = proj(); mkdirSync(sharedStore(), { recursive: true }); writeFileSync(join(sharedStore(), 'kept.md'), note('applies_when: [push]\n'));
+    q.counters({ 'a.md': blank({ shown: 2, unknown: 2, sessions: ['abcd1234', 'zzzzzzzz'] }), 'dead.md': blank({ shown: 3 }), 'cochange:ab12cd34': blank({ rev: 'x', shown: 3 }), '_shared/kept.md': blank({ shown: 1 }), '_shared/dead.md': blank({ shown: 1 }) });
+    ok(updateCounters(q.store, (c) => { c.notes['a.md'].shown++; }) === true && Object.keys(readCounters(q.store).notes).join() === 'a.md,cochange:ab12cd34,_shared/kept.md' && q.c().shown === 3, 'a write drops the counters of notes that are gone, keeps the live, shared and co-change ones');
+    ok(dropSessions(q.store, 'abcd1234') === true && q.c().sessions.join() === 'zzzzzzzz', 'incognito (one conversation) takes its tag out of the counters');
+    ok(dropSessions(q.store) === true && q.c().sessions.length === 0 && q.c().shown === 3, 'forget or off (the whole project) takes every tag out, the counts stay');
+    const none = proj(); ok(dropSessions(none.store, 'abcd1234') === true && !existsSync(join(none.store, '.lessons.json')), 'no counters file: none made'); }
   // Step 13: the Stop's feedback, L6 (a reply claims green over a failed run) and L9 (a file changed without the one it goes with).
   const on = async (v, f) => { const was = process.env.PROJECT_MEMORY_LESSONS; process.env.PROJECT_MEMORY_LESSONS = v; try { return await f(); } finally { if (was === undefined) delete process.env.PROJECT_MEMORY_LESSONS; else process.env.PROJECT_MEMORY_LESSONS = was; } };
   const say = (q, t, o = { feedback: true }, p = q.payload) => atStop(p, { got: [t], quiet: false }, { now: NOW, ...o });

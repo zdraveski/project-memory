@@ -3,7 +3,7 @@
 // Imports store.mjs and privacy.mjs only, so a hook that loads it stays small.
 import { readFileSync, rmSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
-import { projectsRoot } from './store.mjs';
+import { projectsRoot, dropLessonTags } from './store.mjs';
 import { isHushed, QUIET } from './privacy.mjs';
 
 // One per conversation, outside the store, so no fingerprint, snapshot or status sees it. Append-only,
@@ -29,6 +29,7 @@ export function dropSessions(store, s) {
     let names = [];
     if (s) try { names = readdirSync(dirname(p)); } catch {} // none when the project has no folder
     for (const f of names) if (f.startsWith(`${s}.pre-`)) rmSync(join(dirname(p), f), { force: true }); // the markers of a lesson before a command
+    dropLessonTags(store, s); // and the counters file keeps no tag of it
     return true;
   } catch (e) { return e; }
 }
