@@ -209,7 +209,10 @@ export function cochangeFor(rules, turnChanged, contextChanged) {
 }
 
 export function readMistakes(store) {
-  try { const m = JSON.parse((raw(join(store, MISTAKES)) ?? '').replace(/^﻿/, '')); return m?.v === 1 ? m : null; } catch { return null; }
+  try { const m = JSON.parse((raw(join(store, MISTAKES)) ?? '').replace(/^﻿/, '')); if (m?.v !== 1) return null;
+    // A cut or hand-edited file may lack the errors table; its other parts (together) still count.
+    if (!m.errors || typeof m.errors !== 'object') m.errors = {};
+    return m; } catch { return null; }
 }
 export { mistakesOwed };
 

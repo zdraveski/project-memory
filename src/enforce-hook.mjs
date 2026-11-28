@@ -15,13 +15,14 @@ T.begin('enforce');
 const words = (ask) => ask.split(/\s+/).map((w) => w.replace(/^[(['"`]+/, '').replace(/(?<=.)[.,;:!?)\]'"`]+$/, ''));
 async function decide({ store, file, rule, instead, s, id }, { blockList, ruleHash, blockedSince }) {
   if (!instead) return 'watched';
-  if (process.env.PROJECT_MEMORY_ENFORCE === 'watch' || blockList(store)?.get(file) !== ruleHash(rule)) return 'said';
   const { readSession, sessionsOf } = await import('./sessions.mjs'), { join } = await import('node:path');
   const asked = /^[\w-]+$/.test(s) ? readSession(join(sessionsOf(store), s))?.findLast((x) => x.kind === 'asked' || x.kind === 'quiet') : undefined;
   if (!asked || !(Date.parse(asked.at) > 0)) return 'said'; // no request to compare with, or a session file that will not read
   if (asked.kind === 'quiet') return 'watched';
   const named = words(asked.rest);
   if (named.includes(rule.on) && rule.has.some((w) => named.includes(w))) return 'watched';
+  // The request is read first: a request that names the command silences the said line too, not only a block.
+  if (process.env.PROJECT_MEMORY_ENFORCE === 'watch' || blockList(store)?.get(file) !== ruleHash(rule)) return 'said';
   return blockedSince(store, file, s, Date.parse(asked.at), id) < 3 ? 'blocked' : 'said';
 }
 // A filter can start the hook twice for one call (probe P5c): the first start to create this marker says the instead lines. A call with no id, or a
@@ -79,8 +80,8 @@ try {
     }
     T.mark('rules');
     // H2 (1.7.0): lessons for the command's families, on unless `-command`; a command with no family or the trigger off loads nothing more.
-    const families = typeof command === 'string' ? familyOf(command) : [];
-    if (families.length && (await import('./switches.mjs')).lessonsOn('command')) {
+    const families = (await import('./switches.mjs')).lessonsOn('command') && typeof command === 'string' ? familyOf(command) : [];
+    if (families.length) {
       T.name('lesson');
       const { onCommand, EDIT_MS } = await import('./lessons.mjs');
       const { say, shown } = onCommand(input, families, { deadline: t0 + EDIT_MS });

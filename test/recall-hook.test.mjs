@@ -1,7 +1,7 @@
 // Self-check for recall-hook.mjs and the change hook in recall.mjs (1.6.0 headline 1b, "a file with a past"): after an Edit,
 // Write or NotebookEdit it names earlier exchanges that changed the same file. Made-up fixtures only.
 // Run: node test/recall-hook.test.mjs
-import { mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, rmSync, statSync, readdirSync, appendFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, rmSync, statSync, readdirSync, appendFileSync, cpSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert';
@@ -504,6 +504,17 @@ ok(statSync(p.session()).ino !== ino && readdirSync(sessionsOf(p.store)).length 
   ok(want > 0 && got.includes(`pointers shown since ${got.find((l) => l.startsWith('pointers shown since'))?.slice(21, 31)}: ${want}`), `doctor: the pointers shown (got ${got.join(' | ')})`);
   ok(got.some((l) => /^look-up after a file change: \d+ runs? since/.test(l)), "doctor: the look-up's times");
   ok(got.some((l) => /^look-up at a prompt: \d+ runs? since/.test(l)), "doctor: the prompt look-up's times");
+}
+
+// Fix round A: the hook reads the event first and loads recall.mjs only for the events that use it (a failure with stuck off loads nothing).
+{
+  const copy = join(home, 'src-copy-recall'), mark = join(home, 'recall-loaded');
+  cpSync(tool('src'), copy, { recursive: true });
+  writeFileSync(join(copy, 'recall.mjs'), `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(mark)}, ''); export const onChange = async () => ({ say: '', n: 0 }), onPrompt = onChange, onEnd = () => {};` + '\n');
+  const via = (event, e = {}) => { rmSync(mark, { force: true }); return spawnSync(process.execPath, [join(copy, 'recall-hook.mjs')], { input: JSON.stringify({ session_id: SID, cwd: home, hook_event_name: event, tool_name: 'Bash', tool_input: { command: 'npm test' }, error: 'x' }), encoding: 'utf8', env: { ...process.env, PROJECT_MEMORY_LESSONS: '', ...e } }); };
+  for (const [event, loads] of [['PostToolUseFailure', false], ['PostToolUse', true], ['UserPromptSubmit', true], ['SessionEnd', true], ['Notification', false]]) {
+    const r = via(event); quiet(r, `${event}: exits 0, prints nothing`); ok(existsSync(mark) === loads, `${event}: recall.mjs ${loads ? 'is' : 'is not'} loaded`);
+  }
 }
 
 // H5, the correction nudge (1.7.0 step 11): behind PROJECT_MEMORY_LESSONS=nudge, a prompt that reads like a lasting correction gets one
