@@ -19,6 +19,7 @@ A bug-fix release: secrets in two more shapes are cut, lessons show for every sp
 - **A look-only `memory forget` no longer deletes anything.** Without `--yes` it still deleted the page, the mistakes cache and every session file of the project, so another open window lost its recall state; now only `--yes` removes them.
 - **`memory doctor` and `memory status` check notes against the worktree you are in.** In a git worktree they read the main repository, so a file only the branch had was reported as no longer existing; the root is now the nearest folder at or above the working folder that holds a `.git`.
 - **The doctor's mistakes line counts recurring errors by the startup's rule** (3 conversations on 2 days, the last within 30 days), says when the startup lists none because the `recurring` trigger is off, and names a damaged `.mistakes.json` instead of calling it "none built yet".
+- **A session started from a Windows short path (`C:\Users\RUNNER~1\...`) finds its project as from the long one.** In a git worktree it kept its memory apart from the main repository's, and a lesson for a file was not shown when the file path and the working folder used different forms; both now compare the expanded paths.
 
 ### For contributors
 

@@ -1,8 +1,8 @@
 // Lessons (1.7.0): the switch that says which triggers speak, a note's lessons from the enforce cache, the matching of a lesson to a path
 // or a command family, their order, the block Claude would see, the counters file and the session line. No hook code here: a hook
 // calls these. Imports store, text, enforce and recall (never the other way round, ADR 0003).
-import { readFileSync, appendFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
-import { join, dirname, posix, isAbsolute, resolve } from 'node:path';
+import { readFileSync, appendFileSync, writeFileSync, mkdirSync, existsSync, realpathSync } from 'node:fs';
+import { join, dirname, basename, posix, isAbsolute, resolve } from 'node:path';
 import { foldCase, projectsRoot, sharedStore, withLock, replaceIfUnchanged, raw, tag, keyed, local } from './store.mjs';
 import { gate, PRIVATE } from './privacy.mjs';
 import { sessionsOf, readSession, sessionLine } from './sessions.mjs';
@@ -90,11 +90,25 @@ export function topOf(cwd) {
 
 // A path as a lesson names it: relative to that folder (topOf), `/` only, as cleanPath has it.
 // null when the file is outside that folder or under the projects folder (no lesson is about a memory file).
+// Outside by its spelling, the file is tried again by both long paths: Claude Code keeps a cwd as it was typed, so an
+// 8.3 short one (C:\Users\RUNNER~1) can meet a long file path of the same folder, or the reverse.
 export function relPath(given, cwd) {
   if (!given || !cwd) return null;
   const dir = (p) => posix.normalize(p.replaceAll('\\', '/')).replace(/\/+$/, '');
-  const p = dir(whole(given, cwd)), root = dir(topOf(cwd)), inside = (d) => foldCase(p).startsWith(`${foldCase(dir(d))}/`);
-  return inside(root) && !inside(projectsRoot()) ? cleanPath(p.slice(root.length + 1)) : null;
+  const rel = (p, root, projects) => {
+    const inside = (d) => foldCase(p).startsWith(`${foldCase(dir(d))}/`);
+    return inside(root) && !inside(projects) ? cleanPath(p.slice(root.length + 1)) : null;
+  };
+  const p = whole(given, cwd), root = topOf(cwd);
+  return rel(dir(p), dir(root), projectsRoot()) ?? (process.platform === 'win32' && isAbsolute(p) && isAbsolute(root)
+    ? rel(dir(longOf(p)), dir(longOf(root)), longOf(projectsRoot())) : null);
+}
+// A path with every 8.3 short name expanded, by the nearest folder that exists (a file not written yet has none).
+function longOf(p) {
+  for (let d = resolve(p), rest = ''; ; rest = rest ? join(basename(d), rest) : basename(d), d = dirname(d)) {
+    try { return join(realpathSync.native(d), rest); } catch {}
+    if (dirname(d) === d) return p;
+  }
 }
 
 // A glob as a path matcher: * inside one folder, ** across folders, a trailing / is a folder prefix.
