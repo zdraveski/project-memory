@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert';
 import { tempHome, tool, storeFor } from './harness.mjs';
-import { ruleSet, record, ruleOf, ruleHash, LOG, BLOCK, CACHE, CACHE_V, LOG_MAX } from '../src/enforce.mjs';
+import { familyOf, segments, ruleSet, record, ruleOf, ruleHash, LOG, BLOCK, CACHE, CACHE_V, LOG_MAX } from '../src/enforce.mjs';
 import { sharedStore } from '../src/store.mjs';
 import { QUIET, OFF, PROJECT_OFF } from '../src/privacy.mjs';
 import { tag as tagOf } from '../src/handoff-log.mjs';
@@ -142,7 +142,7 @@ record(join(home, 'no-such-store'), { note: 'x' }); ok(!existsSync(join(home, 'n
 const hookFile = JSON.parse(readFileSync(tool('hooks/hooks.json'), 'utf8')), pre = hookFile.hooks.PreToolUse;
 ok(pre.length === 2 && pre[0].matcher === 'Bash|PowerShell', 'a PreToolUse group for Bash and PowerShell, and one for the edit tools');
 ok(pre[1].matcher === 'Edit|Write|NotebookEdit|MultiEdit' && pre[1].hooks.length === 1 && pre[1].hooks[0].timeout === 5 && !('if' in pre[1].hooks[0]) && pre[1].hooks[0].command === 'node' && pre[1].hooks[0].args.join() === '${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs', 'the edit group: one entry like the others, no `if`');
-ok(pre[0].hooks.some((h) => h.if === 'Bash(git *)') && pre[0].hooks.some((h) => h.if === 'PowerShell(git *)') && pre[0].hooks.every((h) => typeof h.if === 'string'), 'one handler per `if` rule, the git ones among them (step 9 adds the rest)');
+ok(pre[0].hooks.some((h) => h.if === 'Bash(*git *)') && pre[0].hooks.some((h) => h.if === 'PowerShell(*git *)') && pre[0].hooks.every((h) => typeof h.if === 'string'), 'one handler per `if` rule, the git ones among them (the wide filters of 1.7.1 G5 are the rest)');
 ok(pre[0].hooks.every((h) => h.timeout === 5 && !('onFailure' in h) && !('statusMessage' in h) && h.args[0] === '${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs'), 'timeout 5, no onFailure, no statusMessage');
 
 // The snapshot's .gitignore takes neither dot file.
@@ -388,11 +388,32 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
     // The 150 ms count from the hook's input: a load of 250 ms is past it.
     writeFileSync(join(copy, 'lessons.mjs'), `const t = performance.now(); while (performance.now() - t < 250);\nexport * from './lessons-real.mjs';\n`);
     q = cp({ 'push.md': ['Check before pushing.', W('push')] }); quiet(via(q.payload('git push'), CMD), 'a load of 250 ms is past the 150 ms'); ok(q.session().length === 0, 'and writes no line'); }
-  // hooks.json: the git filters, then one entry per risky command and shell, each as the git ones.
-  const FILTERS = ['npm publish*', 'pnpm publish*', 'yarn publish*', 'cargo publish*', 'twine upload*', 'gh release *', 'gh pr merge*', 'docker push*', '*deploy*', 'rm -rf *', 'rm -fr *', 'rm -Rf *', 'rm -r -f *', 'terraform apply*', 'terraform destroy*', 'kubectl apply*', 'kubectl delete*'];
-  const want = ['Bash(git *)', 'PowerShell(git *)', 'PowerShell(Remove-Item *)', 'Bash(*tools/release.mjs*)', 'PowerShell(*release.mjs*)', ...FILTERS.flatMap((f) => [`Bash(${f})`, `PowerShell(${f})`])].sort().join('\n');
-  ok(pre[0].hooks.length === 39 && pre[0].hooks.map((h) => h.if).sort().join('\n') === want, `the Bash|PowerShell group holds 39 entries: git, ${FILTERS.length} filters in both shells, release.mjs, Remove-Item (got ${pre[0].hooks.length})`);
+  // hooks.json: one wide filter per risky command word, in both shells, then Remove-Item (1.7.1 G5 widened them: familyOf decides).
+  const FILTERS = ['*git *', '*git.exe *', '*publish*', '*twine *', '*gh *', '*docker *', '*deploy*', '*release.mjs*', '*rm *', '*terraform *', '*kubectl *'];
+  const want = ['PowerShell(Remove-Item *)', ...FILTERS.flatMap((f) => [`Bash(${f})`, `PowerShell(${f})`])].sort().join('\n');
+  ok(pre[0].hooks.length === 23 && pre[0].hooks.map((h) => h.if).sort().join('\n') === want, `the Bash|PowerShell group holds 23 entries: ${FILTERS.length} filters in both shells, Remove-Item (got ${pre[0].hooks.length})`);
   ok(pre[0].hooks.every((h) => h.type === 'command' && h.command === 'node' && h.timeout === 5 && !('onFailure' in h) && !('statusMessage' in h) && h.args.join() === '${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs'), 'every entry is the same command as the git ones');
+}
+
+// 1.7.1 G5, audit item 19: every command familyOf reads as risky starts the hook, through the shipped `if` filters. The matcher below is
+// what a probe in a fresh `claude -p` (Claude Code 2.1.332) showed: `*` is any text, a Bash filter is case-sensitive and a PowerShell
+// one is not, a compound command is split and each part tried (`cd . && rm -rf x`, `echo a; rm x`), and leading VAR=x words are
+// dropped. A wrapper (sudo, nice, rtk) and a path are NOT dropped, so the filters must hold those spellings themselves.
+{
+  const globOf = (g, shell) => new RegExp(`^${g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, shell === 'PowerShell' ? 'is' : 's');
+  const parts = (c) => [c, ...segments(c)].map((s) => s.replace(/^(?:[A-Za-z_]\w*=\S*\s+)+/, ''));
+  const started = (c, shell) => pre[0].hooks.some((h) => { const m = /^(\w+)\((.*)\)$/s.exec(h.if); return m && m[1] === shell && parts(c).some((p) => globOf(m[2], shell).test(p)); });
+  const BOTH = ['rm -fR x', 'rm -rfv x', 'rm -f -r x', 'rm -r --force x', 'sudo rm -rf x', 'rm -rf build', 'rm -fr build', 'rm -r -f build', 'rm --recursive --force build', 'rm -Rf x', 'cd x && rm -rf y', 'FOO=1 rm -rf x', '/bin/rm -rf x',
+    'terraform -chdir=x apply', 'terraform apply', 'terraform destroy', 'sudo terraform apply', 'kubectl apply -f x.yaml', 'kubectl delete pod x',
+    'pnpm -r publish', 'npm publish', 'pnpm publish --tag x', 'yarn publish', 'cargo publish', 'twine upload dist/*', 'sudo npm publish',
+    'git push origin main', 'git push --force', 'git -C d push --force', 'git merge dev', 'git reset --hard HEAD~1', 'git clean -fd', 'sudo git push', 'rtk git push', 'FOO=1 git push', 'cd x && git push', '/usr/bin/git.exe push', 'bash -c "git push --force"',
+    'docker push me/x:1', 'sudo docker push me/x:1', 'gh pr merge 5 --squash', 'gh release create v1', 'sudo gh release upload v1 a.zip', 'echo a; npm publish',
+    'node tools/release.mjs 1.7.0', 'node ./tools/release.mjs', './deploy.sh', 'npm-deploy now', 'scripts/deploy-prod.sh', 'bash tools/deploy.mjs'];
+  const PS = ['Remove-Item -Recurse x', 'remove-item x -recurse -force', 'cd x; Remove-Item x -Rec'];
+  for (const c of [...BOTH, ...PS]) ok(familyOf(c).length > 0, `${c} is a positive of familyOf`);
+  for (const c of BOTH) for (const shell of ['Bash', 'PowerShell']) ok(started(c, shell), `${shell}: \`${c}\` matches an \`if\` filter`);
+  for (const c of PS) ok(started(c, 'PowerShell'), `PowerShell: \`${c}\` matches an \`if\` filter`);
+  for (const c of ['ls', 'cat notes.md', 'echo hello', 'node build.js']) ok(!started(c, 'Bash') && !started(c, 'PowerShell'), `\`${c}\` starts no hook`);
 }
 
 // 1.7.0 step 15, L11: a rule the user allowed to block (`memory enforce block`), with instead:, denies its git command.
