@@ -14,12 +14,49 @@ const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 export const suiteFiles = () => readdirSync(join(repo, 'test')).filter((f) => f.endsWith('.test.mjs')).sort();
 // The plugin as it ships: every src/*.mjs, read from the folder so a new module needs no list, and the files around it.
 export const srcFiles = () => readdirSync(join(repo, 'src')).filter((f) => f.endsWith('.mjs')).sort().map((f) => `src/${f}`);
-// Every file under the plugin's own folders, and LICENSE: read from disk, not git, so a copy (mutate.mjs's) works too.
+// Every file under the plugin's own folders, and LICENSE: read from disk, not git,.
 // A hand list here left agents/recall.md and the icon out of the deploy while the release had them.
 const PLUGIN_DIRS = ['.claude-plugin', 'hooks', 'commands', 'skills', 'agents'];
 const filesUnder = (dir) => (existsSync(join(repo, dir)) ? readdirSync(join(repo, dir), { recursive: true, withFileTypes: true })
   .filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name).slice(repo.length + 1).replace(/\\/g, '/')) : []);
 export const pluginFiles = () => [...srcFiles(), ...PLUGIN_DIRS.flatMap(filesUnder).sort(), ...(existsSync(join(repo, 'LICENSE')) ? ['LICENSE'] : [])];
+
+// The suites a changed file needs: a test file, or a list of them (memory.mjs is checked by three). check.mjs reads it.
+export const testsOf = (t) => [].concat(t);
+const MEMORY = ['test/memory-cli.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-switch.test.mjs'];
+
+export const sourceSuites = {
+  'src/store.mjs': ['test/store.test.mjs', 'test/lessons.test.mjs', 'test/mistakes.test.mjs'],
+  'src/mistakes.mjs': ['test/mistakes.test.mjs', 'test/briefing.test.mjs'],
+  // Most of the detector's corpus still lives in handoff-log.test.mjs.
+  'src/secrets.mjs': ['test/secrets.test.mjs', 'test/handoff-log.test.mjs'],
+  'src/compact-gate.mjs': 'test/compact-gate.test.mjs',
+  'src/handoff-log.mjs': 'test/handoff-log.test.mjs',
+  'src/memory-tier.mjs': 'test/memory-tier.test.mjs',
+  'src/memory.mjs': [...MEMORY, 'test/sessions.test.mjs'],
+  'hooks/hooks.json': MEMORY,
+  'src/journal.mjs': 'test/journal.test.mjs',
+  'src/recall.mjs': ['test/recall.test.mjs', 'test/recall-hook.test.mjs', 'test/recall-compact.test.mjs', 'test/sessions.test.mjs'],
+  'src/sessions.mjs': ['test/recall-hook.test.mjs', 'test/sessions.test.mjs'],
+  'tools/deploy.mjs': 'test/handoff-log.test.mjs',
+  'src/brief.mjs': 'test/handoff-log.test.mjs',
+  'src/briefing.mjs': ['test/handoff-log.test.mjs', 'test/briefing.test.mjs', 'test/compact-gate.test.mjs', 'test/recall-compact.test.mjs', 'test/journal.test.mjs', 'test/memory-switch.test.mjs', 'test/memory-tier.test.mjs', 'test/sessions.test.mjs'],
+  'src/enforce.mjs': ['test/enforce.test.mjs', 'test/enforce-timed.test.mjs', 'test/lessons.test.mjs'],
+  'src/lessons.mjs': ['test/lessons.test.mjs', 'test/briefing.test.mjs', 'test/recall-hook.test.mjs'],
+  'src/switches.mjs': 'test/lessons.test.mjs',
+  'src/enforce-hook.mjs': 'test/enforce-hook.test.mjs',
+  'src/recall-hook.mjs': ['test/recall-hook.test.mjs', 'test/sessions.test.mjs'],
+  'src/timing.mjs': 'test/timing.test.mjs',
+  'src/page.mjs': 'test/page.test.mjs',
+  'src/text.mjs': ['test/text.test.mjs', 'test/handoff-log.test.mjs'],
+  'src/privacy.mjs': ['test/privacy.test.mjs', 'test/store.test.mjs', 'test/handoff-log.test.mjs'],
+  'src/transcript.mjs': ['test/transcript.test.mjs', 'test/handoff-log.test.mjs', 'test/compact-gate.test.mjs', 'test/journal.test.mjs', 'test/enforce.test.mjs'],
+  'src/snapshot.mjs': ['test/snapshot.test.mjs', 'test/memory-tier.test.mjs', 'test/store.test.mjs', 'test/enforce-hook.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-cli.test.mjs', 'test/memory-switch.test.mjs', 'test/handoff-log.test.mjs'],
+  'src/correction.mjs': 'test/correction.test.mjs',
+  'src/notes-health.mjs': ['test/notes-health.test.mjs', 'test/memory-doctor.test.mjs'],
+  'src/replay.mjs': 'test/replay.test.mjs',
+  'src/run-records.mjs': ['test/run-records.test.mjs', 'test/handoff-log.test.mjs', 'test/journal.test.mjs', 'test/memory-tier.test.mjs', 'test/memory-cli.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-switch.test.mjs'],
+};
 
 // The order the suites run in, from [{ file, size }]: a pool `width` wide (a core left free; all 31 at once
 // broke the 90% CPU cap and starved the timing checks), biggest first so the longest do not start last; then the

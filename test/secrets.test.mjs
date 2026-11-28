@@ -91,7 +91,7 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     ["secrets:\n  db: hello1\n  admin: hello1", "secrets:\n  db: [redacted]\n  admin: [redacted]"],
     ["bundle config gems.corp.com {{secret}}", "bundle config gems.corp.com {{secret}}"],
     ["secret ABCDEF0123456789ABCDEF0123456789", "secret [redacted]"],
-    // 1.5.3: six rules the handoff-log suite alone watched, each leaked or mangled under its mutant.
+    // 1.5.3: six rules the handoff-log suite alone watched, each leaked or mangled when its rule broke.
     ["x <private hunter2", "x [private]"],
     ["<private", "[private]"],
     ["Bearer\u00adabcdefghijklmnopqrstuvwxyzabcdef", "Bearer [redacted]"],
@@ -288,7 +288,7 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   for (const s of ['ключ: значение', 'токен: истёк', 'ключ: v1.2.3', 'ключ: 2024-01-05', 'ключ: версия2']) ok(redact(s) === s, `kept: ${s}`);
 }
 
-// Rules the full mutant run of 2026-11-27 found untested (item 53), each by a name no wider rule catches.
+// Rules once found untested (item 53), each by a name no wider rule catches.
 {
   ok(redact('MY_TOKEN="Zq9 x7Lm 4Nv6"') === 'MY_TOKEN="[redacted]"', 'a .env quoted value is cut whole, blanks included');
   ok(redact('$env:STRIPE_KEY = Zq8Xk2Lm4Nv6Bt1Rw3') === '$env:STRIPE_KEY = [redacted]', "PowerShell's $env: secret is cut");

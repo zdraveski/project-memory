@@ -187,7 +187,7 @@ after the deploy is named.
 **Shipped files**: what the plugin is made of: every `src/*.mjs`, every file
 under `.claude-plugin`, `hooks`, `commands`, `skills` and `agents`, and
 `LICENSE`. `pluginFiles()` in `tools/suites.mjs` reads them from the folders;
-the deploy copies them, `tools/mutate.mjs` copies them beside a mutant, and
+the deploy copies them, and
 `tools/check.mjs` checks they are what the release archive keeps.
 
 ## Starting a conversation

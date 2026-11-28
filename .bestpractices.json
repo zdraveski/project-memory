@@ -85,7 +85,7 @@
   "test_invocation_status": "Unmet",
   "test_invocation_justification": "The tests run with documented commands, one `node test/<name>.test.mjs` per suite (CONTRIBUTING.md); there is no package.json (the project has no dependencies), so `npm test` is not used.",
   "test_most_status": "Met",
-  "test_most_justification": "Eight test suites cover the rules, and CI runs them on every pull request. At the last full mutation run (v1.2.7) they caught more than 3,000 planted bugs, apart from the ones listed in tools/automut-ignore.txt with a reason (tools/mutate.mjs). That run is no longer part of a release.",
+  "test_most_justification": "Eight test suites cover the rules, and CI runs them on every pull request.",
   "test_continuous_integration_status": "Met",
   "test_continuous_integration_justification": "GitHub Actions runs the tests on every pull request and every push to master: Linux on Node.js 22, Windows on 24 and macOS on 26 (.github/workflows/test.yml).",
   "test_policy_status": "Met",

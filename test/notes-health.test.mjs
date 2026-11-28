@@ -175,7 +175,7 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   const later = new Date(Date.now() + 3600e3); utimesSync(join(g, 'eps.md'), later, later);
   ok(stale(g, repo).map((x) => `${x.code} ${x.text.split(' ')[0]}`).join() === 'S01 delta.md', `src/a is not src/ab.js; beta's to: wins; gamma is hidden; eps is newer than the commits (got ${JSON.stringify(stale(g, repo))})`);
   // A path that is no path of the repository gives no S02: a word pair with a slash, a home or absolute or parent path, a bare file name.
-  const h = store([['alpha', 'Run PR/run and navy/amber, before/after and mutants/fuzz with ~/.claude/scripts/cpu-cap.ps1 or /etc/hosts or ../x/y.js', '', 'feedback'],
+  const h = store([['alpha', 'Run PR/run and navy/amber, before/after and tests/fuzz with ~/.claude/scripts/cpu-cap.ps1 or /etc/hosts or ../x/y.js', '', 'feedback'],
     ['beta', 'Edit zzgone.js often', '', 'feedback'], ['gamma', 'Edit src/zz-gone.js', '', 'feedback']]);
   old(h, 10);
   ok(stale(h, repo).map((x) => `${x.code} ${x.text}`).join() === 'S02 gamma.md names src/zz-gone.js, which no longer exists', `only a path under a folder the repo has is gone (got ${JSON.stringify(stale(h, repo))})`);
