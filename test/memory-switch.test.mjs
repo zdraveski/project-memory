@@ -1189,14 +1189,26 @@ again ${key2}
   // An edit with no file is sent too: a hook that speaks only then is a problem.
   writeFileSync(hook, "let t = ''; process.stdin.on('data', (c) => { t += c; }).on('end', () => { if (t.includes('Edit')) console.log('edit noise'); });");
   ok(/^PROBLEM the enforce hook printed output for an empty call \(edit noise\): it must print nothing$/m.test(doctor().stdout), 'a hook that prints for an edit with no file is a problem');
+  // 1.7.0 step 16: a shell call with no command (the risky-command path) and a failure with no command (the stuck-streak path) are sent too.
+  const speaksFor = (word, say) => `let t = ''; process.stdin.on('data', (c) => { t += c; }).on('end', () => { if (t.includes('${word}')) console.log('${say}'); });`;
+  writeFileSync(hook, speaksFor('Bash', 'risky noise'));
+  ok(/^PROBLEM the enforce hook printed output for an empty call \(risky noise\): it must print nothing$/m.test(doctor().stdout), 'a hook that prints for a shell call with no command is a problem');
+  writeFileSync(hook, '');
+  writeFileSync(join(at, 'recall-hook.mjs'), speaksFor('PostToolUseFailure', 'failure noise'));
+  ok(/^PROBLEM the recall hook printed output for an empty call \(failure noise\): it must print nothing$/m.test(doctor().stdout), 'a hook that prints for a failure with no command is a problem');
+  writeFileSync(join(at, 'recall-hook.mjs'), "let t = ''; process.stdin.on('data', (c) => { t += c; }).on('end', () => { if (t.includes('PostToolUseFailure')) process.exitCode = 4; });");
+  ok(/^PROBLEM the recall hook failed an empty call \(exit code 4\): /m.test(doctor().stdout), 'a hook that fails only for a failure with no command is a problem');
+  writeFileSync(join(at, 'recall-hook.mjs'), '');
   writeFileSync(hook, 'process.exit(3);');
   ok(/^PROBLEM the enforce hook failed an empty call \(exit code 3\): /m.test(doctor().stdout), 'a hook that exits 3 is a problem, with its code');
   writeFileSync(hook, 'setTimeout(() => {}, 6000);');
   ok(/^ok +the enforce and recall hooks run and are wired/m.test(doctor().stdout), 'a hook slow to start (6 s) is not a problem');
   // Past the 15 s limit: a note, and the recall hook is still checked.
-  writeFileSync(hook, 'setTimeout(() => {}, 20000);');
+  const starts = join(h.home, 'starts');
+  writeFileSync(hook, `import { appendFileSync } from 'node:fs'; appendFileSync(${JSON.stringify(starts)}, 'x'); setTimeout(() => {}, 20000);`);
   writeFileSync(join(at, 'recall-hook.mjs'), 'console.log("noise");');
   ok(/^PROBLEM the recall hook printed output for an empty call \(noise\)/m.test(doctor().stdout), 'a slow enforce hook (over 15 s) does not skip the recall check');
+  ok(readFileSync(starts, 'utf8') === 'x', 'a script that timed out once is not asked again (15 s a call)');
   writeFileSync(join(at, 'recall-hook.mjs'), '');
   ok(/^ok +the enforce hook did not answer in time \(15 s\)/m.test(doctor().stdout), 'and when the recall hook is fine the slow note stays');
 }

@@ -41,7 +41,7 @@ memory folder. The journal is its `journal` folder, one file per day.
 
 ## When it runs
 
-Claude Code runs project-memory on nine of its events, declared in
+Claude Code runs project-memory on ten of its events, declared in
 `hooks/hooks.json`. It gives Claude one skill, `skills/memory/SKILL.md`, one
 helper agent, `agents/recall.md` ([below](#the-recall-helper)), and
 three slash commands in `commands/`: `/project-memory:incognito`,
@@ -53,9 +53,12 @@ three slash commands in `commands/`: `/project-memory:incognito`,
 | A subagent finishes | `SubagentStop` | `memory-tier.mjs --stop`, which saves the subagent's final report, with the first line of its task and the files it changed, as its own journal entry |
 | Claude stops because of an error (an API error, for example) | `StopFailure` | `memory-tier.mjs --stop`, the same as `Stop`, so the turn is saved at once and not at the next reply |
 | A conversation starts, is resumed, is cleared with `/clear`, or goes on after a compaction | `SessionStart` | `brief.mjs --print`: the startup briefing (none for a resumed conversation) |
-| Claude is about to run a `git` command in Bash or PowerShell | `PreToolUse` | `enforce-hook.mjs`: logs which note's rule matched, if a note holds one (see [Checked lessons](#checked-lessons-experimental)). It blocks nothing and prints nothing |
+| Claude is about to run a `git` command in Bash or PowerShell | `PreToolUse` | `enforce-hook.mjs`: logs which note's rule matched, if a note holds one (see [Checked lessons](#checked-lessons-experimental)). It stops the command only for a rule you allowed with `memory enforce block`, as a deny with that note's `instead:` line; otherwise it prints at most that line |
+| Claude is about to run a risky command (`git push`, `git merge`, `gh pr merge`, `gh release`, `npm`, `pnpm`, `yarn` or `cargo publish`, `twine upload`, `terraform` or `kubectl apply`, a script with "deploy" in its name, and the destructive ones: a forced push, `git reset --hard`, `git clean -f`, `rm -rf`, `Remove-Item -Recurse`, `terraform destroy`, `kubectl delete`) | `PreToolUse` | `enforce-hook.mjs`: up to 2 lessons for that kind of command (`applies_when:`, or a feedback note that names it) as `additionalContext` with that call's result, once per lesson per context, 6 a context; on by default, `PROJECT_MEMORY_LESSONS=-command` turns it off. A filter can start the script twice for one call; an exclusive-create marker per tool-call id makes one start speak |
+| Claude is about to edit a file with Edit, Write or NotebookEdit | `PreToolUse` | `enforce-hook.mjs`: with `PROJECT_MEMORY_LESSONS=edit`, up to 2 lessons for that file as `additionalContext` with the edit's result (never a decision), within 150 ms; with the switch off the script ends after reading the switch |
 | Claude has changed a file with Edit, Write or NotebookEdit | `PostToolUse` | `recall-hook.mjs`: with `PROJECT_MEMORY_RECALL=1` (pointers are off by default; the session file and the other-session warning below are not), the first time a conversation changes a file (since its last compaction), it names the newest two earlier exchanges of this project that changed the same file and share a rare word (as the prompt hook below counts them) with the conversation's newest `asked` line, none when that request has no rare word ("go") or there is none, with `and N more` and the `search --file` command. Never this conversation's own, a `[private]` entry, a forgotten one or a private conversation's; at most three such blocks between two prompts, then one line that more files have a past; nothing in a private conversation or turn, or with memory off. It writes the conversation's session file (below). When another live session (below) changed the same file in the last 30 minutes, it says so with the change's result, once per session and file (again after that session changes it again), and writes a `saw <tag> <path>` line; it never blocks the change. `PROJECT_MEMORY_RECALL=0` turns it off. It gives up and says nothing after 400 ms |
 | You send a message | `UserPromptSubmit` | `recall-hook.mjs`: with `PROJECT_MEMORY_RECALL=1` (off by default), splits the message into words as `search` does and counts, over this project's journal (the newest 90 days or 2 MB, Asked, Answered and Changed), how many exchanges hold each. A word is rare when an exchange holds it and fewer than 5% do (one or two, when the window holds under 40). It names up to three earlier exchanges that share max(3, ceil(words / 5)) rare words with the message (two, for a message of exactly two words), the rarest first, each with its request, up to three changed files and the shared words (the matcher the briefing runs after a compaction). Never this conversation's own (unless older than its last compaction), a helper's, a `[private]` entry, a forgotten one or a private conversation's; each once per conversation. It writes the message as an `asked` line; a `<private>` block or the `<private-session>` mark writes only a `quiet` line, and the change hook then stays silent and writes no `file` line until the next message. It writes a `title` line when the conversation's record holds a new title (`/rename`, the newest `custom-title` record in its last 64 KB), and names each other live session once after it became live (`saw <tag>`): its title, request, newest three files, and the files both changed. Nothing inside a subagent, in a private conversation or with memory off. `PROJECT_MEMORY_RECALL=0` turns it off. It gives up and says nothing after 400 ms |
+| A Bash or PowerShell command fails | `PostToolUseFailure` | `recall-hook.mjs`: with `PROJECT_MEMORY_LESSONS=stuck`, counts the failures of one command in a turn (hashes only, in the session file) and says a line once on the second in a row; a run that worked in between, an interrupt, a timeout and a refused call reset or count for nothing; a helper's failures are counted apart. `PROJECT_MEMORY_RECALL=0` turns it off |
 | A conversation ends (exit, `/clear`, logout) | `SessionEnd` | `recall-hook.mjs`: appends `end <reason>` to the conversation's session file if it has one, so the other sessions stop counting it as live. Prints nothing |
 | You run `/compact` | `PreCompact` (manual) | `memory-tier.mjs --stop`, so the notebook is tidy and the handoff current before the summary is made |
 | Claude Code compacts on its own | `PreCompact` (auto) | `compact-gate.mjs`: may ask Claude Code to wait for the end of the turn (see [Compaction](#compaction)) |
@@ -118,6 +121,17 @@ that step 18 of 1.6.0 removes.
 - `handoff-log.mjs`: writes `handoff.md`. It is no hook of its own: the Stop (`memory-tier.mjs --stop`) and the compaction gate call `handoff()`.
 - `sessions.mjs`: the session file (`.sessions/`, one per conversation): its line format, the 7-day sweep, every deletion, and which other sessions are live (`ACTIVE`, the plugin's one 30-minute window). It imports `store.mjs` and `privacy.mjs` only.
 - `journal.mjs`, `compact-gate.mjs`, `memory-tier.mjs`, `memory.mjs`, `recall.mjs`, `page.mjs`, `enforce.mjs`, `enforce-hook.mjs`, `recall-hook.mjs`, `brief.mjs`, `timing.mjs`: the journal, the compaction gate, the Stop hook and tidy-up, the `memory` command, search words, the journal page, the git rule, and the rest.
+
+The 1.7.0 modules, with no import loops (a run-time `import(` counts as an import):
+
+- `switches.mjs`: the `PROJECT_MEMORY_LESSONS` switches (`lessonsOn`). It imports nothing, so a hook asks it first and an edit with its trigger off loads nothing more.
+- `correction.mjs`: tells a prompt that corrects Claude from an everyday one, in English and Macedonian. It imports nothing.
+- `enforce.mjs`: besides the git rule, it reads a lesson note (`lessonOf`), scans its text (`scan`), finds a command's family (`familyOf`) and builds the cache (`notesOf`). It imports `store`, `transcript` and `privacy`.
+- `mistakes.mjs`: the failed-then-fixed commands, recurring errors and co-changing files found in the journal, and the claim check; `.mistakes.json`. It imports `store`, `text` and `enforce`, and loads `journal` only when it builds.
+- `lessons.mjs`: matching for a path and for a command, the lesson blocks, the counters (`.lessons.json`), the Stop's verdicts, the stuck streak and the nudge. It imports `store`, `privacy`, `text`, `sessions`, `switches`, `enforce`, `recall`, `mistakes`, `correction` and `transcript`.
+- `replay.mjs`: `memory lessons replay`, each trigger run over the journal knowing only what existed before each exchange. It imports `lessons`, `mistakes`, `correction`, `enforce`, `recall`, `text` and `store`.
+- `notes-health.mjs`: the coded lines of `status` and `doctor` (`N01` to `N11`, `S01`, `S02`). It imports `store`, `enforce` and `lessons`.
+- Loading them: `memory.mjs`, `briefing.mjs`, `memory-tier.mjs` (by `import(`), `enforce-hook.mjs` and `recall-hook.mjs`. `recall.mjs` never imports `lessons.mjs`, so the nudge and the stuck streak are wired in `recall-hook.mjs`, which `PROJECT_MEMORY_RECALL=0` skips whole.
 
 ## Where things live
 
@@ -1175,12 +1189,45 @@ command. It reads the same journal and notes the skill does, nothing more.
 Its report is not saved to the journal. The briefing's line that points to it
 is opt-in, as the pointers are: only with `PROJECT_MEMORY_RECALL=1`.
 
+## Learns from mistakes
+
+A lesson is a `feedback` note. Four front matter keys tell the plugin where it
+applies: `applies_to` (files), `applies_when` (a kind of command: push, merge,
+publish, release, deploy, destroy), `instead` (what to do instead; a note with
+it is a dead end) and, once the fix has landed, `resolved-by`. `resolves` names
+a recurring error the briefing lists. The README has the table.
+
+- **Before an edit or a command.** `enforce-hook.mjs` asks `switches.mjs`
+  first. If the trigger is off it ends there. If not, `lessons.mjs` matches the
+  path or the command's family against the notes (`.enforce.json` holds the cache),
+  skips a lesson already told in this context or retired, and returns at most 2
+  as `additionalContext`, within 150 ms. A line `lesson <note> edit:<path>` or
+  `cmd:<family>` goes in the conversation's session file.
+- **At the next reply.** The Stop hook reads those lines and the turn's
+  changes and commands, and counts each lesson shown as followed, broken, not
+  applicable or unknown in `.lessons.json`. A lesson broken 3 times, or clearly
+  often, is retired until its note changes, and the next startup says so once.
+- **At startup.** `briefing.mjs` lists up to 3 dead ends and the recurring errors
+  of `.mistakes.json` (rebuilt once a day from the journal) when those triggers are on.
+- **On a prompt and on a failure.** `recall-hook.mjs` runs the correction nudge
+  (UserPromptSubmit) and the stuck streak (PostToolUseFailure). Both stop with
+  `PROJECT_MEMORY_RECALL=0`.
+- **Trying it first.** `memory lessons replay` runs every trigger over the
+  journal's last 31 days, knowing only what existed before each exchange.
+  `memory preview` shows what one edit, one command or the next startup would
+  say. Neither writes anything but a line of numbers to `.replay-history`.
+
+`PROJECT_MEMORY_LESSONS` picks the triggers: unset, only the lessons before a
+risky command run; `0` stops all, `1` runs all, a list such as `edit,stuck`
+adds to the default.
+
 ## Checked lessons (experimental)
 
 This part is a test of an idea, not a promise. It is a 30-day trial, and on
 2026-12-18 it is decided whether to keep it or cut it. A note can carry a rule that a
-computer checks on a git command. The hook only watches and logs: it never
-blocks a command and never prints anything. It works on git commands only.
+computer checks on a git command. By default the hook only watches and logs. A rule you allow with `memory enforce
+block <note> --yes` can stop its command, as described below. It works on git
+commands only.
 
 ### Writing a rule
 
@@ -1307,6 +1354,11 @@ node "$HOME/.claude/plugins/cache/project-memory/project-memory/<version>/src/me
 | `doctor` | |
 | `enforce status` | per rule note: hits in the last 30 days, bad rules (see [Checked lessons](#checked-lessons-experimental)) |
 | `enforce replay <note>` | `--all` (every project); what the rule would have caught in the last 30 days |
+| `enforce block <note>` | `--yes` (without it, shows the rule's replay and changes nothing); allows a rule with an `instead:` line to stop its git command. Written to `.enforce-block` with a salted hash of the rule, so a changed rule is watch-only again |
+| `enforce unblock <note>` | takes the allowance back |
+| `lessons` | the lesson notes with how often each was shown, followed and broken |
+| `lessons replay` | `--days N` (31 by default), `--all`, `--except <folder>`, `--show`; what each lesson trigger would have done over the journal, counts only unless `--show`; writes one line to `.replay-history` |
+| `preview` | `--prompt "<text>"`, `--file P`, `--command "<command>"`; the startup briefing, or the lessons Claude would see before that edit or command, and why each matched; writes nothing |
 | `incognito` | needs `--session <id>` (see [Turning it off](#turning-it-off)) |
 | `off`, `on` | turn this project off or back on (see [Turning it off](#turning-it-off)) |
 | `help` | (also `--help` and `-h`) |

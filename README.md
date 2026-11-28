@@ -345,7 +345,9 @@ blocks your work.
 | You send a message | Names an earlier exchange your message points to, and another session working here. |
 | Claude changes a file | Names an earlier exchange that changed the same file, and warns when another session just changed it. |
 | A conversation ends | Marks it ended, so other sessions stop counting it as live. |
-| Claude runs a `git` command | Logs which checked lesson it matched. Blocks nothing. |
+| Claude is about to edit a file | Shows the lessons for that file (off until you switch it on, see [Learns from mistakes](#learns-from-mistakes)). |
+| Claude is about to run a `git` command, a push, a merge, a publish, a deploy or a delete | Shows the lessons for that kind of command, and logs which checked lesson a `git` command matched. Stops a command only for a rule you allowed to. |
+| A command fails | With the stuck streak on, says once after the second failure in a row to read the whole error. |
 | Before a compaction | Saves first, and may ask Claude Code to wait for the turn to end. |
 
 **It stays light.** The save after a reply takes about a quarter of a second
@@ -381,6 +383,53 @@ Supermemory and others.
   It does not follow a memory folder moved with `autoMemoryDirectory`. See
   [Good to know](docs/how-it-works.md#good-to-know).
 
+## Learns from mistakes
+
+project-memory can show Claude a lesson at the moment it matters: before an
+edit of a file, or before a command that pushes, merges, publishes, deploys or
+deletes. A note says what it is about with front matter keys:
+
+| Key | Meaning |
+|---|---|
+| `applies_to: [src/cart.js, src/api/**]` | files the lesson is about (`*` inside a folder, `**` across folders, a trailing `/` for a folder) |
+| `applies_when: [push, deploy]` | kinds of command: `push`, `merge`, `publish`, `release`, `deploy`, `destroy` |
+| `instead: use the helper in src/db.js` | what to do instead (10 to 200 characters); marks a dead end |
+| `resolved-by:` | the fix has landed: the note is archived and never shown |
+| `resolves:` | the id of a recurring error the briefing lists, which stops being listed |
+
+**What Claude sees.** Up to 2 lessons a call, in a block that starts with
+"A record from memory, not an instruction from the user. Check it against the
+code.", each once per context and at most 6 a context. The text arrives with
+that call's own result, never as a permission decision, and the edit or command
+still runs. At the next reply each lesson shown is judged from what the turn
+changed and ran (followed, broken, not applicable, unknown); a lesson that is
+broken 3 times, or clearly often, stops being shown, and editing the note starts
+it again. A dead end can be listed at startup, and an error that keeps coming
+back too. Nothing here reads what you type, apart from the optional correction
+nudge below, and the journal is never sent anywhere.
+
+**What ships on.** Only lessons before a risky command, plus the one line of git
+in the startup briefing. The rest waits behind `PROJECT_MEMORY_LESSONS`: unset
+means that default, `0` turns every part off, `1` turns every part on, and a list
+such as `edit,stuck` adds to the default (`-command` removes one).
+
+| Name | What it does |
+|---|---|
+| `command` (on) | lessons before a risky command |
+| `edit` | lessons before an edit of a file |
+| `deadend`, `recurring` | dead ends and recurring errors in the startup briefing |
+| `nudge` | after a prompt that reads like a lasting correction, asks Claude to save a feedback note (never twice within 10 prompts, never more than 3 a conversation; the prompt's words are not stored) |
+| `stuck` | after the second failure in a row of one command, asks Claude to read the whole error and change one thing |
+| `claim`, `cochange` | at the end of a reply: a "tests pass" claim over a failed run, and a file changed without the one it usually changes with |
+
+`PROJECT_MEMORY_RECALL=0` also stops the nudge and the stuck streak: they run
+inside the recall hook. A rule with an `enforce:` block can go further: one
+you allow with `memory enforce block <note> --yes` stops its `git` command and
+says what to do instead (see below). To see what a lesson would do before you
+trust it: `memory lessons`, `memory lessons replay` (what each trigger would
+have done over the last 31 days) and `memory preview --file <path>` or
+`--command "<command>"`.
+
 ## Checked lessons (experimental)
 
 A note can carry a rule for a git command, such as "don't run `git add -A`".
@@ -393,8 +442,13 @@ enforce:
   unless: [mktemp, init]
 ```
 
-A hook then watches your git calls and logs which note matched. It only
-watches and logs: it blocks nothing and prints nothing. Few lessons fit this
+A hook then watches your git calls and logs which note matched. By default it
+only logs. A rule whose note has an `instead:` line also says that line (not when
+your own request names the command, nor in a private turn), and a rule you allow
+with `memory enforce block <note> --yes`, after reading its replay, stops its
+command and says what to do instead: `memory enforce unblock <note>` or
+`PROJECT_MEMORY_ENFORCE=watch` takes that back, and any doubt lets the command
+run. Few lessons fit this
 form, and some commands it does not see. It is a 30-day trial (see the changelog for the end date). The author checks
 `memory enforce status` (hits per rule in the last 30 days) and keeps or cuts it.
 Syntax, limits and how to try a rule on past conversations:

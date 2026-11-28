@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import assert from 'node:assert';
 import { tempHome, tempDir, tool, storeFor, capture } from './harness.mjs';
 import { build, CWD } from '../tools/bench-store.mjs';
-import { CASES, LIMITS, verdict, main } from '../tools/bench.mjs';
+import { CASES, LIMITS, verdict, main, hookEnv } from '../tools/bench.mjs';
 import { tmpdir, homedir } from 'node:os';
 import { days, parseDay, dayFile } from '../src/journal.mjs';
 import { liveTimes, scriptOf } from '../tools/live-times.mjs';
@@ -110,6 +110,17 @@ ok(second.value === 0 && /measured again/.test(second.out), 'one slow measuremen
 const twice = await capture(() => main(['--check', '1'], fake(400), { a: 1 }));
 ok(twice.value === 1, 'slow twice is a failure');
 ok(eq(Object.keys(LIMITS).sort(), CASES.filter((c) => c !== EMPTY).sort()), 'a limit for every case');
+// 1.7.0 step 16: each new hook path has a case and the limit the spec's Budgets table gives it; the old limits stay.
+for (const [name, limit] of [['PreToolUse edit, no lesson', 7], ['PreToolUse edit, lesson shown', 9], ['PreToolUse risky, no match', 7], ['PostToolUseFailure, first failure', 7],
+  ['UserPromptSubmit, nothing to say', 11], ['Stop, nothing changed', 56], ['SessionStart startup', 13]]) ok(CASES.includes(name) && LIMITS[name] === limit, `the case "${name}" has the limit ${limit}`);
+// The shown case measures a hook that spoke: its json holds a lesson-sized time, and the bench above exited 0 (it fails a case that printed nothing).
+ok(j.cases['PreToolUse edit, lesson shown'].p50 > 0 && j.cases['PostToolUseFailure, first failure'].p50 > 0, 'the new cases were measured');
+
+// A case's own env adds to the bench's: spawnSync's env replaces, and a POSIX hook without HOME looks in the real home, not the bench's (CI, 1.7.0 step 16).
+const withExtra = hookEnv({ PROJECT_MEMORY_LESSONS: 'edit' });
+// Every parent variable by its own spelling: Windows spells PATH as Path, and a plain object is case-sensitive.
+ok(withExtra.PROJECT_MEMORY_LESSONS === 'edit' && Object.entries(process.env).every(([k, v]) => withExtra[k] === v), 'a case with its own env keeps HOME, PATH and the rest');
+ok(hookEnv() === undefined, 'a case with none inherits the bench env as it is');
 
 // --real copies the machine's own transcript and store, found before HOME points at the throwaway folder
 const real = spawnSync(process.execPath, [tool('tools/bench.mjs'), '1', '--real'], { encoding: 'utf8' });
