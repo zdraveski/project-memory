@@ -2,7 +2,7 @@
 // The quick check, for every edit: what CI would say about the files changed
 // since the last commit (or since --base <ref>), in seconds to a minute or two. In order, each step
 // stopping the check when it fails:
-//   0. no changed file holds a merge-conflict marker line;
+//   0. no file in the tree holds a merge-conflict marker line;
 //   1. every .mjs and every .json parses;
 //   2. no file imports a name it never uses;
 //   3. the suites of the changed files, in UTC and in New
@@ -193,8 +193,9 @@ const changes = changesOf(git, base);
 const changed = [...new Set([...changes.keys(), ...untracked].filter(Boolean))];
 console.log(`changed since ${base === 'HEAD' ? 'the last commit' : base}: ${changed.length ? changed.join(', ') : 'nothing'}`);
 
-// 0. No conflict marker left in a changed file (a file that is gone or not text is skipped).
-step('no conflict markers in the changed files', changed.flatMap((f) => {
+// 0. No conflict marker left in any file of the tree, not only the changed ones, so CI's run (where nothing has
+// changed) catches a merge committed with its markers. A file that is gone or not text is skipped.
+step('no conflict markers in the tree', git('ls-files', '-co', '--exclude-standard').split('\n').filter(Boolean).flatMap((f) => {
   let s; try { s = readFileSync(join(repo, f), 'utf8'); } catch { return []; }
   return s.includes('\0') ? [] : markersOf(s).map((n) => `${f}:${n}`);
 }));
