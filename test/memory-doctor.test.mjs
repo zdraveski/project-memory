@@ -131,13 +131,17 @@ ok(/^ok +the plugin runs the last deploy, bbb \(v9\.9\.9\), from/m.test((await c
 }
 // 1.7.0 fix round A: the mistakes line, from the last .mistakes.json build (spec F4): one read, one line.
 {
-  const mfile = join(dir, '.mistakes.json'), e = (sessions) => ({ target: 't', error: 'x', n: sessions, sessions, days: 2 });
-  const line = async () => /^ok +(mistakes: .*)$/m.exec((await cli('doctor')).stdout)?.[1];
+  const last = new Date().toISOString().slice(0, 10);
+  const mfile = join(dir, '.mistakes.json'), e = (sessions, days = 2) => ({ target: 't', error: 'x', n: sessions, sessions, days, last });
+  const line = async () => /^(?:ok|note) +(mistakes: .*)$/m.exec((await cli('doctor')).stdout)?.[1];
   ok(await line() === 'mistakes: none built yet (the first build runs after a reply, once a day)', 'doctor: no .mistakes.json says none was built');
-  writeFileSync(mfile, JSON.stringify({ v: 1, window: { failures: 14 }, errors: { a: e(5), b: e(1), c: e(2) } }));
-  ok(await line() === 'mistakes: 14 failures in 90 days, 3 error groups, 1 reached 3 conversations', 'doctor: the last build, in one line');
+  // c: 3 conversations on one day, which the startup's rule (recurring) does not count.
+  writeFileSync(mfile, JSON.stringify({ v: 1, window: { failures: 14 }, errors: { a: e(5), b: e(1), c: e(3, 1) } }));
+  ok(await line() === 'mistakes: 14 failures in 90 days, 3 error groups, 1 recurring (3 conversations on 2 days, the last within 30 days)', 'doctor: the last build, in one line, counted by the startup\'s rule');
   writeFileSync(mfile, JSON.stringify({ v: 1 }));
-  ok(await line() === 'mistakes: 0 failures in 90 days, 0 error groups, 0 reached 3 conversations', 'doctor: a file with no errors table counts as a build with no errors');
+  ok(await line() === 'mistakes: 0 failures in 90 days, 0 error groups, 0 recurring (3 conversations on 2 days, the last within 30 days)', 'doctor: a file with no errors table counts as a build with no errors');
+  writeFileSync(mfile, '{"v":1,"errors":{');
+  ok(await line() === `mistakes: ${mfile} is damaged (not JSON, or not version 1); the next daily build replaces it`, 'doctor: a damaged file is named, not read as none built');
   rmSync(mfile);
 }
 // The hooks' times, from .timing (timing.mjs): one note per hook that ran, never a problem.
