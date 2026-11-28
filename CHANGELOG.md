@@ -7,7 +7,7 @@ A bug-fix release: secrets in two more shapes are cut, lessons show for the usua
 ### Secrets
 
 - **A single-quoted password that starts with `$` or `~` is now cut** after `--password`, `-p`, `curl -u` and `sshpass -p` (the shell expands nothing in single quotes); double-quoted references and a whole `'${NAME}'`, `'$NAME'` in capitals, `'$(cmd)'` or `'~/path'` stay kept.
-- **A literal fallback after an env lookup is now cut:** `process.env.JWT_SECRET || '...'`, `os.environ.get("DB_PASS", "...")`, and `os.getenv(...)` under a name that ends in a secret word (`KEY`, `SECRET`, `TOKEN`, `PASS`, `PASSWD`, `PASSWORD`, `PWD`, also before a word such as `_BASE`, `_PROD` or `_V2`), at 6+ characters with a digit or a symbol. A short default such as `|| 'dev'` stays. The shell form `${NAME:-...}` was already cut by an older rule under any name holding a secret word, `${SECRET_REGION:-...}` too.
+- **A literal fallback after an env lookup is now cut:** `process.env.JWT_SECRET || '...'`, `os.environ.get("DB_PASS", "...")`, and `os.getenv(...)` under a name holding a secret word (`KEY`, `SECRET`, `TOKEN`, `PASS`, `PASSWD`, `PASSWORD`, `PWD`, `PASSPHRASE`, `CREDENTIALS`), unless the name ends in a setting word such as `_PREFIX`, `_REGION`, `_HEADER` or `_URL` (an unknown name is cut), at 6+ characters with a digit or a symbol. A short default such as `|| 'dev'` stays. The shell form `${NAME:-...}` was already cut by an older rule under any name holding `SECRET` or `PASSWORD`, `${SECRET_REGION:-...}` too.
 
 ### Lessons
 

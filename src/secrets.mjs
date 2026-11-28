@@ -45,13 +45,12 @@ const named = (n) => {
   const ps = n.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().split(/[_.-]/);
   return ps.some((p) => /^(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASS|PWD)$/.test(p)) && !/^(?:FILE|PATH|DIR|NAME|ID)$/.test(ps.at(-1));
 };
-// A variable's name that ENDS in the secret word (JWT_SECRET, DB_PASS, apiKey), for a literal default: KEY_PREFIX or SECRET_REGION is a setting.
-// Trailing environment, version or kind words do not change it: SECRET_KEY_BASE, API_KEY_V2, apiKeyProd, PASSWORD_HASH are still secrets.
-const TAIL = /^(?:BASE|PROD|PRODUCTION|LIVE|TEST|DEV|STAGING|STAGE|HASH|V?\d+)$/;
+// A variable's name that holds a secret, for a literal default: a secret word is one of its parts (SECRET_KEY_BASE, API_KEY_DEVELOPMENT,
+// apiKeyProd), unless its last part names a setting (KEY_PREFIX, SECRET_REGION, TOKEN_HEADER). Fails safe: a name it doesn't know is cut.
+const SETTING = /^(?:PREFIX|SUFFIX|REGION|ZONE|HEADER|URL|URI|HOST|PORT|ENDPOINT|NAME|ID|LENGTH|LEN|FILE|PATH|DIR|TYPE|KIND|MODE|FORMAT|ALG|ALGORITHM|ISSUER|AUDIENCE|SCOPE|SCOPES|VERSION|TTL|TIMEOUT|EXPIRY|EXPIRES|EXPIRATION|LIFETIME|SIZE|COUNT|LIMIT|FIELD|PARAM|ENABLED|LABEL|LOCATION|PROVIDER|STRATEGY)$/;
 const endsNamed = (n) => {
   const parts = n.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().split(/[_.-]/).filter(Boolean);
-  while (parts.length > 1 && TAIL.test(parts.at(-1))) parts.pop();
-  return /^(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASS|PWD)$/.test(parts.at(-1));
+  return parts.some((p) => /^(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASS|PWD|PASSPHRASE|CREDENTIALS)$/.test(p)) && !SETTING.test(parts.at(-1));
 };
 // A PHP/Laravel validation rule ('required|min:8'), no secret.
 const RULES = /^(?:required|nullable|string|confirmed|sometimes|present|filled|bail|array|email|numeric|integer|alpha|alpha_num|alpha_dash|current_password|min|max|size|same|different|between|regex|unique|exists)(?::[\w,.-]+)?(?:\|(?:required|nullable|string|confirmed|sometimes|present|filled|bail|array|email|numeric|integer|alpha|alpha_num|alpha_dash|current_password|min|max|size|same|different|between|regex|unique|exists)(?::[\w,.-]+)?)*$/;

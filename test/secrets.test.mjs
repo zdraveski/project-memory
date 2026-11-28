@@ -318,10 +318,13 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   for (const s of ["process.env.JWT_SECRET || 'dev'", 'process.env.JWT_SECRET', 'os.environ.get("DB_PASS", "dev")', '${DB_PASS:-dev}', '${DB_PASSWORD}',
     "process.env.API_URL || 'http://localhost:3000/x'", "process.env.PORT || '3000-abc'", 'os.getenv("DB_HOST", "localhost1")', '${DB_HOST:-localhost1}', '${PORT:-3000}']) ok(redact(s) === s, `kept: ${s}`);
   // A name that only contains the word (KEY_PREFIX, SECRET_REGION, TOKEN_HEADER) is a setting: its default stays; only a name that ends in the word is cut.
-  for (const s of ["process.env.KEY_PREFIX || 'app_v2:'", 'os.getenv("SECRET_REGION", "us-east-1")', "process.env.TOKEN_HEADER || 'X-Auth-1'", 'os.environ.get("KEY_PREFIX", "app_v2:")', '${TOKEN_HEADER:-X-Auth-1}']) ok(redact(s) === s, `a name that does not end in the word keeps its default: ${s}`);
+  for (const s of ["process.env.KEY_PREFIX || 'app_v2:'", 'os.getenv("SECRET_REGION", "us-east-1")', "process.env.TOKEN_HEADER || 'X-Auth-1'", 'os.environ.get("KEY_PREFIX", "app_v2:")', '${TOKEN_HEADER:-X-Auth-1}',
+    `process.env.TOKEN_URL || '${FB}'`, `process.env.PASSWORD_MIN_LENGTH || '${FB}'`, `os.getenv("API_KEY_FILE", "${FB}")`, `process.env.KEY_ID || '${FB}'`]) ok(redact(s) === s, `a name that ends in a setting word keeps its default: ${s}`);
   for (const s of [`process.env.API_KEY || '${FB}'`, `process.env.KEY || '${FB}'`, `os.getenv("APP_SECRET", "${FB}")`, `process.env.AUTH_TOKEN || '${FB}'`, `os.getenv("DB_PWD", "${FB}")`, `process.env.jwtSecret || '${FB}'`, '${DB_PASS:-' + FB + '}',
     // A secret word followed by an environment, version or kind word is still the secret's name (Rails' SECRET_KEY_BASE).
-    `process.env.SECRET_KEY_BASE || '${FB}'`, `os.getenv("API_KEY_V2", "${FB}")`, `process.env.STRIPE_SECRET_KEY_LIVE || '${FB}'`, `process.env.apiKeyProd || '${FB}'`, `os.getenv("PASSWORD_HASH", "${FB}")`, `process.env.ACCESS_TOKEN_PROD || '${FB}'`]) ok(!redact(s).includes(FB), `a name that ends in the word is cut: ${s}`);
+    `process.env.SECRET_KEY_BASE || '${FB}'`, `os.getenv("API_KEY_V2", "${FB}")`, `process.env.STRIPE_SECRET_KEY_LIVE || '${FB}'`, `process.env.apiKeyProd || '${FB}'`, `os.getenv("PASSWORD_HASH", "${FB}")`, `process.env.ACCESS_TOKEN_PROD || '${FB}'`,
+    // Any other trailing word keeps it a secret too (the rule fails safe: only a setting word keeps the default).
+    `process.env.API_KEY_DEVELOPMENT || '${FB}'`, `os.getenv("PRIVATE_KEY_PEM", "${FB}")`, `process.env.ADMIN_PASSWORD_DEFAULT || '${FB}'`, `process.env.API_TOKEN_RW || '${FB}'`, `process.env.TOKEN_VALUE || '${FB}'`, `process.env.PASSPHRASE || '${FB}'`]) ok(!redact(s).includes(FB), `a name that ends in the word is cut: ${s}`);
   // The shell form ${NAME:-...} is cut by an older rule under any name holding a secret word (as in 1.7.0), so SECRET_REGION's default goes there.
   ok(!redact('${SECRET_REGION:-us-east-1}').includes('us-east-1'), 'shell form: older rule still cuts ${SECRET_REGION:-...}');
 }
