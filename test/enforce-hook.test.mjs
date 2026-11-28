@@ -233,10 +233,10 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
     ok(onEdit({ ...rel, cwd: q.cwd }, { dry: true }).say.includes('edit-a.md'), 'a relative path, a real cwd and a transcript: told');
     for (const cwd of ['', '   ']) ok(onEdit({ ...rel, cwd }).say === '' && q.session().length === 0, `a relative path with a cwd of ${JSON.stringify(cwd)}: nothing`);
     if (was === undefined) delete process.env.PROJECT_MEMORY_LESSONS; else process.env.PROJECT_MEMORY_LESSONS = was; }
-  // A block over BLOCK_MAX (two long lines and a long path) is not told, and writes no line; one lesson of them fits.
+  // A block over BLOCK_MAX (two long lines and a long path) drops its last lesson: one is told and one line written (1.7.1, item 23).
   { const long = (c) => `${c} words that make a long line`.repeat(14), deep = `src/${'d'.repeat(150)}.mjs`;
     q = lessonProject({ 'p1.md': [long('x'), 'applies_to: [src/*.mjs]\n'], 'p2.md': [long('y'), 'applies_to: [src/*.mjs]\n'] });
-    quiet(run(q.edit(deep), EDIT), 'two lessons over 800 characters'); ok(q.session().length === 0, 'no line for a block that was not told');
+    r = run(q.edit(deep), EDIT); ok(r.status === 0 && said(r).length <= 800 && said(r).includes('p1.md') && !said(r).includes('p2.md') && q.session().length === 1 && q.session()[0].includes('p1.md'), 'two lessons over 800 characters: the first is told and only it is recorded');
     q = lessonProject({ 'p1.md': [long('x'), 'applies_to: [src/*.mjs]\n'] }); r = run(q.edit(deep), EDIT); ok(said(r).length <= 800 && said(r).includes('p1.md') && q.session().length === 1, 'one long lesson fits'); }
   // The sessions line is not written (the disk is full, say): nothing is told, since it could not be counted.
   { const was = process.env.PROJECT_MEMORY_LESSONS; process.env.PROJECT_MEMORY_LESSONS = 'edit'; const real = fs.appendFileSync;
