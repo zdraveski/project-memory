@@ -2,7 +2,7 @@
 
 ## 1.7.1 (2026-11-28)
 
-A bug-fix release: secrets in two more shapes are cut, lessons show for every spelling of a risky command and no longer vanish when the block is long, `memory forget` only looks unless you add `--yes`, and the doctor reads the worktree you are in.
+A bug-fix release: secrets in two more shapes are cut, lessons show for the usual spellings of a risky command and no longer vanish when the block is long, `memory forget` only looks unless you add `--yes`, and the doctor reads the worktree you are in.
 
 ### Secrets
 
@@ -12,7 +12,7 @@ A bug-fix release: secrets in two more shapes are cut, lessons show for every sp
 ### Lessons
 
 - **A lesson block that is too long loses its last lesson, not all of them.** Two long lessons for a file with a very long path (about 86 characters or more) showed nothing before an edit and recorded nothing; the block now drops the last lesson and retries, counts it under "and N more", and only the lessons shown are recorded as shown. The same code serves the command lessons.
-- **The lesson before a risky command now starts for every spelling of it.** `rm -fR x`, `rm -rfv x`, `sudo rm -rf x`, `terraform -chdir=x apply` and `pnpm -r publish` showed no lesson, because the hook's filters listed fewer spellings than the command reader knows; the filters are now wide (one per command word, in both shells), and the reader still decides. Such commands start Node a little more often.
+- **The lesson before a risky command now starts for the usual spellings of it.** `rm -fR x`, `rm -rfv x`, `sudo rm -rf x`, `terraform -chdir=x apply` and `pnpm -r publish` showed no lesson, because the hook's filters listed fewer spellings than the command reader knows; the filters are now wide (one per command word, in both shells), and the reader still decides. Left out on purpose: `.exe` forms other than `git.exe` (`gh.exe`, `docker.exe`, `terraform.exe`, `kubectl.exe`, `rm.exe`, `twine.exe`), a quoted or tab-separated command word (`"git" push`) and an upper-case `GIT push`. Such commands start Node a little more often.
 
 ### Commands and doctor
 

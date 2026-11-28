@@ -390,8 +390,8 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
     q = cp({ 'push.md': ['Check before pushing.', W('push')] }); quiet(via(q.payload('git push'), CMD), 'a load of 250 ms is past the 150 ms'); ok(q.session().length === 0, 'and writes no line'); }
   // hooks.json: one wide filter per risky command word, in both shells, then Remove-Item (1.7.1 G5 widened them: familyOf decides).
   const FILTERS = ['*git *', '*git.exe *', '*publish*', '*twine *', '*gh *', '*docker *', '*deploy*', '*release.mjs*', '*rm *', '*terraform *', '*kubectl *'];
-  const want = ['PowerShell(Remove-Item *)', ...FILTERS.flatMap((f) => [`Bash(${f})`, `PowerShell(${f})`])].sort().join('\n');
-  ok(pre[0].hooks.length === 23 && pre[0].hooks.map((h) => h.if).sort().join('\n') === want, `the Bash|PowerShell group holds 23 entries: ${FILTERS.length} filters in both shells, Remove-Item (got ${pre[0].hooks.length})`);
+  const want = ['Bash(*Deploy*)', 'Bash(*Remove-Item *)', 'PowerShell(*Remove-Item *)', ...FILTERS.flatMap((f) => [`Bash(${f})`, `PowerShell(${f})`])].sort().join('\n');
+  ok(pre[0].hooks.length === 25 && pre[0].hooks.map((h) => h.if).sort().join('\n') === want, `the Bash|PowerShell group holds 25 entries: ${FILTERS.length} filters in both shells, Deploy, Remove-Item (got ${pre[0].hooks.length})`);
   ok(pre[0].hooks.every((h) => h.type === 'command' && h.command === 'node' && h.timeout === 5 && !('onFailure' in h) && !('statusMessage' in h) && h.args.join() === '${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs'), 'every entry is the same command as the git ones');
 }
 
@@ -408,7 +408,8 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
     'pnpm -r publish', 'npm publish', 'pnpm publish --tag x', 'yarn publish', 'cargo publish', 'twine upload dist/*', 'sudo npm publish',
     'git push origin main', 'git push --force', 'git -C d push --force', 'git merge dev', 'git reset --hard HEAD~1', 'git clean -fd', 'sudo git push', 'rtk git push', 'FOO=1 git push', 'cd x && git push', '/usr/bin/git.exe push', 'bash -c "git push --force"',
     'docker push me/x:1', 'sudo docker push me/x:1', 'gh pr merge 5 --squash', 'gh release create v1', 'sudo gh release upload v1 a.zip', 'echo a; npm publish',
-    'node tools/release.mjs 1.7.0', 'node ./tools/release.mjs', './deploy.sh', 'npm-deploy now', 'scripts/deploy-prod.sh', 'bash tools/deploy.mjs'];
+    'node tools/release.mjs 1.7.0', 'node ./tools/release.mjs', './deploy.sh', 'npm-deploy now', 'scripts/deploy-prod.sh', 'bash tools/deploy.mjs',
+    './Deploy.sh', 'bash scripts/Deploy-Prod.sh', 'powershell -Command "Remove-Item -Recurse x"', 'pwsh -c "Remove-Item -Recurse x"'];
   const PS = ['Remove-Item -Recurse x', 'remove-item x -recurse -force', 'cd x; Remove-Item x -Rec'];
   for (const c of [...BOTH, ...PS]) ok(familyOf(c).length > 0, `${c} is a positive of familyOf`);
   for (const c of BOTH) for (const shell of ['Bash', 'PowerShell']) ok(started(c, shell), `${shell}: \`${c}\` matches an \`if\` filter`);
