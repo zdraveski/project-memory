@@ -194,10 +194,11 @@ const changed = [...new Set([...changes.keys(), ...untracked].filter(Boolean))];
 console.log(`changed since ${base === 'HEAD' ? 'the last commit' : base}: ${changed.length ? changed.join(', ') : 'nothing'}`);
 
 // 0. No conflict marker left in any file of the tree, not only the changed ones, so CI's run (where nothing has
-// changed) catches a merge committed with its markers. A file that is gone or not text is skipped.
-step('no conflict markers in the tree', git('ls-files', '-co', '--exclude-standard').split('\n').filter(Boolean).flatMap((f) => {
-  let s; try { s = readFileSync(join(repo, f), 'utf8'); } catch { return []; }
-  return s.includes('\0') ? [] : markersOf(s).map((n) => `${f}:${n}`);
+// changed) catches a merge committed with its markers. A file that is gone or not text (a NUL byte) is skipped.
+// A fixture or doc that needs a marker at a line's start builds it, e.g. '<'.repeat(7). -z keeps non-ASCII paths unquoted.
+step('no conflict markers in the tree', git('ls-files', '-z', '-co', '--exclude-standard').split('\0').filter(Boolean).flatMap((f) => {
+  let b; try { b = readFileSync(join(repo, f)); } catch { return []; }
+  return b.includes(0) ? [] : markersOf(b.toString('utf8')).map((n) => `${f}:${n}`);
 }));
 
 // 1. Every file parses.

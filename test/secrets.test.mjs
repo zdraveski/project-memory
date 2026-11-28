@@ -341,13 +341,14 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   const leaks = new Set(corpus.knownLeaks), overCut = new Set(corpus.knownOverCut);
   for (const [kind, names] of [['secret', corpus.secret], ['setting', corpus.setting]]) {
     for (const name of names) {
-      if (kind === 'secret' && leaks.has(name)) { console.log(`known leak: ${name}`); continue; }
-      if (kind === 'setting' && overCut.has(name)) { console.log(`known over-cut: ${name}`); continue; }
-      for (const [label, build] of forms) {
-        if (kind === 'setting' && label === 'shell') continue;
+      const right = forms.filter(([label]) => kind === 'secret' || label !== 'shell').map(([label, build]) => {
         const kept = redact(build(name)).includes(V);
-        ok(kind === 'secret' ? !kept : kept, kind === 'secret' ? `secret name ${name} leaks its value in the ${label} form` : `setting name ${name} is cut in the ${label} form`);
-      }
+        return [label, kind === 'secret' ? !kept : kept];
+      });
+      const known = kind === 'secret' ? leaks.has(name) : overCut.has(name), list = kind === 'secret' ? 'knownLeaks' : 'knownOverCut';
+      // A known name still runs: once the code gets it right in every form, it fails until taken off its list.
+      if (known) { console.log(`${kind === 'secret' ? 'known leak' : 'known over-cut'}: ${name}`); ok(right.some(([, r]) => !r), `${name} is now right in every form: take it off ${list}`); continue; }
+      for (const [label, r] of right) ok(r, kind === 'secret' ? `secret name ${name} leaks its value in the ${label} form` : `setting name ${name} is cut in the ${label} form`);
     }
   }
   const listed = new Set([...corpus.secret, ...corpus.setting]);
