@@ -59,6 +59,10 @@ async function live(argv) {
   for (const r of [...ours, ...others]) console.log(`${r.event.padEnd(18)}${r.script.padEnd(24)}${String(r.n).padStart(6)}${r.row.map(num).join('')}${OURS.includes(r.script) ? num(r.inside) + num(r.gap) : ''}`);
 }
 
+// A case's own env adds to the bench's. spawnSync's env replaces it: a POSIX hook then had no HOME, read the real home, and found no lesson
+// (CI, 1.7.0 step 16; Windows re-adds its system variables from the parent, so it passed). undefined: inherit as it is.
+export const hookEnv = (extra) => (extra ? { ...process.env, ...extra } : undefined);
+
 const median = (xs) => Math.round(stats(xs).median);
 // The median of each phase over the timing lines a case wrote; null when it wrote none (a plugin before 1.5.4, the CLI).
 function split(lines) {
@@ -99,12 +103,12 @@ function measure({ runs, real, plugin, scale, only }) {
   let out = '';
   const spawn = (name, args, input, extra, spoke) => {
     const t0 = process.hrtime.bigint();
-    const r = spawnSync(process.execPath, [file(name), ...args], { env: extra ? { ...env, ...extra } : env, input, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [file(name), ...args], { env: hookEnv(extra), input, encoding: 'utf8' });
     // A script that cannot start is not a fast one.
     if (r.error || r.status !== 0) throw new Error(`bench: ${name} ${args[0] ?? ''} did not run (${r.error?.message ?? `exit ${r.status}`}): ${(r.stderr ?? '').slice(0, 200)}`);
     out = r.stdout ?? '';
     // A case that should speak and did not measured an early exit, not the path it is named for.
-    if (spoke !== undefined && /lesson/.test(out) !== spoke) throw new Error(`bench: ${name} ${spoke ? 'said no lesson' : 'said a lesson'} in a case that must ${spoke ? '' : 'not '}`);
+    if (spoke !== undefined && /lesson/.test(out) !== spoke) throw new Error(`bench: ${name} ${spoke ? 'said no lesson' : 'said a lesson'} in a case that must ${spoke ? '' : 'not '}(stdout: ${out.slice(0, 200)}; stderr: ${(r.stderr ?? '').slice(0, 200)})`);
     return Number(process.hrtime.bigint() - t0) / 1e6;
   };
   spawn('memory-tier.mjs', [], '');                       // the snapshot repo, as a live machine has it

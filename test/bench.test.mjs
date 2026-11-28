@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import assert from 'node:assert';
 import { tempHome, tempDir, tool, storeFor, capture } from './harness.mjs';
 import { build, CWD } from '../tools/bench-store.mjs';
-import { CASES, LIMITS, verdict, main } from '../tools/bench.mjs';
+import { CASES, LIMITS, verdict, main, hookEnv } from '../tools/bench.mjs';
 import { tmpdir, homedir } from 'node:os';
 import { days, parseDay, dayFile } from '../src/journal.mjs';
 import { liveTimes, scriptOf } from '../tools/live-times.mjs';
@@ -115,6 +115,11 @@ for (const [name, limit] of [['PreToolUse edit, no lesson', 7], ['PreToolUse edi
   ['UserPromptSubmit, nothing to say', 11], ['Stop, nothing changed', 56], ['SessionStart startup', 13]]) ok(CASES.includes(name) && LIMITS[name] === limit, `the case "${name}" has the limit ${limit}`);
 // The shown case measures a hook that spoke: its json holds a lesson-sized time, and the bench above exited 0 (it fails a case that printed nothing).
 ok(j.cases['PreToolUse edit, lesson shown'].p50 > 0 && j.cases['PostToolUseFailure, first failure'].p50 > 0, 'the new cases were measured');
+
+// A case's own env adds to the bench's: spawnSync's env replaces, and a POSIX hook without HOME looks in the real home, not the bench's (CI, 1.7.0 step 16).
+const withExtra = hookEnv({ PROJECT_MEMORY_LESSONS: 'edit' });
+ok(withExtra.PROJECT_MEMORY_LESSONS === 'edit' && withExtra.HOME === process.env.HOME && withExtra.PATH === process.env.PATH, 'a case with its own env keeps HOME and PATH');
+ok(hookEnv() === undefined, 'a case with none inherits the bench env as it is');
 
 // --real copies the machine's own transcript and store, found before HOME points at the throwaway folder
 const real = spawnSync(process.execPath, [tool('tools/bench.mjs'), '1', '--real'], { encoding: 'utf8' });
