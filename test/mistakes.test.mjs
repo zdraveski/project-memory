@@ -282,6 +282,7 @@ writeFileSync(file, '\uFEFF' + first);
 eq(readMistakes(store), built, 'a BOM is stripped');
 writeFileSync(file, JSON.stringify({ ...built, v: 2 }));
 ok(readMistakes(store) === null, 'another version reads as none');
+for (const x of [{ v: 1 }, { v: 1, errors: null }, { v: 1, errors: 'x' }]) { writeFileSync(file, JSON.stringify(x)); ok(readMistakes(store) === null, `${JSON.stringify(x)} (no errors table) reads as none`); }
 // A killed build leaves its temp copy; it holds journal text, so dropMistakes takes it too.
 writeFileSync(`${file}.tmp4242`, first);
 eq(dropMistakes(store), true, 'a temp copy of a killed build goes with it');

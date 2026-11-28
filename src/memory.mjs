@@ -107,6 +107,8 @@ let replayRun, lessonsList, noReplay;
 try { ({ replayRun, lessonsList } = await import('./replay.mjs')); }
 catch (e) { noReplay = reason(e); }
 // lessons.mjs loads apart for `preview --file` and `--command`, as replay.mjs does for `lessons`.
+let readMistakes; // mistakes.mjs loads apart too: doctor's mistakes line is the only thing here that reads it
+try { ({ readMistakes } = await import('./mistakes.mjs')); } catch { /* the line says none */ }
 let onEdit, onCommand, whyPath, whyFamily, lessonsOn, relPath, noEdit;
 try { ({ onEdit, onCommand, whyPath, whyFamily, lessonsOn, relPath } = await import('./lessons.mjs')); }
 catch (e) { noEdit = reason(e); }
@@ -826,6 +828,9 @@ export function doctor(site = sessionStore()) {
   }
   for (const m of moved(site)) say('note', movedText(site, m));
   for (const t of timingLines()) say('note', t);
+  // The last mistakes build (F4), so a silent startup is no mystery: how many failures it saw and how many groups kept coming back.
+  { const m = readMistakes?.(site), es = m ? Object.values(m.errors) : [];
+    say(true, m ? `mistakes: ${m.window?.failures ?? 0} failures in 90 days, ${es.length} error groups, ${es.filter((x) => x?.sessions >= 3).length} reached 3 conversations` : 'mistakes: none built yet (the first build runs after a reply, once a day)'); }
   // The notes' structure and stale notes, as status shows them: a PROBLEM line is the only one that changes the exit.
   for (const l of notesHealth(site, repoRoot(process.cwd()), { shared: names(memories(sharedStore())) })) { lines.push(l); if (l.startsWith('PROBLEM')) bad++; }
   const stale = allStores().map((d) => join(d, '.lock')).filter((l) => { try { return staleLock(l); } catch { return false; } });

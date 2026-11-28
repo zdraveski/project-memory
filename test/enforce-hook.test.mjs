@@ -467,6 +467,10 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   }
   q = bp({ rule: ADD }); quiet(run(q.payload('git add -A')), 'a rule with no instead'); ok(lines(q.store)[0].did === 'watched', 'no instead: watched, even on the list');
   q = bp(); r = run(q.payload('git add -A'), { ...process.env, PROJECT_MEMORY_ENFORCE: 'watch' }); noDecision(r, 'PROJECT_MEMORY_ENFORCE=watch'); ok(said(r) === SAID() && lines(q.store)[0].did === 'said', 'watch: only says it');
+  // Fix round A: a request that names the command silences the said line too, for a rule off the list and under ENFORCE=watch.
+  q = bp({ allow: false, ask: 'please run git add -A for me' }); quiet(run(q.payload('git add -A')), 'a rule off the list, the request names the command'); ok(lines(q.store)[0].did === 'watched', 'off the list, named: watched');
+  q = bp({ ask: 'please run git add -A for me' }); quiet(run(q.payload('git add -A'), { ...process.env, PROJECT_MEMORY_ENFORCE: 'watch' }), 'ENFORCE=watch, the request names the command'); ok(lines(q.store)[0].did === 'watched', 'watch, named: watched');
+  q = bp({ allow: false }); appendFileSync(sessionFile(q), sessionLine('quiet')); quiet(run(q.payload('git add -A')), 'a rule off the list, a private turn'); ok(lines(q.store)[0].did === 'watched', 'off the list, private turn: watched');
   q = bp(); ok(run(q.payload('git add -A'), { ...process.env, PROJECT_MEMORY_ENFORCE: 'on' }).stdout === DENY, 'another value of PROJECT_MEMORY_ENFORCE does not stop it');
   q = bp(); writeFileSync(join(q.store, BLOCK), `stage.md 00000000\nstage.md ${ruleHash(ruleOf(readFileSync(join(q.store, 'stage.md'), 'utf8')).rule).replace(/./, (c) => (c === '0' ? '1' : '0'))}\n`);
   noDecision(run(q.payload('git add -A')), 'a list with another hash for the note');
@@ -500,6 +504,14 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   for (const v of ['0', '-command']) { q = bp({ allow: false }); quiet(run(q.payload('git add -A'), { ...process.env, PROJECT_MEMORY_LESSONS: v }), `PROJECT_MEMORY_LESSONS=${v}: no said line`); ok(lines(q.store)[0].did === 'watched', `${v}: watched`);
     q = bp(); ok(run(q.payload('git add -A'), { ...process.env, PROJECT_MEMORY_LESSONS: v }).stdout === DENY, `PROJECT_MEMORY_LESSONS=${v}: an allowed rule still blocks`); }
   q = bp({ allow: false }); ok(said(run(q.payload('git add -A'), { ...process.env, PROJECT_MEMORY_LESSONS: 'edit' })) === SAID(), 'another value of PROJECT_MEMORY_LESSONS leaves the said line');
+  // Fix round A: with the command lessons off, familyOf is not even run (the switch is checked first).
+  { const copy = join(home, 'src-copy-family'), mark = join(home, 'family-ran'); cpSync(tool('src'), copy, { recursive: true });
+    const code = readFileSync(join(copy, 'enforce.mjs'), 'utf8'); ok(code.includes('export function familyOf(command) {'), 'the copy has familyOf');
+    writeFileSync(join(copy, 'enforce.mjs'), `import { writeFileSync as __mark } from 'node:fs';
+` + code.replace('export function familyOf(command) {', `export function familyOf(command) { __mark(${JSON.stringify(mark)}, '');`));
+    const via = (e) => { rmSync(mark, { force: true }); q = bp({ allow: false }); return spawnSync(process.execPath, [join(copy, 'enforce-hook.mjs')], { input: JSON.stringify(q.payload('git push')), encoding: 'utf8', env: { ...process.env, ...e } }); };
+    via({ PROJECT_MEMORY_LESSONS: '-command' }); ok(!existsSync(mark), 'command lessons off: familyOf is not run');
+    via({ PROJECT_MEMORY_LESSONS: '' }); ok(existsSync(mark), 'command lessons on: familyOf is run'); }
   // The hook never sets an exit code but 0.
   const code = readFileSync(HOOK, 'utf8');
   ok(!/process\.exit\s*\(/.test(code) && (code.match(/exitCode\s*=\s*[^;\n]*/g) ?? []).length > 0 && (code.match(/exitCode\s*=\s*[^;\n]*/g) ?? []).every((x) => /=\s*0$/.test(x.trim())), 'no code path in the hook sets an exit code but 0');

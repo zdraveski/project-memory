@@ -136,6 +136,17 @@ ok(fired.length === 14 && fired.every((l) => /=> .+$/.test(l)), `every firing ha
   ok(/ 1 lesson existed at some point; 1 could fire\. 0 dated by file time\.$/.test(r.lines[0]), `and it is not counted as dated by file time (${r.lines[0]})`);
 }
 
+// One context holds 6 lessons whatever their trigger: edit and command lessons share the cap, as the live hooks do (lessons.mjs EDIT_CAP).
+{
+  const C = store('C--replay-cap');
+  for (const i of [1, 2, 3, 4]) { note(C, `e${i}.md`, 'applies_to: [a.mjs]\n', `Edit lesson ${i}`, `Edit ${i}.`, at(24, 8)); note(C, `p${i}.md`, 'applies_when: [push]\n', `Push lesson ${i}`, `Push ${i}.`, at(24, 8)); }
+  journal(C, [E('c1', '2026-11-26 10:00', 'x1', 'one ZEBRA', { changed: ['a.mjs'] }), E('c2', '2026-11-26 10:10', 'x1', 'two ZEBRA', { changed: ['a.mjs'] }),
+    E('c3', '2026-11-26 10:20', 'x1', 'three ZEBRA', { ran: ['git push'] }), E('c4', '2026-11-26 10:30', 'x1', 'four ZEBRA', { ran: ['git push'] })]);
+  const r = run(C, { show: true }), kinds = (k) => r.lines.filter((l) => new RegExp(`] ${k} `).test(l)).map((l) => /\[(\w+)\]/.exec(l)[1]);
+  eq(kinds('edit'), ['c1', 'c1', 'c2', 'c2'], 'four edit lessons, two an entry');
+  eq(kinds('command'), ['c3', 'c3'], 'the two command lessons that fit the 6 of the context; the next entry gets none');
+}
+
 // No journal at all, and a journal that will not read.
 {
   const empty = store('C--replay-empty');

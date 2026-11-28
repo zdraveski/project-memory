@@ -129,6 +129,17 @@ ok(/^ok +the plugin runs the last deploy, bbb \(v9\.9\.9\), from/m.test((await c
     ok(/^PROBLEM [^\n]*\.deployed\.json/m.test(r.stdout) && !/matches what deploy\.mjs checked/.test(r.stdout), `doctor: a damaged deploy record (${bad}) is named (got ${r.stdout})`);
   }
 }
+// 1.7.0 fix round A: the mistakes line, from the last .mistakes.json build (spec F4): one read, one line.
+{
+  const mfile = join(dir, '.mistakes.json'), e = (sessions) => ({ target: 't', error: 'x', n: sessions, sessions, days: 2 });
+  const line = async () => /^ok +(mistakes: .*)$/m.exec((await cli('doctor')).stdout)?.[1];
+  ok(await line() === 'mistakes: none built yet (the first build runs after a reply, once a day)', 'doctor: no .mistakes.json says none was built');
+  writeFileSync(mfile, JSON.stringify({ v: 1, window: { failures: 14 }, errors: { a: e(5), b: e(1), c: e(2) } }));
+  ok(await line() === 'mistakes: 14 failures in 90 days, 3 error groups, 1 reached 3 conversations', 'doctor: the last build, in one line');
+  writeFileSync(mfile, JSON.stringify({ v: 1 }));
+  ok(await line() === 'mistakes: none built yet (the first build runs after a reply, once a day)', 'doctor: a file with no errors table counts as none');
+  rmSync(mfile);
+}
 // The hooks' times, from .timing (timing.mjs): one note per hook that ran, never a problem.
 {
   const tfile = join(root, '.timing'), put = (...ls) => writeFileSync(tfile, ls.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('\n') + '\n');

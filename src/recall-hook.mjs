@@ -11,15 +11,15 @@ try {
   if (process.env.PROJECT_MEMORY_RECALL !== '0') {
     // Inside the switch: a run that does nothing must not count in the doctor as a look-up.
     T.begin('recall');
-    const { onChange, onPrompt, onEnd } = await import('./recall.mjs');
-    T.mark('load');
     let text = '';
     process.stdin.setEncoding('utf8');
     for await (const c of process.stdin) text += c;
     const input = JSON.parse(text), event = input?.hook_event_name;
     T.tag(event);
-    const on = event === 'PostToolUse' ? onChange : event === 'UserPromptSubmit' ? onPrompt : null;
-    if (on) {
+    // recall.mjs is loaded only by the events that use it: a failure with stuck off loads nothing.
+    if (event === 'PostToolUse' || event === 'UserPromptSubmit') {
+      const { onChange, onPrompt } = await import('./recall.mjs'), on = event === 'PostToolUse' ? onChange : onPrompt;
+      T.mark('load');
       if (on === onPrompt) T.name('prompt');
       const { say: found, n, ctx } = await on(input);
       T.mark('look');
@@ -42,6 +42,8 @@ try {
       }
     } else if (event === 'SessionEnd') {
       T.name('end');
+      const { onEnd } = await import('./recall.mjs');
+      T.mark('load');
       onEnd(input);
       T.mark('end');
     }

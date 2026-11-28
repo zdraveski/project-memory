@@ -209,7 +209,7 @@ export function cochangeFor(rules, turnChanged, contextChanged) {
 }
 
 export function readMistakes(store) {
-  try { const m = JSON.parse((raw(join(store, MISTAKES)) ?? '').replace(/^﻿/, '')); return m?.v === 1 ? m : null; } catch { return null; }
+  try { const m = JSON.parse((raw(join(store, MISTAKES)) ?? '').replace(/^﻿/, '')); return m?.v === 1 && m.errors && typeof m.errors === 'object' ? m : null; } catch { return null; }
 }
 export { mistakesOwed };
 

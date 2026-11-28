@@ -8,7 +8,7 @@ import { basename, dirname } from 'node:path';
 import { foldCase, local, sharedStore } from './store.mjs';
 import { clip } from './text.mjs';
 import { notesOf, familyOf } from './enforce.mjs';
-import { matchPath, matchFamily, order, wilson, readCounters } from './lessons.mjs';
+import { matchPath, matchFamily, order, wilson, readCounters, EDIT_SHOW, EDIT_CAP } from './lessons.mjs';
 import { mistakes, recurring, claimed, cochangeFor, failuresOf, targetOf, readMistakes } from './mistakes.mjs';
 import { correction } from './correction.mjs';
 import { cleanPath, isHelper, changedFile } from './recall.mjs';
@@ -70,17 +70,16 @@ function walk(es, lessons) {
     while (es[lo].at < e.at) lo++;   // es[0..lo) are strictly before this minute
     const t = ms(e.at), set = blindSet(lessons, e), helper = isHelper(e);
     assertBlind(set, e);
-    const st = conv.get(e.s) ?? conv.set(e.s, { started: false, edit: { seen: new Set(), n: 0 }, command: { seen: new Set(), n: 0 }, prompts: 0, nudged: -Infinity, nudges: 0, changed: [], last: '', rules: [], rec: false, cochange: false }).get(e.s);
+    const st = conv.get(e.s) ?? conv.set(e.s, { started: false, seen: new Set(), n: 0, prompts: 0, nudged: -Infinity, nudges: 0, changed: [], last: '', rules: [], rec: false, cochange: false }).get(e.s);
     const first = !helper && !st.started;
     const fire = (trigger, ref, say, share = {}) => fired.push({ i, trigger, ref, said: say, files: [], families: [], targets: [], ...share });
     const drop = (trigger) => dropped.push({ i, trigger });
-    // H1 and H2: once per lesson per conversation, at most 2 an entry and 6 a conversation.
+    // H1 and H2: once per lesson per conversation, at most EDIT_SHOW an entry and EDIT_CAP a conversation, the cap shared by both (and L9), as live.
     const used = { edit: 0, command: 0 };
     const speak = (trigger, matches, share) => {
       for (const { lesson: x } of order(matches, NO_COUNTERS, t)) {
-        const s = st[trigger];
-        if (s.seen.has(x.name) || used[trigger] >= 2 || s.n >= 6) { drop(trigger); continue; }
-        s.seen.add(x.name); s.n++; used[trigger]++;
+        if (st.seen.has(x.name) || used[trigger] >= EDIT_SHOW || st.n >= EDIT_CAP) { drop(trigger); continue; }
+        st.seen.add(x.name); st.n++; used[trigger]++;
         fire(trigger, x.name, said(x), share);
       }
     };
@@ -101,7 +100,7 @@ function walk(es, lessons) {
     }
     if (!helper) {
       const r = !st.cochange && st.rules.length ? cochangeFor(st.rules, e.changed, st.changed) : null;
-      if (r) { st.cochange = true; fire('cochange', `${r.a} with ${r.b}`, `${r.a} changed with ${r.b} in ${r.both} of ${r.n} conversations`, { files: [r.b] }); }
+      if (r) { st.cochange = true; st.n++; fire('cochange', `${r.a} with ${r.b}`, `${r.a} changed with ${r.b} in ${r.both} of ${r.n} conversations`, { files: [r.b] }); }
       const c = claimed(e.answered, e.ran);
       if (c) fire('claim', c.target, `says the ${c.kind} checks pass, but the last "${c.target}" failed`, { targets: [c.target] });
       // H5: the cooldown is none within 10 prompts of the last nudge (the 11th may nudge, as the hook) and 3 in a conversation. The journal keeps no interrupt marker.
