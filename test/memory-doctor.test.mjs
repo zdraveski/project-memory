@@ -137,9 +137,14 @@ ok(/^ok +the plugin runs the last deploy, bbb \(v9\.9\.9\), from/m.test((await c
   ok(await line() === 'mistakes: none built yet (the first build runs after a reply, once a day)', 'doctor: no .mistakes.json says none was built');
   // c: 3 conversations on one day, which the startup's rule (recurring) does not count.
   writeFileSync(mfile, JSON.stringify({ v: 1, window: { failures: 14 }, errors: { a: e(5), b: e(1), c: e(3, 1) } }));
-  ok(await line() === 'mistakes: 14 failures in 90 days, 3 error groups, 1 recurring (3 conversations on 2 days, the last within 30 days)', 'doctor: the last build, in one line, counted by the startup\'s rule');
+  const was = process.env.PROJECT_MEMORY_LESSONS; delete process.env.PROJECT_MEMORY_LESSONS;
+  const off = '; the startup lists none while the recurring trigger is off (PROJECT_MEMORY_LESSONS)';
+  ok(await line() === `mistakes: 14 failures in 90 days, 3 error groups, 1 recurring (3 conversations on 2 days, the last within 30 days)${off}`, 'doctor: the last build, in one line, counted by the startup\'s rule, and says the startup lists none by default');
+  process.env.PROJECT_MEMORY_LESSONS = 'recurring';
+  ok(await line() === 'mistakes: 14 failures in 90 days, 3 error groups, 1 recurring (3 conversations on 2 days, the last within 30 days)', 'doctor: with the recurring trigger on, no "lists none" clause');
+  if (was === undefined) delete process.env.PROJECT_MEMORY_LESSONS; else process.env.PROJECT_MEMORY_LESSONS = was;
   writeFileSync(mfile, JSON.stringify({ v: 1 }));
-  ok(await line() === 'mistakes: 0 failures in 90 days, 0 error groups, 0 recurring (3 conversations on 2 days, the last within 30 days)', 'doctor: a file with no errors table counts as a build with no errors');
+  ok((await line())?.startsWith('mistakes: 0 failures in 90 days, 0 error groups, 0 recurring (3 conversations on 2 days, the last within 30 days)'), 'doctor: a file with no errors table counts as a build with no errors');
   writeFileSync(mfile, '{"v":1,"errors":{');
   ok(await line() === `mistakes: ${mfile} is damaged (not JSON, or not version 1); the next daily build replaces it`, 'doctor: a damaged file is named, not read as none built');
   rmSync(mfile);

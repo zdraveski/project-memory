@@ -82,7 +82,7 @@ import { tame, STOP, words, count, has, termRe, isHelper, changedFile, inConvers
 import { dropSessions, others, ACTIVE, readSession, sessionsOf } from './sessions.mjs';
 import { nudgeWith } from './lessons.mjs';
 // Static: lessons.mjs above imports mistakes.mjs already, so a broken one stops this file either way.
-import { readMistakes, recurring } from './mistakes.mjs';
+import { readMistakes, recurring, BUILD_DAYS, RECURS } from './mistakes.mjs';
 import * as correctionMod from './correction.mjs';
 import { norm } from './store.mjs';
 // Loaded apart, as memory-tier loads it: a journal.mjs that will not load (or
@@ -829,9 +829,10 @@ export function doctor(site = sessionStore()) {
   for (const m of moved(site)) say('note', movedText(site, m));
   for (const t of timingLines()) say('note', t);
   // The last mistakes build (F4), so a silent startup is no mystery: how many failures it saw and how many groups kept coming back.
-  // Counted by recurring(), the startup's rule, so the number matches what a startup can list.
+  // Counted by recurring(), the startup's rule; the startup lists them only with the recurring trigger on, so the line says when it is off.
   { const m = readMistakes(site), file = join(site, MISTAKES);
-    if (m) say(true, `mistakes: ${m.window?.failures ?? 0} failures in 90 days, ${Object.keys(m.errors).length} error groups, ${recurring(m, Date.now()).length} recurring (3 conversations on 2 days, the last within 30 days)`);
+    const off = lessonsOn('recurring') ? '' : '; the startup lists none while the recurring trigger is off (PROJECT_MEMORY_LESSONS)';
+    if (m) say(true, `mistakes: ${m.window?.failures ?? 0} failures in ${BUILD_DAYS} days, ${Object.keys(m.errors).length} error groups, ${recurring(m, Date.now()).length} recurring (${RECURS.sessions} conversations on ${RECURS.days} days, the last within ${RECURS.within} days)${off}`);
     else if (existsSync(file)) say('note', `mistakes: ${file} is damaged (not JSON, or not version 1); the next daily build replaces it`);
     else say(true, 'mistakes: none built yet (the first build runs after a reply, once a day)'); }
   // The notes' structure and stale notes, as status shows them: a PROBLEM line is the only one that changes the exit.
