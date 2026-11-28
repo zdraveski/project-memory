@@ -297,4 +297,26 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   ok(performance.now() - t0 < 2000, `redis-cli options read once each (${Math.round(performance.now() - t0)} ms)`);
 }
 
+// 1.7.1 item 17: a single-quoted value is literal (the shell never expands it), so a `$` or `~` start makes it no reference; a
+// double-quoted one still expands and stays kept.
+{
+  for (const s of ["docker login --password '$Ecr3t!pass9'", "curl -u admin:'$Ecr3t!pass9' https://x.io", "sshpass -p '~Xk29!fjQlm' ssh a@b"]) {
+    ok(!/Ecr3t|Xk29/.test(redact(s)), `single-quoted literal cut: ${s}`);
+  }
+  for (const s of ['docker login --password "$HOME/pw"', 'docker login --password "$TOKEN"', 'sshpass -p "$PW" ssh a@b', 'docker login --password $TOKEN', "docker login --password '/run/secrets/pw'", "tool --password '${DB_PASS}'", "tool --password '$TOKEN'"]) ok(redact(s) === s, `reference kept: ${s}`);
+}
+
+// 1.7.1 item 18: a literal fallback after a reference (`|| 'x'`, `:-x`, a second argument) is a secret when it is 6+ characters with a
+// digit or a symbol; a short default and the bare reference stay.
+{
+  const FB = ['my-super-secret', '-key-123'].join('');
+  for (const s of [`process.env.JWT_SECRET || '${FB}'`, `os.environ.get("DB_PASS", "${FB}")`, `os.getenv("DB_PASS", "${FB}")`, '${DB_PASS:-' + FB + '}', '${DB_PASSWORD:-' + FB + '}',
+    '${DB_PASS:-"' + FB + '"}', "password=${DB_PASS:-" + FB + '}', '- DB_PASSWORD=${DB_PASSWORD:=' + FB + '}']) {
+    ok(!redact(s).includes(FB), `fallback cut: ${s}`);
+  }
+  ok(!redact('${DB_PASSWORD:-p@ss w0rd}').includes('w0rd'), 'a bare default with a blank is cut');
+  for (const s of ["process.env.JWT_SECRET || 'dev'", 'process.env.JWT_SECRET', 'os.environ.get("DB_PASS", "dev")', '${DB_PASS:-dev}', '${DB_PASSWORD}',
+    "process.env.API_URL || 'http://localhost:3000/x'", "process.env.PORT || '3000-abc'", 'os.getenv("DB_HOST", "localhost1")', '${DB_HOST:-localhost1}', '${PORT:-3000}']) ok(redact(s) === s, `kept: ${s}`);
+}
+
 console.log(`secrets.test.mjs: ${checks} checks passed`);
