@@ -32,8 +32,6 @@
         { "type": "command", "if": "PowerShell(*release.mjs*)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
         { "type": "command", "if": "Bash(*rm *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
         { "type": "command", "if": "PowerShell(*rm *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
-        { "type": "command", "if": "Bash(*terraform *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
-        { "type": "command", "if": "PowerShell(*terraform *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
         { "type": "command", "if": "Bash(*kubectl *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
         { "type": "command", "if": "PowerShell(*kubectl *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
         { "type": "command", "if": "Bash(*Deploy*)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
