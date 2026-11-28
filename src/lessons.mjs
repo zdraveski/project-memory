@@ -31,11 +31,16 @@ export function readCounters(store) {
 
 // F3's writer for the startup briefing (`listed`, `told`): `edit` changes the counters in place, under the store's lock, written only if
 // the file is as it was read. true when written; false when nothing changed, the lock stayed busy or the write failed (the briefing says
-// the same again next time).
+// the same again next time). Each write drops the counters of a note that is gone (a co-change pair has no note and stays).
 export function updateCounters(store, edit) {
   try {
-    return withLock(store, () => { const file = join(store, '.lessons.json'), c = readCounters(store); edit(c); return replaceIfUnchanged(file, raw(file), `${JSON.stringify(c)}
-`) === true; }) ?? false;
+    return withLock(store, () => {
+      const file = join(store, '.lessons.json'), c = readCounters(store);
+      edit(c);
+      const alive = new Set([...notesOf(store, { write: false }).map((x) => x.file), ...(sharedStore() === store ? [] : notesOf(sharedStore(), { write: false }).map((x) => `_shared/${x.file}`))]);
+      for (const name of Object.keys(c.notes)) if (!alive.has(name) && !name.startsWith('cochange:')) delete c.notes[name];
+      return replaceIfUnchanged(file, raw(file), `${JSON.stringify(c)}\n`) === true;
+    }) ?? false;
   } catch { return false; }
 }
 
@@ -55,13 +60,13 @@ export function deadEnds(store, now = Date.now(), opts) {
 export function retiredLines(store, opts) {
   const { notes } = readCounters(store), due = Object.entries(notes).filter(([, c]) => c?.retired && !c.told);
   if (!due.length) return { names: [], lines: [] };
-  const alive = new Map([[store, ''], [sharedStore(), '_shared/']].flatMap(([d, pre]) => (d === store && pre ? [] : notesOf(d, opts).filter((x) => x.l?.lesson && !x.l.lesson.hidden).map((x) => [`${pre}${x.file}`, x.l.lesson]))));
-  const told = due.filter(([name, c]) => name.startsWith('cochange:') || (alive.has(name) && (c.rev === undefined || c.rev === revOf(alive.get(name)))));
+  const alive = new Map([[store, ''], [sharedStore(), '_shared/']].flatMap(([d, pre]) => (d === store && pre ? [] : notesOf(d, opts).filter((x) => x.l?.lesson && !x.l.lesson.hidden).map((x) => [`${pre}${x.file}`, [x.l.lesson, x.r?.rule]]))));
+  const told = due.filter(([name, c]) => name.startsWith('cochange:') || (alive.has(name) && (c.rev === undefined || c.rev === revOf(...alive.get(name)))));
   return { names: told.map(([name]) => name), lines: told.map(([name, c]) => `project-memory: the lesson ${name} is no longer shown (shown ${c.shown || 0}, broken ${c.broken || 0}). Fix the note or add resolved-by: to it. See: memory skill, lessons`) };
 }
 
 // F3's `rev`: what a counter was earned by. Another description, path or rule makes another lesson, with counters of its own.
-export const revOf = (l) => keyed(JSON.stringify([l.to, l.when, l.instead, l.resolves, l.desc]), 8);
+export const revOf = (l, rule) => keyed(JSON.stringify([l.to, l.when, l.instead, l.resolves, l.desc, rule ?? null]), 8);
 
 // The project's lessons, then the shared store's (named `_shared/<file>`, `shared: true`): [{ name, l, mtime, r }]. Left out: a note that
 // is no lesson, a bad or hidden one, and one the counters say is retired (unless the note changed since: another rev).
@@ -70,7 +75,7 @@ export function lessonsFor(store, opts) {
   const out = notesOf(store, opts).filter(keep).map((x) => ({ name: x.file, l: x.l.lesson, mtime: x.mtime, r: x.r }));
   if (sharedStore() !== store) out.push(...notesOf(sharedStore(), opts).filter(keep).map((x) => ({ name: `_shared/${x.file}`, l: x.l.lesson, mtime: x.mtime, r: x.r, shared: true })));
   const { notes } = readCounters(store);
-  return out.filter((x) => { const c = notes[x.name]; return !(c?.retired && (c.rev === undefined || c.rev === revOf(x.l))); });
+  return out.filter((x) => { const c = notes[x.name]; return !(c?.retired && (c.rev === undefined || c.rev === revOf(x.l, x.r?.rule))); });
 }
 
 // The folder a lesson's paths are relative to: the nearest one at or above `cwd` that holds a `.git` (a folder, or the file of a worktree
@@ -291,18 +296,26 @@ export function onEdit(input, { dry = false, now = Date.now(), deadline = perfor
   if (!all.length || performance.now() > deadline) return none;
   const hits = matchPath(all, rel);
   if (!hits.length) return none;
-  const at = join(sessionsOf(store), s), lines = dry ? [] : readSession(at);
+  return speak(input, store, s, hits, { dry, now, kind: 'edit', what: () => rel, on: () => `edit:${rel}` });
+}
+
+// The tail of onEdit and onCommand: the lessons of `cands` not yet told in this context (per writer), EDIT_SHOW at most and EDIT_CAP a
+// context, as the block and as `lesson` session lines. `what(shown)` is what the block is about, `on(x)` a line's `on`; `pre(at)`, before
+// the write, returns false to stay silent. Returns { say, shown }.
+// shortcut: parallel hooks may both show the same lesson, no lock; fine for a nudge.
+function speak(input, store, s, cands, { dry, now, kind, what, on, pre }) {
+  const none = { say: '', shown: [] }, at = join(sessionsOf(store), s), lines = dry ? [] : readSession(at);
   if (!lines || lines.findLast((l) => l.kind === 'asked' || l.kind === 'quiet')?.kind === 'quiet') return none;
   const by = typeof input.agent_id === 'string' ? input.agent_id.replace(/[^\w-]/g, '').slice(0, 64) : '';
   const told = lines.slice(lines.findLastIndex((l) => l.kind === 'compact') + 1).filter((l) => l.kind === 'lesson' && l.by === by);
   const seen = new Set(told.map((l) => parseLesson(l.rest)?.name)), room = Math.min(EDIT_SHOW, EDIT_CAP - told.length);
-  const ordered = order(hits.filter((x) => !seen.has(x.lesson.name)), readCounters(store), now), shown = ordered.slice(0, Math.max(0, room));
-  const say = blockText(shown, rel, 'edit', ordered.length - shown.length, now);
+  const ordered = order(cands.filter((x) => !seen.has(x.lesson.name)), readCounters(store), now), shown = ordered.slice(0, Math.max(0, room));
+  const say = blockText(shown, what(shown), kind, ordered.length - shown.length, now);
   if (!say) return none;
-  // shortcut: parallel edits may both show the same lesson, no lock; fine for a nudge
   if (!dry) try {
     mkdirSync(dirname(at), { recursive: true, mode: 0o700 });
-    appendFileSync(at, shown.map((x) => sessionLine('lesson', lessonLine(x.lesson.name, `edit:${rel}`), by, new Date(now).toISOString())).join(''), { mode: 0o600 });
+    if (pre?.(at) === false) return none;
+    appendFileSync(at, shown.map((x) => sessionLine('lesson', lessonLine(x.lesson.name, on(x)), by, new Date(now).toISOString())).join(''), { mode: 0o600 });
   } catch { return none; }
   return { say, shown };
 }
@@ -322,21 +335,9 @@ export function onCommand(input, families, { dry = false, now = Date.now(), dead
   const first = new Map();
   for (const family of families) for (const h of matchFamily(all, family)) if (!first.has(h.lesson.name)) first.set(h.lesson.name, { ...h, family });
   if (!first.size) return none;
-  const at = join(sessionsOf(store), s), lines = dry ? [] : readSession(at);
-  if (!lines || lines.findLast((l) => l.kind === 'asked' || l.kind === 'quiet')?.kind === 'quiet') return none;
-  const by = typeof input.agent_id === 'string' ? input.agent_id.replace(/[^\w-]/g, '').slice(0, 64) : '';
-  const told = lines.slice(lines.findLastIndex((l) => l.kind === 'compact') + 1).filter((l) => l.kind === 'lesson' && l.by === by);
-  const seen = new Set(told.map((l) => parseLesson(l.rest)?.name)), room = Math.min(EDIT_SHOW, EDIT_CAP - told.length);
-  const ordered = order([...first.values()].filter((x) => !seen.has(x.lesson.name)), readCounters(store), now), shown = ordered.slice(0, Math.max(0, room));
-  const say = blockText(shown, families.find((f) => shown.some((x) => x.family === f)), 'cmd', ordered.length - shown.length, now);
-  if (!say) return none;
-  if (!dry) try {
-    mkdirSync(dirname(at), { recursive: true, mode: 0o700 });
-    const id = String(input.tool_use_id ?? '').replace(/[^\w-]/g, '').slice(0, 64);
-    if (id) try { writeFileSync(`${at}.pre-${id}`, '', { flag: 'wx', mode: 0o600 }); } catch (e) { if (e.code === 'EEXIST') return none; }
-    appendFileSync(at, shown.map((x) => sessionLine('lesson', lessonLine(x.lesson.name, `cmd:${x.family}`), by, new Date(now).toISOString())).join(''), { mode: 0o600 });
-  } catch { return none; }
-  return { say, shown };
+  const id = String(input.tool_use_id ?? '').replace(/[^\w-]/g, '').slice(0, 64);
+  return speak(input, store, s, [...first.values()], { dry, now, kind: 'cmd', what: (shown) => families.find((f) => shown.some((x) => x.family === f)), on: (x) => `cmd:${x.family}`,
+    pre: (at) => { if (id) try { writeFileSync(`${at}.pre-${id}`, '', { flag: 'wx', mode: 0o600 }); } catch (e) { if (e.code === 'EEXIST') return false; } } });
 }
 
 // L13 and L4, at the Stop: each `lesson` line of this turn (main conversation) gets a verdict, f followed, b broken, n not applicable, u unknown,
@@ -392,17 +393,19 @@ export async function atStop(payload, seen, { now = Date.now(), feedback = false
     const a = lines.findLastIndex(prompt), j = lines.findLastIndex((l) => l.kind === 'judged');
     if (lines[a]?.kind === 'quiet') return none;
     const mine = lines.slice(Math.max(a, j) + 1).filter((l) => l.kind === 'lesson' && !l.by).flatMap((l) => parseLesson(l.rest) ?? []);
-    // The turn before, when it was judged and this request is a correction of it: its verdicts move to b (one already b moves nowhere).
-    let moves = [];
+    // The turn before, when this request is a correction of it: its verdicts move to b (one already b moves nowhere). A turn Esc ended has
+    // no judged line (Esc runs no Stop): its lessons were never counted, so they count now, as shown and broken (`cut`).
+    let moves = [], cut = [];
     if (j < a) {
-      const before = lines.slice(lines.findLastIndex((l, i) => i < a && prompt(l)) + 1, a).findLast((l) => l.kind === 'judged');
+      const prior = lines.slice(lines.findLastIndex((l, i) => i < a && prompt(l)) + 1, a), before = prior.findLast((l) => l.kind === 'judged');
       moves = (before?.rest ?? '').split(',').flatMap((x) => { const [n, v] = x.split(':'); try { return COUNT[v] ? [[decodeURIComponent(n), v]] : []; } catch { return []; } });
-      if (moves.length && !(await import('./correction.mjs')).correction(own(turn.raw ?? turn.ask ?? ''), { first: false, helper: false }).fire) moves = [];
+      if (!before) cut = [...new Set(prior.filter((l) => l.kind === 'lesson' && !l.by).flatMap((l) => parseLesson(l.rest)?.name ?? []))];
+      if ((moves.length || cut.length) && !(await import('./correction.mjs')).correction(own(turn.raw ?? turn.ask ?? ''), { first: false, helper: false }).fire) moves = cut = [];
     }
     const cwd = String(payload.cwd ?? '').replaceAll('\\', '/'), talk = () => (feedback && payload.stop_hook_active !== true ? { say: stopSays(lines, a, turn, cwd, store, at, now) } : none);
-    if (!mine.length && !moves.length) return talk();
+    if (!mine.length && !moves.length && !cut.length) return talk();
     const found = new Map(lessonsFor(store).map((x) => [x.name, x]));
-    const revFor = (name) => (name.startsWith('cochange:') ? keyed(name, 8) : found.has(name) ? revOf(found.get(name).l) : null);
+    const revFor = (name) => (name.startsWith('cochange:') ? keyed(name, 8) : found.has(name) ? revOf(found.get(name).l, found.get(name).r?.rule) : null);
     const done = mine.map(({ name, on }) => [name, judge(on, turn, cwd, found.get(name)?.r?.rule)]);
     let touched = false;
     const saved = updateCounters(store, (c) => {
@@ -412,6 +415,14 @@ export async function atStop(payload, seen, { now = Date.now(), feedback = false
         if (c.notes[name]?.rev !== rev) c.notes[name] = fresh(rev);
         const e = c.notes[name];
         e.shown++; e[COUNT[v]]++; e.last = local(now).slice(0, 10); e.sessions = [...e.sessions.filter((x) => x !== s), s].slice(-20);
+        lose(e); touched = true;
+      }
+      for (const name of cut) {
+        const rev = revFor(name);
+        if (!rev) continue;
+        if (c.notes[name]?.rev !== rev) c.notes[name] = fresh(rev);
+        const e = c.notes[name];
+        e.shown++; e.broken++; e.last = local(now).slice(0, 10); e.sessions = [...e.sessions.filter((x) => x !== s), s].slice(-20);
         lose(e); touched = true;
       }
       for (const [name, v] of moves) {

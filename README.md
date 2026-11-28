@@ -406,7 +406,10 @@ changed and ran (followed, broken, not applicable, unknown); a lesson that is
 broken 3 times, or clearly often, stops being shown, and editing the note starts
 it again. A dead end can be listed at startup, and an error that keeps coming
 back too. Nothing here reads what you type, apart from the optional correction
-nudge below, and the journal is never sent anywhere.
+nudge below, the `asked` line of the session file (secrets replaced, 120
+characters) and the Stop's check whether your next request is a correction of
+the turn before it (it keeps no words, only the counts). The journal is never
+sent anywhere.
 
 **What ships on.** Only lessons before a risky command, plus the one line of git
 in the startup briefing. The rest waits behind `PROJECT_MEMORY_LESSONS`: unset
