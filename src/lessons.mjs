@@ -80,7 +80,7 @@ export function lessonsFor(store, opts) {
 
 // The folder a lesson's paths are relative to: the nearest one at or above `cwd` that holds a `.git` (a folder, or the file of a worktree
 // or submodule), so a worktree is its own root, not its main repository as repoRoot would have it; the cwd when there is none.
-function topOf(cwd) {
+export function topOf(cwd) {
   if (!isAbsolute(cwd)) return cwd;
   for (let d = resolve(cwd); ; d = dirname(d)) {
     if (existsSync(join(d, '.git'))) return d;
