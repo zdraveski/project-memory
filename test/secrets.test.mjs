@@ -1,6 +1,7 @@
 // Self-check for secrets.mjs, the secret detector: redact, holdsSecret and BARE, called in this process on fixtures.
 // (handoff-log.test.mjs still holds most of the rules' long corpus; this file watches the module alone.) Run: node secrets.test.mjs
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 import { redact, holdsSecret, BARE } from '../src/secrets.mjs';
 
 let checks = 0;
@@ -327,6 +328,31 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     `process.env.API_KEY_DEVELOPMENT || '${FB}'`, `os.getenv("PRIVATE_KEY_PEM", "${FB}")`, `process.env.ADMIN_PASSWORD_DEFAULT || '${FB}'`, `process.env.API_TOKEN_RW || '${FB}'`, `process.env.TOKEN_VALUE || '${FB}'`, `process.env.PASSPHRASE || '${FB}'`]) ok(!redact(s).includes(FB), `a name that ends in the word is cut: ${s}`);
   // The shell form ${NAME:-...} is cut by an older rule under any name holding a secret word (as in 1.7.0), so SECRET_REGION's default goes there.
   ok(!redact('${SECRET_REGION:-us-east-1}').includes('us-east-1'), 'shell form: older rule still cuts ${SECRET_REGION:-...}');
+}
+
+// The name corpus (secret-names.json): every env name a reviewer tried against the fallback rule, kept so the next leak is caught here.
+// A secret name loses its 23-char value in all three fallback forms; a setting keeps it in the first two (the shell form is the older rule's).
+// knownLeaks / knownOverCut are names the code gets wrong today: each is skipped with a visible line, and goes back to its list once fixed.
+{
+  const corpus = JSON.parse(readFileSync(new URL('./secret-names.json', import.meta.url), 'utf8'));
+  const V = 'my-super-secret-key-123';
+  ok(V.length === 23, 'the corpus value is 23 chars');
+  const forms = [['process.env', (n) => `process.env.${n} || '${V}'`], ['os.getenv', (n) => `os.getenv("${n}", "${V}")`], ['shell', (n) => '${' + n + ':-' + V + '}']];
+  const leaks = new Set(corpus.knownLeaks), overCut = new Set(corpus.knownOverCut);
+  for (const [kind, names] of [['secret', corpus.secret], ['setting', corpus.setting]]) {
+    for (const name of names) {
+      if (kind === 'secret' && leaks.has(name)) { console.log(`known leak: ${name}`); continue; }
+      if (kind === 'setting' && overCut.has(name)) { console.log(`known over-cut: ${name}`); continue; }
+      for (const [label, build] of forms) {
+        if (kind === 'setting' && label === 'shell') continue;
+        const kept = redact(build(name)).includes(V);
+        ok(kind === 'secret' ? !kept : kept, kind === 'secret' ? `secret name ${name} leaks its value in the ${label} form` : `setting name ${name} is cut in the ${label} form`);
+      }
+    }
+  }
+  const listed = new Set([...corpus.secret, ...corpus.setting]);
+  ok(corpus.knownLeaks.every((n) => corpus.secret.includes(n)) && corpus.knownOverCut.every((n) => corpus.setting.includes(n)), 'every known leak is a secret row and every known over-cut a setting row');
+  ok(listed.size === corpus.secret.length + corpus.setting.length, 'no name sits in the corpus twice');
 }
 
 console.log(`secrets.test.mjs: ${checks} checks passed`);
