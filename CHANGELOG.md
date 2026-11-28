@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Lessons at the moment they matter
+
+- **The lesson before a risky command now starts for every spelling of it.** `rm -fR x`, `rm -rfv x`, `sudo rm -rf x`, `terraform -chdir=x apply` and `pnpm -r publish` showed no lesson, because the hook's filters listed fewer spellings than the command reader knows; the filters are now wide (one per command word, in both shells), and the reader still decides. Such commands start Node a little more often.
+
 ## 1.7.0 (2026-11-28)
 
 A feature release: project-memory now learns from mistakes. A lesson note can say which files and which kinds of command it is about, and Claude is shown it just before the edit or the command. Each reply judges the lessons shown, and a lesson that keeps failing is retired. Only the lessons before a risky command are on by default; the rest wait behind `PROJECT_MEMORY_LESSONS`, so the rest changes only as the next group says until you switch it on.
