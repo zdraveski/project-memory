@@ -137,7 +137,7 @@ ok(/^ok +the plugin runs the last deploy, bbb \(v9\.9\.9\), from/m.test((await c
   writeFileSync(mfile, JSON.stringify({ v: 1, window: { failures: 14 }, errors: { a: e(5), b: e(1), c: e(2) } }));
   ok(await line() === 'mistakes: 14 failures in 90 days, 3 error groups, 1 reached 3 conversations', 'doctor: the last build, in one line');
   writeFileSync(mfile, JSON.stringify({ v: 1 }));
-  ok(await line() === 'mistakes: none built yet (the first build runs after a reply, once a day)', 'doctor: a file with no errors table counts as none');
+  ok(await line() === 'mistakes: 0 failures in 90 days, 0 error groups, 0 reached 3 conversations', 'doctor: a file with no errors table counts as a build with no errors');
   rmSync(mfile);
 }
 // The hooks' times, from .timing (timing.mjs): one note per hook that ran, never a problem.
