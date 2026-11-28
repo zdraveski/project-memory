@@ -2,7 +2,15 @@
 
 ## Unreleased
 
-A feature release: project-memory now learns from mistakes. A lesson note can say which files and which kinds of command it is about, and Claude is shown it just before the edit or the command. Each reply judges the lessons shown, and a lesson that keeps failing is retired. Only the lessons before a risky command are on by default; the rest wait behind `PROJECT_MEMORY_LESSONS`, so nothing else changes until you switch it on.
+A feature release: project-memory now learns from mistakes. A lesson note can say which files and which kinds of command it is about, and Claude is shown it just before the edit or the command. Each reply judges the lessons shown, and a lesson that keeps failing is retired. Only the lessons before a risky command are on by default; the rest wait behind `PROJECT_MEMORY_LESSONS`, so the rest changes only as the next group says until you switch it on.
+
+### What runs with the defaults
+
+- **Every Edit, Write and NotebookEdit starts Node** (about 52 ms against 40 ms for an empty script) and says nothing while `edit` is off.
+- **Every failed Bash or PowerShell command starts Node** (the new PostToolUseFailure hook) and says nothing while `stuck` is off.
+- **The startup briefing gains the git line** (branch, distance from its remote, uncommitted files).
+- **The daily tidy-up builds `.mistakes.json`** from the journal: command text and error lines, secrets already replaced.
+- **`.lessons.json` is written** when a lesson is shown, judged or retired: names and counts only.
 
 ### Lessons at the moment they matter
 

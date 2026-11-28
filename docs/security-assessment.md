@@ -95,15 +95,15 @@ no network code.
   cut to 120 characters, and fixing commands, all passed through the same secret redaction as the journal,
   and file pairs. `recent()` leaves out private and forgotten exchanges, and the sweeps and `forget`,
   `incognito`, `memory off` and `rescan --apply --yes` delete it (and a temp copy a killed build left), and
-  say so when they cannot. Only `memory lessons` reads it, to list the recurring errors past their startups.
+  say so when they cannot. Four things read it: `memory lessons` and the startup briefing (the recurring
+  errors), the stuck line (the fix the journal shows for the same error) and the co-change reminder (the
+  file pairs). The briefing prints at most two errors, each held to 240 characters.
 - **The replay** (`memory lessons replay`, run by hand): reads the journal through `recent()`, which leaves
   out private and forgotten exchanges and conversations marked private, and the lesson notes with no cache
   write. It prints counts; request text only with `--show`, clipped to 120 characters and through the secret
   filter, to the terminal. The one thing it writes is a line of numbers (no name, request, file or command)
   to `.replay-history` in the project's `memory` folder, mode 0600, cut at 64 KB. A lesson newer than an
   exchange is never counted for it: the cut throws instead of counting a leak.
-  say so when they cannot. The startup briefing reads it for the errors that keep coming back
-  (the `recurring` trigger) and prints at most two, each held to 240 characters.
 - **The lesson counters**: `.lessons.json` in a store, mode 0600, written by the startup briefing and
   by the Stop (verdicts on the lessons shown in the turn) under the store's lock and `replaceIfUnchanged`:
   note names and error ids with counts, 8-character conversation tags, a day, a rule hash and a
