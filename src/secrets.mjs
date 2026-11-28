@@ -45,6 +45,8 @@ const named = (n) => {
   const ps = n.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().split(/[_.-]/);
   return ps.some((p) => /^(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASS|PWD)$/.test(p)) && !/^(?:FILE|PATH|DIR|NAME|ID)$/.test(ps.at(-1));
 };
+// A variable's name that ENDS in the secret word (JWT_SECRET, DB_PASS, apiKey), for a literal default: KEY_PREFIX or SECRET_REGION is a setting.
+const endsNamed = (n) => /^(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASS|PWD)$/.test(n.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().split(/[_.-]/).at(-1));
 // A PHP/Laravel validation rule ('required|min:8'), no secret.
 const RULES = /^(?:required|nullable|string|confirmed|sometimes|present|filled|bail|array|email|numeric|integer|alpha|alpha_num|alpha_dash|current_password|min|max|size|same|different|between|regex|unique|exists)(?::[\w,.-]+)?(?:\|(?:required|nullable|string|confirmed|sometimes|present|filled|bail|array|email|numeric|integer|alpha|alpha_num|alpha_dash|current_password|min|max|size|same|different|between|regex|unique|exists)(?::[\w,.-]+)?)*$/;
 // A number under a count's name (TOKEN_LIMIT, MAX_TOKEN, SECRET_PORT): no
@@ -248,15 +250,15 @@ const SECRETS = [
   // A literal in code: a PHP 'password' => 'x', a setter (setPassword("x")), the 2nd string of a credential class or auth=("u", "x"), the 3rd of a connect call, a patched getpass.
   [/((["'])([\w.-]{1,100})\2[ \t]*=>[ \t]*["'])([^"'\n]{3,500})/g, (m, pre, q, n, v) => (named(n) && !arg(v) && !code(v) && !RULES.test(v) ? pre + '[redacted]' : m)],
   [/(\.set(?:Password|Passwd|Secret|SecretKey|ApiKey|Token|AccessKey|Passphrase)\(\s*["'])([^"'\n]{3,500})/g, (m, pre, v) => (arg(v) || code(v) ? m : pre + '[redacted]')],
-  // 1.7.1 item 18: the literal default of an env lookup under a secret's name (`process.env.JWT_SECRET || 'x'`, `os.getenv("DB_PASS", "x")`) is
+  // 1.7.1 item 18: the literal default of an env lookup under a name that ends in a secret word (`process.env.JWT_SECRET || 'x'`, `os.getenv("DB_PASS", "x")`) is
   // a committed fallback: cut at 6+ characters with a digit or a symbol. The reference itself and a short default (`|| 'dev'`) stay.
   [/(\bprocess\.env(?:\.([A-Za-z_]\w*)|\[\s*["']([A-Za-z_]\w*)["']\s*\])[ \t]*(?:\|\||\?\?)[ \t]*)(["'])([^"'\n]{6,500})(?=\4)/g,
-    (m, pre, a, b, q, v) => (named(a ?? b) && /[\d!@#$%^&*+=?~]/.test(v) && !arg(v) && !code(v) ? `${pre}${q}[redacted]` : m)],
+    (m, pre, a, b, q, v) => (endsNamed(a ?? b) && /[\d!@#$%^&*+=?~]/.test(v) && !arg(v) && !code(v) ? `${pre}${q}[redacted]` : m)],
   [/(\bos\.(?:environ\.get|getenv)\(\s*["']([A-Za-z_]\w*)["']\s*,\s*)(["'])([^"'\n]{6,500})(?=\3)/g,
-    (m, pre, n, q, v) => (named(n) && /[\d!@#$%^&*+=?~]/.test(v) && !arg(v) && !code(v) ? `${pre}${q}[redacted]` : m)],
+    (m, pre, n, q, v) => (endsNamed(n) && /[\d!@#$%^&*+=?~]/.test(v) && !arg(v) && !code(v) ? `${pre}${q}[redacted]` : m)],
   // The same for a shell default, `${DB_PASS:-x}` or `:=x`, quoted or bare (a bare one with no blank is cut by the rules above already).
   [/(\$\{([A-Za-z_]\w*):[-=]["']?)([^}"'\n]{6,500})/g,
-    (m, pre, n, v) => (named(n) && /[\d!@#$%^&*+=?~]/.test(v) && !arg(v) && !code(v) ? `${pre}[redacted]` : m)],
+    (m, pre, n, v) => (endsNamed(n) && /[\d!@#$%^&*+=?~]/.test(v) && !arg(v) && !code(v) ? `${pre}[redacted]` : m)],
   [/(\b(?:NetworkCredential|HTTPBasicAuth|HTTPDigestAuth|UsernamePasswordCredentials|PasswordAuthentication|auth[ \t]*=[ \t]*)\(?[ \t]*(?:"[^"\n]{0,100}"|'[^'\n]{0,100}')[ \t]*,[ \t]*["'])([^"'\n]{3,500})/g, (m, pre, v) => (arg(v) || code(v) ? m : pre + '[redacted]')],
   [/(\b(?:mysqli_connect|new[ \t]+mysqli|PlainAuth|getConnection|new[ \t]+PDO)\([ \t]*(?:"[^"\n]*"|'[^'\n]*'|[^,\n()"']{0,200}),[ \t]*(?:"[^"\n]*"|'[^'\n]*'|[^,\n()"']{0,100}),[ \t]*["'])([^"'\n]{3,500})/g, (m, pre, v) => (arg(v) || code(v) ? m : pre + '[redacted]')],
   [/(\bgetpass\b[^\n]{0,60}?\blambda\b[^:\n]{0,40}:[ \t]*["'])([^"'\n]{3,500})/g, (m, pre, v) => (arg(v) || code(v) ? m : pre + '[redacted]')],

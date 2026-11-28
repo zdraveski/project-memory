@@ -317,6 +317,9 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   ok(!redact('${DB_PASSWORD:-p@ss w0rd}').includes('w0rd'), 'a bare default with a blank is cut');
   for (const s of ["process.env.JWT_SECRET || 'dev'", 'process.env.JWT_SECRET', 'os.environ.get("DB_PASS", "dev")', '${DB_PASS:-dev}', '${DB_PASSWORD}',
     "process.env.API_URL || 'http://localhost:3000/x'", "process.env.PORT || '3000-abc'", 'os.getenv("DB_HOST", "localhost1")', '${DB_HOST:-localhost1}', '${PORT:-3000}']) ok(redact(s) === s, `kept: ${s}`);
+  // A name that only contains the word (KEY_PREFIX, SECRET_REGION, TOKEN_HEADER) is a setting: its default stays; only a name that ends in the word is cut.
+  for (const s of ["process.env.KEY_PREFIX || 'app_v2:'", 'os.getenv("SECRET_REGION", "us-east-1")', "process.env.TOKEN_HEADER || 'X-Auth-1'", 'os.environ.get("KEY_PREFIX", "app_v2:")', '${TOKEN_HEADER:-X-Auth-1}']) ok(redact(s) === s, `a name that does not end in the word keeps its default: ${s}`);
+  for (const s of [`process.env.API_KEY || '${FB}'`, `process.env.KEY || '${FB}'`, `os.getenv("APP_SECRET", "${FB}")`, `process.env.AUTH_TOKEN || '${FB}'`, `os.getenv("DB_PWD", "${FB}")`, `process.env.jwtSecret || '${FB}'`, '${DB_PASS:-' + FB + '}']) ok(!redact(s).includes(FB), `a name that ends in the word is cut: ${s}`);
 }
 
 console.log(`secrets.test.mjs: ${checks} checks passed`);
