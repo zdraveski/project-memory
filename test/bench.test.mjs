@@ -110,6 +110,11 @@ ok(second.value === 0 && /measured again/.test(second.out), 'one slow measuremen
 const twice = await capture(() => main(['--check', '1'], fake(400), { a: 1 }));
 ok(twice.value === 1, 'slow twice is a failure');
 ok(eq(Object.keys(LIMITS).sort(), CASES.filter((c) => c !== EMPTY).sort()), 'a limit for every case');
+// 1.7.0 step 16: each new hook path has a case and the limit the spec's Budgets table gives it; the old limits stay.
+for (const [name, limit] of [['PreToolUse edit, no lesson', 7], ['PreToolUse edit, lesson shown', 9], ['PreToolUse risky, no match', 7], ['PostToolUseFailure, first failure', 7],
+  ['UserPromptSubmit, nothing to say', 11], ['Stop, nothing changed', 56], ['SessionStart startup', 13]]) ok(CASES.includes(name) && LIMITS[name] === limit, `the case "${name}" has the limit ${limit}`);
+// The shown case measures a hook that spoke: its json holds a lesson-sized time, and the bench above exited 0 (it fails a case that printed nothing).
+ok(j.cases['PreToolUse edit, lesson shown'].p50 > 0 && j.cases['PostToolUseFailure, first failure'].p50 > 0, 'the new cases were measured');
 
 // --real copies the machine's own transcript and store, found before HOME points at the throwaway folder
 const real = spawnSync(process.execPath, [tool('tools/bench.mjs'), '1', '--real'], { encoding: 'utf8' });

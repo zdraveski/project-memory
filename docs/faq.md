@@ -182,7 +182,7 @@ other's *"forget"*.
 
 An experimental small extra. You can add a rule to a note, such as "do not
 `git add -A`", and a hook logs when a git command matches it. It only
-watches: it never blocks a command. `memory enforce status` shows what it
+watches, unless you allow that rule to block with `memory enforce block`. `memory enforce status` shows what it
 did, and `memory enforce replay <note>` replays the last 30 days against one
 note. Few lessons fit the form.
 [Checked lessons](how-it-works.md#checked-lessons-experimental).
