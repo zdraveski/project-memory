@@ -118,7 +118,8 @@ ok(j.cases['PreToolUse edit, lesson shown'].p50 > 0 && j.cases['PostToolUseFailu
 
 // A case's own env adds to the bench's: spawnSync's env replaces, and a POSIX hook without HOME looks in the real home, not the bench's (CI, 1.7.0 step 16).
 const withExtra = hookEnv({ PROJECT_MEMORY_LESSONS: 'edit' });
-ok(withExtra.PROJECT_MEMORY_LESSONS === 'edit' && withExtra.HOME === process.env.HOME && withExtra.PATH === process.env.PATH, 'a case with its own env keeps HOME and PATH');
+// Every parent variable by its own spelling: Windows spells PATH as Path, and a plain object is case-sensitive.
+ok(withExtra.PROJECT_MEMORY_LESSONS === 'edit' && Object.entries(process.env).every(([k, v]) => withExtra[k] === v), 'a case with its own env keeps HOME, PATH and the rest');
 ok(hookEnv() === undefined, 'a case with none inherits the bench env as it is');
 
 // --real copies the machine's own transcript and store, found before HOME points at the throwaway folder
