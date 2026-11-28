@@ -2,14 +2,7 @@
 
 ## Unreleased
 
-### Test isolation
-
-- **A suite no longer writes into the developer's own repository or reads their opt-in switches.** `notes-health.test.mjs` takes a throwaway HOME and drops `GIT_DIR` (under a pre-commit hook its fixture commits used to land in the hook's repository), `tempHome()` also clears `PROJECT_MEMORY_LESSONS` and `PROJECT_MEMORY_BRIEFING` (`recall-hook` and `sessions` failed on a machine that had set them), and the header of `tools/suites.mjs` says what it really does: each suite makes its own HOME.
-
-### Smaller fixes
-
-- **A look-only `memory forget` no longer deletes anything.** Without `--yes` it still deleted the page, the mistakes cache and every session file of the project, so another open window lost its recall state; now only `--yes` removes them.
-- **`memory doctor` and `memory status` check notes against the worktree you are in.** In a git worktree they read the main repository, so a file only the branch had was reported as no longer existing; the root is now the nearest folder at or above the working folder that holds a `.git`.
+A bug-fix release: secrets in two more shapes are cut, lessons show for every spelling of a risky command and no longer vanish when the block is long, `memory forget` only looks unless you add `--yes`, and the doctor reads the worktree you are in.
 
 ### Secrets
 
@@ -19,14 +12,17 @@
 ### Lessons
 
 - **A lesson block that is too long loses its last lesson, not all of them.** Two long lessons for a file with a very long path (about 86 characters or more) showed nothing before an edit and recorded nothing; the block now drops the last lesson and retries, counts it under "and N more", and only the lessons shown are recorded as shown. The same code serves the command lessons.
-
-### Lessons at the moment they matter
-
 - **The lesson before a risky command now starts for every spelling of it.** `rm -fR x`, `rm -rfv x`, `sudo rm -rf x`, `terraform -chdir=x apply` and `pnpm -r publish` showed no lesson, because the hook's filters listed fewer spellings than the command reader knows; the filters are now wide (one per command word, in both shells), and the reader still decides. Such commands start Node a little more often.
 
-### Doctor
+### Commands and doctor
 
-- **The mistakes line counts recurring errors by the startup's rule** (3 conversations on 2 days, the last within 30 days), says when the startup lists none because the `recurring` trigger is off, and names a damaged `.mistakes.json` instead of calling it "none built yet".
+- **A look-only `memory forget` no longer deletes anything.** Without `--yes` it still deleted the page, the mistakes cache and every session file of the project, so another open window lost its recall state; now only `--yes` removes them.
+- **`memory doctor` and `memory status` check notes against the worktree you are in.** In a git worktree they read the main repository, so a file only the branch had was reported as no longer existing; the root is now the nearest folder at or above the working folder that holds a `.git`.
+- **The doctor's mistakes line counts recurring errors by the startup's rule** (3 conversations on 2 days, the last within 30 days), says when the startup lists none because the `recurring` trigger is off, and names a damaged `.mistakes.json` instead of calling it "none built yet".
+
+### For contributors
+
+- **A suite no longer writes into the developer's own repository or reads their opt-in switches.** `notes-health.test.mjs` takes a throwaway HOME and drops `GIT_DIR` (under a pre-commit hook its fixture commits used to land in the hook's repository), `tempHome()` also clears `PROJECT_MEMORY_LESSONS` and `PROJECT_MEMORY_BRIEFING` (`recall-hook` and `sessions` failed on a machine that had set them), and the header of `tools/suites.mjs` says what it really does: each suite makes its own HOME.
 
 ## 1.7.0 (2026-11-28)
 
