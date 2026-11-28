@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.1 (2026-11-28)
 
 A bug-fix release: secrets in two more shapes are cut, lessons show for every spelling of a risky command and no longer vanish when the block is long, `memory forget` only looks unless you add `--yes`, and the doctor reads the worktree you are in.
 
