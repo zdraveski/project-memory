@@ -1234,7 +1234,9 @@ what it did (blocked, said or watched). It never logs the command.
   block <note> --yes` denies the command with it. It does not block when your
   latest request names the command, in a private turn, after 3 blocked calls in
   the turn, for a rule whose text changed since you allowed it, or with
-  `PROJECT_MEMORY_ENFORCE=watch`. Any failure lets the call go on.
+  `PROJECT_MEMORY_ENFORCE=watch`. Where your request names the command, or the turn
+  is private, it stays silent. `PROJECT_MEMORY_LESSONS=0` or `-command` silences
+  the said line, not a block you allowed. Any failure lets the call go on.
 - It does nothing while memory is off or the conversation is private.
 - The log stops at 256 KB, then drops its oldest half. A line can be lost when
   many conversations write at once.

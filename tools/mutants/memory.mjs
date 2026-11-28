@@ -311,4 +311,8 @@ export default {
   "enforce status: a list that will not read says nothing": ["list === null ? [`${ENFORCE_BLOCK} cannot be read: no rule may block`]", "list === null ? []", { test: 'test/memory-switch.test.mjs' }],
   "enforce status: no hint for a rule that lost its place": ["...(list?.size && list.size > may.length ? ['a rule on the block list whose text changed, or whose note is gone, is watch-only again; run block again with --yes'] : [])", "", { test: 'test/memory-switch.test.mjs' }],
   "enforce status: --yes is no option of enforce": ["enforce: ['--all', '--yes']", "enforce: ['--all']", { test: 'test/memory-switch.test.mjs' }],
+  "enforce status: PROJECT_MEMORY_RECALL=0 not said": ["process.env.PROJECT_MEMORY_RECALL === '0' ? ['PROJECT_MEMORY_RECALL=0", "false ? ['PROJECT_MEMORY_RECALL=0", { test: 'test/memory-switch.test.mjs' }],
+  "enforce status: any PROJECT_MEMORY_ENFORCE stops blocks": ["process.env.PROJECT_MEMORY_ENFORCE === 'watch' ? [", "process.env.PROJECT_MEMORY_ENFORCE ? [", { test: 'test/memory-switch.test.mjs' }],
+  "enforce status: PROJECT_MEMORY_ENFORCE=watch not said": ["process.env.PROJECT_MEMORY_ENFORCE === 'watch' ? [", "false ? [", { test: 'test/memory-switch.test.mjs' }],
+  "enforce status: rules named that may block under a stopping switch": [": stop.length ? stop : [may.length", ": [may.length", { test: 'test/memory-switch.test.mjs' }],
 };

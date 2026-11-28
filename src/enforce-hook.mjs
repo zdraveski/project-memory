@@ -24,6 +24,17 @@ async function decide({ store, file, rule, instead, s, id }, { blockList, ruleHa
   if (named.includes(rule.on) && rule.has.some((w) => named.includes(w))) return 'watched';
   return blockedSince(store, file, s, Date.parse(asked.at), id) < 3 ? 'blocked' : 'said';
 }
+// A filter can start the hook twice for one call (probe P5c): the first start to create this marker says the instead lines. A call with no id, or a
+// marker that cannot be made, says them (a repeat is better than a lost line). Removed with the session's other `.pre-` markers (sessions.mjs).
+async function firstStart(store, s, id) {
+  if (!id || !/^[\w-]+$/.test(s)) return true;
+  try {
+    const { sessionsOf } = await import('./sessions.mjs'), { join } = await import('node:path'), { mkdirSync, writeFileSync } = await import('node:fs'), dir = sessionsOf(store);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, `${s}.pre-said-${id.replace(/[^\w-]/g, '')}`), '', { flag: 'wx', mode: 0o600 });
+  } catch (e) { return e.code !== 'EEXIST'; }
+  return true;
+}
 let quiet = false; // an edit with its trigger off: nothing runs, nothing is timed
 try {
   let text = '';
@@ -53,14 +64,17 @@ try {
     // The `if` filter in hooks.json is a speed-up; this is the check. Most calls end here, before any file is read.
     if (typeof command === 'string' && command.includes('git')) {
       const { store, rules, off } = ruleSet(input);
-      let priv; // the transcript is read once a run, not once a rule
+      let priv, first; // priv: the transcript is read once a run, not once a rule; first: whether this start of the call may say its lines
       if (!off) for (const { file, rule, l } of rules) if (hits(rule, command).hit && !(priv ??= privateTurn(input))) {
         const s = String(input.session_id || '').slice(0, 8), id = String(input.tool_use_id || '').slice(0, 64), instead = l?.lesson && !l.lesson.hidden ? l.lesson.instead : '';
         let did = 'watched';
-        try { did = await decide({ store, file, rule, instead, s, id }, enforce); } catch {}
+        try {
+          did = await decide({ store, file, rule, instead, s, id }, enforce);
+          if (did === 'said' && !(await import('./switches.mjs')).lessonsOn('command')) did = 'watched'; // PROJECT_MEMORY_LESSONS=0 or -command: no line; an allowed block still stands
+        } catch {}
         record(store, { t: new Date().toISOString(), note: file, s, agent: typeof input.agent_type === 'string' ? input.agent_type.slice(0, 64) : '', id, did });
         if (did === 'blocked') deny ||= `project-memory: blocked by the rule in ${file}. Instead: ${instead}\nIf the user asked for exactly this command, say so and ask them to run it or to unblock the rule.`;
-        if (did === 'said') note += `${note ? '\n' : ''}project-memory: the rule in ${file} matches this command. Instead: ${instead}`;
+        if (did === 'said' && (first ??= await firstStart(store, s, id))) note +=`${note ? '\n' : ''}project-memory: the rule in ${file} matches this command. Instead: ${instead}`;
       }
     }
     T.mark('rules');
@@ -75,7 +89,7 @@ try {
       lesson = say;
     }
     // One JSON object, whatever was decided: a deny keeps the lesson block after its own text; the others put the instead lines before it.
-    const out = deny ? { permissionDecision: 'deny', permissionDecisionReason: [deny, lesson].filter(Boolean).join('\n') } : note || lesson ? { additionalContext: [note, lesson].filter(Boolean).join('\n') } : null;
+    const out = deny ? { permissionDecision: 'deny', permissionDecisionReason: [deny, note, lesson].filter(Boolean).join('\n') } : note || lesson ? { additionalContext: [note, lesson].filter(Boolean).join('\n') } : null;
     if (out) await new Promise((done) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...out } }) + '\n', done));
     T.tag('PreToolUse');
   }

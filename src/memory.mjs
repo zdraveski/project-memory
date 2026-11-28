@@ -1025,10 +1025,12 @@ function enforceStatus(here) {
   const { notes } = tally(here, from.getTime()), n = (x) => x.main + x.sub;
   const off = autoMemory().off || isOff(here);
   // L11: the calls by what the hook did, and the rules on the block list (with the hash they were allowed at).
+  // Two switches stop every block, whatever the list says (no request to compare with; every rule watch-only): say so, not "may block".
+  const stop = [...(process.env.PROJECT_MEMORY_RECALL === '0' ? ['PROJECT_MEMORY_RECALL=0: requests are not saved, so no rule blocks'] : []), ...(process.env.PROJECT_MEMORY_ENFORCE === 'watch' ? ['PROJECT_MEMORY_ENFORCE=watch: every rule only watches'] : [])];
   const list = blockList(here), sum = (d) => notes.reduce((a, x) => a + x.did[d], 0), may = notes.filter((x) => !x.bad && list?.has(x.file) && mayBlock(here, x.file, list));
   return { ok: true, lines: [...(off ? ['memory is off here: watch is paused'] : []),
     ...(notes.length ? notes.map((x) => x.bad ? `${x.file}  bad rule: ${x.bad}` : n(x) ? `${x.file}  ${pl(n(x), 'hit')} in 30 days (${x.main} main, ${x.sub} subagent), last ${local(x.last)}` : `${x.file}  no hits in 30 days`) : [`no enforce: rules in ${here}`]),
-    ...(notes.length ? [`in 30 days: ${sum('blocked')} blocked, ${sum('said')} said, ${sum('watched')} watched`, ...(list === null ? [`${ENFORCE_BLOCK} cannot be read: no rule may block`] : [may.length ? `may block: ${may.map((x) => x.file).join(', ')}` : 'no rule may block']), ...(list?.size && list.size > may.length ? ['a rule on the block list whose text changed, or whose note is gone, is watch-only again; run block again with --yes'] : [])] : []),
+    ...(notes.length ? [`in 30 days: ${sum('blocked')} blocked, ${sum('said')} said, ${sum('watched')} watched`, ...(list === null ? [`${ENFORCE_BLOCK} cannot be read: no rule may block`] : stop.length ? stop : [may.length ? `may block: ${may.map((x) => x.file).join(', ')}` : 'no rule may block']), ...(list?.size && list.size > may.length ? ['a rule on the block list whose text changed, or whose note is gone, is watch-only again; run block again with --yes'] : [])] : []),
     'To see the commands, run `memory enforce replay <note>`.'] };
 }
 

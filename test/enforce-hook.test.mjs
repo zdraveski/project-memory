@@ -488,6 +488,18 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   // The second start of one call: the first spoke, so the second has no lesson, and still the same decision.
   q = withLesson(bp({ rule: PUSH('instead: open a pull request with gh pr create\n') })); run(q.payload('git push origin main')); r = run(q.payload('git push origin main'));
   ok(r.stdout.includes('"deny"') && !r.stdout.includes('push-lesson.md') && lines(q.store).map((x) => x.did).join() === 'blocked,blocked', 'the second start of a call denies too, without the lesson text');
+  // Review of step 15. A deny keeps another rule's said line, between its own text and the lesson text.
+  q = bp(); writeFileSync(join(q.store, 'then.md'), note('Then stage by name', `${ADD}instead: stage each file by its own name\n`)); r = run(q.payload('git add -A'));
+  ok(r.stdout.trim().split('\n').length === 1 && JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason === `${REASON}\nproject-memory: the rule in then.md matches this command. Instead: stage each file by its own name`, `a deny keeps the said line of a rule that may not block (got ${r.stdout})`);
+  // The second start of one call says nothing again (a said line printed twice); another call says it.
+  q = bp({ allow: false }); r = run(q.payload('git add -A', { tool_use_id: 'x1' })); ok(said(r) === SAID(), 'the first start says the line');
+  quiet(run(q.payload('git add -A', { tool_use_id: 'x1' })), 'the second start of the same call'); ok(lines(q.store).map((x) => x.did).join() === 'said,said', 'both starts are logged');
+  ok(said(run(q.payload('git add -A', { tool_use_id: 'x2' }))) === SAID(), 'the next call says it');
+  q = bp({ allow: false }); ok(said(run(q.payload('git add -A', { tool_use_id: '' }))) === SAID() && said(run(q.payload('git add -A', { tool_use_id: '' }))) === SAID(), 'a call with no id says it each time');
+  // PROJECT_MEMORY_LESSONS=0 (or -command) silences the said line, logged as watched; a block the user allowed is not silenced by it.
+  for (const v of ['0', '-command']) { q = bp({ allow: false }); quiet(run(q.payload('git add -A'), { ...process.env, PROJECT_MEMORY_LESSONS: v }), `PROJECT_MEMORY_LESSONS=${v}: no said line`); ok(lines(q.store)[0].did === 'watched', `${v}: watched`);
+    q = bp(); ok(run(q.payload('git add -A'), { ...process.env, PROJECT_MEMORY_LESSONS: v }).stdout === DENY, `PROJECT_MEMORY_LESSONS=${v}: an allowed rule still blocks`); }
+  q = bp({ allow: false }); ok(said(run(q.payload('git add -A'), { ...process.env, PROJECT_MEMORY_LESSONS: 'edit' })) === SAID(), 'another value of PROJECT_MEMORY_LESSONS leaves the said line');
   // The hook never sets an exit code but 0.
   const code = readFileSync(HOOK, 'utf8');
   ok(!/process\.exit\s*\(/.test(code) && (code.match(/exitCode\s*=\s*[^;\n]*/g) ?? []).length > 0 && (code.match(/exitCode\s*=\s*[^;\n]*/g) ?? []).every((x) => /=\s*0$/.test(x.trim())), 'no code path in the hook sets an exit code but 0');

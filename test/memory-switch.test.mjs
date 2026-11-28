@@ -285,6 +285,13 @@ tier();
     writeFileSync(join(pm, '.enforce-log'), did('stage-by-name.md', 1, 'b1') + did('stage-by-name.md', 1, 'b1') + did('stage-by-name.md', 2, 'b2') + did('stage-by-name.md', 2, 's1') + did('stage-by-name.md', 3, 'w1') + did('stage-by-name.md', 40, 'b9'));
     r = await run(['enforce', 'status', '--store', pm]);
     ok(r.stdout.split('\n').includes('in 30 days: 2 blocked, 1 said, 1 watched') && r.stdout.split('\n').includes('may block: my rule.md, stage-by-name.md') && /^stage-by-name\.md +4 hits in 30 days/m.test(r.stdout) && r.stdout.trim().split('\n').at(-1) === 'To see the commands, run `memory enforce replay <note>`.', `status counts the calls by what the hook did and names the rules that may block (got ${r.stdout})`);
+    // Two switches that stop every block: status says so instead of naming the rules that "may block".
+    for (const [name, value, line] of [['PROJECT_MEMORY_RECALL', '0', 'PROJECT_MEMORY_RECALL=0: requests are not saved, so no rule blocks'], ['PROJECT_MEMORY_ENFORCE', 'watch', 'PROJECT_MEMORY_ENFORCE=watch: every rule only watches']]) {
+      process.env[name] = value; try { r = await run(['enforce', 'status', '--store', pm]); } finally { delete process.env[name]; }
+      ok(r.stdout.split('\n').includes(line) && !/^may block:/m.test(r.stdout) && r.stdout.split('\n').includes('in 30 days: 2 blocked, 1 said, 1 watched'), `${name}=${value}: status says no rule blocks (got ${r.stdout})`);
+    }
+    process.env.PROJECT_MEMORY_ENFORCE = 'on'; try { r = await run(['enforce', 'status', '--store', pm]); } finally { delete process.env.PROJECT_MEMORY_ENFORCE; }
+    ok(r.stdout.split('\n').includes('may block: my rule.md, stage-by-name.md'), 'another value of PROJECT_MEMORY_ENFORCE changes nothing');
     // A rule whose text changed, a note that lost its instead: no longer may block, and status says so.
     writeFileSync(join(pm, 'stage-by-name.md'), ins.replace('has: [-A, --all, .]', 'has: [-A]'));
     writeFileSync(join(pm, 'my rule.md'), ins.replace('Stage files by name', 'My rule').replace('instead: git add <the files by name>\n', ''));
