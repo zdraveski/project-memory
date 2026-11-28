@@ -182,7 +182,7 @@ function walk(raw) {
         }
       }
       // A notification is a user record's text (a string or text blocks), never
-      // a tool result: one scan, not two that hide each other from a mutant.
+      // a tool result: one scan, not two that hide each other.
       for (const hit of t.matchAll(DONE)) s.running.delete(hit[1]);
     } else if (r.type === 'assistant') {
       if (t) s.said = t;

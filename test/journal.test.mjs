@@ -7,7 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert';
 import { createHash } from 'node:crypto';
-import { tempHome, storeFor, tool, slug, quick, fastClock } from './harness.mjs';
+import { tempHome, storeFor, tool, slug } from './harness.mjs';
 
 const { home, env } = tempHome('jr-test-');
 const { entryOf, render, parseDay, record, dayFile, days, write, sweep, backfill, entries, forget, unwritten, holds, summary, subagent, firstDay, keptUnder, due: isDue, IMPORT_SEGMENT } = await import('../src/journal.mjs');
@@ -446,7 +446,7 @@ const rec = (type, id, ts, text, cwd = scwd) => JSON.stringify({ type, uuid: `${
   message: { role: type, content: type === 'user' ? text : [{ type: 'text', text }] } });
 const say = (id, ts, ask, reply) => appendFileSync(tp(id), [rec('user', id, ts, ask), ...(reply ? [rec('assistant', id, ts, reply)] : [])].join('\n') + '\n');
 const payload = (id, last) => JSON.stringify({ cwd: scwd, transcript_path: tp(id), session_id: id, hook_event_name: 'Stop', last_assistant_message: last });
-// A Stop takes ~0.1 s; one that loops (a mutant's) is killed after a minute, and its test fails (R12).
+// A Stop takes ~0.1 s; one that loops is killed after a minute, and its test fails (R12).
 const hung = (what) => new Error(`a Stop did not finish in 60 s (${what}): it loops`);
 const stop = (id, last) => { const r = spawnSync(process.execPath, [TIER, '--stop'], { env, input: payload(id, last), encoding: 'utf8', timeout: 60e3 }); if (r.error?.code === 'ETIMEDOUT' || r.signal) throw hung(r.error?.code ?? r.signal); return r; };
 const stopNow = (id) => new Promise((done) => { const c = spawn(process.execPath, [TIER, '--stop'], { env, stdio: ['pipe', 'ignore', 'ignore'], timeout: 60e3 }); c.on('exit', (code, signal) => { if (signal) throw hung(signal); done(code); }); c.stdin.end(payload(id)); });
@@ -554,7 +554,7 @@ const [A, B, C, D, X] = ['1', '2', '3', '4', '5'].map(sid);
   stop(A);
   ok(!existsSync(failed) && of(A).some((e) => e.asked === 'third question'), 'the next good write clears it');
 }
-if (!quick) {
+{
   for (let i = 0; i < 10; i++) {
     const ts = `2026-10-28T11:${String(i).padStart(2, '0')}:00Z`;
     for (const id of [C, D]) say(id, ts, `${id.slice(0, 1)} question ${i}`, `answer ${i}`);
@@ -644,7 +644,7 @@ if (!quick) {
   stop(Y);
   const swept = readFileSync(join(sdir, 'journal', '.checked'), 'utf8').split(/\r?\n/).includes(`${slug(scwd)}/${Y} 0 swept`), was = tags().includes(y);
   writeFileSync(list, tags().filter((t) => t && t !== y).join('\n') + '\n');
-  // An entry recorded after the sweep, by a Stop before this fix, goes too (mutant bce69c577aa4).
+  // An entry recorded after the sweep, by a Stop before this fix, goes too.
   record(sdir, tp(Y), [turn({ at: '2026-10-28 16:01', id: 'ya-leaked', ask: 'leaked before the fix' })]);
   // Now, so a leaked turn would be the briefing's last session (it names one of the last 7 days).
   const now = new Date(Date.now() - 60e3).toISOString();
@@ -682,9 +682,9 @@ if (!quick) {
   const N = sid('n'), hf = join(sdir, 'handoff.md'), hd = () => (existsSync(hf) ? readFileSync(hf, 'utf8') : ''), lock = join(sdir, '.lock');
   say(N, '2026-10-28T17:00:00Z', 'the narwhal budget is 300', 'noted the narwhal budget');
   const key = `${N.slice(0, 8)}-${uuid - 1}`;
-  // The busy Stop waits the lock out (2 s, then the import's): it writes nothing, the state the rest starts from, so --mutant skips only it.
+  // The busy Stop waits the lock out (2 s, then the import's): it writes nothing, the state the rest starts from.
   mkdirSync(lock);
-  try { if (!quick) stop(N); } finally { rmSync(lock, { recursive: true }); }
+  try { stop(N); } finally { rmSync(lock, { recursive: true }); }
   const skipped = !of(N).length && !hd().includes('narwhal');
   const r = spawnSync(process.execPath, [tool('src/memory.mjs'), 'forget', '--key', key, '--yes', '--store', sdir], { env, encoding: 'utf8', timeout: 60e3 });
   stop(N);
@@ -1155,7 +1155,7 @@ if (process.platform === 'win32') {
   ok(days(d).join() === was && asks(d).join() === 'asked at no time', `an imported turn whose time won't parse is journaled on its transcript's day (got ${days(d)}, want ${was})`);
 }
 // The Stop, as Claude Code runs it, on a conversation with a 70 MB tool result.
-if (!quick) {
+{
   const [r, d] = repo('huge'), H = sid('h'), S = sid('s'), p = join(projects, slug(r), `${H}.jsonl`), ps = join(projects, slug(r), `${S}.jsonl`);
   const [pre, post] = JSON.stringify({ type: 'user', uuid: 'h-big', sessionId: H, cwd: r, timestamp: '2026-09-03T10:01:00Z',
     message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: '@' }] } }).split('@');
@@ -1394,8 +1394,8 @@ mkdirSync(join(projects, 'C--proj'), { recursive: true }); writeFileSync(join(pr
   ok(hits([], { conversation: 'bbbbbbbb' }) === 'f-4', `--conversation alone matches that conversation's entries (got ${hits([], { conversation: 'bbbbbbbb' })})`);
   ok(hits([], { keys: ['f-2'] }) === 'f-2' && hits(['mango'], { keys: ['f-2', 'f-3'] }) === 'f-3', `keys pick those entries, with the other filters (got ${hits([], { keys: ['f-2'] })}; ${hits(['mango'], { keys: ['f-2', 'f-3'] })})`);
   ok(text() === before && !existsSync(list), 'without apply nothing goes');
-  mkdirSync(join(d, '.lock'));   // another hook's; waited out on a fast clock under --mutant
-  const busy = (quick ? fastClock : (f) => f())(() => forget(d, ['mango'], { apply: true }));
+  mkdirSync(join(d, '.lock'));   // another hook's; waited out on a fast clock
+  const busy = ((f) => f())(() => forget(d, ['mango'], { apply: true }));
   rmSync(join(d, '.lock'), { recursive: true });
   ok(busy === null && text() === before && !existsSync(list), `while another holds the store's lock, nothing goes (got ${JSON.stringify(busy)})`);
   const r = forget(d, ['mango'], { until: '2026-10-20', apply: true });
@@ -1576,7 +1576,7 @@ mkdirSync(join(projects, 'C--proj'), { recursive: true }); writeFileSync(join(pr
     `a backfill reading the conversation again brings no forgotten entry back (got ${gone}, ${JSON.stringify(again)}, ${asks(d)})`);
 }
 
-// --- edges of journal.mjs: what the automatic mutants of its comparisons and retries change -----
+// --- edges of journal.mjs: the edges of its comparisons and retries -----
 const tagsOf = (d) => { try { return readFileSync(join(d, '.private-sessions'), 'utf8').split(/\r?\n/); } catch { return []; } };
 // A second writer, simulated: each time (up to `times`) our copy of `file` is about to be renamed
 // over it, a line is appended to it, so the write loses. Returns how many copies were written.
@@ -1864,7 +1864,7 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
   const alloc = Buffer.allocUnsafe, sizes = [];
   Buffer.allocUnsafe = (n, ...a) => { sizes.push(n); return alloc.call(Buffer, n === 1 << 20 ? 16 : n, ...a); };
   try { fill(d, { segment: seg, budgetMs: 4000 /* a bound, ~1000x the real cost; a loop spends all of it */ }); } finally { Buffer.allocUnsafe = alloc; }
-  // The only observable for the buffer's size (mutant 0f3146e9b153): update with the constant in past().
+  // The only observable for the buffer's size: update with the constant in past().
   ok(sizes.includes(1 << 20), `a line is passed over in 1 MB reads (got ${[...new Set(sizes)]})`);
   ok(asks(d).join() === 'question 0,question 3', `a line passed over is passed to its end, the next one whole (got ${asks(d)})`);
 }
@@ -1921,7 +1921,7 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
   record(d, p, [turn({ at: '2026-09-01 10:02', id: 'yc-leaked', ask: 'leaked before the fix', cwd: r })]);
   appendFileSync(p, exchange(W, r, 2)); utimesSync(p, ago(1), ago(1)); due(d);
   fill(d);
-  // Nor is it tagged memory-off on the way (mutant 178d36804841): its live Stops would skip the look that tags it private again.
+  // Nor is it tagged memory-off on the way: its live Stops would skip the look that tags it private again.
   let off = ''; try { off = readFileSync(join(projects, '.memory-off'), 'utf8'); } catch {}
   ok(was && !asks(d).includes('question 2') && !off.includes('yc'.repeat(4)), `a swept conversation whose tag was lost keeps out what it grew by with no live Stop (got ${was}, ${asks(d)}, memory-off ${off.includes('yc'.repeat(4))})`);
   ok(!asks(d).length && tagsOf(d).includes('yc'.repeat(4)), `and what an earlier version saved of it goes, the conversation tagged private again (got ${asks(d)}, ${tagsOf(d).includes('yc'.repeat(4))})`);
@@ -2158,7 +2158,7 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
     writeFileSync(ag, r('user', 'l-a', 2, 'task late') + '\n');
     ok(subagent({ ...input, agent_id: 'late', transcript_path: mb, agent_transcript_path: ag, last_assistant_message: 'Gnu Ltd owes pay' }) === false && !entries([sd]).some((x) => /Gnu Ltd/.test(JSON.stringify(x))), 'an agent started in a private turn cut off by the tail is not saved when a later plain turn is open');
   }
-  // 1.5.2 mutants: the edges of "the turn open when the agent started".
+  // 1.5.2: the edges of "the turn open when the agent started".
   {
     const base = Date.parse('2026-06-03T10:00:00Z'), iso = (s) => new Date(base + s * 1000).toISOString();
     const rec = (type, uuid, s, content) => JSON.stringify({ type, uuid, timestamp: iso(s), cwd: 'C:\\journal-subagent', message: { role: type, content } });
@@ -2186,7 +2186,7 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
   ok(holds(e('cafe\u0301'), 'caf\u00e9') && holds(e('caf\u00e9'), 'cafe\u0301'), 'holds: composed and decomposed accents hold each other');
 }
 
-// Mutation holes in entryOf, page(), drop() and record(): the caps' edges, the file's exact bytes, a copy beside, and subagent()'s returns.
+// Edges of entryOf, page(), drop() and record(): the caps' edges, the file's exact bytes, a copy beside, and subagent()'s returns.
 {
   const said = (s, c = []) => entryOf(turn({ said: s, did: undefined, ran: c }), T);
   const exact = 'S'.repeat(50000);
@@ -2275,7 +2275,7 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
   ok(r === false && existsSync(fail) && readFileSync(fail, 'utf8').includes('the store was busy'), `a report that meets a busy lock is lost and the failure says the store was busy (got ${r})`);
 }
 
-// Mutation holes in the look at the folders and in what an import lists.
+// Edges of the look at the folders and in what an import lists.
 {
   // A folder that won't list, first in the order the look walks, still lets the next one import.
   const [r, d] = repo('seenfirst'), broken = join(projects, `${slug(r)}-aaa`);

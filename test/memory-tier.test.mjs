@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert';
 import { createHash } from 'node:crypto';
-import { tool, tempDir, tempHome, pointers, quick, capture } from './harness.mjs';
+import { tool, tempDir, tempHome, pointers, capture } from './harness.mjs';
 
 const TOOL = tool('src/memory-tier.mjs');
 let checks = 0;
@@ -22,7 +22,7 @@ const ok = (cond, msg) => { assert(cond, msg); checks++; };
 // spawns one: --pause, the busy preload Stop, a real lock, a run through a
 // symlink or from a copy beside a broken module, another PATH, the nudge
 // written to stdout, and how the process exits. Loaded under a throwaway
-// HOME: a break in its entry's guard runs it here, and the mutation run's
+// HOME: a break in its entry's guard runs it here, and the
 // suites start with the real one.
 tempHome('memtier-load-');
 const tierMain = (await import(pathToFileURL(TOOL).href)).main;
@@ -165,7 +165,7 @@ await run();
 ok(statSync(join(dir, 'MEMORY.md')).mtimeMs === mt2, 'a pass that would only reorder lines leaves the index alone');
 
 // Another hook holding the store: this pass waits, then stands down.
-if (!quick) {
+{
   mkdirSync(join(dir, '.lock'));
   ok(/busy/.test(await run()), 'a store another hook holds is left alone, and said so');
   rmdirSync(join(dir, '.lock'));
@@ -186,7 +186,7 @@ const pause = (d) => {
   const ready = new Promise((res) => { child.stderr.on('data', (b) => { if (String(b).includes('paused')) res(); }); closed.then(res); });
   return { ready, closed };
 };
-if (!quick) {
+{
   const paused = pause(dir);
   await paused.ready;
   writeFileSync(join(dir, 'MEMORY.md'), readFileSync(join(dir, 'MEMORY.md'), 'utf8') + added + '\n');
@@ -749,7 +749,7 @@ rmSync(hpath);
 // the store held waits once more, after a pause (defect hunt 1.3.2, C5). The lock here is held through the whole first wait and
 // let go at the retry's first look, found by the pause before it (tries come 25 ms apart): a holder on a 2.6 s timer let go too
 // late on a loaded Windows runner, past the retry's wait too (CI, 2026-11-26).
-if (!quick) {
+{
   const lock = join(root, 'proj-two', 'memory', '.lock'), tp = join(root, 'proj-two', 'held.jsonl'), failed = join(root, '.handoff-failed-proj-two');
   const rec = (type, text) => JSON.stringify({ type, timestamp: new Date().toISOString(), message: { content: [{ type: 'text', text }] } });
   writeFileSync(tp, rec('user', 'held-turn question') + '\n' + rec('assistant', 'held-turn answer') + '\n');
@@ -763,7 +763,7 @@ if (!quick) {
   ok(r.status === 0 && prev - first >= 2000 && existsSync(h) && readFileSync(h, 'utf8').includes('held-turn question'),
     `--stop: a store held a little longer than one wait still gets the turn (held ${prev - first} ms; got ${r.stdout}${existsSync(failed) ? readFileSync(failed, 'utf8') : ''})`);
 }
-// The same retry without the 2.6 s wait (the mutants run quick): a preload refuses the first `.lock` and steps the clock past its
+// The same retry without the 2.6 s wait (a fast clock): a preload refuses the first `.lock` and steps the clock past its
 // wait, so the first try is busy at once; the retry gets the lock, and the turn is saved.
 {
   const tp = join(root, 'proj-two', 'retry.jsonl'), pre = join(tempDir('memtier-retry-'), 'retry.cjs');
@@ -778,7 +778,7 @@ require('node:module').syncBuiltinESMExports();
   ok(r.status === 0 && readFileSync(join(root, 'proj-two', 'memory', 'handoff.md'), 'utf8').includes('retried-turn question'), `--stop: a first try that finds the store held is tried once more, and the turn saved (got ${r.status} ${r.stdout}${r.stderr})`);
 }
 // A Stop that finds the store held on both tries saved nothing, wrote no failure file, and deleted an older one (1.5.2).
-if (!quick) {
+{
   const lock = join(root, 'proj-two', 'memory', '.lock'), tp = join(root, 'proj-two', 'busy2.jsonl'), failed = join(root, '.handoff-failed-proj-two');
   const rec = (type, text) => JSON.stringify({ type, timestamp: new Date().toISOString(), message: { content: [{ type: 'text', text }] } });
   writeFileSync(tp, rec('user', 'busy-twice question') + '\n' + rec('assistant', 'busy-twice answer') + '\n');
@@ -1020,7 +1020,7 @@ writeFileSync(join(five, 'MEMORY.md'), readFileSync(join(five, 'MEMORY.md'), 'ut
 utimesSync(join(five, 'MEMORY.md'), tenMin, tenMin);   // an index this old reports a missing target at once
 // Held, its open fails busy: made so by a preload in that Stop, on every
 // system. A real lock, this process's or PowerShell's, held on GitHub's test
-// machines but not on its mutate machines, and the mutant lived (2026-10-30).
+// machines but not on every machine (2026-10-30).
 // The new note: one the pass before read is not read again (.facts).
 const busy = join(tempDir('memtier-busy-'), 'busy.cjs');
 writeFileSync(busy, `const fs = require('node:fs'), open = fs.openSync, hit = ${JSON.stringify(busy + '.hit')};
@@ -1038,10 +1038,10 @@ ok(existsSync(busy + '.hit'), 'a Stop reading a memory held open finds it busy')
 await stop('proj-five');
 ok(existsSync(stamp('proj-five')) && !existsSync(join(five, '.health')), 'a memory held open for one Stop leaves no lasting alarm');
 // The same with a real lock, where the machine holds one: PowerShell opens the
-// file sharing nothing. GitHub's mutate machines do not hold it (2026-10-30),
+// file sharing nothing. some GitHub machines do not hold it (2026-10-30),
 // so there it is skipped, and CI's Windows test jobs set REAL_LOCKS to require it.
 // Every Stop here a process: a real process against a real lock.
-if (!quick && process.platform === 'win32') {
+if (process.platform === 'win32') {
   store('proj-lock');
   const lockd = join(root, 'proj-lock', 'memory');
   for (const f of ['a.md', 'MEMORY.md']) utimesSync(join(lockd, f), tenMin, tenMin);
@@ -1216,7 +1216,7 @@ ok(r.status === 0, `--stop: a transcript path that is no string still exits 0 (g
   noteIn(back, 'pinned', '\n  tier: hot');
   writeFileSync(join(back, 'MEMORY.md'), '# Index\n');
   writeFileSync(join(back, 'MEMORY-archive.md'), '# Archive\n\n- [Pinned](pinned.md) — the hand-written hook\n');
-  if (!quick) {
+  {
     const held = pause(back);
     await held.ready;
     writeFileSync(join(back, 'MEMORY.md'), '# Index\n\nWritten by the model during the pass.\n');
@@ -1262,7 +1262,7 @@ ok(r.status === 0, `--stop: a transcript path that is no string still exits 0 (g
   // dated ahead of the clock is as stale as one long behind it.
   // Dated at a fixed time, not the clock less 11 minutes: that left a minute
   // between the lock and the 10-minute line, read twice from the wall clock,
-  // and a GitHub mutate machine read it as busy once on the right code
+  // and a GitHub machine read it as busy once on the right code
   // (2026-10-30). The 10-minute line itself is checked on a held clock below.
   const gitDir = join(root, '.git'), longDead = new Date('2001-01-01T00:00:00Z');
   writeFileSync(join(gitDir, 'HEAD.lock'), '');
@@ -1695,7 +1695,7 @@ ok(r.status === 0, `--stop: a transcript path that is no string still exits 0 (g
 // Nothing due to import (a look within the half hour): the Stop does not try
 // the store's lock for it. Under contention it waited for the lock a second
 // time to learn there was nothing to do (4.2 s, P1 hunt, 2026-10-29). Seen
-// without a clock (a timed bound flips under the mutation run's load): a
+// without a clock (a timed bound flips under load): a
 // killed hook's stale lock goes only when a hook tries the lock. The
 // transcript is gone, so the handoff tries none.
 {
@@ -1854,7 +1854,7 @@ ok(r.status === 0, `--stop: a transcript path that is no string still exits 0 (g
   ok((m10.match(/\]\(rule-/g) || []).length + (a10.match(/\]\(rule-/g) || []).length === 100, 'and every one of them is still in the index or the archive');
 }
 
-// --- the automatic mutants: edges, exact sizes and failures made on purpose -----
+// --- edges, exact sizes and failures made on purpose -----
 // Each check below sits on one line's boundary or one failing call, where the
 // real code and its one-character break give the same answer almost everywhere.
 {
@@ -2302,7 +2302,7 @@ require('node:module').syncBuiltinESMExports();
 }
 // A Stop waits 2 s for its locks in all, not 2 s for each: with another hook holding its store's and the shared one's, it
 // waited for its handoff, the journal's import and both tidy-ups, 8 s (audit H-F2). Slow: the wait is real.
-if (!quick) {
+{
   const d = store('proj-wait');
   writeFileSync(join(root, 'proj-wait', 'session.jsonl'), '');
   writeFileSync(join(shared, 'wait.md'), '---\nname: wait\ndescription: "wait"\n---\nbody\n');
@@ -2312,13 +2312,13 @@ if (!quick) {
   let ms = Infinity;
   try { for (let i = 0; i < 3 && ms >= 6000; i++) { const t0 = Date.now(); await stop('proj-wait'); ms = Math.min(ms, Date.now() - t0); } }
   finally { rmdirSync(join(d, '.lock')); rmdirSync(join(shared, '.lock')); }
-  // 6 s, not 3.5: a busy Windows runner took 4.1 s (1.3.1 mutant run); the bug waited 8 s.
+  // 6 s, not 3.5: a busy Windows runner took 4.1 s (1.3.1); the bug waited 8 s.
   ok(ms < 6000, `--stop: with its locks held it waits about 2 s in all (took ${ms} ms)`);
   rmSync(join(shared, 'wait.md'));
 }
 // A note written while a pass runs is not in that pass's stamp, so the next turn takes it up: stamped from a look after the
 // pass, it waited for the next change or the next day. --pause holds the pass open, which only a process does.
-if (!quick) {
+{
   const d = store('proj-mid');
   for (const f of ['a.md', 'MEMORY.md']) utimesSync(join(d, f), tenMin, tenMin);
   writeFileSync(join(root, 'proj-mid', 'session.jsonl'), '');

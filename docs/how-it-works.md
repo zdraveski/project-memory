@@ -1434,8 +1434,8 @@ catch up on conversations Claude Code has not yet deleted.
   Node 26.
 - The snapshot repository only grows.
 - The suite is 24 test files and about 3,500 checks. Each pull request runs
-  them on all three systems, with a sign-off check; the mutation tests and
-  the long fuzz run by hand.
+  them on all three systems, with a sign-off check; the long
+  fuzz runs by hand.
 
 The design documents, with the measurements behind these numbers, are in
 [`docs/specs/`](specs/).

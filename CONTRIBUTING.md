@@ -34,7 +34,7 @@ Where things live:
 
 - `src/`: the plugin itself, the hooks and the memory tool. This is the code that ships.
 - `test/`: the test suites, their harness, and the soak and break runs.
-- `tools/`: the developer tools (check, mutants, fuzzer, benchmarks, deploy). Not shipped.
+- `tools/`: the developer tools (check, fuzzer, benchmarks, deploy). Not shipped.
 - `docs/`: how it works, the specs and the plans.
 
 ## Tests
@@ -68,7 +68,7 @@ that fails stops at the first failed check, prints that check's message
 CI ([`test.yml`](.github/workflows/test.yml)) runs `node tools/check.mjs`,
 every suite (`node tools/suites.mjs`, in parallel) and `node tools/survive.mjs` (which facts of a session the briefing after
 a compaction still carries; it exits 1 if one is lost) on every pull request
-and every push to `master`, in four test jobs (and Linux once more in New York time). CI runs no mutants, fuzz or lints: those tools are for a bug hunt by hand.
+and every push to `master`, in four test jobs (and Linux once more in New York time). CI runs no fuzz or lints: those tools are for a bug hunt by hand.
 Linux with Node 22, Windows with Node 22 and 24, and macOS with Node 26. A pull request
 can't merge until the Linux 22, Windows 24 and macOS 26 jobs and the dco check pass (Windows 22, the oldest Node the README promises, is not required). Each job's log on GitHub shows the same lines as a run here.
 
@@ -76,14 +76,9 @@ Beyond the suites:
 
 - `node tools/check.mjs` is the quick check for every edit. Every `.mjs` and `.json` file parses, no
   file imports a name it never uses, and the suites of the files changed since
-  the last commit run in `--mutant` mode, in UTC and in New York time (GitHub's
+  the last commit run, in UTC and in New York time (GitHub's
   machines run in UTC, where a test of local midnight once checked nothing).
-  `--full`, by hand, adds the rest: every mutant's
-  find-text is in its file once, the mutants on the changed lines run,
-  hand-written first, then the automatic ones (`--no-auto` skips those); a
-  survivor fails the check, and so does a `tools/mutate.mjs` run that exits non-zero.
-  Then it lists changed code lines no mutant covers, and after a change to a
-  hook's code it fuzzes for 20 seconds.
+  `--full`, by hand, adds a 20-second fuzz after a change to a hook's code.
   Seconds for most files, a minute or two after a change to `memory.mjs` or
   `store.mjs`. CI runs it in every job, where nothing has changed and it
   takes a few seconds. To run it before every commit of yours:
@@ -128,40 +123,7 @@ Beyond the suites:
   ran and the first lines of the larger blocks that never ran: where the
   fuzz cannot find a bug because it never goes. Nothing runs it
   automatically.
-- `node tools/mutate.mjs [text...]` breaks one rule at a time and expects a suite to
-  fail: all mutants, or those whose label contains one of the texts. Every mutant
-  must be killed. The mutants are in `tools/mutants/`, one file per source file;
-  the table in `tools/mutate.mjs` names the suite that must catch them. Each is a
-  label and a pair, the text to find and what to put in its place. No change or
-  release needs the mutants run or kept up to date: the tool stays for when
-  someone asks. Each suite runs with `--mutant`, which skips its slow blocks (a held lock waited out, a race, a big fixture, a clock;
-  `quick` in `harness.mjs`); a mutant only those blocks kill is marked
-  `{ full: true }` and runs its whole suite. The full run took 65 minutes on
-  a 4-core Windows machine (2026-10-29), half of it the ~200 mutants
-  `memory-*.test.mjs` checks. `--changed a,b` runs only the groups whose source,
-  suite or file in `tools/mutants/` is among those; `--shard i/n` runs every n-th mutant from
-  the i-th. `--list` prints the selected labels and runs nothing. The last
-  line names every mutant that survived.
-  `--auto` adds the automatic mutants to the hand-written ones. `tools/automut.mjs`
-  makes them from the code, with eight operators: equality, boundary, logic,
-  boolean, not, number 0-9, condition and statement. Each has an id, printed
-  as `[id]` on its result line. `--auto-lines <file>:<n>,<n>;<file>:<n>` runs
-  only the automatic mutants on those lines; an empty or missing value
-  selects none, and a malformed one exits 1. Label texts filter hand-written
-  and automatic labels alike, and so do `--changed` and `--shard`. A mutant
-  whose file does not parse is `STILLBORN`: counted apart, never a kill. One
-  whose id is in `tools/automut-ignore.txt` is `IGNORED`; the file has a line
-  `<id> <reason>` for each, and `#` lines are comments. An id listed there
-  with no mutant prints `stale ignore: <id>`. The last line reads
-  `all M mutants killed; K stillborn, I ignored`, or `N of M mutant(s)
-  survived: ...; K stillborn, I ignored`. It exits 1 when any mutant run is
-  not a kill: one that survived, one the clock cut off (`TIMED OUT`) and one
-  whose find-text no longer matches once (`MUTATION DID NOT APPLY`,
-  `FIND-TEXT NOT UNIQUE`) are all named there as survivors. A suite that
-  fails unmutated stops the run with exit 1 too. A stillborn or ignored
-  mutant never does.
-- `node tools/deploy.mjs` skips the mutation check and trusts CI for the suites; with `--full` it runs every
-  mutant here, about 65 minutes. `--tiering-change` skips the comparison of
+- `node tools/deploy.mjs` trusts CI for the suites. `--tiering-change` skips the comparison of
   the tidy-up's dry run with the live copy's, for a change meant to alter tiering.
 - `node test/memory-tier.soak.mjs [store] [--days N]` copies a store (by default the largest
   on the machine) to a temp folder, then simulates 30 days (or N) of new notes and
@@ -319,7 +281,7 @@ A patch (X.Y.Z with Z above 0) is one pull request, and merging it is the releas
 
 A check bound by wall-clock time (a hook within 400 ms, code that must stay
 linear) goes in a `test/*-timed.test.mjs` file, named under its source in
-`tools/mutate.mjs`: the suites run side by side, a core left free, and the
+`sourceSuites` in `tools/suites.mjs`: the suites run side by side, a core left free, and the
 timed files after them, one at a time, so a limit measures the code and not
 the other suites. The limit is not raised for it.
 
@@ -327,14 +289,14 @@ A minor or major release takes the same steps up to the merge, then is
 published by hand: tag the merge commit `vX.Y.Z` and publish a GitHub release
 with a title naming its headline and the version's changelog section; the
 `release` workflow attaches the files. Before either kind, look at the last
-scheduled `fuzz` and `mutate` runs; a failure there is fixed first.
+run of the `test` workflow on `master`; a failure there is fixed first.
 
 ## The author's setup
 
 The author keeps this repository at `~/.claude/hooks` and runs the hooks from
 a checked copy. `node tools/deploy.mjs` runs only on `master` with nothing
 uncommitted. It checks that CI's `test` workflow passed on that exact commit (`--local-tests` runs the suites here instead), then runs the soak and the break harness
-(with `--full`, the mutation check too), then compares a dry run of the tidy-up
+then compares a dry run of the tidy-up
 with the live copy's, and copies the plugin to `~/.claude/hooks-live`, which also serves as a local
 marketplace the plugin is installed from. It doesn't run the validator or the
 benchmark. None of this is needed to use or to change the plugin.

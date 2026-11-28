@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, rmSync,
 import { execFileSync, spawnSync, spawn } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import assert from 'node:assert';
-import { tool, tempHome, tempDir, storeFor, quick } from './harness.mjs';
+import { tool, tempHome, tempDir, storeFor } from './harness.mjs';
 
 const GATE = tool('src/compact-gate.mjs'), STOP = [tool('src/memory-tier.mjs'), '--stop'], BRIEFING = tool('src/briefing.mjs');
 const { home, env } = tempHome('cg-test-');
@@ -307,7 +307,7 @@ ok(/f24\.py, and 5 earlier/.test(wide) && /[\s,]f5\.py/.test(wide) && !/[\s,]f4\
 
 // 8. Another hook holding the store past the lock wait is named as that, not as
 // a store with no handoff.md (final review, 2026-10-26).
-if (!quick) {
+{
   write(user('build it'), asst('running', 965_000, 'tool_use'));
   mkdirSync(join(dir, '.lock'));
   const heldGate = spawnSync(process.execPath, [GATE], { input: JSON.stringify({ cwd, transcript_path: transcript, trigger: 'auto', session_id: 's1' }), env, encoding: 'utf8' });
@@ -411,7 +411,7 @@ ok(stop('s9') === null && stop('s9') === null, 'a nudge that cannot be recorded 
 rmSync(nudgeDir, { force: true });
 // A tool result of launches with no output file each: every one read on to the
 // end, 9 s over 520 KB on every Stop.
-if (!quick) {
+{
   // The gate on the transcript before the 40,000 launches is the baseline, a machine's own cost of starting Node and the gate (audit #18):
   // only the time past it counts. 100 times the baseline let a gate that read every launch to the end pass.
   // Each the best of up to 3 runs (the second stops once under the bound): one spawn of each failed on busy runners.

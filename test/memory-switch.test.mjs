@@ -1,4 +1,4 @@
-// Self-check for memory.mjs, part 3 of 3: incognito, memory off and on, the search filters, enforce replay, and the edges the automatic mutants found.
+// Self-check for memory.mjs, part 3 of 3: incognito, memory off and on, the search filters, enforce replay, and edge cases.
 import fs, { mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync, utimesSync, rmSync, symlinkSync, readdirSync, chmodSync, renameSync, statSync, appendFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { spawnSync } from 'node:child_process';

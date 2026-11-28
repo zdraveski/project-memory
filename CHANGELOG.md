@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Mutation testing is removed.** `tools/mutate.mjs` and its mutant tables are gone, and CI and `check.mjs` run the tests only.
+
 ### Search
 
 - **`memory search` lists exact matches first.** A flag (`-A`), a path, a dotted name, an error code or a quoted phrase is matched as typed, in notes and in the journal (request, files, commands and answer), and its hits carry an `exact:` line. `--words` gives the old word ranking alone.
