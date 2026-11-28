@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Test isolation
+
+- **A suite no longer writes into the developer's own repository or reads their opt-in switches.** `notes-health.test.mjs` takes a throwaway HOME and drops `GIT_DIR` (under a pre-commit hook its fixture commits used to land in the hook's repository), `tempHome()` also clears `PROJECT_MEMORY_LESSONS` and `PROJECT_MEMORY_BRIEFING` (`recall-hook` and `sessions` failed on a machine that had set them), and the header of `tools/suites.mjs` says what it really does: each suite makes its own HOME.
+
 ## 1.7.0 (2026-11-28)
 
 A feature release: project-memory now learns from mistakes. A lesson note can say which files and which kinds of command it is about, and Claude is shown it just before the edit or the command. Each reply judges the lessons shown, and a lesson that keeps failing is retired. Only the lessons before a risky command are on by default; the rest wait behind `PROJECT_MEMORY_LESSONS`, so the rest changes only as the next group says until you switch it on.
