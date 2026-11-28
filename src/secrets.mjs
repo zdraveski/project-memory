@@ -46,7 +46,13 @@ const named = (n) => {
   return ps.some((p) => /^(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASS|PWD)$/.test(p)) && !/^(?:FILE|PATH|DIR|NAME|ID)$/.test(ps.at(-1));
 };
 // A variable's name that ENDS in the secret word (JWT_SECRET, DB_PASS, apiKey), for a literal default: KEY_PREFIX or SECRET_REGION is a setting.
-const endsNamed = (n) => /^(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASS|PWD)$/.test(n.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().split(/[_.-]/).at(-1));
+// Trailing environment, version or kind words do not change it: SECRET_KEY_BASE, API_KEY_V2, apiKeyProd, PASSWORD_HASH are still secrets.
+const TAIL = /^(?:BASE|PROD|PRODUCTION|LIVE|TEST|DEV|STAGING|STAGE|HASH|V?\d+)$/;
+const endsNamed = (n) => {
+  const parts = n.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().split(/[_.-]/).filter(Boolean);
+  while (parts.length > 1 && TAIL.test(parts.at(-1))) parts.pop();
+  return /^(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASS|PWD)$/.test(parts.at(-1));
+};
 // A PHP/Laravel validation rule ('required|min:8'), no secret.
 const RULES = /^(?:required|nullable|string|confirmed|sometimes|present|filled|bail|array|email|numeric|integer|alpha|alpha_num|alpha_dash|current_password|min|max|size|same|different|between|regex|unique|exists)(?::[\w,.-]+)?(?:\|(?:required|nullable|string|confirmed|sometimes|present|filled|bail|array|email|numeric|integer|alpha|alpha_num|alpha_dash|current_password|min|max|size|same|different|between|regex|unique|exists)(?::[\w,.-]+)?)*$/;
 // A number under a count's name (TOKEN_LIMIT, MAX_TOKEN, SECRET_PORT): no
