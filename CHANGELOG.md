@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.7.1 (2026-11-28)
+
+A bug-fix release: secrets in two more shapes are cut, lessons show for the usual spellings of a risky command and no longer vanish when the block is long, `memory forget` only looks unless you add `--yes`, and the doctor reads the worktree you are in.
+
+### Secrets
+
+- **A single-quoted password that starts with `$` or `~` is now cut** after `--password`, `-p`, `curl -u` and `sshpass -p` (the shell expands nothing in single quotes); double-quoted references and a whole `'${NAME}'`, `'$NAME'` in capitals, `'$(cmd)'` or `'~/path'` stay kept.
+- **A literal fallback after an env lookup is now cut:** `process.env.JWT_SECRET || '...'`, `os.environ.get("DB_PASS", "...")`, and `os.getenv(...)` under a name holding a secret word (`KEY`, `SECRET`, `TOKEN`, `PASS`, `PASSWD`, `PASSWORD`, `PWD`, `PASSPHRASE`, `CREDENTIALS`), unless the name ends in a setting word such as `_PREFIX`, `_REGION`, `_HEADER` or `_URL` (an unknown name is cut), at 6+ characters with a digit or a symbol. A short default such as `|| 'dev'` stays. The shell form `${NAME:-...}` was already cut by an older rule under any name holding `SECRET` or `PASSWORD`, `${SECRET_REGION:-...}` too.
+
+### Lessons
+
+- **A lesson block that is too long loses its last lesson, not all of them.** Two long lessons for a file with a very long path (about 86 characters or more) showed nothing before an edit and recorded nothing; the block now drops the last lesson and retries, counts it under "and N more", and only the lessons shown are recorded as shown. The same code serves the command lessons.
+- **The lesson before a risky command now starts for the usual spellings of it.** `rm -fR x`, `rm -rfv x`, `sudo rm -rf x`, `terraform -chdir=x apply` and `pnpm -r publish` showed no lesson, because the hook's filters listed fewer spellings than the command reader knows; the filters are now wide (one per command word, in both shells), and the reader still decides. Left out on purpose: `.exe` forms other than `git.exe` (`gh.exe`, `docker.exe`, `terraform.exe`, `kubectl.exe`, `rm.exe`, `twine.exe`), a quoted or tab-separated command word (`"git" push`) and, in Bash, a different letter case (`GIT push`, a lower-case `remove-item`, an upper-case `DEPLOY`). Every `git`, `gh`, `docker`, `kubectl`, `rm`, `twine`, `publish`, `deploy`, `release.mjs` and `Remove-Item` command (and any command text containing `rm `, `gh ` or, in Bash, `Deploy`) now starts the hook, about 25 ms each; it stays silent unless the command is risky.
+
+### Commands and doctor
+
+- **A look-only `memory forget` no longer deletes anything.** Without `--yes` it still deleted the page, the mistakes cache and every session file of the project, so another open window lost its recall state; now only `--yes` removes them.
+- **`memory doctor` and `memory status` check notes against the worktree you are in.** In a git worktree they read the main repository, so a file only the branch had was reported as no longer existing; the root is now the nearest folder at or above the working folder that holds a `.git`.
+- **The doctor's mistakes line counts recurring errors by the startup's rule** (3 conversations on 2 days, the last within 30 days), says when the startup lists none because the `recurring` trigger is off, and names a damaged `.mistakes.json` instead of calling it "none built yet".
+- **A session started from a Windows short path (`C:\Users\RUNNER~1\...`) finds its project as from the long one.** In a git worktree it kept its memory apart from the main repository's, and a lesson for a file was not shown when the file path and the working folder used different forms; both now compare the expanded paths.
+
+### For contributors
+
+- **A suite no longer writes into the developer's own repository or reads their opt-in switches.** `notes-health.test.mjs` takes a throwaway HOME and drops `GIT_DIR` (under a pre-commit hook its fixture commits used to land in the hook's repository), `tempHome()` also clears `PROJECT_MEMORY_LESSONS` and `PROJECT_MEMORY_BRIEFING` (`recall-hook` and `sessions` failed on a machine that had set them), and the header of `tools/suites.mjs` says what it really does: each suite makes its own HOME.
+
 ## 1.7.0 (2026-11-28)
 
 A feature release: project-memory now learns from mistakes. A lesson note can say which files and which kinds of command it is about, and Claude is shown it just before the edit or the command. Each reply judges the lessons shown, and a lesson that keeps failing is retired. Only the lessons before a risky command are on by default; the rest wait behind `PROJECT_MEMORY_LESSONS`, so the rest changes only as the next group says until you switch it on.

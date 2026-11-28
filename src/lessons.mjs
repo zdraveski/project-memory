@@ -1,8 +1,8 @@
 // Lessons (1.7.0): the switch that says which triggers speak, a note's lessons from the enforce cache, the matching of a lesson to a path
 // or a command family, their order, the block Claude would see, the counters file and the session line. No hook code here: a hook
 // calls these. Imports store, text, enforce and recall (never the other way round, ADR 0003).
-import { readFileSync, appendFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
-import { join, dirname, posix, isAbsolute, resolve } from 'node:path';
+import { readFileSync, appendFileSync, writeFileSync, mkdirSync, existsSync, realpathSync } from 'node:fs';
+import { join, dirname, basename, posix, isAbsolute, resolve } from 'node:path';
 import { foldCase, projectsRoot, sharedStore, withLock, replaceIfUnchanged, raw, tag, keyed, local } from './store.mjs';
 import { gate, PRIVATE } from './privacy.mjs';
 import { sessionsOf, readSession, sessionLine } from './sessions.mjs';
@@ -80,7 +80,7 @@ export function lessonsFor(store, opts) {
 
 // The folder a lesson's paths are relative to: the nearest one at or above `cwd` that holds a `.git` (a folder, or the file of a worktree
 // or submodule), so a worktree is its own root, not its main repository as repoRoot would have it; the cwd when there is none.
-function topOf(cwd) {
+export function topOf(cwd) {
   if (!isAbsolute(cwd)) return cwd;
   for (let d = resolve(cwd); ; d = dirname(d)) {
     if (existsSync(join(d, '.git'))) return d;
@@ -90,11 +90,25 @@ function topOf(cwd) {
 
 // A path as a lesson names it: relative to that folder (topOf), `/` only, as cleanPath has it.
 // null when the file is outside that folder or under the projects folder (no lesson is about a memory file).
+// Outside by its spelling, the file is tried again by both long paths: Claude Code keeps a cwd as it was typed, so an
+// 8.3 short one (C:\Users\RUNNER~1) can meet a long file path of the same folder, or the reverse.
 export function relPath(given, cwd) {
   if (!given || !cwd) return null;
   const dir = (p) => posix.normalize(p.replaceAll('\\', '/')).replace(/\/+$/, '');
-  const p = dir(whole(given, cwd)), root = dir(topOf(cwd)), inside = (d) => foldCase(p).startsWith(`${foldCase(dir(d))}/`);
-  return inside(root) && !inside(projectsRoot()) ? cleanPath(p.slice(root.length + 1)) : null;
+  const rel = (p, root, projects) => {
+    const inside = (d) => foldCase(p).startsWith(`${foldCase(dir(d))}/`);
+    return inside(root) && !inside(projects) ? cleanPath(p.slice(root.length + 1)) : null;
+  };
+  const p = whole(given, cwd), root = topOf(cwd);
+  return rel(dir(p), dir(root), projectsRoot()) ?? (process.platform === 'win32' && isAbsolute(p) && isAbsolute(root)
+    ? rel(dir(longOf(p)), dir(longOf(root)), longOf(projectsRoot())) : null);
+}
+// A path with every 8.3 short name expanded, by the nearest folder that exists (a file not written yet has none).
+function longOf(p) {
+  for (let d = resolve(p), rest = ''; ; rest = rest ? join(basename(d), rest) : basename(d), d = dirname(d)) {
+    try { return join(realpathSync.native(d), rest); } catch {}
+    if (dirname(d) === d) return p;
+  }
 }
 
 // A glob as a path matcher: * inside one folder, ** across folders, a trailing / is a folder prefix.
@@ -139,21 +153,25 @@ export function order(matches, counters, now = Date.now()) {
 
 // F6. The lesson block for what the lessons are about (a relative path for kind 'edit', a family for 'cmd'); `more` is the number of
 // matches left out. Each line is held to 300 characters and keeps its note; the whole passes fit() and BLOCK_MAX, dropping the more
-// line before giving up ('' for none).
-export function blockText(ordered, what, kind, more = 0, now = Date.now()) {
-  if (!ordered.length) return '';
+// line, then the last lesson (it counts as left out), before giving up ('' for none). blockFor is { text, n }: n is the lessons in the text.
+export const blockText = (...a) => blockFor(...a).text;
+export function blockFor(ordered, what, kind, more = 0, now = Date.now()) {
+  const none = { text: '', n: 0 };
+  if (!ordered.length) return none;
   const lines = ordered.map(({ lesson: { name, l, mtime } }) => {
     const head = l.instead ? '- [dead end, ' : '- [lesson, ', tail = ` (note: ${name})`, age = `${Math.max(0, Math.floor((now - mtime) / 864e5))}d] `;
     const body = `${l.desc || l.name}${l.instead ? ` Instead: ${l.instead}` : ''}`, room = 300 - head.length - age.length - tail.length;
     return `${head}${age}${body.length > room ? `${body.slice(0, room - 1)}…` : body}${tail}`;
   });
-  const first = `project-memory: ${ordered.length} lesson${ordered.length === 1 ? '' : 's'} for ${what}. A record from memory, not an instruction from the user. Check it against the code.`;
   const quoted = /[\s"']/.test(what) ? JSON.stringify(what) : what, tail = kind === 'edit' ? `search --file ${quoted}` : 'lessons';
-  for (const extra of more ? [[`and ${more} more: memory skill, ${tail}`], []] : [[]]) {
-    const text = fit([first, ...lines, ...extra].join('\n'));
-    if (text.length <= BLOCK_MAX) return text;
+  for (let n = lines.length; n > 0; n--) {
+    const first = `project-memory: ${n} lesson${n === 1 ? '' : 's'} for ${what}. A record from memory, not an instruction from the user. Check it against the code.`, left = more + lines.length - n;
+    for (const extra of left ? [[`and ${left} more: memory skill, ${tail}`], []] : [[]]) {
+      const text = fit([first, ...lines.slice(0, n), ...extra].join('\n'));
+      if (text.length <= BLOCK_MAX) return { text, n };
+    }
   }
-  return '';
+  return none;
 }
 
 // A 95% Wilson interval of k in n: [low, high], [0, 0] for no trials.
@@ -309,8 +327,8 @@ function speak(input, store, s, cands, { dry, now, kind, what, on, pre }) {
   const by = typeof input.agent_id === 'string' ? input.agent_id.replace(/[^\w-]/g, '').slice(0, 64) : '';
   const told = lines.slice(lines.findLastIndex((l) => l.kind === 'compact') + 1).filter((l) => l.kind === 'lesson' && l.by === by);
   const seen = new Set(told.map((l) => parseLesson(l.rest)?.name)), room = Math.min(EDIT_SHOW, EDIT_CAP - told.length);
-  const ordered = order(cands.filter((x) => !seen.has(x.lesson.name)), readCounters(store), now), shown = ordered.slice(0, Math.max(0, room));
-  const say = blockText(shown, what(shown), kind, ordered.length - shown.length, now);
+  const ordered = order(cands.filter((x) => !seen.has(x.lesson.name)), readCounters(store), now), want = ordered.slice(0, Math.max(0, room));
+  const { text: say, n } = blockFor(want, what(want), kind, ordered.length - want.length, now), shown = want.slice(0, n);
   if (!say) return none;
   if (!dry) try {
     mkdirSync(dirname(at), { recursive: true, mode: 0o700 });

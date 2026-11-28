@@ -159,8 +159,9 @@ function worktreeMain(d) {
     const gd = resolve(d, g[1]);
     const common = (raw(join(gd, 'commondir')) || '').trim(), back = (raw(join(gd, 'gitdir')) || '').trim();
     // By real path: git records the worktree's, and one reached through a
-    // junction or a link was taken for a stranger.
-    const real = (x) => { try { return realpathSync(x); } catch { return resolve(x); } };
+    // junction or a link was taken for a stranger. The native one: it also
+    // expands an 8.3 short name (C:\Users\RUNNER~1), which git never records.
+    const real = (x) => { try { return realpathSync.native(x); } catch { try { return realpathSync(x); } catch { return resolve(x); } } };
     if (!common || !back || basename(dirname(gd)) !== 'worktrees' || !same(real(resolve(gd, back)), real(join(d, '.git')))) return null;
     const main = resolve(gd, common);
     if (!same(dirname(dirname(gd)), main)) return null;

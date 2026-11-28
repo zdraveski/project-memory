@@ -4,9 +4,9 @@
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { POINTER, ARCHIVE, indexLines, opener, frontEnd, front, foldCase, budgetOf, local } from './store.mjs';
+import { POINTER, ARCHIVE, indexLines, opener, frontEnd, front, foldCase, budgetOf, local, repoRoot } from './store.mjs';
 import { notesOf } from './enforce.mjs';
-import { readCounters } from './lessons.mjs';
+import { readCounters, topOf } from './lessons.mjs';
 
 // The plugin's own files in a store: not notes, and no note's rules apply to them.
 const OWN = ['handoff.md', 'journal.md'], RESERVED = ['MEMORY.md', ARCHIVE, 'handoff.md'];
@@ -155,3 +155,7 @@ export function health(dir, repo, opts = {}) {
   if (st.length > 10) out.push(`${'note'.padEnd(7)} and ${st.length - 10} more stale notes`);
   return out;
 }
+
+// The root `memory doctor` and `memory status` check notes against: the folder holding the cwd's `.git`, so a worktree is its own
+// root (repoRoot would give its main repository: the branch's files read as gone). null with no repository at all.
+export const workRoot = (cwd) => (repoRoot(cwd) ? topOf(cwd) : null);

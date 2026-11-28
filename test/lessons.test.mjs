@@ -1,12 +1,12 @@
 // Self-check for lessons.mjs (1.7.0 step 2): the switch, a lesson's matching on a path or a command family, the order and the
 // block Claude would see, the counters file and the session line. No hook speaks yet. Run: node lessons.test.mjs
-import fs, { mkdirSync, writeFileSync, mkdtempSync, appendFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import fs, { mkdirSync, writeFileSync, mkdtempSync, appendFileSync, readFileSync, existsSync, rmSync, utimesSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert';
 import { tempHome, storeFor } from './harness.mjs';
-import { TRIGGERS, DEFAULTS, lessonsOn, lessonsOff, lessonsFor, relPath, matchPath, matchFamily, order, blockText, wilson, readCounters, lessonLine, parseLesson, whyPath, atStop, revOf, retiredLines, updateCounters } from '../src/lessons.mjs';
+import { TRIGGERS, DEFAULTS, lessonsOn, lessonsOff, lessonsFor, relPath, matchPath, matchFamily, order, blockText, wilson, onEdit, readCounters, lessonLine, parseLesson, whyPath, atStop, revOf, retiredLines, updateCounters } from '../src/lessons.mjs';
 import { sessionsOf, sessionLine, dropSessions } from '../src/sessions.mjs';
 import { PROJECT_OFF, QUIET } from '../src/privacy.mjs';
 import { lessonOf, ruleOf } from '../src/enforce.mjs';
@@ -129,6 +129,20 @@ ok(lessonsOff('0') === true && lessonsOff(' 0 ') === true && lessonsOff('1') ===
   ok(blockText([{ lesson: lock, how: 1 }], what, 'edit', 0, NOW) !== '' && blockText([{ lesson: lock, how: 1 }], what, 'edit', 0, NOW).length === 795, 'a block of 795 characters is kept');
   ok(blockText([{ lesson: lock, how: 1 }], what, 'edit', 2, NOW) === blockText([{ lesson: lock, how: 1 }], what, 'edit', 0, NOW), 'over 800 with the more line: it is dropped, the lessons stay');
   ok(blockText([{ lesson: lock, how: 1 }], 'w'.repeat(900), 'edit', 0, NOW) === '' && blockText([], 'x', 'edit', 0, NOW) === '', 'over 800 with no more line, or no lesson at all: nothing'); }
+
+// 1.7.1 item 23: two maxed lessons for a long path do not blank the block; the block drops the last lesson, and onEdit records only the lessons shown
+{ const long = (name) => item(name, '', { desc: `${name} `.repeat(60) }, { days: 1 }), one = long('one.md'), two = long('two.md'), path = `src/${'a'.repeat(88)}.mjs`;
+  ok(path.length === 96, 'the test path is 96 characters');
+  const block = blockText([{ lesson: one, how: 1 }, { lesson: two, how: 1 }], path, 'edit', 0, NOW), rows = block.split('\n').filter((l) => l.startsWith('- ['));
+  ok(block.startsWith('project-memory: 1 lesson for ') && rows.length === 1 && rows[0].endsWith('(note: one.md)') && !block.includes('two.md'), `two maxed lessons with a 96-character path: a block of the first one (got ${JSON.stringify(block)})`);
+  const cwd = mkdtempSync(join(tmpdir(), 'g4-')), store = storeFor(home, cwd);
+  mkdirSync(join(cwd, '.git')); mkdirSync(store, { recursive: true });
+  for (const x of [one, two]) { writeFileSync(join(store, x.name), note(`applies_to: [${path}]\n`, { name: x.name, desc: x.l.desc })); utimesSync(join(store, x.name), new Date(NOW - DAY), new Date(NOW - DAY)); }
+  const was = process.env.PROJECT_MEMORY_LESSONS; process.env.PROJECT_MEMORY_LESSONS = 'edit';
+  try {
+    const r = onEdit({ session_id: 'abcd1234-aaaa', cwd, hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: join(cwd, path) } }, { dry: true, now: NOW }), inBlock = r.say.split('\n').filter((l) => l.startsWith('- [')).map((l) => l.slice(l.lastIndexOf('(note: ') + 7, -1));
+    ok(r.say !== '' && r.shown.length === inBlock.length && r.shown.map((x) => x.lesson.name).join() === inBlock.join() && inBlock.length === 1, `onEdit dry: the lessons it records as shown are the ones in its block (shown ${r.shown.map((x) => x.lesson.name)}, block ${inBlock})`);
+  } finally { if (was === undefined) delete process.env.PROJECT_MEMORY_LESSONS; else process.env.PROJECT_MEMORY_LESSONS = was; } }
 
 // wilson (95%)
 ok(wilson(2, 4)[0] < 0.25 && wilson(3, 4)[0] >= 0.25 && Math.abs(wilson(2, 2)[0] - 0.342) < 0.001 && wilson(1, 1)[0] < 0.25, `wilson: 2 of 4 below 0.25, 3 of 4 not, 2 of 2 is 0.342, 1 of 1 below (got ${wilson(2, 4)[0]}, ${wilson(3, 4)[0]}, ${wilson(2, 2)[0]}, ${wilson(1, 1)[0]})`);

@@ -297,4 +297,36 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   ok(performance.now() - t0 < 2000, `redis-cli options read once each (${Math.round(performance.now() - t0)} ms)`);
 }
 
+// 1.7.1 item 17: a single-quoted value is literal (the shell never expands it), so a `$` or `~` start makes it no reference; a
+// double-quoted one still expands and stays kept.
+{
+  for (const s of ["docker login --password '$Ecr3t!pass9'", "curl -u admin:'$Ecr3t!pass9' https://x.io", "sshpass -p '~Xk29!fjQlm' ssh a@b"]) {
+    ok(!/Ecr3t|Xk29/.test(redact(s)), `single-quoted literal cut: ${s}`);
+  }
+  for (const s of ['docker login --password "$HOME/pw"', 'docker login --password "$TOKEN"', 'sshpass -p "$PW" ssh a@b', 'docker login --password $TOKEN', "docker login --password '/run/secrets/pw'", "tool --password '${DB_PASS}'", "tool --password '$TOKEN'"]) ok(redact(s) === s, `reference kept: ${s}`);
+}
+
+// 1.7.1 item 18: a literal fallback after a reference (`|| 'x'`, `:-x`, a second argument) is a secret when it is 6+ characters with a
+// digit or a symbol; a short default and the bare reference stay.
+{
+  const FB = ['my-super-secret', '-key-123'].join('');
+  for (const s of [`process.env.JWT_SECRET || '${FB}'`, `os.environ.get("DB_PASS", "${FB}")`, `os.getenv("DB_PASS", "${FB}")`, '${DB_PASS:-' + FB + '}', '${DB_PASSWORD:-' + FB + '}',
+    '${DB_PASS:-"' + FB + '"}', "password=${DB_PASS:-" + FB + '}', '- DB_PASSWORD=${DB_PASSWORD:=' + FB + '}']) {
+    ok(!redact(s).includes(FB), `fallback cut: ${s}`);
+  }
+  ok(!redact('${DB_PASSWORD:-p@ss w0rd}').includes('w0rd'), 'a bare default with a blank is cut');
+  for (const s of ["process.env.JWT_SECRET || 'dev'", 'process.env.JWT_SECRET', 'os.environ.get("DB_PASS", "dev")', '${DB_PASS:-dev}', '${DB_PASSWORD}',
+    "process.env.API_URL || 'http://localhost:3000/x'", "process.env.PORT || '3000-abc'", 'os.getenv("DB_HOST", "localhost1")', '${DB_HOST:-localhost1}', '${PORT:-3000}']) ok(redact(s) === s, `kept: ${s}`);
+  // A name that only contains the word (KEY_PREFIX, SECRET_REGION, TOKEN_HEADER) is a setting: its default stays; only a name that ends in the word is cut.
+  for (const s of ["process.env.KEY_PREFIX || 'app_v2:'", 'os.getenv("SECRET_REGION", "us-east-1")', "process.env.TOKEN_HEADER || 'X-Auth-1'", 'os.environ.get("KEY_PREFIX", "app_v2:")', '${TOKEN_HEADER:-X-Auth-1}',
+    `process.env.TOKEN_URL || '${FB}'`, `process.env.PASSWORD_MIN_LENGTH || '${FB}'`, `os.getenv("API_KEY_FILE", "${FB}")`, `process.env.KEY_ID || '${FB}'`, "process.env.KMS_KEY_ARN || 'arn:aws:kms:eu-1:123:key/x'", "process.env.KEY_ALIAS || 'alias/app-1'", "process.env.TOKEN_DURATION || '15m-30s'"]) ok(redact(s) === s, `a name that ends in a setting word keeps its default: ${s}`);
+  for (const s of [`process.env.API_KEY || '${FB}'`, `process.env.KEY || '${FB}'`, `os.getenv("APP_SECRET", "${FB}")`, `process.env.AUTH_TOKEN || '${FB}'`, `os.getenv("DB_PWD", "${FB}")`, `process.env.jwtSecret || '${FB}'`, '${DB_PASS:-' + FB + '}',
+    // A secret word followed by an environment, version or kind word is still the secret's name (Rails' SECRET_KEY_BASE).
+    `process.env.SECRET_KEY_BASE || '${FB}'`, `os.getenv("API_KEY_V2", "${FB}")`, `process.env.STRIPE_SECRET_KEY_LIVE || '${FB}'`, `process.env.apiKeyProd || '${FB}'`, `os.getenv("PASSWORD_HASH", "${FB}")`, `process.env.ACCESS_TOKEN_PROD || '${FB}'`,
+    // Any other trailing word keeps it a secret too (the rule fails safe: only a setting word keeps the default).
+    `process.env.API_KEY_DEVELOPMENT || '${FB}'`, `os.getenv("PRIVATE_KEY_PEM", "${FB}")`, `process.env.ADMIN_PASSWORD_DEFAULT || '${FB}'`, `process.env.API_TOKEN_RW || '${FB}'`, `process.env.TOKEN_VALUE || '${FB}'`, `process.env.PASSPHRASE || '${FB}'`]) ok(!redact(s).includes(FB), `a name that ends in the word is cut: ${s}`);
+  // The shell form ${NAME:-...} is cut by an older rule under any name holding a secret word (as in 1.7.0), so SECRET_REGION's default goes there.
+  ok(!redact('${SECRET_REGION:-us-east-1}').includes('us-east-1'), 'shell form: older rule still cuts ${SECRET_REGION:-...}');
+}
+
 console.log(`secrets.test.mjs: ${checks} checks passed`);
