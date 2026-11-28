@@ -4,12 +4,14 @@ import { mkdirSync, writeFileSync, utimesSync, rmSync, statSync } from 'node:fs'
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import assert from 'node:assert';
-import { tempDir } from './harness.mjs';
+import { tempDir, tempHome } from './harness.mjs';
 import { structure, stale, health, clashes, linksOf } from '../src/notes-health.mjs';
 import { BUDGET, local, foldCase } from '../src/store.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
+// A throwaway HOME and no GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE: run under a git hook, the commits below would land in the hook's repository.
+tempHome('notes-health-home-');
 const base = tempDir('notes-health-'), DAY = 864e5;
 let n = 0;
 // A store of notes, each indexed unless `index` says what MEMORY.md holds. A note is [name, description, extra front matter, type].

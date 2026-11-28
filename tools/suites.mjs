@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Every suite in test/*.test.mjs, side by side (a core free), each in its own throwaway HOME,
-// then the timed ones alone: one after another they were minutes of every CI run and of the gate. Prints each
+// Every suite in test/*.test.mjs, side by side (a core free), then the timed ones alone: one after another they were
+// minutes of every CI run and of the gate. A suite gets no HOME of its own here: each one that touches a store calls
+// tempHome() (test/harness.mjs) for its own throwaway HOME. Prints each
 // suite's seconds, and the last lines of each one that fails. CI's test workflow and
 // deploy.mjs --local-tests both run it.
 // Run: node tools/suites.mjs
