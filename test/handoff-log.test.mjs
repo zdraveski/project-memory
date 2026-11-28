@@ -520,7 +520,7 @@ const liveHooks = JSON.parse(readFileSync(join(liveV, 'hooks', 'hooks.json'), 'u
 ok(Object.values(liveHooks).flat().flatMap((e) => e.hooks).every((x) => x.command === 'C:/Program Files/nodejs/node.exe'), "the live plugin runs the deploying node by its path, not whatever node is on PATH");
 // The count is the repo's own PreToolUse group, so adding or dropping a filter in hooks/hooks.json does not break this.
 const repoPreToolUse = JSON.parse(readFileSync(join(ROOT, 'hooks', 'hooks.json'), 'utf8')).hooks.PreToolUse[0].hooks.length;
-ok(repoPreToolUse > 0 && liveHooks.PreToolUse?.[0].hooks.length === repoPreToolUse &&liveHooks.PreToolUse[0].hooks.every((x) => x.command === 'C:/Program Files/nodejs/node.exe') && existsSync(join(liveV, 'src', 'enforce-hook.mjs')), 'the PreToolUse group is deployed with its script and run by the deploying node too');
+ok(repoPreToolUse > 0 && liveHooks.PreToolUse?.[0].hooks.length === repoPreToolUse && liveHooks.PreToolUse[0].hooks.every((x) => x.command === 'C:/Program Files/nodejs/node.exe') && existsSync(join(liveV, 'src', 'enforce-hook.mjs')), 'the PreToolUse group is deployed with its script and run by the deploying node too');
 ok(/^\d+\.\d+\.42$/.test(stamped) && edited(liveV).length === 0, `the live plugin's version carries the deploy's number, and the manifest hashes what was written (got ${stamped})`);
 // The slash commands ship with the plugin: each has a description and runs the matching memory command with the session id.
 for (const [file, cmd] of [['incognito', 'incognito'], ['memory-off', 'off'], ['memory-on', 'on']]) {
