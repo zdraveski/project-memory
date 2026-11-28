@@ -16,6 +16,10 @@
 - **A single-quoted password that starts with `$` or `~` is now cut** after `--password`, `-p`, `curl -u` and `sshpass -p` (the shell expands nothing in single quotes); double-quoted references and a whole `'${NAME}'` stay kept.
 - **A literal fallback after an env lookup is now cut:** `process.env.JWT_SECRET || '...'`, `os.environ.get("DB_PASS", "...")`, `os.getenv(...)` and `${DB_PASS:-...}` under a secret's name, at 6+ characters with a digit or a symbol. A short default such as `|| 'dev'` stays.
 
+### Lessons
+
+- **A lesson block that is too long loses its last lesson, not all of them.** Two long lessons for a file with a very long path (about 86 characters or more) showed nothing before an edit and recorded nothing; the block now drops the last lesson and retries, counts it under "and N more", and only the lessons shown are recorded as shown. The same code serves the command lessons.
+
 ## 1.7.0 (2026-11-28)
 
 A feature release: project-memory now learns from mistakes. A lesson note can say which files and which kinds of command it is about, and Claude is shown it just before the edit or the command. Each reply judges the lessons shown, and a lesson that keeps failing is retired. Only the lessons before a risky command are on by default; the rest wait behind `PROJECT_MEMORY_LESSONS`, so the rest changes only as the next group says until you switch it on.
