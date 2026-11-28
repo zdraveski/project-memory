@@ -1,7 +1,8 @@
 // Self-check for the stale-note check in a git worktree (1.7.1 audit item 6): `memory status` run from a worktree reads that
-// worktree's files and branch, not the main repository's. A file only the branch has is no false S02. The CLI as a process.
+// worktree's files and branch, not the main repository's. A file only the branch has is no false S02, and its commits count for S01
+// (`memory doctor` as well as `status`). The CLI as a process.
 // Run: node stale-worktree.test.mjs
-import { mkdirSync, writeFileSync, realpathSync } from 'node:fs';
+import { mkdirSync, writeFileSync, realpathSync, utimesSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import assert from 'node:assert';
@@ -35,5 +36,17 @@ ok(!/onbranch\.md names src\/new\.js, which no longer exists/.test(w), `a file o
 ok(/removed\.md names src\/gone\.js, which no longer exists/.test(w), `a file the worktree lacks is still S02 (got ${w})`);
 // The main repository, run from its own folder, sees the file as missing: the check reads the folder it runs in.
 ok(/onbranch\.md names src\/new\.js, which no longer exists/.test(status(main)), 'from the main repository the branch-only file is missing');
+
+// `memory doctor` run from the worktree reads it too: the branch-only file is no S02, and S01 counts the branch's commits after the note.
+// The note is two days old; src/new.js was committed in the branch (above) and is changed twice more, so 3 commits touch it since the note.
+const day = (Date.now() - 2 * 864e5) / 1000;
+utimesSync(join(store, 'onbranch.md'), day, day);
+for (const t of ['c', 'd']) { writeFileSync(join(tree, 'src', 'new.js'), `${t}\n`); git(tree, 'commit', '-q', '-a', '-m', t); }
+const doctor = (cwd) => spawnSync(process.execPath, [tool('src/memory.mjs'), 'doctor', '--store', store], { cwd, encoding: 'utf8' }).stdout;
+const d = doctor(tree);
+ok(!/onbranch\.md names src\/new\.js, which no longer exists/.test(d), `doctor from the worktree: a file only the branch has is no false S02 (got ${d})`);
+ok(/removed\.md names src\/gone\.js, which no longer exists/.test(d), `doctor from the worktree: a file the worktree lacks is still S02 (got ${d})`);
+ok(/S01 onbranch\.md names src\/new\.js, which changed in 3 commits since the note/.test(d), `doctor from the worktree: S01 counts the branch's commits after the note (got ${d})`);
+ok(/S01 onbranch\.md names src\/new\.js, which changed in 3 commits since the note/.test(status(tree)), 'status from the worktree says the same S01');
 
 console.log(`stale-worktree: ${checks} checks passed`);
