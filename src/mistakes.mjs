@@ -149,10 +149,14 @@ function together(es) {
   return rules.sort((x, y) => y.n - x.n || y.both - x.both || (x.a < y.a ? -1 : x.a > y.a ? 1 : x.b < y.b ? -1 : x.b > y.b ? 1 : 0)).slice(0, 200);
 }
 
+// The days of journal a build reads, and the rule an error must meet to recur; doctor's mistakes line prints both.
+export const BUILD_DAYS = 90;
+export const RECURS = { sessions: 3, days: 2, within: 30 };
+
 // The errors that keep coming back: an error line, 3 or more conversations on 2 or more days, the last within 30 days, no id in `resolved`.
 export function recurring(m, now, resolved = new Set()) {
-  const from = local(now - 30 * 864e5).slice(0, 10);
-  return Object.entries(m.errors).filter(([id, e]) => e.error && e.sessions >= 3 && e.days >= 2 && e.last >= from && !resolved.has(id))
+  const from = local(now - RECURS.within * 864e5).slice(0, 10);
+  return Object.entries(m.errors).filter(([id, e]) => e.error && e.sessions >= RECURS.sessions && e.days >= RECURS.days && e.last >= from && !resolved.has(id))
     .map(([id, e]) => ({ id, ...e })).sort((a, b) => b.sessions - a.sessions || (a.last < b.last ? 1 : a.last > b.last ? -1 : 0));
 }
 
@@ -224,7 +228,7 @@ export async function buildMistakes(store, now) {
     const { recent } = await import('./journal.mjs');
     return withLock(store, () => {
       writeFileSync(join(store, MISTAKES_TRIED), `${local(now).slice(0, 10)}\n`, { mode: 0o600 });
-      const es = recent(store, { days: 90, bytes: 6 * 1024 * 1024, deadline: performance.now() + 20_000, now }, () => true);
+      const es = recent(store, { days: BUILD_DAYS, bytes: 6 * 1024 * 1024, deadline: performance.now() + 20_000, now }, () => true);
       if (!es) return false;
       const file = join(store, MISTAKES);
       return replaceIfUnchanged(file, raw(file), `${JSON.stringify(mistakes(es, now))}\n`) === true;

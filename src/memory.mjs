@@ -65,7 +65,7 @@ import { join, relative, basename, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { storeOf, sharedStore, isShared, projectsRoot, opener, withLock, replaceIfUnchanged, utf8Only, budgetOf, POINTER, ARCHIVE, isIndex, frontEnd, pointerLine, eolOf, wraps, unmark, staleLock, raw, reason, front, allStores, pathKey, same, configDir, autoMemory, local, startCwd, offSince, transcriptKey, writePage, dropPage, dropMistakes, claimPage, appendCapped } from './store.mjs';
+import { storeOf, sharedStore, isShared, projectsRoot, opener, withLock, replaceIfUnchanged, utf8Only, budgetOf, POINTER, ARCHIVE, isIndex, frontEnd, pointerLine, eolOf, wraps, unmark, staleLock, raw, reason, front, allStores, pathKey, same, configDir, autoMemory, local, startCwd, offSince, transcriptKey, writePage, dropPage, dropMistakes, MISTAKES, claimPage, appendCapped } from './store.mjs';
 import { readText, readJson, plugins, healthOf, lostHandoff, unsaved, stopRan, stopRuns, deployed, deployedCommit, edited, DEPLOYED, moved, movedText } from './run-records.mjs';
 import { busy, BUSY, packOrphans, gitWhy, git, gitBytes, real, tracked, ever, unsnapped, missing, gitInstalled, verdict, isOurs, versionsOf, changedLately, dropDays, daysHolding, scanHistory, scrubHistory, keptCopies, keepReplaced, leftoverPurges } from './snapshot.mjs';
 import { gate, PRIVATE, PRIVATE_SESSION, isOff, switchOff, switchOn, hushed, isHushed, forgotten, FORGOTTEN } from './privacy.mjs';
@@ -81,6 +81,8 @@ import { BLOCK, transcripts, lastTurn, chunk as chunkOf } from './transcript.mjs
 import { tame, STOP, words, count, has, termRe, isHelper, changedFile, inConversation, changers, whoChanged, about } from './recall.mjs';
 import { dropSessions, others, ACTIVE, readSession, sessionsOf } from './sessions.mjs';
 import { nudgeWith } from './lessons.mjs';
+// Static: lessons.mjs above imports mistakes.mjs already, so a broken one stops this file either way.
+import { readMistakes, recurring, BUILD_DAYS, RECURS } from './mistakes.mjs';
 import * as correctionMod from './correction.mjs';
 import { norm } from './store.mjs';
 // Loaded apart, as memory-tier loads it: a journal.mjs that will not load (or
@@ -107,8 +109,6 @@ let replayRun, lessonsList, noReplay;
 try { ({ replayRun, lessonsList } = await import('./replay.mjs')); }
 catch (e) { noReplay = reason(e); }
 // lessons.mjs loads apart for `preview --file` and `--command`, as replay.mjs does for `lessons`.
-let readMistakes; // mistakes.mjs loads apart too: doctor's mistakes line is the only thing here that reads it
-try { ({ readMistakes } = await import('./mistakes.mjs')); } catch { /* the line says none */ }
 let onEdit, onCommand, whyPath, whyFamily, lessonsOn, relPath, noEdit;
 try { ({ onEdit, onCommand, whyPath, whyFamily, lessonsOn, relPath } = await import('./lessons.mjs')); }
 catch (e) { noEdit = reason(e); }
@@ -829,8 +829,12 @@ export function doctor(site = sessionStore()) {
   for (const m of moved(site)) say('note', movedText(site, m));
   for (const t of timingLines()) say('note', t);
   // The last mistakes build (F4), so a silent startup is no mystery: how many failures it saw and how many groups kept coming back.
-  { const m = readMistakes?.(site), es = m ? Object.values(m.errors) : [];
-    say(true, m ? `mistakes: ${m.window?.failures ?? 0} failures in 90 days, ${es.length} error groups, ${es.filter((x) => x?.sessions >= 3).length} reached 3 conversations` : 'mistakes: none built yet (the first build runs after a reply, once a day)'); }
+  // Counted by recurring(), the startup's rule; the startup lists them only with the recurring trigger on, so the line says when it is off.
+  { const m = readMistakes(site), file = join(site, MISTAKES);
+    const off = lessonsOn('recurring') ? '' : '; the startup lists none while the recurring trigger is off (PROJECT_MEMORY_LESSONS)';
+    if (m) say(true, `mistakes: ${m.window?.failures ?? 0} failures in ${BUILD_DAYS} days, ${Object.keys(m.errors).length} error groups, ${recurring(m, Date.now()).length} recurring (${RECURS.sessions} conversations on ${RECURS.days} days, the last within ${RECURS.within} days)${off}`);
+    else if (existsSync(file)) say('note', `mistakes: ${file} is damaged (not JSON, or not version 1); the next daily build replaces it`);
+    else say(true, 'mistakes: none built yet (the first build runs after a reply, once a day)'); }
   // The notes' structure and stale notes, as status shows them: a PROBLEM line is the only one that changes the exit.
   for (const l of notesHealth(site, workRoot(process.cwd()), { shared: names(memories(sharedStore())) })) { lines.push(l); if (l.startsWith('PROBLEM')) bad++; }
   const stale = allStores().map((d) => join(d, '.lock')).filter((l) => { try { return staleLock(l); } catch { return false; } });
