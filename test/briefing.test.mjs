@@ -184,7 +184,7 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   ok((await start(p, 'startup', { dry: true })).includes(`${line}\n`) && snapshot(p.dir) === before, 'a dry run says it and writes nothing');
   const out = await start(p);
   ok(out.includes(`${line}\n`) && !out.includes('gone.md') && !out.includes('done.md'), 'a retired lesson is told once; a note that is gone or already told is not');
-  ok(counters(p.dir).notes['old.md'].told === true && counters(p.dir).notes['gone.md'].told === false, 'told is written for the one said');
+  ok(counters(p.dir).notes['old.md'].told === true && Object.keys(counters(p.dir).notes).join() === 'old.md', 'told is written for the one said, and the counters of notes that are gone are dropped');
   ok(!(await start(p)).includes('no longer shown'), 'and it is not said again');
   const q = project();
   writeFileSync(join(q.dir, '.lessons.json'), JSON.stringify({ v: 1, notes: { 'cochange:1a2b3c4d': { retired: 'broken 3', told: false, shown: 4, broken: 3 } }, errors: {} }));
