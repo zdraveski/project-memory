@@ -7,7 +7,7 @@ A bug-fix release: secrets in two more shapes are cut, lessons show for the usua
 ### Secrets
 
 - **A single-quoted password that starts with `$` or `~` is now cut** after `--password`, `-p`, `curl -u` and `sshpass -p` (the shell expands nothing in single quotes); double-quoted references and a whole `'${NAME}'`, `'$NAME'` in capitals, `'$(cmd)'` or `'~/path'` stay kept.
-- **A literal fallback after an env lookup is now cut:** `process.env.JWT_SECRET || '...'`, `os.environ.get("DB_PASS", "...")`, `os.getenv(...)` and `${DB_PASS:-...}` under a secret's name, at 6+ characters with a digit or a symbol. A short default such as `|| 'dev'` stays.
+- **A literal fallback after an env lookup is now cut:** `process.env.JWT_SECRET || '...'`, `os.environ.get("DB_PASS", "...")`, `os.getenv(...)` and `${DB_PASS:-...}` under a name that ends in a secret word (`_KEY`, `SECRET`, `TOKEN`, `PASS`, `PASSWORD`, `PWD`), at 6+ characters with a digit or a symbol. A short default such as `|| 'dev'` stays.
 
 ### Lessons
 
