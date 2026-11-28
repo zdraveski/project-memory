@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Smaller fixes
+
+- **A look-only `memory forget` no longer deletes anything.** Without `--yes` it still deleted the page, the mistakes cache and every session file of the project, so another open window lost its recall state; now only `--yes` removes them.
+- **`memory doctor` and `memory status` check notes against the worktree you are in.** In a git worktree they read the main repository, so a file only the branch had was reported as no longer existing; the root is now the nearest folder at or above the working folder that holds a `.git`.
+
 ## 1.7.0 (2026-11-28)
 
 A feature release: project-memory now learns from mistakes. A lesson note can say which files and which kinds of command it is about, and Claude is shown it just before the edit or the command. Each reply judges the lessons shown, and a lesson that keeps failing is retired. Only the lessons before a risky command are on by default; the rest wait behind `PROJECT_MEMORY_LESSONS`, so the rest changes only as the next group says until you switch it on.
