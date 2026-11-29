@@ -618,6 +618,24 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     for (const s of ['dir C:\\new\\tools\\readme.md', 'cd C:\\temp\\notes && ls', '"a\\nb\\tc\\rd"', 'print("done\\n")', "'x\\tnpm run test'", 'echo -e "line one\\nline two\\tend"', '{"msg":"ok\\nnext\\ttab"}',
       'echo hello | sudo true', 'echo hello | cat', 'echo $PW | sudo -S id', 'echo "$PW" | passwd --stdin me', 'echo done | tee log.txt', 'echo y | sudo -S apt install x'])
       ok(kept(s), `round 3 kept: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`); }
+  // Round 4, AgentPulse's harmless lines that were cut: a shell variable named in place of the value, a name pointing at another name,
+  // a masked or placeholder value, a pass that is no password (first_pass), a kebab-case word run after sk-. session_id and
+  // password=password stay cut on purpose (a session id is often the login token; "password" is a common real password).
+  for (const s of ['PASSWORD=$1', 'PASSWORD=${DB_PASS}', 'export PASSWORD="$DB_PASS"', 'postgres://user:${PASSWORD}@db/app', 'redis://:$REDIS_PASS@cache', 'mysql://root:$1@localhost/x',
+    'password: ********', 'secret = config.secrets.primary_v2', 'token = settings.auth.github_token', 'first_pass = optimize', 'second_pass = merge', 'client.login(password=db_password)',
+    'auth(password=userPassword)', 'connect(user=u, password=self_password, port=1)', '{"password": "required"}', '{"password": "optional"}', 'password: "Enter your password"', 'placeholder password: "Re-enter your password"',
+    'sk-estimated-something-long-and-kebab'])
+    ok(kept(s), `round 4 kept: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  // Their neighbours: a literal next to each shape is still cut.
+  for (const [s, v] of [['PASSWORD=$ecret99', '$ecret99'], ['PASSWORD=$1abc', '$1abc'], ['PASSWORD=hunter2x', 'hunter2x'], ['postgres://user:${PASSWORD}x9@db/app', 'x9@'], ['postgres://user:hunter2pass@db/app', 'hunter2pass'],
+    ['redis://:Sup3rS3cret@cache', 'Sup3rS3cret'], ['redis://:$redis_pass@cache', '$redis_pass'], ['password: ******x9', 'x9'], ['password: x********', 'x********'], ['secret = eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIx.dozjgNryP4J3', 'dozjgNry'],
+    ['secret = abc.def', 'abc.def'], ['password: horse.battery.string', 'horse.battery'], ['password: correct.horse.required', 'correct.horse'], ['secret = foo.bar.baz', 'foo.bar'],
+    ['password=my_secret_password', 'my_secret'], ['login(password=my_secret_password9)', 'my_secret'], ['x = f(a) password=db_password', 'db_password'], ['secret = config.Secrets.Primary', 'Primary'], ['wifi_pass = hunter22x', 'hunter22x'], ['vpn_pass = Opt1mize!', 'Opt1mize'], ['first_password = Hunter2!x', 'Hunter2'], ['db_pass = optimize9', 'optimize9'],
+    ['client.login(password=Hunter2pass)', 'Hunter2pass'], ['auth(password="db_password")', 'db_password'], ["auth(password='userPassword')", 'userPassword'], ['login(password=hunter22)', 'hunter22'], ['connect(password=password)', '=password)'],
+    ['auth(password=mySecret9)', 'mySecret9'], ['auth(password=db_password9x)', 'db_password9x'], ['{"password": "required1"}', 'required1'], ['{"password": "Hunter2!"}', 'Hunter2'], ['password: "Enter the vault now"', 'Enter the vault'],
+    ['password: "Enter your password123"', 'password123'], ['sk-proj-abcdefghijklmnopqrstuvwx1', 'abcdefghij'], ['sk-abcdefghijklmnopqrstuvwxyzabcd', 'abcdefghij'], ['sk-' + 'ant-api03-rvWdFrK9xiRGHOY32nfr5pyzPCB9t2039', 'rvWdFrK9'],
+    ['sk-live-abc-def-ghi-jkl-mno-pq1', 'mno-pq1'], ['session_id: c1c93016-f1c4-4261-ae53-51d30b49895d', 'c1c93016']])
+    ok(!redact(s).includes(v), `round 4 still cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
   // printf stays linear: 64 KB of statements is a pass over the text, not a pass of every rule per argument.
   redact('warm');
   for (const unit of [" printf 'password=%s' x", " printf 'pass=%s' hunter2", " printf 'password=%s' word", " printf 'token: %s' \"$(echo x)\"", " printf 'password=%s%s%s' a b c"]) {
@@ -641,6 +659,8 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     'sshpass ' + '-pass '.repeat(3000), 'mysql ' + '--password=$(x '.repeat(3000), 'mysql ' + '--password=`x '.repeat(3000), 'mysql ' + '--password=$(x y)a '.repeat(3000),
     '\\n'.repeat(30000), 'a\\nb'.repeat(20000), '\\\\\\\\\\\\\\\\n'.repeat(6000), 'echo -e "' + 'x\\nAKIA'.repeat(6000), 'echo x | sudo '.repeat(3000) + '-S', 'echo x | ' + 'sudo -k '.repeat(3000) + '-S', 'echo x | passwd ' + '--stdi '.repeat(3000),
     'mysql ' + '--password=$(x)a '.repeat(3000),'mysql ' + '-p$(x)a '.repeat(3000), 'mysql ' + '-p$('.repeat(3000), 'mysql ' + '-p"'.repeat(3000), 'mysql ' + '-p`'.repeat(3000), 'mysql ' + '-p"`x`"a '.repeat(3000), '7z ' + '-p$(x)'.repeat(3000), 'mysql ' + '-p$(' + 'x'.repeat(20000),
+    'PASSWORD=$'.repeat(3000), 'PASSWORD=${'.repeat(3000), 'https://u:$'.repeat(3000) + '@', 'sk-ab'.repeat(5000), 'sk-' + 'ab-'.repeat(10000), 'secret = ' + 'a.'.repeat(20000), 'auth(password=' + 'a_'.repeat(20000) + 'password)',
+    'password=' + 'aB'.repeat(20000) + 'Password', 'password: ' + '*'.repeat(40000), '{"password": "' + 'enter your '.repeat(5000) + 'password"}', 'first_pass = '.repeat(3000), 'over_first_pass='.repeat(3000),
   ]) {
     const a = Date.now(); redact(s); const ms = Date.now() - a;
     ok(ms < 200, `hostile input is redacted in time: ${ms} ms for ${s.slice(0, 30)}...`);
