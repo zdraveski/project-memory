@@ -17,6 +17,15 @@
 - **A key at the cut of a lesson line is now redacted whole.** The dead-end lines (200 characters) and the lesson block (300) were cut before the redaction, so a token that straddled the cut printed as a raw fragment no rule matched; they are redacted first, then cut.
 - **The temp copies of `.mistakes.json` and `.lessons.json` are now swept.** A hook killed between the write and the rename left `.mistakes.json.tmp<pid>` or `.lessons.json.tmp<pid>` for good, because the sweep only matched dotfiles with one dot.
 
+### Secrets
+
+- **A note that only names the private tag is no longer held back from the snapshots.** A sentence such as "Typing the tag hides the turn" (an opener with no closer, followed by plain words) counted as a private span, so the whole note was skipped; an opener with a digit or symbol after it, or a closed span, still holds.
+- **Single-quoted passwords after `mysql -p`, `redis-cli -a` and `xfreerdp /p:` are cut whole.** A quoted value with a blank left its tail (`-p'Hunter 2x!'`), and a `$` or `~` start was kept as a reference; a `$NAME` reference stays.
+- **A backtick command as a value stays readable:** ``API_TOKEN=`openssl rand -hex 32` `` was cut in half. `$(...)` values were already kept whole and are now covered by a test.
+- **`curl -uUSER:PASS` and `-u"USER:PASS"`, glued to the flag, are cut** like the spaced form (`--user` is unchanged).
+- **Escaped JSON `{\"token\":\"...\"}` is cut** like `secret` and `password` already were.
+- **`sshpass -pPASS`, glued, is cut** like the spaced form.
+
 ### For contributors
 
 - **`check.mjs` no longer fails on a tracked file that was deleted and not yet staged.** The `.mjs` and `.json` lists now skip files that are gone from the disk.
@@ -513,7 +522,6 @@ This release fixes what the 1.5.0 review found: search that joined words that on
 ### To rebuild older journal entries
 
 Entries saved before 1.5.0 lack the failed-command marks, the multiple-choice picks and the middle of replies. To rebuild them: once, in each store, delete `journal/.imported` and `journal/.looked`. The next Stops read your transcripts again, replace the entries and redact them under the newer rules. Forgotten entries stay gone and private conversations stay swept.
-
 
 ## 1.5.0 "Maat" (2026-11-17)
 
