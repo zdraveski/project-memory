@@ -447,4 +447,20 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   for (const s of ['export DB_PASSWORD=`echo Hunter2xSecret!`', 'DB_PASSWORD=`printf S3cr3tPassw0rd`', 'API_TOKEN=`echo hunter22xyz`']) ok(!/Hunter2x|S3cr3tPassw0rd|hunter22xyz/.test(redact(s)), `an echo literal in backticks is cut: ${s} -> ${redact(s)}`);
 }
 
+// 1.7.2 round 2: (1) a backtick span starts at an OPENING backtick: the closing backtick of inline code in prose ("the `password:` field") is
+// no start. (2) the glued sshpass -p is found after an option that takes a value (-d 3, -P assword:, -f file).
+{
+  const B = '`';
+  for (const s of [`the ${B}password:${B} field and the ${B}token=${B} param and ${B}x${B}`, `set ${B}secret=${B} and ${B}key:${B} and ${B}password=${B} to taste`]) {
+    ok(redact(s) === s, `inline code that names a secret is kept: ${s} -> ${redact(s)}`);
+  }
+  // As on c7166af: the lone closing backtick is cut (a shortcut), but the span no longer runs on to the next inline code.
+  ok(redact(`Run ${B}export API_TOKEN=${B} then ${B}npm start${B}, done.`) === `Run ${B}export API_TOKEN=[redacted] then ${B}npm start${B}, done.`, 'a closing backtick does not start a span that eats the next inline code');
+  for (const s of ['export DB_PASSWORD=`echo Hunter2xSecret!`', 'DB_PASSWORD=`printf S3cr3tPassw0rd`', 'API_TOKEN=`echo hunter22xyz`', 'password: `correct horse battery`', 'API_TOKEN=`hunter22xyz abc`']) {
+    ok(!/Hunter2x|S3cr3tPassw0rd|hunter22xyz|correct horse/.test(redact(s)), `a literal in backticks is cut whole: ${s} -> ${redact(s)}`);
+  }
+  for (const s of ['sshpass -d 3 -pS3cr3tpass1 ssh x', 'sshpass -P assword: -pS3cr3tpass1 ssh x', 'sshpass -f /etc/pw -v -pS3cr3tpass1 ssh x']) ok(!redact(s).includes('S3cr3tpass1'), `sshpass -p after a valued option is cut: ${s}`);
+  for (const s of ['sshpass -e ssh -p2222 host', 'sshpass -f ~/.pw rsync -prtv a b:c', 'sshpass -d 3 ssh -p2222 host']) ok(redact(s) === s, `a wrapped command's -p is kept: ${s}`);
+}
+
 console.log(`secrets.test.mjs: ${checks} checks passed`);
