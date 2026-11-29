@@ -281,6 +281,8 @@ const OVERFLOW = '<!-- overflow -->';
 export const mark = (line) => line + ' ' + OVERFLOW;
 // The one space the mark was added with: a trailing one the line had is its own.
 export const unmark = (line) => (line.endsWith(OVERFLOW) ? line.slice(0, -OVERFLOW.length).replace(/ $/, '') : line);
+// How many archived lines carry the overflow mark: evicted for want of room, and coming back on their own when there is some (status, doctor's N11).
+export const overflowWaiting = (dir) => { try { return readFileSync(join(dir, ARCHIVE), 'utf8').split(/\r?\n/).filter((l) => unmark(l) !== l).length; } catch { return 0; } };
 
 // The listed name an index line's file opens, from one listing of the store,
 // for tiering and the CLI alike: on Windows (Kase.md) is kase.md's. A name the
