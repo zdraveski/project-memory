@@ -12,7 +12,7 @@
 //   4. after a change to a hook's code, 20 s of fuzz.mjs.
 // Run: node tools/check.mjs [--full] [--base <ref>]  (from this repo)
 // --base <ref>: "changed" is everything since that ref (a tag, say; committed or not), a renamed file counting only its real edits.
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
@@ -184,7 +184,9 @@ const finish = () => {
 };
 const WIDTH = plan([], availableParallelism()).width;
 
-const files = git('ls-files', '-co', '--exclude-standard', '*.mjs').split('\n').filter(Boolean);
+// A tracked file deleted but not staged is still listed: skip it, or it reads as a FAIL.
+const present = (f) => f && existsSync(join(repo, f));
+const files = git('ls-files', '-co', '--exclude-standard', '*.mjs').split('\n').filter(present);
 const untracked = git('ls-files', '-o', '--exclude-standard').split('\n').filter(Boolean);
 let base;
 try { base = baseOf(process.argv); } catch (e) { console.error(e.message); process.exit(2); }
@@ -204,7 +206,7 @@ step('no conflict markers in the tree', git('ls-files', '-z', '-co', '--exclude-
 // 1. Every file parses.
 step('every .mjs parses', (await pool(files, WIDTH, (f) => new Promise((done) => execFile(process.execPath, ['--check', join(repo, f)], (e, _o, err) => done(e ? `${f}: ${String(err).trim().split('\n').slice(0, 4).join(' | ')}` : null))))).filter(Boolean));
 // 1b. Every .json parses: a broken hooks.json turns the plugin off without a word.
-step('every .json parses', git('ls-files', '-co', '--exclude-standard', '*.json').split('\n').filter(Boolean).flatMap((f) => {
+step('every .json parses', git('ls-files', '-co', '--exclude-standard', '*.json').split('\n').filter(present).flatMap((f) => {
   try { JSON.parse(readFileSync(join(repo, f), 'utf8')); return []; } catch (e) { return [`${f}: ${e.message}`]; }
 }));
 

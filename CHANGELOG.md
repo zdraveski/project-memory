@@ -2,8 +2,14 @@
 
 ## 1.7.2 (2026-11-29)
 
+### Notes health
+
+- **The stale check finds notes that name a file with a non-ASCII name.** `git log` printed such paths in quotes with octal escapes, so a note naming `src/café.js` never matched; the log is now read with `core.quotepath=off`.
+- **A glob in a note's path, like `src/hook-*.mjs`, now matches the files it spells.** It matched nothing; `*` now stands for a run of characters inside one name and `?` for one character.
+
 ### For contributors
 
+- **`check.mjs` no longer fails on a tracked file that was deleted and not yet staged.** The `.mjs` and `.json` lists now skip files that are gone from the disk.
 - **`check.mjs` stops on conflict markers.** Any file in the tree with a line starting `<<<<<<< `, `>>>>>>> ` or `|||||||` fails the check and is named as `file:line`; a 1.7.1 merge left them in `src/memory.mjs`, and they were caught only by hand before the push. `=======` is not looked for (Markdown underlines headings with it).
 
 ## 1.7.1 (2026-11-28)
