@@ -494,4 +494,20 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   }
 }
 
-console.log(`secrets.test.mjs: ${checks} checks passed`);
+// 1.7.3 fix1: printf's label after a `\n` (F5), an ordinary line is not garbled (F6), a quoted `$(echo ...)` is a literal (F8).
+{
+  const PW = 'S3cr3tpass1';
+  for (const s of [`printf 'user=%s\\npassword=%s\\n' bob ${PW}`, `printf 'host=%s\\ttoken=%s\\n' h ${PW}`, `printf 'password=%s\\n' "$(echo ${PW})"`, `printf 'password=%s\\n' '$(echo ${PW})'`, `printf 'password=%s\\n' "\`echo ${PW}\`"`]) {
+    ok(!redact(s).includes(PW) && holdsSecret(s), `printf secret cut: ${s} -> ${redact(s)}`);
+  }
+  ok(redact(`printf 'user=%s\\npassword=%s\\n' bob ${PW}`).includes('bob'), 'F5: the other argument stays');
+  for (const s of ["printf 'pass: %d fail: %d\\n' 10 2", "printf 'pwd: %s src\\n' /tmp", "printf 'token: %s none\\n' abc", "printf 'pass=%s ok\\n' yes", "printf 'api_key=%s none\\n' set", "printf 'password=%s\\n' \"$(cat f)\""]) {
+    ok(redact(s) === s && !holdsSecret(s), `printf ordinary line kept: ${s} -> ${redact(s)}`);
+  }
+  for (const s of ["printf 'password=%s\\n' Hunter2xSecret!", "printf 'password=%s\\n' letmein"]) ok(!redact(s).includes('Hunter2xSecret!') && !redact(s).includes('letmein'), `printf secret still cut: ${s} -> ${redact(s)}`);
+  const s = "printf 'password=%s\\n' " + 'x '.repeat(10000);
+  const a = Date.now(); redact(s); const ms = Date.now() - a;
+  ok(ms < 2000, `a long printf is redacted in time: ${ms} ms`);
+}
+
+console.log(`secrets.test.mjs:${checks} checks passed`);

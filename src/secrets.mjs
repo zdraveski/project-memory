@@ -180,12 +180,15 @@ const SECRETS = [
   [/(\bprintf[ \t]+(?:--[ \t]+)?)('[^'\n]{1,300}'|"(?:[^"\\\n]|\\.){1,300}")((?:[ \t]+(?:'[^'\n]*'|"(?:[^"\\\n]|\\.)*"|\$\([^)\n]*\)|`[^`\n]*`|[^\s"'|;&<>]+)){1,10})/g, (m, pre, q, args) => {
     const fmt = q.slice(1, -1);
     const specs = [...fmt.matchAll(/%%|%[-+ #0]*\d*(?:\.\d+)?[a-zA-Z]/g)].filter((x) => x[0] !== '%%');
-    const hit = new Set(specs.flatMap((x, i) => (/(?<![A-Za-z0-9])(?:password|passwd|passphrase|pass|pwd|secret|token|(?:api|secret|access)[_-]?key)["']?[ \t]*[=:][ \t]*["']?$/i.test(fmt.slice(0, x.index)) ? [i] : [])));
+    // The label may follow a `\n` or `\t` of the format (`user=%s\npassword=%s`).
+    const hit = new Map(specs.flatMap((x, i) => { const l = /(?:(?<![A-Za-z0-9])|(?<=\\[ntr]))(password|passwd|passphrase|pass|pwd|secret|token|(?:api|secret|access)[_-]?key)["']?[ \t]*[=:][ \t]*["']?$/i.exec(fmt.slice(0, x.index)); return l ? [[i, l[1]]] : []; }));
     if (!hit.size) return m;
     let n = 0;
-    // A `$(...)` or backtick substitution is one word and a reference (kept), unless it echoes a literal.
-    const ref = (t) => (/^(?:\$\(|`)[ \t]*(?:echo|printf)\b/.test(t) ? false : /^`/.test(t) || arg(t.replace(/^["']/, '')));
-    return pre + q + args.replace(/([ \t]+)('[^'\n]*'|"(?:[^"\\\n]|\\.)*"|\$\([^)\n]*\)|`[^`\n]*`|[^\s"'|;&<>]+)/g, (a, sp, tok) => (hit.has(n++ % specs.length) && !ref(tok) ?`${sp}${/^["']/.test(tok) ? tok[0] + '[redacted]' + tok[0] : '[redacted]'}` : a));
+    // A `$(...)` or backtick substitution is one word and a reference (kept), unless it echoes a literal; a quote around it is no matter.
+    const ref = (t) => ((t = t.replace(/^["']/, '')), /^(?:\$\(|`)[ \t]*(?:echo|printf)\b/.test(t) ? false : /^`/.test(t) || arg(t));
+    // A plain word, or a number under a label that is no password word's own (`pass: %d`), is no secret: the generic `label=value` rule decides.
+    const plain = (label, tok) => !/^(?:\$\(|`)/.test(tok.replace(/^["']/, '')) && (v => redactRaw(`${label}=${v}`) === `${label}=${v}`)(tok.replace(/^["']|["']$/g, ''));
+    return pre + q + args.replace(/([ \t]+)('[^'\n]*'|"(?:[^"\\\n]|\\.)*"|\$\([^)\n]*\)|`[^`\n]*`|[^\s"'|;&<>]+)/g, (a, sp, tok) => (((k) => hit.has(k) && !ref(tok) && !plain(hit.get(k), tok))(n++ % specs.length) ?`${sp}${/^["']/.test(tok) ? tok[0] + '[redacted]' + tok[0] : '[redacted]'}` : a));
   }],
   // A password given to a prompt: a here-string into a login-like command, and expect's send "pass\r".
   [/(\b(?:mysql|mariadb|psql|sudo|su|kinit|ssh|ssh-add|passwd|chpasswd|openconnect|runas|docker\s+login)\b[^\n|;&]{0,200}?<<<[ \t]*)("[^"\n]{3,200}"|'[^'\n]{3,200}'|[^\s"'|;&<>]{3,200})/g, (m, pre, v) => (arg(v.replace(/^["']/, '')) || !/[0-9!@#$%^&*]/.test(v) ? m : pre + '[redacted]')],
