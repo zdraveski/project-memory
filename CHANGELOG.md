@@ -2,6 +2,14 @@
 
 ## 1.7.3 (2026-11-29)
 
+### Secrets
+
+- **A `printf` argument under a secret's label is cut.** ``printf 'password=%s\n' Hunter2xSecret!`` kept the password: the format's placeholder takes the next argument, so that argument is cut (`token: %s`, `DB_PASSWORD=%s`, a reused format too); a `$VAR`, path or `$(cat file)` stays.
+- **`ssh -p 2222` after `sshpass -f pw` keeps its port.** After sshpass's own options (`-f`, `-d`, `-P`, `-e`, `-v`) the next command's flags are its own; sshpass's own `-p PASS` is still cut.
+- **`docker run -u app:app` and `usermod -u 1002:staff` are no longer cut as user:password.** A spaced `-u` or `--user` of docker, podman, usermod and useradd is user[:group]; curl's `-u` and `--user` are still cut, also after a `docker exec` of its own.
+- **`mysql -p$(cat f)` is kept whole**, not cut at its first blank (a backtick form too; `$(echo literal)` is still cut).
+- **`redis-cli -u redis://default:Pw@host` is cut at the password only**, not from the scheme on.
+
 ## 1.7.2 (2026-11-29)
 
 A bug-fix release: more password shapes are cut before they reach the journal, a note that only names the private tag is snapshotted again, lessons start for `.exe` commands, `kubectl -n x delete` and scripts with spaced arguments, the handoff keeps its lines and its daily copy, and the stale check reads non-ASCII paths and globs.
