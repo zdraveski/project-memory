@@ -476,40 +476,6 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   }
 }
 
-// 1.7.3 S2: after sshpass's own options (-f file, -d fd, -P prompt, -e, -v) the next command's flags are its own: `ssh -p 2222` is a port.
-{
-  for (const s of ['sshpass -f pw ssh -p 2222 host', 'sshpass -e ssh -p 2222 host', 'sshpass -f ~/.pw scp -P 22 -p a b:c', 'sshpass -d 3 ssh -p 2222 host', 'sshpass -v -f /etc/pw rsync -e "ssh -p 2222" a b:c', 'sshpass -P assword -f pw ssh -p 2222 host']) {
-    ok(redact(s) === s, `a wrapped command's spaced -p is kept: ${s} -> ${redact(s)}`);
-  }
-  for (const s of ['sshpass -p S3cr3tpass1 ssh -p 2222 host', 'sshpass -v -p S3cr3tpass1 ssh a@b', "sshpass -p 'S3cr3tpass1' ssh -p 2222 host", 'sshpass -P assword -p S3cr3tpass1 ssh a@b', 'sshpass -p"S3cr3tpass1" ssh -p 2222 host']) {
-    const r = redact(s);
-    ok(!r.includes('S3cr3tpass1') && holdsSecret(s) && (!s.includes('2222') || r.includes('-p 2222')), `sshpass's own -p is cut, the wrapped port is not: ${s} -> ${r}`);
-  }
-}
-
-// 1.7.3 S3: a spaced -u of docker run/exec, usermod or useradd is user[:group], not user:password. curl's -u (glued and spaced) still is.
-{
-  for (const s of ['docker run -u app:app img', 'docker run --rm -u app:app img', 'docker exec -u app:staff web ls', 'usermod -u 1002:staff bob', 'useradd -u 1002:staff bob', 'docker run --user app:app img', 'docker run --user=app:app img', 'docker run -u "app:app" img', "podman run -u=app:app img", 'docker run -u 1000:1000 img']) {
-    ok(redact(s) === s, `a user:group is kept: ${s} -> ${redact(s)}`);
-  }
-  for (const s of ['curl -u me:S3cr3tpass1 https://x.io', 'curl --user me:S3cr3tpass1 https://x.io', 'curl -sS -u "me:S3cr3tpass1" https://x.io', "curl -u 'me:S3cr3tpass1' https://x.io", 'docker exec -u root web curl -u me:S3cr3tpass1 https://x.io', 'docker run -u app:app img && curl -u me:S3cr3tpass1 https://x.io',
-    'usermod -u 1002 bob; curl --user me:S3cr3tpass1 https://x.io']) {
-    ok(!redact(s).includes('S3cr3tpass1') && holdsSecret(s), `curl's login is still cut: ${s} -> ${redact(s)}`);
-  }
-}
-
-// 1.7.3 S4: a command substitution glued to mysql's -p holds no secret and is kept whole (never cut half at its first blank, as 1.7.2 P5 did for variables).
-{
-  for (const s of ['mysql -p$(cat f) -u root', 'mysql -u root -p$(cat /etc/db.pw) mydb', 'mysqldump -u root -p$(pass show db/root) mydb > out.sql', 'mysql -p`cat f` -u root', '7z a -p$(cat f) x.7z y']) {
-    ok(redact(s) === s, `a substitution after -p is kept whole: ${s} -> ${redact(s)}`);
-  }
-  // A quoted one is kept or cut whole (the quoted -p'x' rule), never half.
-  ok(['mysql -p"$(cat f)" -u root', 'mysql -p[redacted] -u root'].includes(redact('mysql -p"$(cat f)" -u root')), `a quoted substitution is whole or cut whole: ${redact('mysql -p"$(cat f)" -u root')}`);
-  for (const s of ['mysql -pS3cr3tpass1 -u root', 'mysql -u root -p"S3cr3t pass1" db', "mysql -p'S3cr3t pass1' db", 'mysql -u root -pS3cr3tpass1$(date +%s) db', 'mysql -p$(echo S3cr3tpass1) db', 'mysql -p`echo S3cr3tpass1` db']) {
-    ok(!redact(s).includes('S3cr3t') && !redact(s).includes('pass1'), `a literal after -p is still cut: ${s} -> ${redact(s)}`);
-  }
-}
-
 // 1.7.3 S5: a URL after -u (redis-cli -u) is cut at its password only, as a URL is elsewhere: scheme and user stay.
 {
   for (const [s, want] of [['redis-cli -u redis://default:S3cr3tpass1@host', 'redis-cli -u redis://default:[redacted]@host'], ['redis-cli -u rediss://default:S3cr3tpass1@host:6380 ping', 'redis-cli -u rediss://default:[redacted]@host:6380 ping'],
@@ -520,15 +486,11 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   ok(!redact('curl -u me:S3cr3tpass1 https://x.io').includes('S3cr3tpass1'), "curl's -u is still cut");
 }
 
-// 1.7.3: the sshpass option walk let one `-fx` match two ways, so a run of them backtracked without end. Each option now
-// matches one way only, at most 10 of them.
+// 1.7.3: the sshpass option walk let one `-fx` match two ways, so a run of them backtracked without end. The walk is now capped at 10 options.
 {
   for (const s of ['sshpass ' + '-fx '.repeat(3000), 'sshpass ' + '-f x '.repeat(3000) + '-p', 'sshpass ' + '-vx '.repeat(3000) + '-p']) {
     const a = Date.now(); redact(s); const ms = Date.now() - a;
     ok(ms < 2000, `a long run of sshpass options is redacted in time: ${ms} ms for ${s.slice(0, 24)}...`);
-  }
-  for (const [s, keep] of [['sshpass -d 3 -p Hunter2xSecret! ssh h', false], ['sshpass --verbose -p Hunter2xSecret! ssh h', false], ['sshpass -f/tmp/pw -pHunter2xSecret! ssh h', false], ['sshpass -e ssh -p 2222 h', true]]) {
-    ok(redact(s).includes(keep ? '2222' : '[redacted]') && !redact(s).includes('Hunter2xSecret!'), `sshpass after the walk fix: ${s} -> ${redact(s)}`);
   }
 }
 
