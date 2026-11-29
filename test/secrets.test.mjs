@@ -552,6 +552,17 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     `sshpass -p ${PW} -v ssh h`, `sshpass -v -p ${PW} -f ssh`, `sshpass -p  ${PW} ssh`, `echo x|sshpass -p ${PW} ssh`, `sshpass -e -P prompt -p ${PW} ssh h`, `sshpass -P assword -p ${PW} ssh -p 2222 h`,
   ]) ok(cut(s), `F2/F3 neighbour cut: ${s} -> ${redact(s)}`);
   ok(kept('sudo docker run -u app:app img'), 'F2: sudo docker run -u app:app is kept');
+  // Matrix leaks that 1.7.2 already had (secrets-matrix.test.mjs): -u inside a curl flag group, vault login's token, a spaced substitution
+  // after --password=, and sshpass's -password.
+  for (const s of [
+    `curl -sSu admin:${PW} h`, `curl -fsSLu admin:${PW} https://x.io`, `curl -sSuadmin:${PW} h`, `curl -sSu admin:${PW} h 2>&1`,
+    `vault login ${PW}`, `vault login "${PW}"`, `vault login -method userpass ${PW}`, `vault login -address=http://h:8200 ${PW}`, `vault login -no-print ${PW}`, `echo hi; vault login ${PW}; ls`,
+    `mysql --password=$(cat f)${PW} db`, `mysql --password=\`cat f\`${PW} db`, `mysql --password=$(cat f)"${PW}" db`, `mysql --password=$(echo ${PW}) db`, `mysql --password=$(x y z)${PW}`,
+    `sshpass -f f -password ${PW}`, `sshpass -password ${PW} ssh h`, `sshpass -pass ${PW} ssh h`, `sshpass -P 'Enter pw' -f f -passwd ${PW}`,
+  ]) ok(cut(s), `matrix cut: ${s} -> ${redact(s)}`);
+  for (const s of ['curl -sSL https://x.io/a', 'curl -sSLo out.tgz https://x.io/a', 'vault login', 'vault login $VAULT_TOKEN', 'vault login -method=ldap username=bob', 'vault login -method oidc', 'vault status', 'mysql --password=$(cat f) db', 'mysql --password=$(cat /run/secrets/pw) appdb'])
+    ok(kept(s), `matrix kept: ${s} -> ${redact(s)}`);
+  ok(!redact(`vault login -method userpass username=bob password=${PW}`).includes(PW), 'matrix: vault login with a method and password= is cut');
   // Hostile input, 3000 repeats of each new or changed shape: under 200 ms each.
   for (const s of [
     'sshpass ' + '-P "a b" '.repeat(3000) + '-p', 'sshpass ' + "-P 'a b' ".repeat(3000) + '-p', 'sshpass ' + '-P "'.repeat(3000), 'sshpass ' + '-fx '.repeat(3000) + '-p', 'sshpass ' + '-f x '.repeat(3000) + '-p', 'sshpass ' + '-vx '.repeat(3000) + '-p',
@@ -559,6 +570,8 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     'docker run ' + '-v a:b '.repeat(3000) + '-u', 'docker run ' + '-u a:b '.repeat(3000), 'docker exec ' + '--user a:b '.repeat(3000), 'usermod ' + '-u a:b '.repeat(3000), 'docker run ' + '-d '.repeat(3000) + '-u', 'docker run ' + '--name '.repeat(3000) + '-u a:b',
     'docker compose container exec '.repeat(1000) + '-u a:b', 'docker run ' + '-e '.repeat(3000),
     'curl -u ' + '='.repeat(60000), 'docker run -u ' + '='.repeat(60000), 'docker run --user ' + ' '.repeat(60000), 'usermod -u ' + '='.repeat(60000), 'docker run -u ' + 'a='.repeat(30000), '-u '.repeat(20000),
+    'vault login ' + 'x '.repeat(3000), 'vault login ' + '-a '.repeat(3000), 'vault login ' + '-method x '.repeat(3000), 'vault login '.repeat(3000), 'curl ' + '-su '.repeat(3000), 'curl -' + 's'.repeat(3000) + 'u', 'curl ' + '-sSu a:b '.repeat(3000),
+    'sshpass ' + '-pass '.repeat(3000), 'mysql ' + '--password=$(x '.repeat(3000), 'mysql ' + '--password=`x '.repeat(3000), 'mysql ' + '--password=$(x y)a '.repeat(3000),
     'mysql ' + '--password=$(x)a '.repeat(3000), 'mysql ' + '-p$(x)a '.repeat(3000), 'mysql ' + '-p$('.repeat(3000), 'mysql ' + '-p"'.repeat(3000), 'mysql ' + '-p`'.repeat(3000), 'mysql ' + '-p"`x`"a '.repeat(3000), '7z ' + '-p$(x)'.repeat(3000), 'mysql ' + '-p$(' + 'x'.repeat(20000),
   ]) {
     const a = Date.now(); redact(s); const ms = Date.now() - a;
