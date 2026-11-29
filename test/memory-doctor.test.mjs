@@ -2045,6 +2045,10 @@ After the log: narwhalqq stays.
   ok(/^  journal: 1 day since 2026-10-20, /m.test(r.stdout) && /^  index 0 \/ 7000 B · 0 hot · 0 archived$/m.test(r.stdout), `one day is "1 day", and the plugin's own files are no notes without a pointer (got ${r.stdout})`);
   memory(rd, 'loose', 'a note with no line yet');
   ok(/^  index 0 \/ 7000 B · 0 hot · 0 archived · 1 with no pointer yet$/m.test((await run(['status', '--store', rd])).stdout), 'a note of the user\'s still is');
+  // 1.7.3, bug 56: lines the budget evicted wait in the archive marked overflow; status counts them and says they come back on their own.
+  writeFileSync(join(rd, 'MEMORY-archive.md'), '- [Old one](old-one.md) — evicted <!-- overflow -->\n- [Old two](old-two.md) — evicted too <!-- overflow -->\n- [Old three](old-three.md) — moved by hand\n');
+  ok(/^  index \d+ \/ 7000 B · 0 hot · \d+ archived · 1 with no pointer yet · 2 overflow lines in MEMORY-archive\.md waiting to come back \(a line over the budget moves there on its own and returns when there is room\)$/m.test((await run(['status', '--store', rd])).stdout), 'status counts the archive\'s overflow lines (2 of 3) and says they come back on their own');
+  rmSync(join(rd, 'MEMORY-archive.md'));
   r = await run(['status', '--session', 'no-such-conversation']);
   ok(r.status === 0 && /^no conversation no-such-conversation on this machine, so this is the store of the folder this runs in: /.test(r.stdout), `a --session no transcript has is said (got ${r.stdout})`);
   ok(!/^no conversation/m.test((await run(['status', '--session', 'rrrrrrrr-1'])).stdout) && !/^no conversation/m.test((await run(['status', '--session', 'no-such-conversation', '--store', rd])).stdout),

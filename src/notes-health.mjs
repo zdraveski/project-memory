@@ -93,7 +93,7 @@ export function structure(dir, { errorIds = null, shared = [], all = false } = {
   }
   if (bare.length) add('N09', 'note', `${bare.length} feedback note${bare.length === 1 ? '' : 's'} can never fire: no applies_to, no applies_when, and no path, file or command word in the name or description. Add applies_to: or applies_when:${all ? ` (${bare.join(', ')})` : ' (status --all names them)'}`);
   const size = Buffer.byteLength(text(join(dir, 'MEMORY.md')));
-  if (size > budgetOf(dir)) add('N11', 'note', `MEMORY.md is ${size} B, over its budget of ${budgetOf(dir)} B: shorten the text after each link, or archive old notes`);
+  if (size > budgetOf(dir)) add('N11', 'note', `MEMORY.md is ${size} B, over its budget of ${budgetOf(dir)} B: shorten the text after each link, or archive old notes. Lines over the budget move to MEMORY-archive.md on their own and come back when there is room`);
   for (const [code, { level, k }] of count) if (k > PER_CODE) out.push({ code, level, text: `and ${k - PER_CODE} more ${code} findings` });
   return out;
 }

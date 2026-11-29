@@ -358,4 +358,19 @@ const shareJournal = (name, corrected) => {
   ok(none.length === 1 && /^no lessons in /.test(none[0]), `no lessons: said (${none})`);
 }
 
+// 1.7.3, bug 57a: a correction with no lasting rule ("No, that is wrong.") and one typed without its apostrophe ("thats not what i asked")
+// count as corrections: 3 of them in a journal of 5 prompts are "3 in 5 prompts", where the nudge's narrower question counted 0.
+{
+  const D = store('C--replay-plain-corrections');
+  journal(D, [
+    E('p1', '2026-11-26 09:00', 'sp1', 'add a test for the parser'),
+    E('p2', '2026-11-26 09:10', 'sp1', 'No, that is wrong.'),
+    E('p3', '2026-11-26 09:20', 'sp1', 'thats not what i asked'),
+    E('p4', '2026-11-26 09:30', 'sp1', 'Now run the tests'),
+    E('p5', '2026-11-26 09:40', 'sp1', 'No. That is not what I asked.'),
+  ]);
+  const r = run(D);
+  ok(/No correction signal \(3 in 5 prompts\)\./.test(r.lines[1]), `3 corrections in 5 prompts (${r.lines[1]})`);
+}
+
 console.log(`replay: ${checks} checks passed`);

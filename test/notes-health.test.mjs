@@ -138,7 +138,7 @@ ok(codes(store([A, B], { files: { 'handoff.md': 'no front matter here', 'journal
 {
   const d = store([A], { index: `- [alpha](alpha.md) — ${'x'.repeat(BUDGET)}\n` });
   const f = structure(d);
-  ok(f.map((x) => x.code).join() === 'N11' && f[0].text === `MEMORY.md is ${BUDGET + 25} B, over its budget of ${BUDGET} B: shorten the text after each link, or archive old notes`, `N11 (got ${JSON.stringify(f)})`);
+  ok(f.map((x) => x.code).join() === 'N11' && f[0].text === `MEMORY.md is ${BUDGET + 25} B, over its budget of ${BUDGET} B: shorten the text after each link, or archive old notes. Lines over the budget move to MEMORY-archive.md on their own and come back when there is room`, `N11 (got ${JSON.stringify(f)})`);
   ok(codes(store([A], { index: `- [alpha](alpha.md) — ${'x'.repeat(BUDGET - 25)}\n` })) === '', 'exactly the budget is fine');
 }
 
