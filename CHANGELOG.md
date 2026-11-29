@@ -2,6 +2,12 @@
 
 ## 1.7.2 (2026-11-29)
 
+### Lessons
+
+- **The `.exe` forms of risky commands now start the hook.** `rm.exe -rf x`, `terraform.exe apply`, `kubectl.exe delete`, `docker.exe push`, `gh.exe pr merge` and `twine.exe upload` showed no lesson, because only `git.exe` had a filter; `gh.exe`, `docker.exe`, `kubectl.exe`, `twine.exe` and `rm.exe` (which also covers `terraform.exe`) now have one in both shells.
+- **`kubectl -n x delete pod y` is read as a destroy.** An option with a value before the subcommand (`-n`, `--namespace`, `--context`, `--kubeconfig` ... for kubectl; `-H`, `--context` ... for docker) is skipped, so the subcommand is still seen.
+- **A script called with a spaced argument is read as the script.** `bash scripts/deploy.sh --msg "hello world"` and `sh deploy.sh "a b"` showed no deploy lesson, because the spaced word was taken for a command; a shell's spaced word is now read as a command only after `-c`, `-Command` or `/c`, in the lesson reader and in the rule matcher.
+
 ### For contributors
 
 - **`check.mjs` stops on conflict markers.** Any file in the tree with a line starting `<<<<<<< `, `>>>>>>> ` or `|||||||` fails the check and is named as `file:line`; a 1.7.1 merge left them in `src/memory.mjs`, and they were caught only by hand before the push. `=======` is not looked for (Markdown underlines headings with it).
