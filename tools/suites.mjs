@@ -30,7 +30,7 @@ export const sourceSuites = {
   'src/store.mjs': ['test/store.test.mjs', 'test/lessons.test.mjs', 'test/mistakes.test.mjs'],
   'src/mistakes.mjs': ['test/mistakes.test.mjs', 'test/briefing.test.mjs'],
   // Most of the detector's corpus still lives in handoff-log.test.mjs.
-  'src/secrets.mjs': ['test/secrets.test.mjs', 'test/handoff-log.test.mjs', 'test/golden.test.mjs'],
+  'src/secrets.mjs': ['test/secrets.test.mjs', 'test/secrets-matrix.test.mjs', 'test/handoff-log.test.mjs', 'test/golden.test.mjs'],
   'src/compact-gate.mjs': 'test/compact-gate.test.mjs',
   'src/handoff-log.mjs': 'test/handoff-log.test.mjs',
   'src/memory-tier.mjs': 'test/memory-tier.test.mjs',
