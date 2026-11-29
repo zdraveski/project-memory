@@ -1,0 +1,662 @@
+[
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "sudo mysql -ps3cr3t",
+  "secret": "s3cr3t"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "env mysql -ps3cr3t -u root",
+  "secret": "s3cr3t"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "nice -n10 mysql -ps3cr3t",
+  "secret": "s3cr3t"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "time mysql -ps3cr3t",
+  "secret": "s3cr3t"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "timeout 5 mysql -ps3cr3t",
+  "secret": "s3cr3t"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "sudo -u postgres mysql -ps3cr3t",
+  "secret": "s3cr3t"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "sudo redis-cli -ap@ss",
+  "secret": "p@ss"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "sudo curl -u alice:hunter2 https://x",
+  "secret": "hunter2"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "svc --url=jdbc:postgresql://h/db?user=u&password=p4ss",
+  "secret": "p4ss"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "psql postgres://app:aB/cD/ef@host/db",
+  "secret": "aB/cD/ef"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "psql postgresql://user:pa@ss@/dbname",
+  "secret": "pa@ss"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "sqlcmd -S srv -U sa -P MyPa55",
+  "secret": "MyPa55"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "docker login -u user -p Sup3rPass reg.io",
+  "secret": "Sup3rPass"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "tool --password \"pa ss word\"",
+  "secret": "ss word"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "redis-cli -a 'my pass word'",
+  "secret": "pass word"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "curl -u 'alice:my pass' https://x",
+  "secret": "my pass"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "mysql -p'top secret'",
+  "secret": "secret"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "curl -H \"X-Api-Key: sk-live-abc123\" https://api",
+  "secret": "sk-live-abc123"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "curl --header \"X-Auth-Token: abc123\" https://api",
+  "secret": "abc123"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "curl -H \"Authorization: Bearer tok123\" https://api",
+  "secret": "tok123"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "curl -H \"Authorization: Token abc123def\" https://api",
+  "secret": "abc123def"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "curl -H \"Authorization:Bearer tok123\" https://api",
+  "secret": "tok123"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "curl 'https://api/v1?access_token=secret123&q=1'",
+  "secret": "secret123"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "curl 'https://api/v1?api_key=secret123'",
+  "secret": "secret123"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "wget https://api/data?token=abc123",
+  "secret": "abc123"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "npm config set //registry.npmjs.org/:_authToken=npm_xxx",
+  "secret": "npm_xxx"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "sqlplus scott/tiger@//host:1521/svc",
+  "secret": "tiger"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "sqlldr userid=scott/tiger@orcl",
+  "secret": "tiger"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "sshpass -p 'MyP4ss' ssh user@host",
+  "secret": "MyP4ss"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "sshpass -pMyP4ss ssh user@host",
+  "secret": "MyP4ss"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "openssl rsa -in k.pem -passin pass:s3cr3t",
+  "secret": "s3cr3t"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "redis-cli -aSECRET ping",
+  "secret": "SECRET"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "psql \"postgres://u:userpw@db/prod?password=QUERYSECRET\"",
+  "secret": "userpw"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "psql \"postgres://u:userpw@db/prod?password=QUERYSECRET\"",
+  "secret": "QUERYSECRET"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "cat mysql.log",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "psql \"postgresql://dba:s3cr3t@prod-db/orders\"",
+  "secret": "s3cr3t"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "psql 'postgresql://u:p@ss@host/db'",
+  "secret": "p@ss"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "git remote add o https://ghp_abc123@github.com/o/r.git",
+  "secret": "ghp_abc123"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "curl http://host/p@q",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "mysql -ptopsecret -u root",
+  "secret": "topsecret"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "mysql --password=topsecret",
+  "secret": "topsecret"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "mysql --password topsecret",
+  "secret": "topsecret"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "docker run -p 8080:80 img",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "mkdir -p /tmp/a/b",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "ps -p 1234",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "PGPASSWORD=hunter2 pg_dump db",
+  "secret": "hunter2"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "MYSQL_PWD=abc mysql",
+  "secret": "abc"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "AWS_SECRET_ACCESS_KEY=zzz aws s3 ls",
+  "secret": "zzz"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "PWD=/tmp ls",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "RUST_LOG=debug cargo test",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "echo 'see the authorization docs' && curl basic https://x",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "git commit -m 'add authorization check' ; deploy basic stuff",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "mytool --mode basic value",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "sqlplus system/oracle@orcl",
+  "secret": "oracle"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "sqlplus scott/tiger",
+  "secret": "tiger"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "cat dir/file",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "psql postgres://café:naïve@h/d",
+  "secret": "naïve"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "curl -ucafé:secret x",
+  "secret": "secret"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "mysql -pcafé",
+  "secret": "café"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "psql postgres://u🔥x:p🔥y@h/d",
+  "secret": "p🔥y"
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "ls -la /tmp",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "git push --force",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "psql -h localhost -U readonly -d analytics",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "rm -rf build",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "echo \"hello   world\"",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "echo $TOKEN",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "docker login --password-stdin",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "gcloud auth activate-service-account --key-file=/tmp/key.json",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "ssh-add ~/.ssh/id_rsa",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "cp -p a b",
+  "secret": null
+ },
+ {
+  "src": "https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs (MIT per crates.io, kintsugi-core 0.2.1)",
+  "line": "tar -p -xf x.tar",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl --cacert ca.crt -u elastic:P@ssw0rd$1 https://localhost:9200",
+  "secret": "P@ssw0rd$1"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "sh-5.0$ curl -k -X POST https://infinispan:11222/rest/v2/caches/default/hello \\\n  -H 'Content-type: text/plain' \\\n  -d 'world' \\\n  -u developer:yqDVtkqPECriaLRi",
+  "secret": "yqDVtkqPECriaLRi"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -u \":d2LkV78zLx!t\" https://localhost:9200",
+  "secret": "d2LkV78zLx!t"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -u \"d2LkV78zLx!t:\" https://localhost:9200",
+  "secret": "d2LkV78zLx!t"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -sw '%{http_code}' -X POST --user  'johns:h0pk1ns~21s' $GItHUB_API_URL/$GIT_COMMIT --data",
+  "secret": "h0pk1ns~21s"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl --user roger23@gmail.com:pQ9wTxu4Fg https://www.dropbox.com/cli_link?host_id=abcdefg -v",
+  "secret": "pQ9wTxu4Fg"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -s --user 'api:d2LkV78zLx!t' \\\n    https://api.mailgun.net/v2/sandbox91d3515882ecfaa1c65be642.mailgun.org/messages",
+  "secret": "d2LkV78zLx!t"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -s -v --user \"j.smith:dB2yF6@qL9vZm1P#4J\" \"https://api.contoso.org/user/me\"",
+  "secret": "dB2yF6@qL9vZm1P#4J"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -X POST --user \"{acd3c08b-74e8-4f44-a2d0-80694le24f46}\":\"{ZqL5kVrX1n8tA2}\" --header \"Accept: application/json\" --data \"{\\\"text\\\":\\\"Hello, world\\\",\\\"source\\\":\\\"en\\\",\\\"target\\\":\\\"es\\\"}\" https://gateway.watsonplatform.net/language-translator/api",
+  "secret": "ZqL5kVrX1n8tA2"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl --user kevin:'pRf7vG2h1L8nQkW9' -iX PATCH -H \"Content-Type: application/json\" -d",
+  "secret": "pRf7vG2h1L8nQkW9"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "$ curl https://api.dropbox.com/oauth2/token \\\n  --user c28wlsosanujy2z:qgsnai0xokrw4j1 --data grant_type=authorization_code",
+  "secret": "qgsnai0xokrw4j1"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -i -u 'test:test'",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "   curl -sL --user \"$1:$2\" \"$3\" > \"$4\"",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -u <user:password> https://test.com/endpoint",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl --user neo4j:[PASSWORD] http://[IP]:7474/db/data/",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -u \"myusername\" http://localhost:15130/api/check_user/",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -u username:token",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -u \"${_username}:${_password}\"",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -u \"${username}\":\"${password}\"",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -k -X POST -I -u \"SRVC_JENKINS:${APPID}\"",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -u \":\" https://localhost:9200",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -sw '%{http_code}' -X POST --user '$USERNAME:$PASSWORD' $GItHUB_API_URL/$GIT_COMMIT --data",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl --user \"xxx:yyy\"",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "           curl -sL --user \"$GITHUB_USERNAME:$GITHUB_PASSWORD\" \"$GITHUB_URL\" > \"$TESTS_PATH\"",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl --silent --fail {{- if and $.Values.username $.Values.password }} --user \"{{ $.Values.username }}:{{ $.Values.password }}\"",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -XGET -i -u \"${{ env.ELK_ID }}:${{ build.env.ELK_PASS }}\"",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -XGET -i -u \"${{needs.vault.outputs.account_id}}:${{needs.vault.outputs.account_password}}\"",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -XGET -i -u \"${{ steps.vault.outputs.account_id }}:${{ steps.vault.outputs.account_password }}\"",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -X POST --user \"$(cat ./login.txt):$(cat ./password.txt)\"",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl http://127.0.0.1:5000/file --user user:pass --digest        # digest auth",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "   curl -X GET --insecure --user \"username:password\" \\",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl --silent --insecure --user ${f5user}:${f5pass} \\",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl --insecure --ssl-reqd \"smtps://smtp.gmail.com\" --mail-from \"src@gmail.com\" --mail-rcpt \"dst@gmail.com\" --user \"src@gmail.com\" --upload-file out.txt",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "#HTTP command line test\ncurl -X POST -H \"Content-Type: application/json\" -d '{\"id\":12345,\"geo\":{\"latitude\":28.50,\"longitude\":-81.14}}' http://<ip>:8080/serve\n\n#UDP command line test\necho -n '{\"type\":\"serve\",\"channel\":\"/\",\"data\":{\"site_id\":8,\"post_id\":12345,\"geo\":{\"lat\":28.50,\"long\":-81.14}}}' >/dev/udp/127.0.0.1/41234\n\n#UDP Listener (for confirmation)\nnc -u -l 41234",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl --header  'Authorization:  5eb4223e-5008-46e5-be67-c7b8f2732305'",
+  "secret": "5eb4223e-5008-46e5-be67-c7b8f2732305"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -H 'Authorization: Basic YnJvd3Nlcjo=' \\",
+  "secret": "YnJvd3Nlcjo="
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -k -X POST --header \"Authorization: Basic djJlNEpYa0NJUHZ5a2FWT0VRXzRqZmZUdDkwYTp2emNBZGFzZWpmlWZiUDc2VUJjNDNNVDExclVh\" \"https://api-qa.example.com:8243/token\" -d \"grant_type=client_credentials\"",
+  "secret": "djJlNEpYa0NJUHZ5a2FWT0VRXzRqZmZUdDkwYTp2emNBZGFzZWpmlWZiUDc2VUJjNDNNVDExclVh"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -X POST -H \"Content-Type: application/json\" \\\n -H \"Authorization: Basic MzUzYjMwMmM0NDU3NGY1NjUwNDU2ODdlNTM0ZTdkNmE6Mjg2OTI0Njk3ZTYxNWE2NzJhNjQ2YTQ5MzU0NTY0NmM=\" \\\n  -d '{\"user\":{\"emailAddress\":\"test@example.com\"}, \"password\":\"password\"}' \\\n  'http://localhost:8080/oauth2-provider/v1.0/users'",
+  "secret": "MzUzYjMwMmM0NDU3NGY1NjUwNDU2ODdlNTM0ZTdkNmE6Mjg2OTI0Njk3ZTYxNWE2NzJhNjQ2YTQ5MzU0NTY0NmM="
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "#curl -X POST \\\n#  https://api.mailgun.net/v3/sandbox7dbcabccd4314c123e8b23599d35f5b6.mailgun.org/messages \\\n#  -H 'Authorization: Basic YXBpOmtleS1hN2MzNDJ3MzNhNWQxLTU2M2U3MjlwLTZhYjI3YzYzNzM0Ng==' \\\n#  -F from='Excited User <mailgun@sandbox7dbc123bccd4314c0aae8b23599d35f5b6.mailgun.org>' \\\n#  -F to='joe@example.com' \\\n#  -F subject='Hello' \\\n#  -F text='Testing some Mailgun awesomness!'",
+  "secret": "YXBpOmtleS1hN2MzNDJ3MzNhNWQxLTU2M2U3MjlwLTZhYjI3YzYzNzM0Ng=="
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "# curl -X GET \"http://localhost:3000/api/cron/status\" -H \"Authorization: Bearer cfcabd11c7ed9a41b1a3e063c32d5114\"",
+  "secret": "cfcabd11c7ed9a41b1a3e063c32d5114"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -X PUT -H 'Authorization: Bearer jC+6TUUjCNHcVtAXpcqBCgxnA8r+qD6MatnYaf/+289y7HWpK0BWPyLHv/K4DMN32fufwmeVVjlo8zjgBh8kx3GfS6IqO70w1DVMSCTwX7fhEpiXaxzv0mhSMHDX9Kw63Q6DkavUWUV+MDNhCF5wGQrcdQNncVRF3YkuDHDT/xw2YWyZ/DX8k+gAYiC8gcD8Ueg0ljBVS1IDwPjuGoFPESJVxYr0MDPF2D8Pn2S5rq692U4D9ZLuluS46VA4DK6ig5P7QM5XVXi4V7vXM8qpN/zqneyz+w4PUh6NIX7QG6JczMhYd9maWRWVat5jDdyII63P6sNAy9QZjw+ClW211Q==' -d 'user={\"account\":\"user@domain.com\", \"roles\":[\"user\"]}' http://127.0.0.1:8443/desks/1/occupy",
+  "secret": "jC+6TUUjCNHcVtAXpcqBCgxnA8r+qD6MatnYaf/+289y7HWpK0BWPyLHv/K4DMN32fufwmeVVjlo8zjgBh8kx3GfS6IqO70w1DVMSCTwX7fhEpiXaxzv0mhSMHDX9Kw63Q6DkavUWUV+MDNhCF5wGQrcdQNncVRF3YkuDHDT/xw2YWyZ/DX8k+gAYiC8gcD8Ueg0ljBVS1IDwPjuGoFPESJVxYr0MDPF2D8Pn2S5rq692U4D9ZLuluS46VA4DK6ig5P7QM5XVXi4V7vXM8qpN/zqneyz+w4PUh6NIX7QG6JczMhYd9maWRWVat5jDdyII63P6sNAy9QZjw+ClW211Q=="
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl https://api.openai.com/v1/chat/completions \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Authorization: Bearer sk-FIXTUREfakeNotARealKeyFIXTUREfakeNotARealKey1234\" \\",
+  "secret": "sk-FIXTUREfakeNotARealKeyFIXTUREfakeNotARealKey1234"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -X GET \"https://api.cloudflare.com/client/v4/user/tokens/verify\" \\\n     -H \"Authorization: Bearer _FXNljbSRYMWx3TWrd7lgKhLtVZX6iskC8Wcbb4b\" \\\n     -H \"Content-Type:application/json\"",
+  "secret": "_FXNljbSRYMWx3TWrd7lgKhLtVZX6iskC8Wcbb4b"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -H \"Authorization: Bearer sha256~bRLFnzd59Z3XpZH5_seJPHALOuvbWiKwbFKSsoALkgp\"",
+  "secret": "sha256~bRLFnzd59Z3XpZH5_seJPHALOuvbWiKwbFKSsoALkgp"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -H \"Authorization: Api-Token 22cb987851bc5659l29114c62e60c79abd0d2c08\" --request PUT https://appsecclass.report/api/use/635",
+  "secret": "22cb987851bc5659l29114c62e60c79abd0d2c08"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -H \"Authorization: Token 22cb987851bc5659229114c62e60c79abd0d2c08\" --request PUT https://appsecclass.report/api/use/635",
+  "secret": "22cb987851bc5659229114c62e60c79abd0d2c08"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -L -H \"Authorization:eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJjb25maWRlbmNlIjowLjh9.kvRPfjAhLhtRTczoRgctVGp7KY1QVH3UBZM-gM0x8ec\" service1.local -> correct jwt ",
+  "secret": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJjb25maWRlbmNlIjowLjh9.kvRPfjAhLhtRTczoRgctVGp7KY1QVH3UBZM-gM0x8ec"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -L -H \"Authorization: sha256~bRLFnzd5@=-.a+/hgdS\"",
+  "secret": "sha256~bRLFnzd5@=-.a+/hgdS"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -X GET \\\n     -H \"apikey: c4ed6c21-9dd5-4a05-8e3f-c56d1151cce8\" \\\n     -H \"Accept: application/json\" \\",
+  "secret": "c4ed6c21-9dd5-4a05-8e3f-c56d1151cce8"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -X POST --header \"Api-Token: Sk94HG7f6KB\"",
+  "secret": "Sk94HG7f6KB"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -XPOST http://localhost:8080/api/tasks -H \"Content-Type: application/x-www-form-urlencoded; charset=UTF-8\" -H \"Token: 3fea6af1349166ea\" -d \"content=hello-curl\"",
+  "secret": "3fea6af1349166ea"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice)",
+  "line": "curl -X GET https://octopus.corp.net/\n     -H \"X-Octopus-ApiKey: 3a16750d-d363-41a4-8ebd-035408f7730f\" \\",
+  "secret": "3a16750d-d363-41a4-8ebd-035408f7730f"
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl https://example.com/micropub -d h=entry -d \"content=Hello World\" -H \"Authorization: Bearer XXXXXXXXXXXX\"",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -X POST https://accounts.spotify.com/api/token -d grant_type=client_credentials --header \"Authorization: Basic ...\"",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl \\\n  -H \"Authorization: Bearer <Openverse API token>\" \\\n  \"https://api.openverse.org/v1/audio/?q=test\"",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -v -v -v -X POST https://domain/api/v1/authentication/sso/login-url/ \\\n  -H 'Content-Type: application/json' \\\n  -H \"Authorization: Token **********\" \\\n  -d '{\"username\": \"test\", \"next\": \"/luna/\"}'",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -XPOST http://localhost:8080/api/token -H \"Authorization: basic {base64(email:password[\\n])}\" => token",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -X GET \\\n     -H \"apikey: $API_KEY\" \\\n     -H \"Accept: $FORMAT\" \\\n\"$API_URL/rest/v1/stats_derniere_labellisation\"",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "$ curl -X POST \"http://localhost:8000/v1/chat/completions\" \\\n    -H \"Content-Type: application/json\" \\\n    -H \"Authorization: Bearer $API_KEY\" \\\n    -d '{\n        \"model\": \"chatglm3-6b-32k\",\n        \"messages\": [{\"role\": \"system\", \"content\": \"You are a helpful assistant.\"}, {\"role\": \"user\", \"content\": \"Hello!\"}]\n    }'",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -X GET -H \"Content-Type: application/json\" -H \"Authorization: Bearer $(gcloud auth print-access-token)\" https://workflowexecutions.googleapis.com/v1/projects/244283331594/locations/us-central1/workflows/sample-workflow/executions/43c925aa-514a-44c1-a0a4-a9f8f26fd2cb/callbacks/1705791f-d446-4e92-a6d0-a13622422e80_31864a51-8c13-4b03-ad4d-945cdc8d0631",
+  "secret": null
+ },
+ {
+  "src": "https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go (gitleaks LICENSE: MIT, (c) 2019 Zachary Rice; gitleaks fp = placeholder, soft null)",
+  "line": "curl -X POST -H \"Content-Type: application/json\" -H \"Authorization: Basic eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJjb25maWRlbmNlIjowLjh9.kvRPfjAhLhtRTczoRgctVGp7KY1QVH3UBZM-gM0x8ec\" \\",
+  "secret": null
+ }
+]

@@ -467,6 +467,11 @@ ok(CACHE_V === 5, 'the cache version is 5');
   mkc({ bad: 'a reason' }); ok(notesOf(q.st).find((x) => x.file === 'shape.md').l?.bad === 'a reason', 'a cached bad is kept'); mkc(null); ok(notesOf(q.st).find((x) => x.file === 'shape.md').l === null, 'a cached null is kept'); }
 { const g = lessonOf(`---\nname: n\ndescription: |\n  Some text.\n  instead: quoted in the description, not a key\n  applies_to: [a/b]\ntype: feedback\n---\n`);
   ok(g?.lesson && g.lesson.instead === '' && g.lesson.to.length === 0, `a key inside a description block is text (got ${JSON.stringify(g)})`);
+  // The same block under metadata: (Claude Code's writer): its quoted keys are text, the keys beside it are read.
+  const mb = lessonOf(`---\nname: n\nmetadata:\n  description: |\n    Quotes applies_to: and instead:\n      applies_to: [x/y]\n    more\n  type: feedback\n  applies_to: [src/a.mjs]\n  instead: Use the lock helper please.\n---\n`);
+  ok(mb?.lesson?.instead === 'Use the lock helper please.' && mb.lesson.to.join() === 'src/a.mjs', `a description block under metadata: is text (got ${JSON.stringify(mb)})`);
+  const mb2 = lessonOf(`---\nname: n\nmetadata:\n  type: feedback\n  description: >-\n    applies_to: quoted\n\n    more instead: x\n  applies_to: [src/a.mjs]\n---\n`);
+  ok(mb2?.lesson?.to.join() === 'src/a.mjs' && !mb2.bad, `a folded description block under metadata: is text (got ${JSON.stringify(mb2)})`);
   const h = lessonOf(`---\nname: n\ndescription: >-\n  Text.\n\n  more\ninstead: Use the lock helper please.\ntype: feedback\n---\n`);
   ok(h?.lesson?.instead === 'Use the lock helper please.', `a key after the block is read (got ${JSON.stringify(h)})`);
   ok(lessonOf(`---\nname: n\ndescription: d\nmetadata:\n  instead: x\ntype: feedback\n---\n`)?.bad, 'an indented key outside a block is still bad'); }

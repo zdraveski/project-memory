@@ -162,7 +162,10 @@ ok(lines(p.store)[0].agent === 'A'.repeat(64) && lines(p.store)[0].id === 'T'.re
   ok(lines(p.store).length === 2 && lines(p.store).every((x) => x.agent === E.repeat(30)), `a multi-byte character split across reads is whole (got ${JSON.stringify(lines(p.store).map((x) => x.agent))})`); }
 
 // 1.7.0 step 8, H1: lessons before an edit. PROJECT_MEMORY_LESSONS=edit turns the trigger on (it is off by default).
-const EDIT = { ...process.env, PROJECT_MEMORY_LESSONS: 'edit' }, OFFENV = { ...process.env }; delete OFFENV.PROJECT_MEMORY_LESSONS;
+// Every content check spawns the hook with a 5 s budget: its 150 ms count its own load, which a busy CI machine (Windows, six suites at once) can
+// pass. EDIT_TIGHT is the plain 150 ms, for the checks of the budget itself.
+const WIDE = { PROJECT_MEMORY_LESSON_MS: '5000' };
+const EDIT = { ...process.env, PROJECT_MEMORY_LESSONS: 'edit', ...WIDE }, EDIT_TIGHT = { ...process.env, PROJECT_MEMORY_LESSONS: 'edit' }, OFFENV = { ...process.env }; delete OFFENV.PROJECT_MEMORY_LESSONS; delete EDIT_TIGHT.PROJECT_MEMORY_LESSON_MS;
 const lessonNote = (name, desc, extra = '') => `---\nname: ${name}\ndescription: ${desc}\ntype: feedback\n${extra}---\n\nbody\n`;
 const A = 'applies_to: [src/a.mjs]\n';
 // A project with the given lesson notes, each aged 12 days; edit(file, extra) is an Edit payload for that file.
@@ -282,8 +285,16 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
     r = via(q.payload('git status'), OFFENV); ok(r.stdout === '' && !existsSync(mark) && timed() !== was, 'a shell command loads no lessons.mjs and is timed as before');
     was = timed(); r = via(q.edit(), EDIT); const added = timed().slice(was.length).trim().split('\n').map((x) => JSON.parse(x));
     ok(existsSync(mark) && said(r).includes('edit-a.md') && added.length === 1 && added[0].h === 'lesson' && added[0].e === 'PreToolUse' && added[0].n === 1, `edit on: loaded, told, one timing line of the lesson hook with the count (got ${JSON.stringify(added)})`);
-    rmSync(mark); slow(250); q = lessonProject(); r = via(q.edit(), EDIT); quiet(r, 'a load that takes 250 ms is past the 150 ms'); ok(q.session().length === 0, 'and writes no line');
+    rmSync(mark); slow(250); q = lessonProject(); r = via(q.edit(), EDIT_TIGHT); quiet(r, 'a load that takes 250 ms is past the 150 ms');  ok(q.session().length === 0, 'and writes no line');
+    r = via(q.edit(), { ...EDIT_TIGHT, PROJECT_MEMORY_LESSON_MS: '100' }); quiet(r, 'PROJECT_MEMORY_LESSON_MS=100 does not lower it: still past the 150 ms');
+    q = lessonProject(); r = via(q.edit(), EDIT); ok(said(r).includes('edit-a.md'), 'with PROJECT_MEMORY_LESSON_MS=5000 the same slow load is told');
     rmSync(mark); slow(0); r = via(lessonProject().edit(), EDIT); ok(said(r).includes('edit-a.md'), 'the same copy with a quick load tells it'); }
+  // PROJECT_MEMORY_LESSON_MS: only a number above 150 raises the budget; anything else leaves it at 150.
+  { const { pathToFileURL } = await import('node:url'), href = pathToFileURL(tool('src/lessons.mjs')).href;
+    for (const [v, want] of [[undefined, 150], ['', 150], ['abc', 150], ['100', 150], ['150', 150], ['-5', 150], ['NaN', 150], ['151', 151], ['5000', 5000]]) {
+      const env = { ...process.env }; delete env.PROJECT_MEMORY_LESSON_MS; if (v !== undefined) env.PROJECT_MEMORY_LESSON_MS = v;
+      const e = spawnSync(process.execPath, ['--input-type=module', '-e', `import { EDIT_MS } from ${JSON.stringify(href)}; console.log(EDIT_MS);`], { encoding: 'utf8', env });
+      ok(e.stdout.trim() === String(want), `PROJECT_MEMORY_LESSON_MS=${JSON.stringify(v)} gives EDIT_MS ${want} (got ${e.stdout.trim()} ${e.stderr.slice(0, 100)})`); } }
   // The shared store's lessons never match a path.
   q = lessonProject({}); mkdirSync(sharedStore(), { recursive: true }); writeFileSync(join(sharedStore(), 'sh.md'), lessonNote('sh', 'Shared.', A)); quiet(run(q.edit(), EDIT), 'a shared lesson'); rmSync(join(sharedStore(), 'sh.md'));
   // A shell payload is as in 1.6.7 with the trigger on: the log line, nothing printed, no lesson line.
@@ -293,7 +304,7 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
 
 // 1.7.0 step 9, H2: lessons before a risky command (on by default; `command`). A lesson says `applies_when: [<family>]`.
 {
-  const CMD = { ...process.env, PROJECT_MEMORY_LESSONS: 'command' }, W = (w) => `applies_when: [${w}]\n`;
+  const CMD = { ...process.env, PROJECT_MEMORY_LESSONS: 'command', ...WIDE }, CMD_TIGHT = { ...process.env, PROJECT_MEMORY_LESSONS: 'command' }, W = (w) => `applies_when: [${w}]\n`;
   const cp = (notes) => lessonProject(notes);
   let q = cp({ 'push.md': ['Never push to main by hand.', W('push')] }), r = run(q.payload('git push origin main'), CMD);
   ok(r.status === 0 && r.stderr === '' && JSON.stringify(Object.keys(JSON.parse(r.stdout).hookSpecificOutput)) === '["hookEventName","additionalContext"]' && JSON.parse(r.stdout).hookSpecificOutput.hookEventName === 'PreToolUse', `a push prints additionalContext for PreToolUse and no decision (got ${r.stdout}${r.stderr})`);
@@ -387,7 +398,7 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
     ok(added.length === 1 && added[0].h === 'lesson' && added[0].e === 'PreToolUse' && added[0].n === 1, `one timing line of the lesson hook with the count (got ${JSON.stringify(added)})`);
     // The 150 ms count from the hook's input: a load of 250 ms is past it.
     writeFileSync(join(copy, 'lessons.mjs'), `const t = performance.now(); while (performance.now() - t < 250);\nexport * from './lessons-real.mjs';\n`);
-    q = cp({ 'push.md': ['Check before pushing.', W('push')] }); quiet(via(q.payload('git push'), CMD), 'a load of 250 ms is past the 150 ms'); ok(q.session().length === 0, 'and writes no line'); }
+    q = cp({ 'push.md': ['Check before pushing.', W('push')] }); quiet(via(q.payload('git push'), CMD_TIGHT), 'a load of 250 ms is past the 150 ms'); ok(q.session().length === 0, 'and writes no line'); }
   // hooks.json: one wide filter per risky command word, in both shells, Remove-Item in both and Deploy in Bash (1.7.1 G5 widened them: familyOf decides).
   const FILTERS = ['*git *', '*git.exe *', '*publish*', '*twine *', '*gh *', '*docker *', '*deploy*', '*release.mjs*', '*rm *', '*kubectl *',
     '*twine.exe *', '*gh.exe *', '*docker.exe *', '*rm.exe *', '*kubectl.exe *']; // no terraform filter: `*rm *` matches every terraform command ("terraform " ends in "rm "), so one would start the hook twice; `*rm.exe *` does the same for terraform.exe (1.7.2 P2 added the other .exe twins)

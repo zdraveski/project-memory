@@ -301,7 +301,10 @@ export function whyPath({ lesson: { name, l }, how }, rel) {
 // H1. The lessons Claude sees before an edit: at most EDIT_SHOW of them, once per lesson per context (since the last `compact` line, per
 // writer), EDIT_CAP a context, each as a `lesson <note> edit:<path>` session line. { say, shown }; say is '' for none. `dry` reads no
 // session file (a fresh context) and writes nothing. Nothing throws out of the checks that read files: a hook calls this and must go on.
-export const EDIT_SHOW = 2, EDIT_CAP = 6, EDIT_MS = 150;
+// EDIT_MS is the hook's time to show a lesson, its own code load included. PROJECT_MEMORY_LESSON_MS raises it (read once; a test on a
+// loaded CI machine sets it, as the load alone can pass 150 ms there). Only a number above 150 counts: it never lowers the budget.
+const RAISED_MS = Number(process.env.PROJECT_MEMORY_LESSON_MS);
+export const EDIT_SHOW = 2, EDIT_CAP = 6, EDIT_MS = RAISED_MS > 150 ? RAISED_MS : 150;
 export function onEdit(input, { dry = false, now = Date.now(), deadline = performance.now() + EDIT_MS } = {}) {
   const none = { say: '', shown: [] };
   if (!lessonsOn('edit')) return none;
