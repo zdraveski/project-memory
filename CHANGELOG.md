@@ -2,6 +2,8 @@
 
 ## 1.7.3 (2026-11-29)
 
+A bug-fix release: more password shapes are cut and fewer harmless ones, `bash -f -c` and lease pushes start their lessons, lesson keys moved under `metadata:` keep working, and `lessons replay` finally counts the user's corrections.
+
 ### Secrets
 
 - **A `printf` argument under a secret's label is cut.** ``printf 'password=%s\n' Hunter2xSecret!`` kept the password: the format's placeholder takes the next argument, so that argument is cut (`token: %s`, `DB_PASSWORD=%s`, a reused format too); a `$VAR`, path or `$(cat file)` stays.
@@ -16,6 +18,12 @@
 - **A quoted path to git with a space, `"C:\Program Files\Git\bin\git.exe" push`, is git.** It was read as a command line for a shell, so it had no family.
 - **`git push --force-with-lease` counts as a force push** (push and destroy), as `--force` and `-f` already did.
 - **Lesson keys under `metadata:` are read.** `applies_to`, `applies_when`, `instead` and `resolves` are found there, where Claude Code's memory writer moves them, and N07 no longer fires for them. A block list (`- a/b.md`) is read, under `metadata:` or at the top. `applies_to` accepts quoted words, so `"reports/Analyzed URLs.md"` works; a bare word with a space is still refused.
+- **`lessons replay` counts corrections that are not lasting rules.** It asked the nudge's question (a correction and a lasting rule), so "No, that is wrong." never counted and a month of prompts read "0 corrections"; it now asks only whether a request is a correction (`isCorrection`), and so does the judged-turn move that marks the turn before it broken.
+- **Words typed without an apostrophe are read.** `dont do that again`, `thats wrong` and `thats not what i asked` match as `don't` and `that's` do, and `i dont agree` and `i didnt ask` (also `i do not agree`, `i did not ask`) now read as corrections.
+
+### Status
+
+- **`memory status` counts the archive's overflow lines.** Lines over the budget move to `MEMORY-archive.md` on their own and come back when there is room; status now counts the ones marked `<!-- overflow -->` that wait there, and doctor's N11 says the same.
 
 ## 1.7.2 (2026-11-29)
 

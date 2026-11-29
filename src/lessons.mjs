@@ -419,7 +419,7 @@ export async function atStop(payload, seen, { now = Date.now(), feedback = false
       const prior = lines.slice(lines.findLastIndex((l, i) => i < a && prompt(l)) + 1, a), before = prior.findLast((l) => l.kind === 'judged');
       moves = (before?.rest ?? '').split(',').flatMap((x) => { const [n, v] = x.split(':'); try { return COUNT[v] ? [[decodeURIComponent(n), v]] : []; } catch { return []; } });
       if (!before) cut = [...new Set(prior.filter((l) => l.kind === 'lesson' && !l.by).flatMap((l) => parseLesson(l.rest)?.name ?? []))];
-      if ((moves.length || cut.length) && !(await import('./correction.mjs')).correction(own(turn.raw ?? turn.ask ?? ''), { first: false, helper: false }).fire) moves = cut = [];
+      if ((moves.length || cut.length) && !(await import('./correction.mjs')).isCorrection(own(turn.raw ?? turn.ask ?? ''), { first: false, helper: false })) moves = cut = [];
     }
     const cwd = String(payload.cwd ?? '').replaceAll('\\', '/'), talk = () => (feedback && payload.stop_hook_active !== true ? { say: stopSays(lines, a, turn, cwd, store, at, now) } : none);
     if (!mine.length && !moves.length && !cut.length) return talk();

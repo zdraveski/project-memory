@@ -2,7 +2,7 @@
 // The fixture is all made up: nobody labelled a real prompt. Run: node test/correction.test.mjs
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert';
-import { correction, GATE_A, GATE_B, WEAK, FILTERS, VERSION } from '../src/correction.mjs';
+import { correction, isCorrection, GATE_A, GATE_B, WEAK, FILTERS, VERSION } from '../src/correction.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -42,7 +42,7 @@ for (const id of FILTERS) ok(cases.some((c) => c.drop === id && run(c).drop === 
 // No pattern is in both gates: each pattern's sample matches none of the other gate's patterns.
 const SAMPLE = {
   'A-no': 'No, x', 'A-wrong': "that's wrong", 'A-not-what-i': 'that is not what I', 'A-not-what-asked': 'not what I asked', 'A-i-said': 'I said',
-  'A-i-told-you': 'I told you', 'A-why-did-you': 'why did you', 'A-you-didnt': "you didn't", 'A-you-forgot': 'you forgot', 'A-stop-ing': 'stop doing',
+  'A-i-told-you': 'I told you', 'A-why-did-you': 'why did you', 'A-you-didnt': "you didn't", 'A-i-dont-agree': 'i dont agree', 'A-i-didnt-ask': 'i did not ask', 'A-you-forgot': 'you forgot', 'A-stop-ing': 'stop doing',
   'A-dont': "don't", 'A-mk-ne': 'Не, x', 'A-mk-pogresno': 'погрешно', 'A-mk-ne-toa-sto': 'не тоа што', 'A-mk-rekov': 'ти реков',
   'A-mk-zaboravi-da': 'заборави да', 'A-mk-nemoj': 'немој', 'A-mk-prestani-da': 'престани да', 'A-lat-nemoj': 'nemoj', 'A-lat-pogresno': 'pogresno',
   'A-weak-actually': 'actually', 'A-weak-instead': 'instead', 'A-weak-rather': 'rather',
@@ -81,6 +81,7 @@ for (const c of cases) {
   correction(text, spy.ctx);
   if (!A.some((p) => p.re.test(text))) ok(spy.marker === 0 && spy.last === 0, `no gate A phrase, no transcript read: ${text.slice(0, 50)}`);
 }
+const calls2 = (text) => { const spy = spyOf(); isCorrection(text, spy.ctx); return [spy.marker, spy.last]; };
 const calls = (text, c) => { const spy = spyOf(c); correction(text, spy.ctx); return [spy.marker, spy.last]; };
 eq(calls('Can you add a test?'), [0, 0], 'nothing matched, nothing called');
 eq(calls('No, always use tabs.'), [0, 0], 'gate B has a phrase, F4 has no question: no marker call');
@@ -90,6 +91,37 @@ eq(calls('Why did you always edit the lockfile?'), [1, 0], 'a question with no m
 eq(calls('No. Never use tabs.'), [0, 1], 'a bare no asks whether Claude had asked a question');
 eq(calls('No, that is wrong.', { helper: true }), [0, 0], 'a helper is dropped before any transcript read');
 eq(calls('No, that is wrong.', { first: true }), [0, 0], 'a first prompt too');
+
+// 1.7.3, bug 57a: isCorrection is gate A plus the filters, no gate B: the question the replay and the judged-turn move ask ("was this a correction").
+const is = (text, c) => isCorrection(text, spyOf(c).ctx);
+ok(is('No, that is wrong.') === true, 'a correction with no lasting rule is a correction');
+ok(is('No. That is not what I asked.') === true, 'a bare no and a sentence is one');
+ok(!correction('No, that is wrong.', spyOf().ctx).fire, 'and the nudge still wants gate B');
+ok(is('No, always use tabs.') === true, 'a correction that is also a rule is one');
+ok(is('Can you add a test?') === false, 'no gate A phrase is none');
+ok(is('No problem, that is wrong.') === false, 'the polite no is dropped as before');
+ok(is('No.', { lastQ: true }) === false, 'a bare no after a question is an answer');
+ok(is('Great, thanks, that’s wrong.') === true && is('Perfect, that was wrong, no, that is wrong.') === true, 'praise before the cue does not drop it');
+ok(is('Thanks. No, that is wrong.') === false, 'gate A reads the first sentence only');
+ok(is('Sorry, my mistake, that is wrong.') === true && is('My bad, no, I was wrong.') === false, 'self-blame as before');
+ok(is('He said no, that is wrong.') === false, 'a reported correction is dropped as before');
+ok(is('No, that is wrong.', { helper: true }) === false && is('No, that is wrong.', { first: true }) === false, 'helper and first prompt are dropped');
+ok(is('why did you push?') === false && is('why did you push?', { marker: true }) === true, 'a question is dropped, unless the interrupt marker');
+ok(is('No, that is wrong.' + ' '.repeat(600) + 'x'.repeat(600)) === false, 'a long prompt is dropped');
+ok(is('') === false && is(undefined) === false && isCorrection(null, null) === false && isCorrection('No, x', null) === true && isCorrection('No, x') === true, 'never throws, no ctx is fine');
+eq(calls2('No, that is wrong.'), [0, 0], 'no marker read when nothing needs it');
+
+// 1.7.3, bug 57b: words typed without the apostrophe match as the spelt ones do, and "i dont agree" / "i didnt ask" are corrections (57c).
+for (const text of ['dont do that again', "don't do that again", 'don’t do that again', 'you shouldnt do that again', "you shouldn't do that again"]) ok(correction(`That is wrong, ${text}`, spyOf().ctx).ids.includes('B-again'), `B-again: ${text}`);
+ok(!correction('That is wrong, do it again', spyOf().ctx).fire, 'a plain again is no rule');
+for (const [text, id] of [["that's wrong", 'A-wrong'], ['thats wrong', 'A-wrong'], ['that’s wrong', 'A-wrong'], ['Thats wrong, always check first.', 'A-wrong'],
+  ["that's not what i meant", 'A-not-what-i'], ['thats not what i meant', 'A-not-what-i'], ['thats not what i asked', 'A-not-what-i'],
+  ["i don't agree", 'A-i-dont-agree'], ['i dont agree', 'A-i-dont-agree'], ['I do not agree', 'A-i-dont-agree'], ['I don’t agree with that', 'A-i-dont-agree'],
+  ["i didn't ask", 'A-i-didnt-ask'], ['i didnt ask for that', 'A-i-didnt-ask'], ['I did not ask', 'A-i-didnt-ask'], ['I didn’t ask you to touch it', 'A-i-didnt-ask']]) {
+  ok(isCorrection(text) && isCorrection(text, spyOf().ctx), `${id}: ${text}`);
+  ok(correction(text + ' Never do that.', spyOf().ctx).ids.includes(id), `${id} is in the ids: ${text}`);
+}
+for (const text of ['i agree', 'i do agree', 'i didnt know that', 'i dont know', 'I asked for it', 'we dont agree on the name', 'thats right', 'that is right']) ok(!isCorrection(text, spyOf().ctx), `no correction: ${text}`);
 
 // Never throws, whatever the text.
 const kinds = ['', ' ', '\ud800', 'x\udc00y', '\ud83d', 'a'.repeat(1e7), '`'.repeat(1e6), '\n'.repeat(1e6), '>'.repeat(1e6), 'No, always ' + 'x'.repeat(1e7), '`a`'.repeat(1e5)];
