@@ -108,16 +108,9 @@ const LEAD = ['!', 'do', 'then', 'else', 'elif', 'if', 'while', 'until', 'env', 
 // Options of a lead word that take a value in the next word (`sudo -u bob`); other options, and `cmd /c`, are one word.
 const LEAD_VALUE = { sudo: ['-u', '-g', '-h', '-p', '-r', '-t', '-C', '-D', '-R', '-T', '-U'], env: ['-u', '-C', '-S'], exec: ['-a'] };
 const OPTS_WITH_VALUE = ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix', '--attr-source'], SHELL = /^(?:.*[\\/])?(?:(?:ba|z|da)?sh|pwsh|powershell)(?:\.exe)?$/i;
-// The command a shell is told to run: the word after -c, -Command or /c among its leading options (`bash -x -o pipefail -lc "..."`), else ''.
-// A spaced word elsewhere (`bash deploy.sh --msg "a b"`) is an argument of the script, no command.
-const shellCmd = (args) => {
-  for (let j = 0; j < args.length; j++) {
-    const t = args[j];
-    if (/^(?:-[a-z]*c|-command|\/c)$/i.test(t)) return args[j + 1] ?? '';
-    if (/^[-+][oO]$/.test(t)) j++; else if (!/^[-+]/.test(t)) break;
-  }
-  return '';
-};
+// The command a shell is told to run: the first word holding a blank whose word before it is -c, an option group with a c (-lc, -ce),
+// -Command or /c (`powershell -ExecutionPolicy Bypass -Command "..."`), else ''. A spaced word after another word (`bash deploy.sh --msg "a b"`) is an argument of the script, no command.
+const shellCmd = (args) => args.find((t, k) => k > 0 && /\s/.test(t) && /^(?:-[a-z]*c[a-z]*|-command|\/c)$/i.test(args[k - 1])) ?? '';
 // Whether `command` is the rule's git subcommand (`on`), and whether it also holds a word of `has` and none of `unless`.
 // A command wrapped in quotes for a shell (`cmd /c "git add -A"`, `bash -c "..."`) is read on its own. shortcut: `$(...)`, aliases and anything after `--` are not seen (said in the README).
 export function hits(rule, command) {

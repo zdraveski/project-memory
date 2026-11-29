@@ -411,6 +411,13 @@ for (const c of ['kubectl -n x get pods', 'kubectl -n delete get pods', 'docker 
 for (const [c, f] of [['bash scripts/deploy.sh --msg "hello world"', 'deploy'], ['sh deploy.sh "a b"', 'deploy'], ['bash -c "git push"', 'push'], ['bash -lc "git push --force"', 'push,destroy'], ['bash -x -o pipefail -c "git push"', 'push'], ['pwsh -NoProfile -Command "git push"', 'push'], ['powershell -command "git merge x"', 'merge'], ['sh -c "echo a b; git push"', 'push'], ['cmd /c "git push"', 'push']])
   ok(F(c) === f, `1.7.2 F4: familyOf(${c}) is ${f} (got ${F(c)})`);
 for (const c of ['bash build.sh "git push now"', 'sh run.sh -m "gh pr merge 5"']) ok(F(c) === '', `1.7.2 F4: familyOf(${c}) is none (got ${F(c)})`);
+// Release review of 1.7.2: an option that takes a value before -c / -Command must not end the search for the command.
+for (const [c, f, has] of [['powershell -NoProfile -ExecutionPolicy Bypass -Command "git push"', 'push', 'origin'], ['powershell.exe -ExecutionPolicy Bypass -c "git push --force"', 'push,destroy', '--force'], ['pwsh -NoProfile -WorkingDirectory C:\\x -Command "git push"', 'push', 'origin'],
+  ['bash --rcfile x.rc -c "git push"', 'push', 'origin'], ['bash -ce "git push"', 'push', 'origin'], ['pwsh -cwa "git push"', 'push', 'origin']]) {
+  ok(F(c) === f, `1.7.2 review: familyOf(${c}) is ${f} (got ${F(c)})`);
+  ok(hits({ on: 'push', has: [has], unless: [] }, c).on, `1.7.2 review: hits sees the git push in ${c}`);
+}
+ok(hits({ on: 'push', has: ['--force'], unless: [] }, 'powershell.exe -ExecutionPolicy Bypass -c "git push --force"').hit, '1.7.2 review: a --force rule matches through powershell.exe -ExecutionPolicy Bypass -c');
 { const ADDR = { on: 'add', has: ['-A'], unless: [] };
   ok(hits(ADDR, 'bash -c "git add -A"').hit && hits(ADDR, 'pwsh -Command "git add -A"').hit, '1.7.2 F4: hits reads the command after -c and -Command');
   ok(!hits(ADDR, 'bash build.sh "git add -A"').on, '1.7.2 F4: hits does not read a spaced argument of a script as a command'); }
