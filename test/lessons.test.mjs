@@ -310,9 +310,13 @@ ok(wilson(0, 0).join() === '0,0' && wilson(0, 5)[0] === 0 && wilson(5, 5)[1] ===
     ok(p.c().broken === 1 && p.c().unknown === 2, 'a verdict that was already broken stays one count');
     p = proj(); p.counters({ 'a.md': blank({ shown: 3, broken: 0, unknown: 3 }) }); p.put(ASK('first'), sessionLine('judged', 'a.md:u'), ASK('thanks, that looks good')); await p.stop(p.turn({ raw: 'thanks, that looks good', changed: [] }));
     ok(p.c().broken === 0 && judged(p).length === 1, 'a request that is no correction moves nothing');
-    // 1.7.3, bug 57a: the move asks "was this a correction", not "should it last": a plain "No, that is wrong." moves the verdicts too.
-    p = proj(); p.counters({ 'a.md': blank({ shown: 3, broken: 0, unknown: 3 }) }); p.put(ASK('first'), sessionLine('judged', 'a.md:u'), ASK('No, that is wrong.')); await p.stop(p.turn({ raw: 'No, that is wrong.', changed: [] }));
-    ok(p.c().broken === 1 && p.c().unknown === 2, `a correction with no lasting rule moves unknown to broken (got ${JSON.stringify(p.c())})`);
+    // 1.7.3 fix1 (item 4): the move asks "should this last" (the nudge's question, 1.7.0 H5), so an ordinary reply that starts with a no moves nothing.
+    for (const reply of ['No, go ahead.', 'Dont know, you pick.', 'No.', "Don't bother", 'dont mind', "I didn't ask the client yet."]) {
+      p = proj(); p.counters({ 'a.md': blank({ shown: 3, broken: 0, unknown: 3 }) }); p.put(ASK('first'), sessionLine('judged', 'a.md:u'), ASK(reply)); await p.stop(p.turn({ raw: reply, changed: [] }));
+      ok(p.c().broken === 0 && p.c().unknown === 3 && judged(p).length === 1, `an ordinary reply moves nothing: ${reply} (got ${JSON.stringify(p.c())})`);
+    }
+    p = proj(); p.counters({ 'a.md': blank({ shown: 3, broken: 0, unknown: 3 }) }); p.put(ASK('first'), sessionLine('judged', 'a.md:u'), ASK('No, never do that again.')); await p.stop(p.turn({ raw: 'No, never do that again.', changed: [] }));
+    ok(p.c().broken === 1 && p.c().unknown === 2, `a correction that should last moves unknown to broken (got ${JSON.stringify(p.c())})`);
     p = proj(); p.counters({ 'a.md': blank({ shown: 3, broken: 0, unknown: 3 }) }); p.put(ASK('first'), sessionLine('judged', 'a.md:u'), sessionLine('quiet')); await p.stop(p.turn({ raw: FIX, changed: [] }));
     ok(p.c().broken === 0 && judged(p).length === 1, 'a private prompt line moves nothing');
     p = proj(); p.counters({ 'a.md': blank({ shown: 3, broken: 0, unknown: 3 }) }); p.put(ASK('first'), sessionLine('judged', 'a.md:u'), ASK('go on'), ASK(FIX)); await p.stop(p.turn({ raw: FIX, changed: [] }));
