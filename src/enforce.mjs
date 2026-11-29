@@ -108,9 +108,19 @@ const LEAD = ['!', 'do', 'then', 'else', 'elif', 'if', 'while', 'until', 'env', 
 // Options of a lead word that take a value in the next word (`sudo -u bob`); other options, and `cmd /c`, are one word.
 const LEAD_VALUE = { sudo: ['-u', '-g', '-h', '-p', '-r', '-t', '-C', '-D', '-R', '-T', '-U'], env: ['-u', '-C', '-S'], exec: ['-a'] };
 const OPTS_WITH_VALUE = ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix', '--attr-source'], SHELL = /^(?:.*[\\/])?(?:(?:ba|z|da)?sh|pwsh|powershell)(?:\.exe)?$/i;
-// The command a shell is told to run: the first word holding a blank whose word before it is -c, an option group with a c (-lc, -ce),
-// -Command or /c (`powershell -ExecutionPolicy Bypass -Command "..."`), else ''. A spaced word after another word (`bash deploy.sh --msg "a b"`) is an argument of the script, no command.
-const shellCmd = (args) => args.find((t, k) => k > 0 && /\s/.test(t) && /^(?:-[a-z]*c[a-z]*|-command|\/c)$/i.test(args[k - 1])) ?? '';
+// The command a shell is told to run: the word after -c, an option group with a c (-lc, -ce, -cwa), -Command or /c, found among the shell's
+// own leading options (`powershell -ExecutionPolicy Bypass -Command "..."`), else ''. The walk stops at the script (the first bare word)
+// or -File: what follows is the script's, so `bash deploy.sh -c "prod eu"` has no command. A valued option's next word is its value.
+const SHELL_VALUED = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file', '-executionpolicy', '-ep', '-workingdirectory', '-wd', '-windowstyle', '-w', '-outputformat', '-of', '-inputformat', '-if', '-configurationname', '-version', '-v', '-psconsolefile', '-custompipename', '-settingsfile', '-executiontimeout']);
+const shellCmd = (args) => {
+  for (let j = 0; j < args.length && /^(?:[-+]|\/c$)/i.test(args[j]); j++) {
+    const t = args[j];
+    if (SHELL_VALUED.has(t) || SHELL_VALUED.has(t.toLowerCase())) { if (!/^[-+]/.test(args[j + 1] ?? '-')) j++; continue; } // checked first: -ExecutionPolicy holds a c; -v of bash takes none, so a next word with a dash is no value
+    if (/^(?:-[a-z]*c[a-z]*|-command|\/c)$/i.test(t)) return args[j + 1] ?? '';
+    if (/^-f(?:ile)?$/i.test(t)) break;
+  }
+  return '';
+};
 // Whether `command` is the rule's git subcommand (`on`), and whether it also holds a word of `has` and none of `unless`.
 // A command wrapped in quotes for a shell (`cmd /c "git add -A"`, `bash -c "..."`) is read on its own. shortcut: `$(...)`, aliases and anything after `--` are not seen (said in the README).
 export function hits(rule, command) {
