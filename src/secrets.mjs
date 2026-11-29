@@ -81,9 +81,48 @@ const STATE = /^(?:wrong|short|empty|valid|blank|missing|correct|strong|simple|s
 // A short form with `::` (`2a02:4780:75:aec3::1`) has fewer, and may end in prose's `)`, `` ` `` or `,`.
 const v6 = (s) => /^[0-9a-f:]+(?:[/%]\S*)?[)`'",.;]*$/i.test(s) && (s.split(':').length > 6 || s.includes('::'));
 // `pass` the noun after a word that makes it a sentence (`same pass: worked`, `ALL PASS = healthy`), with a value of letters only.
+// 1.7.3 round 4 (AgentPulse's harmless lines): a value that says where the secret is, or shows none, is no secret. A shell variable
+// (`$1`, `$DB_PASS`, `${DB_PASS}`; not `$ecret99`, a lowercase literal a .env keeps), a mask of 6 or more stars, and two kinds of name
+// that only code writes: a dotted path of 3 to 6 lowercase names that starts at a settings holder (config.secrets.primary_v2; not
+// horse.battery.string, a passphrase, nor a JWT), and, as an argument inside a call's parentheses (login(password=db_password)), a dotted
+// path or a name ending in a secret word (db_password, userPassword; not password itself, nor one with a digit after it). Unquoted
+// only, but for the stars: "db_password" in quotes is the password.
+const VARREF = /^\$(?:\d|[A-Z_][A-Z0-9_]{0,60}|\{[A-Za-z_]\w{0,60}\})$/;
+const DOTTED = /^[a-z][a-z0-9_]{0,30}(?:\.[a-z][a-z0-9_]{0,30}){2,5}$/;
+const HOLDER = /^(?:config|conf|cfg|settings|env|environ|os|process|secrets|vault|app|self|this|options|opts|params|credentials|creds|ctx|context|props)\./;
+const pointer = (v, quoted, before, rest) => {
+  if (/^\*{6,}$/.test(v)) return true;
+  if (quoted) return false;
+  const call = /\([^()\n]{0,200}$/.test(before) && (/\)$/.test(v) || /^[ \t]*[),]/.test(rest));
+  v = v.replace(/\)$/, '');
+  return VARREF.test(v) || DOTTED.test(v) && (HOLDER.test(v) || call) || call && (/^[a-z][a-z0-9]{0,20}(?:_[a-z][a-z0-9]{0,20}){0,3}_(?:password|passwd|pass|pwd|secret|token|key)$/.test(v)
+    || /^[a-z]{2,20}(?:[A-Z][a-z]{1,20}){0,3}(?:Password|Passwd|Pass|Pwd|Secret|Token|Key)$/.test(v));
+};
+// A form's own words in place of a value: "required", "optional", "Enter your password".
+const placeholder = (v) => /^(?:required|optional)$/i.test(v) || /^(?:please\s+)?(?:enter|re-?enter|type|confirm|choose)\s+(?:your|a|the)\s+(?:new\s+)?(?:password|passphrase|pin)$/i.test(v);
 const passNoun = (b, v) => /^(?:[A-Za-z]+|`[A-Za-z_]+`)$/.test(v) && /\b(?:same|audit|all|full|final|first|second|last|green|clean|each|every|this|that|next|another)\s+pass\s*[:=]\s*["']?$/i.test(b);
 // A capital first letter and a closing `.` are allowed (`password: Required.`); `changeme`, `Sunshine` are in no list, so stay cut.
 const prose = (v, rest) => (v = v.replace(/\.$/, '')) && /^[A-Z]?[a-z]{4,}$/.test(v) && (FUNC.has(v = v.toLowerCase()) || (/(?:ed|ing)$/.test(v) && FUNC.has((/^ ([a-z]+)\b/.exec(rest) ?? [])[1])));
+// A command word typed in any case (CURL, Sshpass): each letter as a class, because the rules carry no i flag.
+const ci = (w) => [...w].map((c) => `[${c}${c.toUpperCase()}]`).join('');
+// sshpass's own options before its -p: -f/-d/-P take a value (glued, spaced, quoted, or none: `-f -p PW`), the rest are flags; each option matches
+// one way, at most 10 are walked, and a longer run is cut by SSH_CAP (the first -p after 10 options is cut, port or password: cut more, never leak).
+const SSH_VAL = String.raw`(?:"[^"\n]*"|'[^'\n]*'|[^\s-]\S*)`;
+const SSH_OPT = String.raw`(?:\s+(?:-[fdP](?:(?:\s+|(?=[^\s-]))${SSH_VAL})?|-[^\sfdPp]\S*))`;
+const SSH_WALK = `${SSH_OPT}{0,10}`;
+const SSH_CAP = String.raw`${ci('sshpass')}${SSH_OPT}{10}[^\n|;&]{0,200}?\s-p(?:\s+|(?=\S))(?:\\?["'])?`;
+// The own -u/--user of docker/podman/nerdctl run|exec|create and of usermod/useradd is user[:group], no login. It is the tool's own only when every word
+// between the command and the flag is one of its options: a flag, a glued value, name=value, or an option that takes a value (listed: an unlisted one
+// does not take the next word, so that word ends the walk). The first word that is none of them (an image, a container, the program run inside) ends it,
+// and a -u after it belongs to that program and is cut. At most 12 options; a longer run is cut. The walk stays on one line (blank or tab, no newline),
+// and no word of it holds a `$(`, a backtick or an unclosed quote: `-e X=$(curl -u a:PW h)` has a program's own -u inside it.
+const WRD = String.raw`(?:[^\s"'\`$]|\$(?!\()|"(?:[^"\n\`$]|\$(?!\())*"|'[^'\n]*')`;
+const OWN_VAL = String.raw`(?!-)${WRD}+`;
+const OWN_DOCKER = String.raw`(?:[ \t]+(?:-[dPqTit]|--(?:rm|detach|interactive|tty|privileged|init|read-only|no-healthcheck|sig-proxy|oom-kill-disable|publish-all|quiet|quiet-pull|no-deps|no-TTY|service-ports|use-aliases|build|remove-orphans|disable-content-trust|no-trunc|help)|-[A-Za-z]${WRD}+|--[\w-]+=${WRD}*|(?:-[evpwhlmcfa]|--(?:env|env-file|volume|mount|publish|expose|name|workdir|network|net|entrypoint|hostname|label|label-file|memory|cpus|cpu-shares|restart|platform|pull|cap-add|cap-drop|device|dns|add-host|ulimit|log-driver|log-opt|shm-size|tmpfs|security-opt|group-add|pid|ipc|uts|cgroupns|runtime|stop-signal|stop-timeout|volumes-from|file|project-name|project-directory|profile|index|detach-keys|health-cmd|health-interval|isolation|gpus|ip|mac-address|link|sysctl|storage-opt|cidfile|annotation|attach|domainname|cpuset-cpus|memory-swap|pids-limit|userns|volume-driver|scale|timeout))[ \t]+${OWN_VAL})){0,12}`;
+const OWN_USER = String.raw`(?:[ \t]+(?:-[mMNorUaLl]|--(?:create-home|no-create-home|system|no-log-init|non-unique|no-user-group|user-group|append|lock|unlock)|-[A-Za-z]${WRD}+|--[\w-]+=${WRD}*|(?:-[cdefgGkKsbRZ]|--(?:comment|home-dir|expiredate|inactive|gid|groups|login|shell|base-dir|skel|root|key|selinux-user|prefix|uid|new-name))[ \t]+${OWN_VAL})){0,12}`;
+const OWN_U = String.raw`(?<!\b(?:docker|podman|nerdctl)(?:[ \t]+(?:compose|container))?[ \t]+(?:run|exec|create)${OWN_DOCKER}[ \t]+-{1,2}(?:u|user))(?<!\b(?:usermod|useradd)${OWN_USER}[ \t]+-{1,2}(?:u|user))`;
+// A substitution with something glued after it (`$(x)S3cr3t`) is no reference.
+const glued = (v) => /^(?:\$\([^)\n]*\)|`[^`\n]*`)\S/.test(v);
 const SECRETS = [
   // From the first opener to the last closer: nested, the text after the inner
   // closer was saved. Self-closed or unclosed, to the end.
@@ -92,7 +131,8 @@ const SECRETS = [
   // Bounded: `-----BEGIN ` then `PRIVATE KEY ` repeated took 20 s a megabyte.
   [/-----BEGIN [A-Z ]{0,40}PRIVATE KEY[A-Z ]{0,40}-----[\s\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY[A-Z ]{0,40}-----|$)/g, '[redacted]'],
   // sk-... (Anthropic, OpenAI); sk_live_, pk_test_, rk_live_ (Stripe).
-  [/(?<![A-Za-z0-9])(?:sk|rk|pk)(?:-|_(?:live|test|prod)_)[A-Za-z0-9_-]{20,}/g, '[redacted]'],
+  // Not a run of 4 or more lowercase words joined by hyphens (sk-estimated-something-long-and-kebab, 1.7.3 round 4): a random key holds a capital or a digit.
+  [/(?<![A-Za-z0-9])(?:sk|rk|pk)(?:-|_(?:live|test|prod)_)[A-Za-z0-9_-]{20,}/g, (m) => (/^[spr]k-[a-z]{2,}(?:-[a-z]{2,}){3,}$/.test(m) ? m : '[redacted]')],
   [/(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[\w-]{22,}/g, '[redacted]'],
   // Vendor tokens by prefix (1.4.1): GitLab (all kinds, routable ones with dots), Stripe-style ElevenLabs, Square, Facebook, Plaid, Salesforce, Dropbox, Twitter's bearer (before the Bearer rule),
   // AWS Bedrock, Google refresh, Firebase, Azure AD and DevOps, and the AI keys (HF org, Fireworks, Cerebras, Tavily, Pinecone, LangSmith, Voyage).
@@ -139,7 +179,8 @@ const SECRETS = [
   [/(\boauth_(?:signature|verifier|token_secret)["']?[ \t]*[:=][ \t]*["']?)[^"'&,\s]{6,}/gi, '$1[redacted]'],
   // A webhook's signature header (X-Hub-Signature-256: sha256=...).
   [/(\b(?:x-[\w-]{0,30}|stripe-)signature(?:-256)?["']?[ \t]*[:=][ \t]*["']?(?:sha\d+=|t=\d+,v\d=)?)[A-Za-z0-9+/=]{40,}/gi, '$1[redacted]'],
-  [/(\bredis-cli\b(?:(?!\bredis-cli(?![\w.-]))[^\n|;&]){0,200}?\s-a[ \t]+["']?)((?<=")[^"\n]{1,2000}(?=")|(?<=')[^'\n]{1,2000}(?=')|[^\s"']+)/g, (m, pre, v) => (argQ(v, pre.endsWith("'")) ? m : pre + '[redacted]')],
+  // A glued -aPW is the password too (redis-cli takes its value either way); a lone -a, or -a- , is none.
+  [/(\bredis-cli\b(?:(?!\bredis-cli(?![\w.-]))[^\n|;&]){0,200}?\s-a(?:[ \t]+|(?=[^\s-]))["']?)((?<=")[^"\n]{1,2000}(?=")|(?<=')[^'\n]{1,2000}(?=')|[^\s"']+)/g, (m, pre, v) => (argQ(v, pre.endsWith("'")) ? m : pre + '[redacted]')],
   // The curl rule first: the header rule reads to the next quote, which may be the one that opens a -b value.
   [/(\bcurl\b(?:(?!\bcurl\b)[^\n|;&]){0,300}?\s(?:-b|--cookie)[ =]+["']?)((?<=")[^"\n]{1,2000}(?=")|(?<=')[^'\n]{1,2000}(?=')|[^\s"']+)/g, (m, pre, v) => (v.includes('=') ? `${pre}[redacted]` : m)],
   [/((?:^|[\s'"])(?:set-)?cookie["']?[ \t]*:[ \t]*["']?)[\w.%!#$&*+^~-]{1,100}=[^\s;'"]*(?:;[ \t]*[\w.%!#$&*+^~-]{1,100}=[^\s;'"]*)*/gim,
@@ -156,25 +197,48 @@ const SECRETS = [
   // before `?user=me@x` was cut as a password.
   // A token alone as a URL's user (git clone https://<token>@github.com/…): long, with a digit (1.3.1 audit B-6).
   [/(\/\/)(?=[A-Za-z0-9_-]{0,200}\d)[A-Za-z0-9_-]{30,200}@/g, '$1[redacted]@'],
-  [/\b([a-z][a-z0-9+.-]{1,20}:\/\/[^\s:@/]{0,100}:)(?!\d{1,5}[/?#])(?:(?!:\/\/)[^\s"'<>]){1,2000}@/gi, '$1[redacted]@'],
+  // 1.7.3: on https a shorter one too (16+ characters, a digit; no colon: that is a user:password, cut below). `git@` and `ssh://git@` stay.
+  [/(\bhttps:\/\/)(?=[A-Za-z0-9_-]{0,200}\d)[A-Za-z0-9_-]{16,200}@/gi, '$1[redacted]@'],
+  [/\b([a-z][a-z0-9+.-]{1,20}:\/\/[^\s:@/]{0,100}:)(?!\d{1,5}[/?#])(?:(?!:\/\/)[^\s"'<>]){1,2000}@/gi, (m, pre) => (VARREF.test(m.slice(pre.length, -1)) ? m : `${pre}[redacted]@`)],
   // curl -u user:it, --user user:it, quoted too, to the closing quote (review, 2026-11-01). Not `docker run -u 1000:1000`, a user
   // and group.
-  [/((?:^|\s)(?:-[uU](?:[ =]+|(?<=\bcurl\b[^\n|;&]{0,300}\s-[uU]))|--(?:proxy-)?user[ =]+)(?!=)(?:\\?["'])?(?!\d+:\d+(?![^\s'"]))[^\s:'"]{1,100}:)((?<=:)\\"[^"\n]{1,200}(?=")|(?<="[^\s:'"]{1,100}:)[^"\n]{1,200}(?=")|(?<='[^\s:'"]{1,100}:)[^'\n]{1,200}(?=')|(?<=:)"[^"\n]{1,200}(?=")|(?<=:)'[^'\n]{1,200}(?=')|[^\s'"]{1,200})/g, (m, pre, v) => (argQ(v.replace(/^["']/, ''), v[0] === "'" || /'/.test(pre)) ? m : pre + '[redacted]')],
+  [new RegExp(/((?:^|\s)(?:-[uU](?:@@OWNU@@[ \t=]+|(?<=\b@@CURL@@\b[^\n|;&]{0,300}\s-[uU]))|-[A-Za-z]{1,9}[uU](?:[ \t=]+|(?<=\b@@CURL@@\b[^\n|;&]{0,300}\s-[A-Za-z]{1,9}[uU]))|--(?:proxy-)?user@@OWNU@@[ \t=]+)(?!=)(?:\\?["'])?(?![A-Za-z][\w+.-]{0,20}:\/\/)(?!\d+:\d+(?![^\s'"]))[^\s:'"]{0,100}(?:["'](?=:))?:)((?=["']?(?:\s|$))|(?<=:)\\"[^"\n]{1,200}(?=")|(?<="[^\s:'"]{0,100}:)[^"\n]{1,200}(?=")|(?<='[^\s:'"]{0,100}:)[^'\n]{1,200}(?=')|(?<=:)"[^"\n]{1,200}(?=")|(?<=:)'[^'\n]{1,200}(?=')|[^\s'"]{1,200})/.source.replaceAll('@@OWNU@@', OWN_U).replaceAll('@@CURL@@', ci('curl')), 'g'), (m, pre, v) => {
+    if (v === '') { const u = /([^\s:'"]{1,100}):$/.exec(pre); return u && !argQ(u[1], /'/.test(pre)) ? pre.slice(0, -u[0].length) + '[redacted]:' : m; } // -u "PW:" , -u PW: : the password is the user
+    return argQ(v.replace(/^["']/, ''), v[0] === "'" || /'/.test(pre)) ? m : pre + '[redacted]';
+  }],
   // --password it (--token, --client-secret); docker login, az login, sshpass
   // and twine take it as -p it. Not --no-password, whose next word is the
   // command's own; nor "the --token flag", in prose.
   // Quoted, as a value with symbols or blanks must be, to its closing quote: the opening quote refused, each was kept (e2e audit,
   // 2026-11-01). A quoted one may start with `-`; a bare one that does is the next option (review, 2026-11-01).
   // sshpass with no \b before it: glued to a word, its -p value was kept (fuzz 1059386132).
-  [/(--(?!no-|ask-)(?:[a-z0-9]+-){0,3}(?:password|passwd|token|secret|passphrase|api-?key|access-key|account-key|secret-access-key|secret-string|token-code|creds|oauth2-bearer|requirepass|masterauth|pass|private-key|mnemonic)[ =](?:\\?["'])?|\b(?:(?:docker|podman|az|oc|helm|crane|oras|skopeo|buildah|nerdctl)\b(?:\s+-{1,2}[\w-]+(?:[ =][^\s-]\S*)?|\s+[a-z]+){0,3}\s+login|twine\s+upload|mycli|cqlsh|cypher-shell|rabbitmqadmin|(?<![\w.*])7za?|mongo(?:sh|dump|restore|export|import)?)\b[^\n|;&]{0,200}?\s-p\s+(?:\\?["'])?|sshpass\b[^\n|;&]{0,200}?\s-p\s+(?:\\?["'])?|sshpass(?:\s+(?:-[fdP]\s*\S+|-[^\sp]\S*))*\s+-p(?=\S)(?:\\?["'])?|\b(?:sqlcmd|bcp|unzip|zip)\b[^\n|;&]{0,200}?\s-P\s*(?:\\?["'])?|\b(?:plink|pscp|psftp|putty)\b[^\n|;&]{0,200}?\s-pw\s+(?:\\?["'])?|\bccrypt\b[^\n|;&]{0,200}?\s-K\s+(?:\\?["'])?|\b(?:zip|mosquitto_(?:pub|sub|rr)|ldap(?:search|modify|add|delete|compare))\b[^\n|;&]{0,200}?\s-[Pw]\s+(?:\\?["'])?|\b(?:requirepass|masterauth)[ \t]+(?:\\?["'])?(?=[^\s"']{4}))(?!(?:flag|option|argument|parameter|value|field|setting)s?\b)((?<=\\")[^"\\\n]{1,2000}(?=\\")|(?<=")(?:[^"\n\\]|\\.){1,2000}(?=")|(?<=')[^'\n]{1,2000}(?=')|(?!-)[^\s"']{3,2000})/g, (m, pre, v, at, all) => (argQ(v, all[at + pre.length - 1] === "'") || /\.(?:7z|zip|rar)$/i.test(v) ? m : `${pre}[redacted]`)],
+  [new RegExp(/(--(?!no-|ask-)(?:[a-z0-9]+-){0,3}(?:password|passwd|token|secret|passphrase|api-?key|access-key|account-key|secret-access-key|secret-string|token-code|creds|oauth2-bearer|requirepass|masterauth|pass|private-key|mnemonic)[ =](?:\\?["'])?|\b(?:(?:docker|podman|az|oc|helm|crane|oras|skopeo|buildah|nerdctl)\b(?:\s+-{1,2}[\w-]+(?:[ =][^\s-]\S*)?|\s+[a-z]+){0,3}\s+login|twine\s+upload|mycli|cqlsh|cypher-shell|rabbitmqadmin|(?<![\w.*])7za?|mongo(?:sh|dump|restore|export|import)?)\b[^\n|;&]{0,200}?\s-p\s+(?:\\?["'])?|@@SSHPASS@@@@SSH@@\s+-p\s+(?:\\?["'])?|@@SSHPASS@@@@SSH@@\s+-pass(?:w(?:or)?d)?\s+(?:\\?["'])?|@@SSHPASS@@@@SSH@@\s+-p(?=\S)(?:\\?["'])?|@@SSHCAP@@|\b(?:sqlcmd|bcp|unzip|zip)\b[^\n|;&]{0,200}?\s-P\s*(?:\\?["'])?|\b(?:plink|pscp|psftp|putty)\b[^\n|;&]{0,200}?\s-pw\s+(?:\\?["'])?|\bccrypt\b[^\n|;&]{0,200}?\s-K\s+(?:\\?["'])?|\b(?:zip|mosquitto_(?:pub|sub|rr)|ldap(?:search|modify|add|delete|compare))\b[^\n|;&]{0,200}?\s-[Pw]\s+(?:\\?["'])?|\b(?:requirepass|masterauth)[ \t]+(?:\\?["'])?(?=[^\s"']{4}))(?!(?:flag|option|argument|parameter|value|field|setting)s?\b)((?<=")\$\([^)\n]{1,200}\)(?="[^\s"'])\S*|(?<=\\")[^"\\\n]{1,2000}(?=\\")|(?<=")(?:[^"\n\\]|\\.){1,2000}(?=")|(?<=')[^'\n]{1,2000}(?=')|(?!-)(?:\$\([^)\n]{1,200}\)(?:\$\([^)\n]{0,200}\)|`[^`\n]{0,200}`|[^\s$`]|\$(?!\())*|`[^`\n]{1,200}`(?:\$\([^)\n]{0,200}\)|`[^`\n]{0,200}`|[^\s$`]|\$(?!\())*|[^\s"']{3,2000}))/.source.replaceAll('@@SSHCAP@@', SSH_CAP).replaceAll('@@SSHPASS@@', ci('sshpass')).replaceAll('@@SSH@@', SSH_WALK), 'g'), (m, pre, v, at, all) => ((argQ(v, all[at + pre.length - 1] === "'") && !glued(v) && !/^\$\([ \t]*(?:echo|printf)\b/.test(v)) || /\.(?:7z|zip|rar)$/i.test(v) ? m : `${pre}[redacted]`)],
+  // vault login TOKEN: the token is the first word of the line that is no flag and no key=value (-method=ldap username=bob is no token), and looks like one: a digit, `.` or `_` in it (hvs.x, s.x), or 20 characters or more (`vault login first` is prose). Flags that take a value spaced are walked, each one a way; blanks and tabs only, no newline.
+  [new RegExp(/(\b@@VAULT@@[ \t]+@@LOGIN@@[ \t]+(?:(?:-{1,2}(?:method|path|namespace|ns|address|mount|header|format|ca-cert|ca-path|client-cert|client-key|tls-server-name)[ \t]+\S+|-{1,2}(?!(?:method|path|namespace|ns|address|mount|header|format|ca-cert|ca-path|client-cert|client-key|tls-server-name)(?!\S))[\w-]+(?:=\S*)?)[ \t]+)*(?:\\?["'])?)(?!-)(?![\w-]+=)(?=[^\s'"|;&\\]*[\d._]|[^\s'"|;&\\]{20})([^\s'"|;&\\]{3,200})/.source.replaceAll('@@VAULT@@', ci('vault')).replaceAll('@@LOGIN@@', ci('login')), 'g'), (m, pre, v) => (arg(v) ? m : `${pre}[redacted]`)],
   // 1.4.1 E: ssh-keygen's -N new and -P old passphrase (both in one command, so one rule reads the whole command).
   [/\bssh-keygen\b[^\n|;&]{0,300}/g, (m) => m.replace(/(\s-[NP]\s*["']?)((?<=")[^"\n]{1,200}(?=")|(?<=')[^'\n]{1,200}(?=')|(?!-)[^\s"']{3,200})/g, (x, p, v) => (arg(v) ? x : p + '[redacted]'))],
   // mysql, mariadb and mycli: the glued -pPASS (a spaced -p is a prompt).
-  [/(\b(?:mysql|mariadb|mycli)\b[^\n|;&]{0,200}?\s-p["']?)((?<=")[^"\n]{1,200}(?=")|(?<=')[^'\n]{1,200}(?=')|[^\s"'-]\S{2,200})/g, (m, pre, v) => (argQ(v, pre.endsWith("'")) ? m : pre + '[redacted]')],
+  [/(\b(?:mysql|mariadb|mycli)\b[^\n|;&]{0,200}?\s-p["']?)((?<=")[^"\n]{1,200}(?=")|(?<=')[^'\n]{1,200}(?=')|`[^`\n]{1,200}`|[^\s"'-]\S{2,200})/g, (m, pre, v) => (argQ(v, pre.endsWith("'")) || (v[0] === '`' && !/^`[ \t]*(?:echo|printf)\b/.test(v)) ? m : pre + '[redacted]')],
   // keytool and jarsigner: -storepass, -keypass (and -srcstorepass, -destkeypass...). Not -storepass:env VAR.
   [/(\s-(?:(?:src|dest)?(?:store|key)pass(?:wd)?)[ \t]+["']?)((?<=")[^"\n]{1,200}(?=")|(?<=')[^'\n]{1,200}(?=')|(?!-)[^\s"']{3,200})/g, (m, pre, v) => (arg(v) ? m : pre + '[redacted]')],
-  // A password piped in (shortcut: a value with no digit or symbol is kept unless the reader is --password-stdin or chpasswd, so `echo hello | sudo -S true` stays; the here-string and send rules keep that limit too): echo / printf of it into a command that reads one from stdin (docker login --password-stdin, sudo -S, kinit, chpasswd, passwd --stdin, ssh-add, gpg --passphrase-fd, openconnect, runas, az devops login, gh secret set, gcloud secrets).
-  [/\b((?:echo|printf)(?:[ \t]+-[neE]+)?(?:[ \t]+'%s[^']{0,10}')?[ \t]+)("[^"\n]{3,200}"|'[^'\n]{3,200}'|(?![-$~])[^\s"'|;&<>]{3,200})(?=[ \t]*\|[ \t]*(?:[A-Z_]+=\S+[ \t]+)*(?:(?:\/\S*\/)?sudo\b[^\n|;&]{0,100}?\s-S\b|(?:(?:\/\S*\/)?sudo\s+(?:-\S+\s+)*|\/\S*\/)?(?:(?:docker|podman|helm\s+registry|crane\s+auth|oras|skopeo|az\s+acr)(?:\s+-{1,2}[\w-]+(?:[ =][^\s-]\S*)?)*\s+login\b|az\s+devops\s+login\b|gh\s+(?:secret\s+set|auth\s+login)\b|gcloud\s+(?:secrets|auth)\b|kinit\b|chpasswd\b|passwd\b|openconnect\b|runas\b|ssh-add\b|gpg\b[^\n|;&]{0,100}?--passphrase-fd|vault\s+login\b|npm\s+login\b|realm\s+join\b|adcli\b)))/g, (m, pre, v, at, all) => (arg(v.replace(/^["']/, '')) || (!/[0-9!@#$%^&*]/.test(v) && !/^[ \t]*\|[^\n|;&]*?(?:--password-stdin|\bchpasswd\b)/.test(all.slice(at + m.length))) ? m : pre + '[redacted]')],
+  // A password piped in (shortcut: a value with no digit or symbol is kept unless the reader is --password-stdin, --stdin, chpasswd or sudo -S, so `echo hello | kinit` stays; 1.7.3 round 3: sudo -S and passwd --stdin take the first line as the password whatever it is; the here-string and send rules keep that limit too): echo / printf of it into a command that reads one from stdin (docker login --password-stdin, sudo -S, kinit, chpasswd, passwd --stdin, ssh-add, gpg --passphrase-fd, openconnect, runas, az devops login, gh secret set, gcloud secrets).
+  [/\b((?:echo|printf)(?:[ \t]+-[neE]+)?(?:[ \t]+'%s[^']{0,10}')?[ \t]+)("[^"\n]{3,200}"|'[^'\n]{3,200}'|(?![-$~])[^\s"'|;&<>]{3,200})(?=[ \t]*\|[ \t]*(?:[A-Z_]+=\S+[ \t]+)*(?:(?:\/\S*\/)?sudo\b[^\n|;&]{0,100}?\s-S\b|(?:(?:\/\S*\/)?sudo\s+(?:-\S+\s+)*|\/\S*\/)?(?:(?:docker|podman|helm\s+registry|crane\s+auth|oras|skopeo|az\s+acr)(?:\s+-{1,2}[\w-]+(?:[ =][^\s-]\S*)?)*\s+login\b|az\s+devops\s+login\b|gh\s+(?:secret\s+set|auth\s+login)\b|gcloud\s+(?:secrets|auth)\b|kinit\b|chpasswd\b|passwd\b|openconnect\b|runas\b|ssh-add\b|gpg\b[^\n|;&]{0,100}?--passphrase-fd|vault\s+login\b|npm\s+login\b|realm\s+join\b|adcli\b)))/g, (m, pre, v, at, all) => (arg(v.replace(/^["']/, '')) || (!/[0-9!@#$%^&*]/.test(v) && !/^[ \t]*\|[^\n|;&]*?(?:--password-stdin|--stdin\b|\bchpasswd\b|\bsudo\b[^\n|;&]{0,100}?\s-S\b)/.test(all.slice(at + m.length))) ? m : pre + '[redacted]')],
+  // 1.7.3 S1: printf's format places its arguments in order: the argument whose placeholder follows a secret's label (`password=%s`, `token: %s`)
+  // is the secret, and is cut (a format with fewer placeholders than arguments is reused, so every nth one). A reference or path is kept.
+  [/(\bprintf[ \t]+(?:--[ \t]+)?)('[^'\n]{1,300}'|"(?:[^"\\\n]|\\.){1,300}")((?:[ \t]+(?:'[^'\n]*'|"(?:[^"\\\n]|\\.)*"|\$\([^)\n]*\)|`[^`\n]*`|[^\s"'|;&<>]+)){1,10})/g, (m, pre, q, args) => {
+    const fmt = q.slice(1, -1);
+    const specs = [...fmt.matchAll(/%%|%[-+ #0]*\d*(?:\.\d+)?[a-zA-Z]/g)].filter((x) => x[0] !== '%%');
+    // The label may follow a `\n` or `\t` of the format (`user=%s\npassword=%s`).
+    const hit = new Map(specs.flatMap((x, i) => { const l = /(?:(?<![A-Za-z0-9])|(?<=\\[ntr]))(password|passwd|passphrase|pass|pwd|secret|token|(?:api|secret|access)[_-]?key)["']?[ \t]*[=:][ \t]*["']?$/i.exec(fmt.slice(0, x.index)); return l ? [[i, l[1]]] : []; }));
+    if (!hit.size) return m;
+    let n = 0;
+    // A `$(...)` or backtick substitution is one word and a reference (kept), unless it echoes a literal; a quote around it is no matter.
+    const ref = (t) => { const single = t[0] === "'"; t = t.replace(/^["']/, ''); return /^(?:\$\(|`)[ \t]*(?:echo|printf)\b/.test(t) ? false : /^`/.test(t) || argQ(t, single); };
+    // A plain word is no secret: a number of up to 4 digits, a <placeholder>, up to 3 letters, a path of lowercase words (/tmp), a word of the prose list (`required`), and under the label `pass` a status word (`pass: %s` with `passed`,
+    // `ok`). Anything else (a blank or quote inside, a digit among letters, a symbol) is cut. A test of the token alone, so a long run of printfs stays linear.
+    const plain = (label, tok) => { const w = tok.replace(/^["']|["']$/g, ''); return /^\d{1,4}$/.test(w) || /^<[A-Za-z _-]{1,30}>$/.test(w) || /^[A-Za-z]{1,3}$/.test(w) || /^(?:\/[a-z]{1,12}){1,4}\/?$/.test(w) || (/^[A-Za-z]{2,20}\.?$/.test(w) && (prose(w, '') || /^(?:true|false|null|none)$/.test(w) || (/^pass$/i.test(label) && /^(?:[a-z]{2,10}(?:ed|ing)|ok|okay|success|failure|error|done)$/.test(w)))); };
+    return pre + q + args.replace(/([ \t]+)('[^'\n]*'|"(?:[^"\\\n]|\\.)*"|\$\([^)\n]*\)|`[^`\n]*`|[^\s"'|;&<>]+)/g, (a, sp, tok) => (((k) => hit.has(k) && !ref(tok) && !plain(hit.get(k), tok))(n++ % specs.length) ?`${sp}${/^["']/.test(tok) ? tok[0] + '[redacted]' + tok[0] : '[redacted]'}` : a));
+  }],
   // A password given to a prompt: a here-string into a login-like command, and expect's send "pass\r".
   [/(\b(?:mysql|mariadb|psql|sudo|su|kinit|ssh|ssh-add|passwd|chpasswd|openconnect|runas|docker\s+login)\b[^\n|;&]{0,200}?<<<[ \t]*)("[^"\n]{3,200}"|'[^'\n]{3,200}'|[^\s"'|;&<>]{3,200})/g, (m, pre, v) => (arg(v.replace(/^["']/, '')) || !/[0-9!@#$%^&*]/.test(v) ? m : pre + '[redacted]')],
   [/((?:^|[\s;{])send[ \t]+(?:--[ \t]+)?")((?:[^"\n\\]|\\(?!r"|n"))[^"\n]{2,200}?)(?=\\[rn]")/g, (m, pre, v) => (arg(v) || !/[0-9!@#$%^&*]/.test(v) ? m : pre + '[redacted]')],
@@ -244,12 +308,12 @@ const SECRETS = [
   // last part is the secret's word (envNamed). Any `name = value` was read as one, and Python's `key = item.name`, `CACHE_KEY =
   // "x"` and `TOKEN_URL=https://…` were cut (review, 2026-11-01). Its close relatives too: a compose list item's `- NAME=…`, cmd's
   // `set NAME=…`, and one after a shell's `&&`, `||`, `;` or `|` (an inline variable before a command).
-  [/((?:^[ \t]*(?:-[ \t]+)?|(?:&&|\|\||[;|])[ \t]*|(?<=[ \t]))(?:(?:export|set|SET)[ \t]+)?([A-Z][A-Z0-9_]{0,100})=(?:\$?\\?["'])?)((?<=")[^"\n]{1,200}(?=")|(?<=')[^'\n]{1,200}(?=')|`(?![\s`])[^`\n]{1,2000}`|[^\s"';|&]{1,2000})/gm, (m, pre, n, v, at, all) => (envNamed(n) && !arg(v) && !code(v) && !cmdsub(v, all.slice(at + m.length)) && !counted(n, v) ? `${pre}[redacted]` : m)],
+  [/((?:^[ \t]*(?:-[ \t]+)?|(?:&&|\|\||[;|])[ \t]*|(?<=[ \t]))(?:(?:export|set|SET)[ \t]+)?([A-Z][A-Z0-9_]{0,100})=(?:\$?\\?["'])?)((?<=")[^"\n]{1,200}(?=")|(?<=')[^'\n]{1,200}(?=')|`(?![\s`])[^`\n]{1,2000}`|[^\s"';|&]{1,2000})/gm, (m, pre, n, v, at, all) => (envNamed(n) && !VARREF.test(v) && !arg(v) && !code(v) && !cmdsub(v, all.slice(at + m.length)) && !counted(n, v) ? `${pre}[redacted]` : m)],
   // 1.4.1 G: a cookie or setting written as a name/value object ({name: 'session', value: '...'}, HAR, Chrome, Postman's {"key": "token", "value": ...}): the name says what the value is.
   [/(\{[^{}\n]{0,200}?["']?(?:name|key)["']?[ \t]*:[ \t]*["']([\w.-]{1,100})["'][^{}\n]{0,200}?,[ \t]*["']?value["']?[ \t]*:[ \t]*["'])([^"'\n]{4,2000})/g,
     (m, pre, n, v) => (/sess|(?:^|[_.-])(?:sid|key|secret|token|password|passwd|pass|pwd|auth|credentials?|cookie)(?:$|[_.-])|apikey|password|secret|token/i.test(n) && !/^(?:\{\{|<|%)/.test(v) && !/(?:^|[_.-])(?:policy|file|path|dir|type|url|length|label|hint)$/i.test(n) && !arg(v) && !code(v) ? pre + '[redacted]' : m)],
   // A JSON password of any length, an escaped quote in it too: to the quote that ends the value (before , } ] or the line's end).
-  [/("(?:password|passwd|pwd|pass|passphrase)"[ \t]*:[ \t]*")((?:[^"\\\n]|\\.|"(?![ \t]*(?:[,}\]]|\r?$)))+)(?=")/gim, (m, pre, v) => (v.length < 3 || arg(v) || code(v, true) ? m : pre + '[redacted]')],
+  [/("(?:password|passwd|pwd|pass|passphrase)"[ \t]*:[ \t]*")((?:[^"\\\n]|\\.|"(?![ \t]*(?:[,}\]]|\r?$)))+)(?=")/gim, (m, pre, v) => (v.length < 3 || arg(v) || code(v, true) || placeholder(v) ? m : pre + '[redacted]')],
   // A long mixed value under a bare key, in JSON or YAML (key, credentials, auth, session): a letter, a digit, 20 or more characters, no path.
   [/((?<![A-Za-z0-9_-])(?:key|credentials?|auth|session)["']?[ \t]*[:=][ \t]*["']?)(?=[A-Za-z0-9+_-]{0,200}\d)(?=[A-Za-z0-9+_-]{0,200}[a-z])(?=[A-Za-z0-9+_-]{0,200}[A-Z])([A-Za-z0-9+_=-]{20,})(?![\w/.-])/g, (m, pre, v) => (code(v) ? m : pre + '[redacted]')],
   [/(::add-mask::)\S+/g, '$1[redacted]'],
@@ -282,7 +346,9 @@ const SECRETS = [
   [/((?<![A-Za-z0-9])_auth(?:Token)?(?:[ \t]*=[ \t]*|[ \t])["']?)([^\s"']{1,2000})/g, (m, pre, v) => (arg(v) ? m : `${pre}[redacted]`)],
   // `mysql -pIT`: the password glued to the flag. Case kept: -P is the port.
   // In the mysql command only: `; find . -print` after it was cut. 7z as a command, not a `*.7z` file name before -print.
-  [/((?:\b(?:mysql|mysqldump|mysqladmin|mariadb)|(?<![\w.*])7za?)\b[^\n|;&]{0,200}?\s-p)[^\s-][^\s]{2,}/g, '$1[redacted]'],
+  // A `$(...)` or backtick substitution glued to -p is one word and a reference: kept whole when nothing but its own quote follows (an echo or printf in it is a literal), else the whole word is cut.
+  [/((?:\b(?:mysql|mysqldump|mysqladmin|mariadb)|(?<![\w.*])7za?)\b[^\n|;&]{0,200}?\s-p)((?:"[^"\n]{1,2000}"|'[^'\n]{1,2000}')\S*|(?:\$\([^)\n]{0,200}\)|`[^`\n]{0,200}`)(?:\$\([^)\n]{0,200}\)|`[^`\n]{0,200}`|[^\s$`]|\$(?!\())*|[^\s-][^\s]{2,})/g,
+    (m, pre, v) => { const k = /^(["']?)(?:\$\([^)\n]*\)|`[^`\n]*`)(["']?)$/.exec(v); return k && k[1] === k[2] && !/^(?:\$\(|`)[ \t]*(?:echo|printf)\b/.test(v.replace(/^["']/, '')) ? m : `${pre}[redacted]`; }],
   // mysql -p at the end of a line: the password typed at the prompt is the next non-empty line (its first word, when it has a digit or symbol: a plain word is a database name or a command; shortcut: a password with no digit or symbol is kept, no way to tell it from a database name).
   [/(\b(?:mysql|mysqldump|mysqladmin|mariadb)\b[^\n|;&]{0,200}?\s-p[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*)([^\s"']{3,200})/g, (m, pre, v) => (arg(v) || !/[0-9!@#$%^&*]/.test(v) ? m : pre + '[redacted]')],
   // The same with a line break, a here-string or a non-ASCII blank between the flag and the value; a plain blank is mysql asking for the password, and what follows is a database name.
@@ -353,7 +419,7 @@ const SECRETS = [
   // An Azure connection string's SharedAccessKey too, not its SharedAccessKeyName (e2e audit, 2026-11-01).
   // Not a note's `originSessionId: <uuid>`: Claude Code's own front matter, and cut it held every edited note out of the snapshots.
   // Named secrets (1.6.5): signing_key / signingKey, githubToken, dbPass, GITHUB_PAT. A named list, not every `*_key` (`sort_key`, `cache_key`).
-  [/((?:password|passwd|passphrase|passcode|secret|(?:signing|encryption|decryption|hmac|jwt|master|deploy|license|webhook|cipher)[ _-]?key|(?:github|gitlab|npm|slack|discord|bot|oauth|bearer|jwt|csrf|xsrf|deploy)[_-]?token|(?:github|gitlab|gh)[_-]?pat(?![a-z])|(?:db|database|admin|root|user|mysql|redis|smtp|mail|ftp|ssh|app|sql|pg)[_-]?pass(?![a-z])|(?:access|auth|refresh|api|session)[_-]?token|(?<!origin)(?:j|php|asp\.net_)?sess(?:ion)?[_-]?id|connect\.sid|(?:api|account|private|secret|preshared)[ _-]?key|identitytoken|registrytoken|access[ _-]key|(?:access|auth|subscription)key(?!name)|(?:auth|subscription)[ _-]key|sharedaccesskey(?!name)|key-data|(?<![A-Za-z0-9])pwd|(?<![A-Za-z0-9])(?:psw|salt)(?![a-z])|pw(?![a-z])|passwort|kennwort|mot[ _]de[ _]passe|contrase[nñ]a|wachtwoord|senha|has[lł]o|heslo|salasana|jelsz[oó]|[sş]ifre|пароль|токен|ключ|l[öo]senord|adgangskode|kodeord|パスワード|密码|密碼|비밀번호|(?<![A-Za-z0-9])pass(?![a-z]))[A-Za-z0-9_]{0,40}(?:\[[\w.-]{0,40}\])*\\*["']?\]?\s{0,20}(?::=|[:=\uFF1A])\s{0,20}(?:[|>][+-]?[ \t]*\r?\n[ \t]*|&\w{1,40}[ \t]+|\[[ \t]*(?=["']))?(?:(?:\\*["']){1,2}|\$'|\{)?)((?<=\\")(?:(?!\\")[^\n]){6,2000}(?=\\")|(?<=")(?![\r\n])(?:[^"\\]|\\.){6,2000}(?:"[ \t]*\+[ \t]*"(?:[^"\\]|\\.){0,2000})*(?=")|(?<=')[^'\n]{6,2000}(?=')|(?<=\{)[^}\n"':{]{6,500}(?=\})|`(?![\s`])[^`\n]{6,2000}`|(?![\w.-]{1,40}:(?:[ \t]+\S|[ \t]*\r?\n[ \t]+[\w.-]))(?:[^\s"',;]|[,;](?=[^\s"',;])){6,})/gi, (m, pre, v, at, all) => (code(v, /["']\s*:\s*["']$/.test(pre) || /\b(?:self|this)\.$/.test(all.slice(Math.max(0, at - 5), at))) || cmdsub(v, all.slice(at + m.length)) || prose(v, all.slice(at + m.length)) || passNoun(all.slice(Math.max(0, at - 40), at + pre.length), v) || (/(?<![\w-])pwd["']?\s*[:=]\s*$/i.test(pre) && /^(?:\/|~\/|[A-Za-z]:[\\/])(?:[A-Za-z_.-]+\d{0,3}|\d{1,6})(?:[\\/](?:[A-Za-z_.-]+\d{0,3}|\d{1,6}))+$/.test(v)) || ((/:\s*["']*$/.test(pre) || /(?:name|ref)["']?\]?\s*[:=]/i.test(pre)) && /^[a-z]+(?:-[a-z]+)*-(?:secret|credentials?|token|key)s?$/.test(v)) || (/токен|ключ/i.test(pre) && (/[а-яё]/i.test(v) || /^v?\d+(?:[./-]\d+)+$/.test(v))) ? m : `${pre}[redacted]`)],
+  [/((?:password|passwd|passphrase|passcode|secret|(?:signing|encryption|decryption|hmac|jwt|master|deploy|license|webhook|cipher)[ _-]?key|(?:github|gitlab|npm|slack|discord|bot|oauth|bearer|jwt|csrf|xsrf|deploy)[_-]?token|(?:github|gitlab|gh)[_-]?pat(?![a-z])|(?:db|database|admin|root|user|mysql|redis|smtp|mail|ftp|ssh|app|sql|pg)[_-]?pass(?![a-z])|(?:access|auth|refresh|api|session)[_-]?token|(?<!origin)(?:j|php|asp\.net_)?sess(?:ion)?[_-]?id|connect\.sid|(?:api|account|private|secret|preshared)[ _-]?key|identitytoken|registrytoken|access[ _-]key|(?:access|auth|subscription)key(?!name)|(?:auth|subscription)[ _-]key|sharedaccesskey(?!name)|key-data|(?<![A-Za-z0-9])pwd|(?<![A-Za-z0-9])(?:psw|salt)(?![a-z])|pw(?![a-z])|passwort|kennwort|mot[ _]de[ _]passe|contrase[nñ]a|wachtwoord|senha|has[lł]o|heslo|salasana|jelsz[oó]|[sş]ifre|пароль|токен|ключ|l[öo]senord|adgangskode|kodeord|パスワード|密码|密碼|비밀번호|(?<![A-Za-z0-9])(?<!(?:first|second|third|last|final|next|prev|previous|single|multi|one|two|each|every|proxy|by|over)_)pass(?![a-z]))[A-Za-z0-9_]{0,40}(?:\[[\w.-]{0,40}\])*\\*["']?\]?\s{0,20}(?::=|[:=\uFF1A])\s{0,20}(?:[|>][+-]?[ \t]*\r?\n[ \t]*|&\w{1,40}[ \t]+|\[[ \t]*(?=["']))?(?:(?:\\*["']){1,2}|\$'|\{)?)((?<=\\")(?:(?!\\")[^\n]){6,2000}(?=\\")|(?<=")(?![\r\n])(?:[^"\\]|\\.){6,2000}(?:"[ \t]*\+[ \t]*"(?:[^"\\]|\\.){0,2000})*(?=")|(?<=')[^'\n]{6,2000}(?=')|(?<=\{)[^}\n"':{]{6,500}(?=\})|`(?![\s`])[^`\n]{6,2000}`|(?![\w.-]{1,40}:(?:[ \t]+\S|[ \t]*\r?\n[ \t]+[\w.-]))(?:[^\s"',;]|[,;](?=[^\s"',;])){6,})/gi, (m, pre, v, at, all) => (pointer(v, /["'`{]$/.test(pre), all.slice(Math.max(0, at - 200), at), all.slice(at + m.length, at + m.length + 8)) || placeholder(v) || code(v, /["']\s*:\s*["']$/.test(pre) || /\b(?:self|this)\.$/.test(all.slice(Math.max(0, at - 5), at))) || cmdsub(v, all.slice(at + m.length)) || prose(v, all.slice(at + m.length)) || passNoun(all.slice(Math.max(0, at - 40), at + pre.length), v) || (/(?<![\w-])pwd["']?\s*[:=]\s*$/i.test(pre) && /^(?:\/|~\/|[A-Za-z]:[\\/])(?:[A-Za-z_.-]+\d{0,3}|\d{1,6})(?:[\\/](?:[A-Za-z_.-]+\d{0,3}|\d{1,6}))+$/.test(v)) || ((/:\s*["']*$/.test(pre) || /(?:name|ref)["']?\]?\s*[:=]/i.test(pre)) && /^[a-z]+(?:-[a-z]+)*-(?:secret|credentials?|token|key)s?$/.test(v)) || (/токен|ключ/i.test(pre) && (/[а-яё]/i.test(v) || /^v?\d+(?:[./-]\d+)+$/.test(v))) ? m : `${pre}[redacted]`)],
   // A passphrase of plain words after `password:` or `password =` (item 31): the whole run of words after the label, first word included, unless a function word makes it a sentence.
   [/(\b(?:pass(?:word|phrase|code)|passwd)\w{0,40}[ \t]{0,20}[:=][ \t]{0,20})((?:\[redacted\]|[A-Za-z]{2,})(?:[ \t,]+[A-Za-z0-9]+){1,11})(?=\.?[ \t]*(?:\r?\n|$))/gi, (m, pre, run) => (run.split(/[\s,]+/).some((w) => FUNC.has(w.toLowerCase()) || /^pass(?:word|wd|phrase|code)$/i.test(w)) ? m : `${pre}[redacted]`)],
   // A bare `token=` or `token:` whose value has a letter: a key, not a count.
@@ -364,7 +430,7 @@ const SECRETS = [
   [/(?<![\w-])[0-9a-f]{32}:[0-9a-f]{32}(?![\w-])/gi, '[redacted]'],
   [/\b01000000d08c9ddf0115d1118c7a00c04fc297eb[0-9a-f]{20,}/gi, '[redacted]'],
   // Oracle: user/pass@db after sqlplus and friends, and in a JDBC URL; IDENTIFIED BY with no quotes (a digit or symbol in it, as prose says "identified by the admin").
-  [/(\b(?:sqlplus|sqlldr|impdp|expdp|rman|tnsping)\b[^\n|;&]{0,200}?\s["']?[\w$#.-]{1,60}\/"?)([^\s"'@/]{3,200})(?=@|["'\s]|$)/gi, (m, p, v) => (arg(v) ? m : `${p}[redacted]`)],
+  [/(\b(?:sqlplus|sqlldr|impdp|expdp|rman|tnsping)\b[^\n|;&]{0,200}?(?:\s|\buserid2?=)["']?[\w$#.-]{1,60}\/"?)([^\s"'@/]{3,200})(?=@|["'\s]|$)/gi, (m, p, v) => (arg(v) ? m : `${p}[redacted]`)],
   [/(\bjdbc:oracle:[a-z]{2,5}\d*:["']?[\w$#.-]{1,60}\/)([^\s"'@/]{3,200})(?=@)/gi, '$1[redacted]'],
   [/(\bidentified\s{1,5}(?:with\s{1,5}\w{1,40}\s{1,5})?by\s{1,5})(?=[^\s"';,()[]*[\d!@#$%^&*])([^\s"';,()[]{3,200})/gi, (m, p, v) => (arg(v) || code(v) ? m : `${p}[redacted]`)],
   [/(\b(?:set\s{1,5}password\b[^\n;=]{0,100}?|password)\s{0,5}=\s{0,5}N?)(["'])([^"'\n]{1,200})(?=\2)/gi, (m, pre, q, v) => (arg(v) || code(v) ? m : `${pre}${q}[redacted]`)],
@@ -419,7 +485,9 @@ const redactRaw = (s) => SECRETS.reduce((t, [re, to]) => t.replace(re, to), s);
 // shortcut: homoglyphs from another script (Cyrillic o for Latin o) are not folded; there is no safe map, add one if one is ever seen used.
 const fold = (s) => s.normalize('NFKD').replace(/\p{M}|\p{Default_Ignorable_Code_Point}/gu, '')
   .replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(quot|apos));/gi, (m, d, h, n) => { const c = n ? (n.toLowerCase() === 'quot' ? 34 : 39) : parseInt(d ?? h, d ? 10 : 16); return c > 31 && c < 127 ? String.fromCharCode(c) : m; })
-  .replace(/\\{1,8}u00([2-7][0-9a-f])|%([2-7][0-9a-f])/gi, (m, a, b) => String.fromCharCode(parseInt(a ?? b, 16)));
+  .replace(/\\{1,8}u00([2-7][0-9a-f])|%([2-7][0-9a-f])/gi, (m, a, b) => String.fromCharCode(parseInt(a ?? b, 16)))
+  // 1.7.3 round 3: a literal \n, \t or \r escape (echo -e, JSON, a source string) glued its letter onto the word after it, so `id\nAKIA...` hid the key's start.
+  .replace(/\\{1,8}[ntr](?=\w)/g, ' ');
 // Kept by exact text for the process: a Stop redacts the same 80 texts about four times over (clip at each length, and again on what
 // it cut). Pure, so a kept result is the result. Emptied once its texts pass 8 M characters; a text under 64 is cheaper to redo.
 const kept = new Map();

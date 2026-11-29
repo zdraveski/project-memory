@@ -4,7 +4,7 @@ export const VERSION = 1;
 
 // A whole word: \b does not work on Cyrillic, so the edges are letters and digits.
 const W = (s) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${s})(?![\\p{L}\\p{N}])`, 'iu');
-const AP = "['’]";
+const AP = "['’]?"; // optional: the user types `dont` and `thats` as often as `don't`
 // A negative, then `again`/`пак`/`повторно` in the same sentence.
 const after = (neg, again) => W(`(?:${neg})(?![\\p{L}\\p{N}])[^.!?\\n]{0,40}?(?<![\\p{L}\\p{N}])(?:${again})`);
 
@@ -17,11 +17,14 @@ export const GATE_A = [
   { id: 'A-i-said', re: W('i said') },
   { id: 'A-i-told-you', re: W('i told you') },
   { id: 'A-why-did-you', re: W('why did you') },
-  { id: 'A-you-didnt', re: W(`you didn${AP}?t`) },
+  { id: 'A-you-didnt', re: W(`you didn${AP}t`) },
+  { id: 'A-i-dont-agree', re: W(`i\\s+(?:don${AP}t|do\\s+not)\\s+agree`) },
+  // "I didn't ask the client yet" is a report (someone else is asked): not a correction.
+  { id: 'A-i-didnt-ask', re: W(`i\\s+(?:didn${AP}t|did\\s+not)\\s+ask(?!\\s+(?:the|him|her|them|my|our|his|their|a|an|any|anyone|everyone)(?![\\p{L}\\p{N}]))`) },
   { id: 'A-you-forgot', re: W('you forgot') },
   { id: 'A-stop-ing', re: W('stop\\s+\\p{L}+ing') },
   // Only an order (sentence start, or after please), never the speaker's own "I don't"; "don't worry" is comfort.
-  { id: 'A-dont', re: new RegExp(`^\\s*(?:please[,\\s]+)?don${AP}?t(?![\\p{L}\\p{N}])(?!\\s+worry)`, 'iu') },
+  { id: 'A-dont', re: new RegExp(`^\\s*(?:please[,\\s]+)?don${AP}t(?![\\p{L}\\p{N}])(?!\\s+worry)`, 'iu') },
   { id: 'A-mk-ne', re: /^\s*не[,.]/iu },
   { id: 'A-mk-pogresno', re: W('погрешно') },
   { id: 'A-mk-ne-toa-sto', re: W('не\\s+тоа\\s+што') },
@@ -47,7 +50,8 @@ export const GATE_B = [
   { id: 'B-next-time', re: W('next\\s+time') },
   { id: 'B-in-future', re: W('in\\s+(?:the\\s+)?future') },
   { id: 'B-remember', re: W('remember') },
-  { id: 'B-again', re: after(`\\p{L}*n${AP}t|not|never|no|stop`, 'again') },
+  // `n't` needs its apostrophe (a bare `nt` ends deployment, want, client); typed without it, only a contraction's own stems count.
+  { id: 'B-again', re: after("\\p{L}*n['’]t|(?:do|does|did|is|are|was|were|wo|ca|could|should|would|has|have|had|must|need|ai)nt|not|never|no|stop", 'again') },
   { id: 'B-mk-sekogas', re: W('секогаш') },
   { id: 'B-mk-nikogas', re: W('никогаш') },
   { id: 'B-mk-od-sega', re: W('од\\s+сега') },
@@ -76,7 +80,11 @@ const strip = (t) => t.replace(/```[\s\S]*?```/g, ' ').split('\n').filter((l) =>
 
 // ctx = { helper, first, marker: () => boolean, lastEndsWithQuestion: () => boolean }; the two functions run only when the verdict needs them.
 // Returns { fire, ids (pattern ids, never prompt text), drop (the first filter that dropped a match, else '') }.
-export function correction(text, ctx) {
+export const correction = (text, ctx) => read(text, ctx, true);
+// Was this request a correction (gate A and the filters, no gate B)? The nudge asks `correction`: a correction that should last. The replay
+// and the judged-turn move ask this: any correction counts there.
+export const isCorrection = (text, ctx) => read(text, ctx, false).fire;
+function read(text, ctx, lasting) {
   const none = { fire: false, ids: [], drop: '' };
   if (typeof text !== 'string') return none;
   const c = ctx || {};
@@ -87,8 +95,8 @@ export function correction(text, ctx) {
   if (!a.length) return none;
   let seen;
   const marker = () => seen ??= !!c.marker?.();
-  const b = GATE_B.filter(({ re }) => re.test(head)).map(({ id }) => id);
-  if (!b.length) {
+  const b = lasting ? GATE_B.filter(({ re }) => re.test(head)).map(({ id }) => id) : [];
+  if (lasting && !b.length) {
     if (drop || !marker()) return none;
     b.push('B-marker');
   }

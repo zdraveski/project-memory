@@ -65,7 +65,7 @@ import { join, relative, basename, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { storeOf, sharedStore, isShared, projectsRoot, opener, withLock, replaceIfUnchanged, utf8Only, budgetOf, POINTER, ARCHIVE, isIndex, frontEnd, pointerLine, eolOf, wraps, unmark, staleLock, raw, reason, front, allStores, pathKey, same, configDir, autoMemory, local, startCwd, offSince, transcriptKey, writePage, dropPage, dropMistakes, MISTAKES, claimPage, appendCapped } from './store.mjs';
+import { storeOf, sharedStore, isShared, projectsRoot, opener, withLock, replaceIfUnchanged, utf8Only, budgetOf, POINTER, ARCHIVE, isIndex, frontEnd, pointerLine, eolOf, wraps, unmark, overflowWaiting, staleLock, raw, reason, front, allStores, pathKey, same, configDir, autoMemory, local, startCwd, offSince, transcriptKey, writePage, dropPage, dropMistakes, MISTAKES, claimPage, appendCapped } from './store.mjs';
 import { readText, readJson, plugins, healthOf, lostHandoff, unsaved, stopRan, stopRuns, deployed, deployedCommit, edited, DEPLOYED, moved, movedText } from './run-records.mjs';
 import { busy, BUSY, packOrphans, gitWhy, git, gitBytes, real, tracked, ever, unsnapped, missing, gitInstalled, verdict, isOurs, versionsOf, changedLately, dropDays, daysHolding, scanHistory, scrubHistory, keptCopies, keepReplaced, leftoverPurges } from './snapshot.mjs';
 import { gate, PRIVATE, PRIVATE_SESSION, isOff, switchOff, switchOn, hushed, isHushed, forgotten, FORGOTTEN } from './privacy.mjs';
@@ -368,8 +368,11 @@ export function status(dir, sharedNames = [], showAll = false, repo) {
   // Not handoff.md and journal.md, the plugin's own, which tiering points to at its next run: a store with no index yet
   // counted them as notes with no pointer (audit C-10).
   const loose = ms.filter((m) => m.where === 'unindexed' && m.file !== 'handoff.md' && m.file !== 'journal.md').length;
+  const waiting = overflowWaiting(dir);
   lines.push(`  index ${Buffer.byteLength(main ?? '')} / ${budgetOf(dir)} B · ${n('hot')} hot · ${n('archived')} archived` +
-    (loose ? ` · ${loose} with no pointer yet` : ''));
+    (loose ? ` · ${loose} with no pointer yet` : '') +
+    // Bug 56: lines over the budget move to the archive on their own and come back when there is room; the ones waiting are marked overflow.
+    (waiting ? ` · ${waiting} overflow line${waiting === 1 ? '' : 's'} in ${ARCHIVE} waiting to come back (a line over the budget moves there on its own and returns when there is room)` : ''));
   const health = healthOf(dir);
   if (health) lines.push(...health.split('\n').map((h) => `  needs attention: ${h}`));
   // The Stop's record of what it could not save, as the briefing says it: only the briefing did (R64).

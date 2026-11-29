@@ -4,7 +4,7 @@
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { POINTER, ARCHIVE, indexLines, opener, frontEnd, front, foldCase, budgetOf, local, repoRoot } from './store.mjs';
+import { POINTER, ARCHIVE, indexLines, opener, frontEnd, front, foldCase, budgetOf, local, repoRoot, overflowWaiting } from './store.mjs';
 import { notesOf } from './enforce.mjs';
 import { readCounters, topOf } from './lessons.mjs';
 
@@ -93,7 +93,11 @@ export function structure(dir, { errorIds = null, shared = [], all = false } = {
   }
   if (bare.length) add('N09', 'note', `${bare.length} feedback note${bare.length === 1 ? '' : 's'} can never fire: no applies_to, no applies_when, and no path, file or command word in the name or description. Add applies_to: or applies_when:${all ? ` (${bare.join(', ')})` : ' (status --all names them)'}`);
   const size = Buffer.byteLength(text(join(dir, 'MEMORY.md')));
-  if (size > budgetOf(dir)) add('N11', 'note', `MEMORY.md is ${size} B, over its budget of ${budgetOf(dir)} B: shorten the text after each link, or archive old notes`);
+  if (size > budgetOf(dir)) {
+    const w = overflowWaiting(dir);
+    add('N11', 'note', `MEMORY.md is ${size} B, over its budget of ${budgetOf(dir)} B: shorten the text after each link, or archive old notes. Lines over the budget move to MEMORY-archive.md on their own and come back when there is room` +
+      (w ? `; ${w} overflow line${w === 1 ? '' : 's'} in ${ARCHIVE} ${w === 1 ? 'is' : 'are'} waiting to come back` : ''));
+  }
   for (const [code, { level, k }] of count) if (k > PER_CODE) out.push({ code, level, text: `and ${k - PER_CODE} more ${code} findings` });
   return out;
 }

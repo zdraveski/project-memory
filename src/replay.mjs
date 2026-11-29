@@ -10,7 +10,7 @@ import { clip } from './text.mjs';
 import { notesOf, familyOf } from './enforce.mjs';
 import { matchPath, matchFamily, order, wilson, readCounters, EDIT_SHOW, EDIT_CAP } from './lessons.mjs';
 import { mistakes, recurring, claimed, cochangeFor, failuresOf, targetOf, readMistakes } from './mistakes.mjs';
-import { correction } from './correction.mjs';
+import { correction, isCorrection } from './correction.mjs';
 import { cleanPath, isHelper, changedFile } from './recall.mjs';
 
 const FAILED = ' → failed: ', NEXT = 20, ENOUGH = 20, NO_FAIL_SIGNAL = new Set(['stuck', 'claim']);
@@ -131,7 +131,7 @@ function walk(es, lessons) {
       deadend: set.some((x) => !x.shared && !!x.l.instead), recurring: st.rec, cochange: st.rules.length > 0 };
   });
   // A request that reads like a correction (the plan's call: no first, no helper, no interrupt marker, no question before).
-  const isCorr = (i) => (corr[i] ??= correction(es[i].asked, { first: false, helper: false, marker: () => false, lastEndsWithQuestion: () => false }).fire);
+  const isCorr = (i) => (corr[i] ??= isCorrection(es[i].asked, { first: false, helper: false, marker: () => false, lastEndsWithQuestion: () => false }));
   const low = (s) => s.toLowerCase(), same = (c, p) => { const a = cleanPath(c), b = cleanPath(p); return a === b || a.endsWith(`/${b}`); };
   // Shares the firing's file or family: the entry changed the file, ran the family or target, or its request names either.
   const shares = (f, e) => {

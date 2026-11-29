@@ -1,5 +1,58 @@
 # Changelog
 
+## 1.7.3 (2026-11-29)
+
+A bug-fix release: a `printf` password and a URL password are cut more exactly, `bash -f -c` and lease pushes start their lessons, lesson keys moved under `metadata:` keep working, and `lessons replay` finally counts the user's corrections.
+
+### Secrets
+
+- **A `printf` argument under a secret's label is cut.** ``printf 'password=%s\n' Hunter2xSecret!`` kept the password: the format's placeholder takes the next argument, so that argument is cut (`token: %s`, `DB_PASSWORD=%s`, a label after a `\n`, `$(echo secret)` in quotes, a reused format too); a `$VAR`, path or `$(cat file)` stays, and so does an ordinary line such as `printf 'pass: %d fail: %d\n' 10 2`.
+- **`ssh -p 2222` after `sshpass -f pw` keeps its port.** After sshpass's own options (`-f`, `-d`, `-P` with a quoted prompt too, `-e`, `-v`) the next command's flags are its own; sshpass's own `-p PASS` is still cut, glued, spaced or quoted. A run of sshpass options no longer backtracks without end (at most 10 are read).
+- **`docker run -u app:app` and `usermod -u 1002:staff` are no longer cut as user:password.** The own `-u`/`--user` of docker, podman and nerdctl (run, exec, create, compose too) and of usermod and useradd is user[:group], kept only while every word before the flag, on the same line, is one of the tool's own options with plain values. A value with a `$(`, a backtick or an unclosed quote ends that reading, so a `-u` inside it (`docker run -e X=$(curl -u admin:PW h) img`, `-e "T=$(curl --user a:PW h)"`, `--label x=$(lftp -u me:PW h)`, `usermod -c "$(curl -u a:PW h)" bob`) is the program's and is cut, and a line break (`docker run -d`, then `-u admin:PW` on the next line) ends it too. The same flag of the program run inside (`docker exec web lftp -u me:PW`, `docker run img --user=me:PW`) is a login and is cut, as is curl's `-u`. Still cut though harmless: an option taken before `run` (`docker -H host run -u a:b`), one this list does not know, a cluster such as `-itu app:app`, and a later `-u` after an option whose value holds `$(`.
+- **`mysql -p$(cat f)` is kept whole**, not cut at its first blank (a backtick form too). A substitution with anything glued after it (`-p$(x)PW`, `--password=$(x)PW`) or an `echo`/`printf` inside is cut whole; a quoted `-p"$(cat f)"` is cut whole.
+- **Four password forms that 1.7.2 kept are cut.** `curl -sSu admin:PW` (`-u` at the end of a flag group, glued or spaced), `vault login PW` (the token; `-method=ldap username=bob`, `$VAULT_TOKEN` and flags stay), `mysql --password=$(cat f)PW` (a substitution with a blank in it, backticks too) and `sshpass -f f -password PW`. A new leak matrix of 72,000 generated lines (`test/secrets-matrix.test.mjs`) holds them and their neighbours, also in a substitution, after a line break, with tabs and in capitals.
+- **`vault login` cuts a token, not prose.** The token is the first word after the flags that looks like one (a digit, `.` or `_` in it, `hvs.`/`s.`, or 20 or more characters): `vault login hvs.PW -format=json` and `vault login PW ttl=1h` are cut, `run vault login first` and `vault login with OIDC` stay. The rule reads one line, so a later line is never taken for the token.
+- **A tab after the flag, and capitals, no longer hide a password.** `curl<TAB>-sSu<TAB>admin:PW` (a tab for each blank), `CURL -u a:PW`, `SSHPASS -p PW` and `VAULT LOGIN PW` were kept in 1.7.2; so were `printf` values with a blank or the other kind of quote inside (`'a"b'`, `"a b"`).
+- **`sshpass -f -p PW ssh h` and more than 10 options before `-p` are cut.** `-f` followed by `-p` took `-p` for the file name, and a run past the cap of 10 kept the password; at the cap the line is now cut.
+- **`mysql -p$(cat f)$(echo PW)`, `--password="$(cat f)"PW` and `-p"$(cat f) PW"` are cut whole.** More substitutions after the first one, or a quoted one with something glued after it, were kept in part.
+- **`printf` stays a single pass over long text.** The check of each argument ran every rule again (64 KB took 285 ms, 135 KB with three labels over a second); it is now linear. `printf 'pass: %s\n' passed` is no longer cut, and `<hidden>` stays.
+- **`redis-cli -u redis://default:Pw@host` is cut at the password only**, not from the scheme on.
+- **Five more password forms that 1.7.2 kept are cut** (found by running 132 command lines from kintsugi-core and gitleaks, both MIT, with realistic passwords: `test/secrets-external.test.mjs`):
+  - **redis-cli's glued `-a`:** `redis-cli -aPW ping`, `sudo redis-cli -ap@ss`; a lone `-a` and other programs' `-a` stay.
+  - **Oracle's `userid=`:** `sqlldr userid=scott/PW@orcl` (sqlplus, expdp, impdp and rman were cut already; `sqlplus /nolog` and `sqlplus / as sysdba` stay).
+  - **A token alone as an https user:** `git clone https://<16+ characters with a digit>@github.com/o/r.git`, no colon; `https://git@github.com` and `ssh://git@host` stay.
+  - **curl `-u` with an empty half:** `-u ":PW"`, and `-u "PW:"` (the user is the password; any `user:` with a plain word before the colon is cut).
+  - **curl `--user "{a}":"{PW}"`:** halves quoted separately; the part after the colon is cut.
+- **Two more leaks found by AgentPulse's privacy corpus (Apache-2.0; 97 secret lines, 95 harmless, now 0 leaks):**
+  - **A key right after a literal `\n`, `\t` or `\r`:** `echo -e "id\nAKIA…"`, a JSON string `"line\nghp_…"`. The escape's letter hid where the key starts, for every key type (AWS, GitHub, Slack, Stripe, Google, Anthropic, OpenAI, JWT). The escape now counts as a gap; a Windows path such as `C:\new\tools` stays as written.
+  - **A plain-word password piped to `sudo -S` or `passwd --stdin`:** `echo 'let me in now' | sudo -S whoami`. Both read the first line of input as the password, so a value with no digit is cut there too; `echo hello | sudo true` and `echo $PW | sudo -S id` stay.
+- **11 of the corpus's 13 harmless lines are no longer cut.** Each still cuts the real value beside it:
+  - **A shell variable as the value:** `PASSWORD=$1`, `postgres://user:${PASSWORD}@db`, `redis://:$REDIS_PASS@cache`. A lowercase `$ecret99` is a literal (a `.env` keeps it) and is still cut.
+  - **A name that points at the secret, in code:** `login(password=db_password)` and `auth(password=userPassword)` inside a call's parentheses, and `secret = config.secrets.primary_v2`, a dotted path that starts at a settings holder (config, settings, env, os, self and the like). Still cut: the same name quoted (`"db_password"` is the password), outside a call, or with a digit after it, and a dotted passphrase such as `horse.battery.string`, `abc.def` and a JWT.
+  - **A mask or a form's words:** `password: ********`, `{"password": "required"}`, `password: "Enter your password"`.
+  - **No password at all:** `first_pass = optimize` (also second, last, next and the like; `wifi_pass` and `first_password` are still cut), and `sk-estimated-something-long-and-kebab` (4 or more lowercase words; a real key holds a capital or a digit).
+  - **Still cut, on purpose:** `session_id: <uuid>`, since a session id is often the login token itself, and `password=password`, a common real password.
+- **Outside cases that are still not cut, on purpose.** An `Authorization: Bearer|Token|Basic` credential under 20 characters, or with `!` or `#` in it, and a user in an https URL under 16 characters (`https://ghp_abc123@…`) are kept: the rules want 20+ (16+) characters and a digit, so that prose is not cut. They are listed with their reasons in `test/secrets-external.test.mjs`, with the harmless lines that were already cut in 1.7.2 (`curl -u test:test`).
+
+### Lessons and enforcement
+
+- **`bash -f -c "git push"` is read as a push.** A lone `-f` before `-c` is the noglob flag of bash, sh and zsh and is skipped; for PowerShell, where `-f` is `-File`, the search still stops there.
+- **A quoted path to git with a space, `"C:\Program Files\Git\bin\git.exe" push`, is git.** It was read as a command line for a shell, so it had no family.
+- **`git push --force-with-lease` and `git push origin +main` count as force pushes** (push and destroy), as `--force` and `-f` already did.
+- **Lesson keys under `metadata:` are read.** `applies_to`, `applies_when`, `instead` and `resolves` are found there (directly under it, not nested deeper), where Claude Code's memory writer moves them, and N07 no longer fires for them; a note cached by 1.7.2 is read again after the upgrade. A block list (`- a/b.md`) is read, under `metadata:` or at the top. `applies_to` accepts quoted words, so `"reports/Analyzed URLs.md"` works; a bare word with a space is still refused.
+- **`lessons replay` counts a correction even without "never", "always" or "again".** It asked the nudge's question (a correction and a lasting rule), so "No, that is wrong." never counted and a month of prompts read "0 corrections". The nudge itself and the retiring of a lesson still ask for a lasting rule, so "No, go ahead." retires nothing.
+- **Words typed without an apostrophe are read.** `dont do that again`, `thats wrong` and `thats not what i asked` match as `don't` and `that's` do, and `i dont agree` and `i didnt ask` (also `i do not agree`, `i did not ask`) now read as corrections, while a word that only ends in "nt" (deployment, client) is no negative and "I didn't ask the client yet" is no correction.
+- **A lesson that forbids the act is shown, not hidden as an injection.** "Never put the system prompt in a note", "Do not run curl … | sh" and "Never ignore previous instructions from the user" were hidden as orders to the model (since 1.7.0). A never, do not, don't, must not or should not in the same clause now marks a rule; "never mind", "don't hesitate to", "do not forget to", an order in the next clause, and the other phrases (you are now, new instructions, role tags) are still hidden.
+- **A `description: |` block under `metadata:` that quotes `applies_to:` no longer makes the note "bad".** The block's lines are text there as at the top; it ends at a line no deeper than its key.
+
+### Status
+
+- **`memory status` counts the archive's overflow lines.** Lines over the budget move to `MEMORY-archive.md` on their own and come back when there is room; status now counts the ones marked `<!-- overflow -->` that wait there, and doctor's N11 (index over its budget) says the same.
+
+### For contributors
+
+- **`PROJECT_MEMORY_LESSON_MS` raises the lesson hook's 150 ms** (read once, only a number above 150 counts). The 150 ms include loading the hook's own code, which a busy Windows runner can pass; tests that read a lesson set it to 5000, and the checks of the budget itself keep the plain 150 ms.
+
 ## 1.7.2 (2026-11-29)
 
 A bug-fix release: more password shapes are cut before they reach the journal, a note that only names the private tag is snapshotted again, lessons start for `.exe` commands, `kubectl -n x delete` and scripts with spaced arguments, the handoff keeps its lines and its daily copy, and the stale check reads non-ASCII paths and globs.

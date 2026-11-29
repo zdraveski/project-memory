@@ -138,8 +138,14 @@ ok(codes(store([A, B], { files: { 'handoff.md': 'no front matter here', 'journal
 {
   const d = store([A], { index: `- [alpha](alpha.md) — ${'x'.repeat(BUDGET)}\n` });
   const f = structure(d);
-  ok(f.map((x) => x.code).join() === 'N11' && f[0].text === `MEMORY.md is ${BUDGET + 25} B, over its budget of ${BUDGET} B: shorten the text after each link, or archive old notes`, `N11 (got ${JSON.stringify(f)})`);
+  ok(f.map((x) => x.code).join() === 'N11' && f[0].text === `MEMORY.md is ${BUDGET + 25} B, over its budget of ${BUDGET} B: shorten the text after each link, or archive old notes. Lines over the budget move to MEMORY-archive.md on their own and come back when there is room`, `N11 (got ${JSON.stringify(f)})`);
   ok(codes(store([A], { index: `- [alpha](alpha.md) — ${'x'.repeat(BUDGET - 25)}\n` })) === '', 'exactly the budget is fine');
+  // 1.7.3 fix1 (17): the lines already evicted and waiting in the archive are counted in N11 too.
+  writeFileSync(join(d, 'MEMORY-archive.md'), '- [Old one](old-one.md) — evicted <!-- overflow -->\n- [Old two](old-two.md) — evicted too <!-- overflow -->\n- [Old three](old-three.md) — moved by hand\n');
+  const g = structure(d).find((x) => x.code === 'N11');
+  ok(g?.text.endsWith('come back when there is room; 2 overflow lines in MEMORY-archive.md are waiting to come back'), `N11 counts the overflow lines waiting (got ${JSON.stringify(g)})`);
+  writeFileSync(join(d, 'MEMORY-archive.md'), '- [Old one](old-one.md) — evicted <!-- overflow -->\n');
+  ok(structure(d).find((x) => x.code === 'N11')?.text.endsWith('come back when there is room; 1 overflow line in MEMORY-archive.md is waiting to come back'), 'one line is singular');
 }
 
 // E1: stale notes, in a throwaway repository

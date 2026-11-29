@@ -463,4 +463,208 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   for (const s of ['sshpass -e ssh -p2222 host', 'sshpass -f ~/.pw rsync -prtv a b:c', 'sshpass -d 3 ssh -p2222 host']) ok(redact(s) === s, `a wrapped command's -p is kept: ${s}`);
 }
 
-console.log(`secrets.test.mjs: ${checks} checks passed`);
+// 1.7.3 S1: a printf format's placeholder takes the next argument as its value: `printf 'password=%s\n' VALUE` holds VALUE.
+{
+  const V = 'Hunter2xSecret!';
+  for (const s of [`printf 'password=%s\\n' ${V}`, `printf "password=%s\\n" ${V}`, `printf 'password: %s\\n' '${V}'`, `printf 'passwd=%s\\n' "${V}"`, `printf 'token=%s\\n' ${V} > .env`,
+    `printf 'user=%s password=%s\\n' bob ${V}`, `printf 'PASSWORD=%s\\n' ${V} >> .env`, `printf 'api_key=%q\\n' ${V}`, `printf 'DB_PASSWORD=%s\\n' ${V}`, `printf 'password=%s\\n' $(echo ${V})`, `printf 'password=%s\\n' \`echo ${V}\``, `printf 'password=%s\\n' ${V} ${V}`, `printf 'password=%s\\n' ${V} | tee .env`]) {
+    ok(!redact(s).includes(V) && holdsSecret(s), `a printf argument under a secret's label is cut: ${s} -> ${redact(s)}`);
+  }
+  ok(redact(`printf 'user=%s password=%s\\n' bob ${V}`).includes('user=%s') && redact(`printf 'user=%s password=%s\\n' bob ${V}`).includes('bob'), 'the other argument stays');
+  for (const s of ["printf 'password=%s\\n' \"$PW\"", "printf 'password=%s\\n' $PASSWORD", "printf 'password=%s\\n' ~/.pw", "printf 'user=%s\\n' bob", "printf 'password=%s\\n' `cat /run/secrets/pw`", "printf 'password=%s\\n' $(cat /run/secrets/pw)", "printf 'password=%s\\n' \"$(cat /run/secrets/pw)\" > .env","printf 'name=%s password=%s\\n' bob $PW", "printf 'done: %s\\n' Hunter2xSecret!", "printf 'press any key: %s\\n' Hunter2xSecret!"]) {
+    ok(redact(s) === s, `kept: ${s} -> ${redact(s)}`);
+  }
+}
+
+// 1.7.3 S5: a URL after -u (redis-cli -u) is cut at its password only, as a URL is elsewhere: scheme and user stay.
+{
+  for (const [s, want] of [['redis-cli -u redis://default:S3cr3tpass1@host', 'redis-cli -u redis://default:[redacted]@host'], ['redis-cli -u rediss://default:S3cr3tpass1@host:6380 ping', 'redis-cli -u rediss://default:[redacted]@host:6380 ping'],
+    ['redis-cli -u "redis://default:S3cr3tpass1@host"', 'redis-cli -u "redis://default:[redacted]@host"'], ['redis-cli --user=redis://app:S3cr3tpass1@host', 'redis-cli --user=redis://app:[redacted]@host'], ['redis-cli -u redis://:S3cr3tpass1@host', 'redis-cli -u redis://:[redacted]@host']]) {
+    ok(redact(s) === want, `a URL's password is cut alone: ${s} -> ${redact(s)}`);
+  }
+  for (const s of ['redis-cli -u redis://localhost:6379', 'redis-cli -u redis://default@host:6379/0']) ok(redact(s) === s, `a URL with no password is kept: ${s} -> ${redact(s)}`);
+  ok(!redact('curl -u me:S3cr3tpass1 https://x.io').includes('S3cr3tpass1'), "curl's -u is still cut");
+}
+
+// 1.7.3: the sshpass option walk let one `-fx` match two ways, so a run of them backtracked without end. The walk is now capped at 10 options.
+{
+  for (const s of ['sshpass ' + '-fx '.repeat(3000), 'sshpass ' + '-f x '.repeat(3000) + '-p', 'sshpass ' + '-vx '.repeat(3000) + '-p']) {
+    const a = Date.now(); redact(s); const ms = Date.now() - a;
+    ok(ms < 2000, `a long run of sshpass options is redacted in time: ${ms} ms for ${s.slice(0, 24)}...`);
+  }
+}
+
+// 1.7.3 fix1: printf's label after a `\n` (F5), an ordinary line is not garbled (F6), a quoted `$(echo ...)` is a literal (F8).
+{
+  const PW = 'S3cr3tpass1';
+  for (const s of [`printf 'user=%s\\npassword=%s\\n' bob ${PW}`, `printf 'host=%s\\ttoken=%s\\n' h ${PW}`, `printf 'password=%s\\n' "$(echo ${PW})"`, `printf 'password=%s\\n' '$(echo ${PW})'`, `printf 'password=%s\\n' "\`echo ${PW}\`"`]) {
+    ok(!redact(s).includes(PW) && holdsSecret(s), `printf secret cut: ${s} -> ${redact(s)}`);
+  }
+  ok(redact(`printf 'user=%s\\npassword=%s\\n' bob ${PW}`).includes('bob'), 'F5: the other argument stays');
+  for (const s of ["printf 'pass: %d fail: %d\\n' 10 2", "printf 'pwd: %s src\\n' /tmp", "printf 'token: %s none\\n' abc", "printf 'pass=%s ok\\n' yes", "printf 'api_key=%s none\\n' set", "printf 'password=%s\\n' \"$(cat f)\""]) {
+    ok(redact(s) === s && !holdsSecret(s), `printf ordinary line kept: ${s} -> ${redact(s)}`);
+  }
+  for (const s of ["printf 'password=%s\\n' Hunter2xSecret!", "printf 'password=%s\\n' letmein"]) ok(!redact(s).includes('Hunter2xSecret!') && !redact(s).includes('letmein'), `printf secret still cut: ${s} -> ${redact(s)}`);
+  const s = "printf 'password=%s\\n' " + 'x '.repeat(10000);
+  const a = Date.now(); redact(s); const ms = Date.now() - a;
+  ok(ms < 2000, `a long printf is redacted in time: ${ms} ms`);
+}
+
+// 1.7.3 fix1 F2/F3/F7: each narrowing (docker's own -u, sshpass's wrapped -p, a `$(...)` after mysql's -p) keeps the harmless text and cuts every password.
+{
+  const PW = 'S3cr3tpass1', cut = (s) => !redact(s).includes(PW) && redact(s).includes('[redacted]') && holdsSecret(s), kept = (s) => redact(s) === s && !holdsSecret(s);
+  // F2: docker/podman/nerdctl run|exec|create and usermod/useradd keep their own user[:group]; the same flag of anything else is a login.
+  for (const s of [
+    `docker exec etcd etcdctl --user root:${PW} put k v`, `docker exec etcd etcdctl --user=root:${PW} put k v`, `docker compose exec web etcdctl --user root:${PW} put k v`,
+    `podman exec web lftp -u me:${PW} host`, `nerdctl exec web lftp -u me:${PW} host`, `docker exec web lftp -u me:${PW} host`, `docker container exec web lftp -u me:${PW} host`,
+    `docker run -u 1000 img --user=me:${PW}`, `docker exec web smbclient -U me:${PW} //h/s`, `the docker job used -u admin:${PW} for the api`,
+    `docker run -d img lftp -u me:${PW} h`, `docker run --rm -it img curl -u me:${PW} https://x.io`, `docker run -v a:b -e X=1 img lftp -u me:${PW} h`,
+    `docker exec -u root web curl --user me:${PW} https://x.io`, `usermod -u 1002 bob; curl --user me:${PW} https://x.io`, `docker run --user=root --name x img lftp -u me:${PW} h`,
+    `docker compose run --rm web lftp -u me:${PW} h`, `podman run -it img lftp -u me:${PW} h`, `curl -u me:${PW} https://x.io`, `useradd -m bob && lftp -u me:${PW} h`,
+  ]) ok(cut(s), `F2 cut: ${s} -> ${redact(s)}`);
+  for (const s of [
+    'docker run -u app:app img', 'docker run --rm -it -u app:staff img', 'docker exec -u app:staff web ls', 'docker compose run --rm -u app:app web', 'docker run --user app:app img', 'docker run --user=app:app img',
+    'podman exec -u app:app web ls', 'nerdctl run -u app:app img', 'docker run -v a:b -e X=1 -u app:app img', 'docker exec -it -u app:app web sh', 'docker run -d -u app:app img',
+    'usermod -u 1002:staff bob', 'useradd -u 1002:staff bob', 'useradd -m -u 1002:staff bob',
+  ]) ok(kept(s), `F2 kept: ${s} -> ${redact(s)}`);
+  // F3: sshpass's own options (-f/-d/-P take a value, quoted too), then its -p; the wrapped command's own -p is a port.
+  for (const s of [
+    `sshpass -P "Enter passphrase for key" -p ${PW} ssh -i k host`, `sshpass -P 'Enter passphrase' -p ${PW} ssh -i k host`, `sshpass -f pw -p ${PW} ssh h`, `sshpass -v -p ${PW} ssh h`, `sshpass -fpw -p ${PW} ssh h`,
+    `sshpass -d3 -p ${PW} ssh h`, `sshpass -d 3 -p ${PW} ssh h`, `sshpass --verbose -p ${PW} ssh h`, `sshpass -p ${PW} ssh h`, `sshpass -p${PW} ssh h`, `sshpass -p '${PW}' ssh -p 2222 h`, `sshpass -p"${PW}" ssh h`,
+    `sshpass -e -p ${PW} ssh h`, `sshpass -P "a b" -v -f pw -p ${PW} ssh h`, `sshpass -P'a b' -p ${PW} ssh h`, `sshpass -f pw -P "x y" -p${PW} ssh h`, `ssh-copy-id && sshpass -p ${PW} scp a b:c`,
+  ]) ok(cut(s), `F3 cut: ${s} -> ${redact(s)}`);
+  for (const s of ['sshpass -e ssh -p 2222 h', 'sshpass -f pw ssh -p 2222 h', 'sshpass -f ~/.pw scp -p a b:c', 'sshpass -d 3 ssh -p 2222 host', 'sshpass -v -f /etc/pw rsync -e "ssh -p 2222" a b:c', 'sshpass -P "a b" -f pw ssh -p 2222 h', "sshpass -P 'a b' -e ssh -p 2222 h"])
+    ok(kept(s), `F3 kept: ${s} -> ${redact(s)}`);
+  ok(redact(`sshpass -p '${PW}' ssh -p 2222 h`).includes('-p 2222'), 'F3: the port of the wrapped ssh stays beside a cut password');
+  // F7: a substitution after mysql's -p is a reference only when nothing glued follows its close.
+  for (const s of [
+    `mysql -p$(xxx)${PW} db`, `mysql -p\`cat f\`${PW} db`, `mysql -p"\`cat f\`"${PW} db`, `mysql -p"$(x)"${PW} db`, `mysql --password=$(x)${PW} db`, `mysql -p${PW} db`, `mysql -p$(echo ${PW}) db`, `mysql -p\`echo ${PW}\` db`,
+    `mysqldump -u root -p$(x)${PW} db`, `mariadb -p$(cat f)${PW}`, `7z a -p$(cat f)${PW} x.7z y`, `mysql -u root -p"${PW} x" db`, `mysql -p'$(x)'${PW} db`, `mysql -p$(x)$(y)${PW} db`, `mysql -p$(cat f)"${PW}" db`,
+  ]) ok(cut(s), `F7 cut: ${s} -> ${redact(s)}`);
+  for (const s of ['mysql -p$(cat f) -u root', 'mysql -u root -p$(cat /etc/db.pw) mydb', 'mysqldump -u root -p$(pass show db/root) mydb > out.sql', 'mysql -p`cat f` -u root', '7z a -p$(cat f) x.7z y', 'mysql -u root -p$(cat /run/secrets/pw) appdb'])
+    ok(kept(s), `F7 kept: ${s} -> ${redact(s)}`);
+  // A quoted substitution is whole or cut whole (the generic quoted -p"x" rule cuts it: a harmless case that is still cut).
+  ok(['mysql -p"$(cat f)" -u root', 'mysql -p[redacted] -u root'].includes(redact('mysql -p"$(cat f)" -u root')), `F7: a quoted substitution is whole or cut whole: ${redact('mysql -p"$(cat f)" -u root')}`);
+  // Neighbours of F2 and F3: another flag, a second -u, an image or program between, a list that runs on.
+  for (const s of [
+    `docker run --rm -it --name x -v /a:/b -e A=1 img lftp -u me:${PW}`, `docker exec -u app:app web lftp -u me:${PW} h`, `docker run img sh -c "lftp -u me:${PW} h"`, `docker run -i img --user me:${PW}`,
+    `docker run -u app:app -it img --user=me:${PW}`, `docker run -u app:app --user=me:${PW} img`, `docker run -u 1000 --user me:${PW} img`, `docker run -u app:app -u me:${PW} img`,
+    `sshpass -p ${PW} -v ssh h`, `sshpass -v -p ${PW} -f ssh`, `sshpass -p  ${PW} ssh`, `echo x|sshpass -p ${PW} ssh`, `sshpass -e -P prompt -p ${PW} ssh h`, `sshpass -P assword -p ${PW} ssh -p 2222 h`,
+  ]) ok(cut(s), `F2/F3 neighbour cut: ${s} -> ${redact(s)}`);
+  ok(kept('sudo docker run -u app:app img'), 'F2: sudo docker run -u app:app is kept');
+  // Matrix leaks that 1.7.2 already had (secrets-matrix.test.mjs): -u inside a curl flag group, vault login's token, a spaced substitution
+  // after --password=, and sshpass's -password.
+  for (const s of [
+    `curl -sSu admin:${PW} h`, `curl -fsSLu admin:${PW} https://x.io`, `curl -sSuadmin:${PW} h`, `curl -sSu admin:${PW} h 2>&1`,
+    `vault login ${PW}`, `vault login "${PW}"`, `vault login -method userpass ${PW}`, `vault login -address=http://h:8200 ${PW}`, `vault login -no-print ${PW}`, `echo hi; vault login ${PW}; ls`,
+    `mysql --password=$(cat f)${PW} db`, `mysql --password=\`cat f\`${PW} db`, `mysql --password=$(cat f)"${PW}" db`, `mysql --password=$(echo ${PW}) db`, `mysql --password=$(x y z)${PW}`,
+    `sshpass -f f -password ${PW}`, `sshpass -password ${PW} ssh h`, `sshpass -pass ${PW} ssh h`, `sshpass -P 'Enter pw' -f f -passwd ${PW}`,
+  ]) ok(cut(s), `matrix cut: ${s} -> ${redact(s)}`);
+  for (const s of ['curl -sSL https://x.io/a', 'curl -sSLo out.tgz https://x.io/a', 'vault login', 'vault login $VAULT_TOKEN', 'vault login -method=ldap username=bob', 'vault login -method oidc', 'vault status', 'mysql --password=$(cat f) db', 'mysql --password=$(cat /run/secrets/pw) appdb'])
+    ok(kept(s), `matrix kept: ${s} -> ${redact(s)}`);
+  ok(!redact(`vault login -method userpass username=bob password=${PW}`).includes(PW), 'matrix: vault login with a method and password= is cut');
+  // Round 2 (re-review). A -u/--user inside a substitution or an unclosed quote is the program's own, never docker's: cut.
+  for (const s of [
+    `docker run -e X=$(curl -u admin:${PW} h) img`, `docker run -e "TOKEN=$(curl -u admin:${PW} https://h/t)" img`, `docker run --env TOKEN="$(curl -u admin:${PW} h)" img`, `docker run --env=T=$(curl -u admin:${PW} h) img`,
+    `docker run -eT=$(curl -u admin:${PW} h) img`, `docker run -e "T=\`curl -u admin:${PW} h\`" img`, `docker run -e T=\`curl -u admin:${PW} h\` img`, `docker run --label x=$(curl -u admin:${PW} h) img`, `docker run -w $(curl -u admin:${PW} h) img`,
+    `docker exec -e T=$(curl --user admin:${PW} h) web sh`, `docker run -e T=$(lftp -u me:${PW} h) img`, `docker run -e T=$(etcdctl --user root:${PW} get k) img`, `podman run -e T=$(curl -u admin:${PW} h) img`,
+    `docker compose run -e T=$(curl -u admin:${PW} h) api`, `usermod -c "$(curl -u admin:${PW} h)" bob`, `useradd -c $(curl -u admin:${PW} h) bob`, `docker run -e 'T=x' -e "U=$(curl -u admin:${PW} h)" img`,
+    `docker run -e "x -u admin:${PW} img`, `docker run -e 'x -u admin:${PW} img`,
+    // The walk stays on one line: a newline (or CRLF) before the flag ends the command.
+    `docker run -d\n-u admin:${PW}`, `docker run -d\r\n-u admin:${PW}`, `docker compose exec -T\n  --user root:${PW}`, `usermod -a\n-u admin:${PW}`, `docker run --rm\n  -it\n  -u admin:${PW} img`,
+    // A tab after the flag, the command in any case.
+    `curl\t-sSu\tadmin:${PW}\th`, `curl -u\tadmin:${PW} h`, `curl --user\tadmin:${PW} h`, `CURL -sSu admin:${PW} h`, `Curl -u admin:${PW} h`, `SSHPASS -p ${PW} ssh h`, `Sshpass -f f -p ${PW} ssh h`, `VAULT LOGIN ${PW}`, `Vault Login ${PW}`,
+    // sshpass: -f with no file, more than 10 options.
+    `sshpass -f -p ${PW} ssh h`, `sshpass -v -v -v -v -v -v -v -v -v -v -v -p ${PW} ssh h`, `sshpass -f f -v -v -v -v -v -v -v -v -v -v -v -v -p ${PW} ssh h`, `sshpass -e -e -e -e -e -e -e -e -e -e -p ${PW} ssh h`,
+    // vault login: the token with flags around it.
+    `vault login hvs.${PW} -format=json`, `vault login ${PW} ttl=1h`, `vault login -path=x -method=y -a=1 -b=2 -c=3 -d=4 -e=5 hvs.${PW}`, `vault login hvs.${PW}\nnext`,
+    // printf: a quoted value with a blank or a quote inside, a single-quoted $VAR, digits in a long run.
+    `printf 'password=%s\\n' 'a"${PW}'`, `printf 'password=%s\\n' "a'${PW}"`, `printf 'password=%s\\n' "a b ${PW}"`, `printf 'password=%s\\n' '$${PW}'`, `printf 'password=%s\\n' 84726193`, `printf 'password=%s\\n' hunter`,
+    // More substitutions glued after the first one.
+    `mysql -p$(cat f)$(echo ${PW}) db`, `mysql -p$(cat f)\`echo ${PW}\` db`, `mysql --password="$(cat f)"${PW} db`, `mysql -p"$(cat f) ${PW}" db`, `mysql --password=$(cat f)$(x)${PW} db`,
+  ]) ok(cut(s), `round 2 cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  for (const s of [
+    'docker run -u app:app img', 'docker run -e A=1 -u app:app img', 'docker run -e "A=b c" -u app:app img', "docker run -e 'A=b c' -u app:app img", 'docker run -e A=$HOME -u app:app img', 'docker run --env=A=$HOME --user=app:app img',
+    'docker exec -it -u app:staff web sh', 'docker compose run --rm -u app:app web', 'usermod -c "a user" -u 1002:staff bob', 'usermod -a -u 1002:staff bob', 'docker run\t-it\t-u\tapp:app\timg',
+    'run vault login first', 'vault login with OIDC', 'vault login before the deploy', 'Do a vault login now', 'vault login -method=oidc\nnext step', 'vault login using the ldap method',
+    "printf 'pass: %s\\n' passed", "printf 'pass: %s\\n' ok", "printf 'pass: %s\\n' failed", "printf 'pass: %s\\n' running", "printf 'pass: %d fail: %d\\n' 10 2", "printf 'password=%s\\n' required", "printf 'password=%s\\n' '<hidden>'", "printf 'pwd: %s\\n' /tmp",
+  ]) ok(kept(s), `round 2 kept: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  // Round 2, outside cases (kintsugi-core, gitleaks; both MIT): the same five leaks hold for a realistic password, not only a short one.
+  { const L = 'Zq9xK2wLpT42abcR7mNs8Yt3u', W = 'Zq9xK2wLpT', S = 'Zq9!xK2#wLp';
+    for (const p of [W, L, S]) for (const s of [
+      `redis-cli -a${p} ping`, `sudo redis-cli -a${p}`, `redis-cli -h h -a${p}`, `redis-cli --no-auth-warning -a${p}`, `redis-cli -a ${p} ping`, `redis-cli -a"${p}" ping`, `redis-cli -a'${p}' ping`,
+      `sqlldr userid=scott/${p}@orcl`, `sqlplus scott/${p}@orcl`, `sqlplus "scott/${p}"@orcl`, `expdp system/${p}@db`, `impdp system/${p}@db`, `rman target sys/${p}@db`, `sqlldr userid2=scott/${p}@orcl control=x.ctl`,
+      `curl -u ":${p}" h`, `curl -u ':${p}' h`, `curl -u :${p} h`, `curl -u "${p}:" h`, `curl -u "${p}:" -H "X: y" h`, `curl -u '${p}:' h`, `curl -u ${p}: h`, `curl --user "${p}:" h`,
+      `curl --user "{a}":"{${p}}" h`, `curl --user "a":"${p}" h`, `curl --user 'a':'${p}' h`, `curl -X POST --user "{acd3c08b-74e8}":"{${p}}" --header "Accept: application/json" h`,
+    ]) ok(!redact(s).includes(p), `round 2 outside cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+    for (const s of [`git clone https://${L}@github.com/o/r.git`, `git remote add o https://${L}@github.com/o/r.git`, `git clone https://tok-${L}@github.com/r`]) ok(!redact(s).includes(L), `round 2 outside cut: ${s} -> ${redact(s)}`);
+    for (const s of [
+      'redis-cli -a', 'redis-cli --askpass', 'redis-cli -h host -p 6379 ping', 'grep -a foo file', 'ls -a', 'sort -ab x', 'redis-cli -a $REDIS_PASS ping', 'redis-cli -a$REDIS_PASS ping', 'redis-cli -a"$REDIS_PASS" ping', 'redis-cli -a ~/redis.pw',
+      'sqlplus /nolog', 'sqlplus / as sysdba', 'sqlplus -s /nolog', 'sqlldr control=x.ctl', 'sqlplus scott/$ORA_PW@orcl', 'rman target /', 'sqlplus user@db',
+      'git clone https://git@github.com/o/r.git', 'git clone ssh://git@host/r.git', 'git clone https://github.com/o/r.git', 'git clone https://deploy@host/r', 'git clone https://alice-the-builder@host/r', 'git clone git@github.com:o/r.git',
+      'curl -u "$USER:$PASS" h', 'curl -u "$USER:" h', 'curl -u :$PASS h', 'curl -u "${USER}":"${PASS}" h', 'curl -u $USER: h', 'curl -s https://x.io/a', 'curl --user-agent x h',
+    ]) ok(kept(s), `round 2 outside kept: ${s} -> ${redact(s)}`); }
+  // Round 3, AgentPulse's privacy corpus (Apache-2.0, internal/privacy/testdata): a key glued after a literal \n, \t or \r escape
+  // (echo -e, JSON, a source string) leaked, as the escape's letter hid the word start; and a password of plain words piped to sudo -S
+  // or passwd --stdin leaked, as the no-digit shortcut kept it (those readers take the first line of stdin as the password).
+  // Keys built from parts, so a push scanner does not take this file for a leak.
+  { const KEYS = ['AK' + 'IAUJZDE8GXD6NCF10E', 'gh' + 'p_qnsGpWLuqIA1id6Vw5DQL05HA064GiIjHGb3', 'xo' + 'xb-34782450400-bUGJmGEp7CgQ0PBQFI14zGtS', 'sk' + '_live_01T5GOBUSZGi6HWGK10Zb0RL',
+      'AI' + 'zaMrb9h-ImB-LK777pzNk8cL6j5IXAAjlsHUq', 'sk' + '-ant-api03-rvWdFrK9xiRGHOY32nfr5pyzPCB9t2039bicBTW5', 'gl' + 'pat-xQ3mZ8vK2nL5pR7tY9wB', 'o+hBKqFYY+kv5ZJr3J1TWDtkwtDDb/xHKas1VOqg',
+      'ey' + 'JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U'];
+    for (const k of KEYS) for (const esc of ['\\n', '\\t', '\\r', '\\\\n']) for (const s of [`echo -e "id${esc}${k}"`, `{"out":"line${esc}${k}${esc}"}`, `printf 'a${esc}${k}'`, `x = "${esc}${k}"`])
+      ok(!redact(s).includes(k), `round 3 escape cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+    for (const s of [`echo 'let me in now' | sudo -k -S whoami`, 'echo -n swordfish | passwd --stdin deploy', 'echo swordfish | sudo -S apt update', 'printf swordfish | sudo -S -v', 'echo "swordfish" | sudo --user=root -S id'])
+      ok(!/swordfish|let me in/.test(redact(s)), `round 3 piped cut: ${s} -> ${redact(s)}`);
+    for (const s of ['dir C:\\new\\tools\\readme.md', 'cd C:\\temp\\notes && ls', '"a\\nb\\tc\\rd"', 'print("done\\n")', "'x\\tnpm run test'", 'echo -e "line one\\nline two\\tend"', '{"msg":"ok\\nnext\\ttab"}',
+      'echo hello | sudo true', 'echo hello | cat', 'echo $PW | sudo -S id', 'echo "$PW" | passwd --stdin me', 'echo done | tee log.txt', 'echo y | sudo -S apt install x'])
+      ok(kept(s), `round 3 kept: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`); }
+  // Round 4, AgentPulse's harmless lines that were cut: a shell variable named in place of the value, a name pointing at another name,
+  // a masked or placeholder value, a pass that is no password (first_pass), a kebab-case word run after sk-. session_id and
+  // password=password stay cut on purpose (a session id is often the login token; "password" is a common real password).
+  for (const s of ['PASSWORD=$1', 'PASSWORD=${DB_PASS}', 'export PASSWORD="$DB_PASS"', 'postgres://user:${PASSWORD}@db/app', 'redis://:$REDIS_PASS@cache', 'mysql://root:$1@localhost/x',
+    'password: ********', 'secret = config.secrets.primary_v2', 'token = settings.auth.github_token', 'first_pass = optimize', 'second_pass = merge', 'client.login(password=db_password)',
+    'auth(password=userPassword)', 'connect(user=u, password=self_password, port=1)', '{"password": "required"}', '{"password": "optional"}', 'password: "Enter your password"', 'placeholder password: "Re-enter your password"',
+    'sk-estimated-something-long-and-kebab'])
+    ok(kept(s), `round 4 kept: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  // Their neighbours: a literal next to each shape is still cut.
+  for (const [s, v] of [['PASSWORD=$ecret99', '$ecret99'], ['PASSWORD=$1abc', '$1abc'], ['PASSWORD=hunter2x', 'hunter2x'], ['postgres://user:${PASSWORD}x9@db/app', 'x9@'], ['postgres://user:hunter2pass@db/app', 'hunter2pass'],
+    ['redis://:Sup3rS3cret@cache', 'Sup3rS3cret'], ['redis://:$redis_pass@cache', '$redis_pass'], ['password: ******x9', 'x9'], ['password: x********', 'x********'], ['secret = eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIx.dozjgNryP4J3', 'dozjgNry'],
+    ['secret = abc.def', 'abc.def'], ['password: horse.battery.string', 'horse.battery'], ['password: correct.horse.required', 'correct.horse'], ['secret = foo.bar.baz', 'foo.bar'],
+    ['password=my_secret_password', 'my_secret'], ['login(password=my_secret_password9)', 'my_secret'], ['x = f(a) password=db_password', 'db_password'], ['secret = config.Secrets.Primary', 'Primary'], ['wifi_pass = hunter22x', 'hunter22x'], ['vpn_pass = Opt1mize!', 'Opt1mize'], ['first_password = Hunter2!x', 'Hunter2'], ['db_pass = optimize9', 'optimize9'],
+    ['client.login(password=Hunter2pass)', 'Hunter2pass'], ['auth(password="db_password")', 'db_password'], ["auth(password='userPassword')", 'userPassword'], ['login(password=hunter22)', 'hunter22'], ['connect(password=password)', '=password)'],
+    ['auth(password=mySecret9)', 'mySecret9'], ['auth(password=db_password9x)', 'db_password9x'], ['{"password": "required1"}', 'required1'], ['{"password": "Hunter2!"}', 'Hunter2'], ['password: "Enter the vault now"', 'Enter the vault'],
+    ['password: "Enter your password123"', 'password123'], ['sk-proj-abcdefghijklmnopqrstuvwx1', 'abcdefghij'], ['sk-abcdefghijklmnopqrstuvwxyzabcd', 'abcdefghij'], ['sk-' + 'ant-api03-rvWdFrK9xiRGHOY32nfr5pyzPCB9t2039', 'rvWdFrK9'],
+    ['sk-live-abc-def-ghi-jkl-mno-pq1', 'mno-pq1'], ['session_id: c1c93016-f1c4-4261-ae53-51d30b49895d', 'c1c93016']])
+    ok(!redact(s).includes(v), `round 4 still cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  // printf stays linear: 64 KB of statements is a pass over the text, not a pass of every rule per argument.
+  redact('warm');
+  for (const unit of [" printf 'password=%s' x", " printf 'pass=%s' hunter2", " printf 'password=%s' word", " printf 'token: %s' \"$(echo x)\"", " printf 'password=%s%s%s' a b c"]) {
+    const s = unit.repeat(Math.ceil(65536 / unit.length)); const a = Date.now(); redact(s); const ms = Date.now() - a;
+    ok(ms < 200, `printf in a 64 KB text: ${ms} ms for ${unit}`);
+  }
+  // Hostile input, 3000 repeats of each new or changed shape: under 200 ms each.
+  for (const s of [
+    'sshpass ' + '-P "a b" '.repeat(3000) + '-p', 'sshpass ' + "-P 'a b' ".repeat(3000) + '-p', 'sshpass ' + '-P "'.repeat(3000), 'sshpass ' + '-fx '.repeat(3000) + '-p', 'sshpass ' + '-f x '.repeat(3000) + '-p', 'sshpass ' + '-vx '.repeat(3000) + '-p',
+    'sshpass ' + '-P "-x" '.repeat(3000) + '-p', 'sshpass '.repeat(3000),
+    'docker run ' + '-v a:b '.repeat(3000) + '-u', 'docker run ' + '-u a:b '.repeat(3000), 'docker exec ' + '--user a:b '.repeat(3000), 'usermod ' + '-u a:b '.repeat(3000), 'docker run ' + '-d '.repeat(3000) + '-u', 'docker run ' + '--name '.repeat(3000) + '-u a:b',
+    'docker compose container exec '.repeat(1000) + '-u a:b', 'docker run ' + '-e '.repeat(3000),
+    'docker run ' + '-e "x '.repeat(3000) + '-u a:b', 'docker run ' + '-e $(x '.repeat(3000) + '-u a:b', 'docker run ' + '-eT=$(a) '.repeat(3000) + '-u a:b', 'docker run ' + '-e "A=$(x)" '.repeat(3000) + '-u a:b', 'docker run ' + "-e 'a b' ".repeat(3000) + '-u a:b',
+    'docker run ' + '-d\n'.repeat(3000) + '-u a:b', 'docker run ' + '-it\t'.repeat(3000) + '-u a:b', 'sshpass ' + '-v '.repeat(3000) + '-p', 'sshpass ' + '-f '.repeat(3000) + '-p', 'sshpass ' + '-d3 '.repeat(3000) + '-p x', 'SSHPASS '.repeat(3000),
+    'vault login ' + '-a=b '.repeat(3000), 'vault login ' + '-method x '.repeat(3000) + 'hvs.z', 'VAULT LOGIN '.repeat(3000), 'vault login hvs.a '.repeat(3000), 'CURL -sSu '.repeat(3000), 'curl\t-u\t'.repeat(3000), 'curl ' + '-sSu\t'.repeat(3000),
+    "printf 'password=%s\\n' ".repeat(3000), "printf 'password=%s\\n' \"a b\" ".repeat(3000), "printf 'password=%s\\n' 'a\"b' ".repeat(3000), 'mysql ' + '-p"$(x) '.repeat(3000), 'mysql ' + '-p$(x)$(y)'.repeat(3000), 'mysql ' + '--password="$(x)"a '.repeat(3000),
+    'redis-cli ' + '-a'.repeat(3000), 'redis-cli ' + '-ax '.repeat(3000), 'redis-cli '.repeat(3000) + '-a', 'sqlldr ' + 'userid='.repeat(3000), 'sqlldr ' + 'userid=a/'.repeat(3000), 'sqlplus ' + 'a/'.repeat(3000) + '@', 'userid2='.repeat(3000),
+    'https://'.repeat(3000), 'https://' + 'a1'.repeat(3000) + '@', 'https://' + 'a1-'.repeat(3000), 'https://a1b2c3d4e5f6g7h8@'.repeat(3000), 'curl -u :'.repeat(3000), 'curl -u "a":'.repeat(3000), 'curl -u "'.repeat(3000), 'curl -u ' + 'a:'.repeat(3000), 'curl --user "{a}"' + ':"'.repeat(3000),
+    'curl -u ' + '='.repeat(60000), 'docker run -u ' + '='.repeat(60000), 'docker run --user ' + ' '.repeat(60000), 'usermod -u ' + '='.repeat(60000), 'docker run -u ' + 'a='.repeat(30000), '-u '.repeat(20000),
+    'vault login ' + 'x '.repeat(3000), 'vault login ' + '-a '.repeat(3000), 'vault login ' + '-method x '.repeat(3000), 'vault login '.repeat(3000), 'curl ' + '-su '.repeat(3000), 'curl -' + 's'.repeat(3000) + 'u', 'curl ' + '-sSu a:b '.repeat(3000),
+    'sshpass ' + '-pass '.repeat(3000), 'mysql ' + '--password=$(x '.repeat(3000), 'mysql ' + '--password=`x '.repeat(3000), 'mysql ' + '--password=$(x y)a '.repeat(3000),
+    '\\n'.repeat(30000), 'a\\nb'.repeat(20000), '\\\\\\\\\\\\\\\\n'.repeat(6000), 'echo -e "' + 'x\\nAKIA'.repeat(6000), 'echo x | sudo '.repeat(3000) + '-S', 'echo x | ' + 'sudo -k '.repeat(3000) + '-S', 'echo x | passwd ' + '--stdi '.repeat(3000),
+    'mysql ' + '--password=$(x)a '.repeat(3000),'mysql ' + '-p$(x)a '.repeat(3000), 'mysql ' + '-p$('.repeat(3000), 'mysql ' + '-p"'.repeat(3000), 'mysql ' + '-p`'.repeat(3000), 'mysql ' + '-p"`x`"a '.repeat(3000), '7z ' + '-p$(x)'.repeat(3000), 'mysql ' + '-p$(' + 'x'.repeat(20000),
+    'PASSWORD=$'.repeat(3000), 'PASSWORD=${'.repeat(3000), 'https://u:$'.repeat(3000) + '@', 'sk-ab'.repeat(5000), 'sk-' + 'ab-'.repeat(10000), 'secret = ' + 'a.'.repeat(20000), 'auth(password=' + 'a_'.repeat(20000) + 'password)',
+    'password=' + 'aB'.repeat(20000) + 'Password', 'password: ' + '*'.repeat(40000), '{"password": "' + 'enter your '.repeat(5000) + 'password"}', 'first_pass = '.repeat(3000), 'over_first_pass='.repeat(3000),
+  ]) {
+    const a = Date.now(); redact(s); const ms = Date.now() - a;
+    ok(ms < 200, `hostile input is redacted in time: ${ms} ms for ${s.slice(0, 30)}...`);
+  }
+}
+
+console.log(`secrets.test.mjs:${checks} checks passed`);
