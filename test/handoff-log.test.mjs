@@ -1557,6 +1557,25 @@ ok(/the ibis note/.test(fdoc()) && !/lynx/.test(fdoc()), `a forgotten exchange l
   try { handoff({ cwd: cwdF, transcript_path: tp, session_id: 'pppppppp-1' }); } finally { rmSync(f, { recursive: true }); writeFileSync(f, keep); }
   ok(!/pangolin/.test(fdoc()), `an unreadable forget list puts none of the turn's exchanges in handoff.md (got ${fdoc()})`);
 }
+// F10 (1.7.2): a forget list that won't read must not wipe the writer's own entries: the turn is read whole, and a whole read drops
+// every entry of its writer; with nothing new going in, that deleted the session's last exchanges from handoff.md.
+{
+  const cwdS = 'C:\\hl-shut-keeps', dirS = storeFor(home, cwdS), f = join(dirS, 'journal', '.forgotten');
+  mkdirSync(join(dirS, 'journal'), { recursive: true });
+  const run = (c, t) => handoff({ cwd: cwdS, transcript_path: t, session_id: `${c.repeat(8)}-1` });
+  const two = [user('alpha question one', { ts: '2026-10-29T09:00:00Z' }), asst('alpha reply one', { ts: '2026-10-29T09:00:30Z' }),
+    user('alpha question two', { ts: '2026-10-29T09:10:00Z' }), asst('alpha reply two', { ts: '2026-10-29T09:10:30Z' })];
+  const ta = join(dirS, 'a.jsonl'), tb2 = join(dirS, 'b.jsonl');
+  writeFileSync(ta, two.join('\n') + '\n');
+  writeFileSync(tb2, [user('bravo question one', { ts: '2026-10-29T09:20:00Z' }), asst('bravo reply one', { ts: '2026-10-29T09:20:30Z' })].join('\n') + '\n');
+  run('a', ta); run('b', tb2);
+  writeFileSync(ta, [...two, user('alpha question three', { ts: '2026-10-29T09:30:00Z' }), asst('alpha reply three', { ts: '2026-10-29T09:30:30Z' })].join('\n') + '\n');
+  rmSync(f, { force: true }); mkdirSync(f);
+  try { run('a', ta); } finally { rmSync(f, { recursive: true }); }
+  const doc = readFileSync(join(dirS, 'handoff.md'), 'utf8');
+  ok(/alpha question one/.test(doc) && /alpha question two/.test(doc) && /bravo question one/.test(doc) && !/alpha question three/.test(doc),
+    `an unreadable forget list leaves the writer's own entries in handoff.md and adds nothing (got ${(doc.match(/(alpha|bravo) question \w+/g) ?? []).join(', ')})`);
+}
 // Two exchanges of one minute, both forgotten after they were written: both go from the file, each by what it says (1.5.3 holes).
 {
   const tm = join(dirF, 'm.jsonl');
@@ -3943,6 +3962,17 @@ process.exit(s.code || 0);
   const tmpR = `${prevR}.tmp`; writeFileSync(tmpR, 'zebra plan details');
   say('a', 5, '<private-session> hide again');
   ok(!existsSync(tmpR), 'a sweep also removes a handoff.md.prev.tmp left by a killed copy');
+  // F12 (1.7.2): Windows keeps the source's mtime on a copy, so a copy of an old handoff.md looked a day old and the next Stop of the
+  // day copied again over the start-of-day state. The copy is dated when it is made, as the day check reads it.
+  const cwdT = 'C:\\handoff-stamp', dirT = storeFor(home, cwdT), tt = join(dirT, 't.jsonl'), prevT = join(dirT, 'handoff.md.prev'), docT = join(dirT, 'handoff.md');
+  mkdirSync(dirT, { recursive: true });
+  const go = (n) => { writeFileSync(tt, [user(`stamp ask ${n}`, { ts: `2026-10-28T09:0${n}:00Z` }), asst(`stamp reply ${n}`, { ts: `2026-10-28T09:0${n}:30Z` })].join('\n') + '\n', { flag: 'a' }); return handoff({ cwd: cwdT, transcript_path: tt, session_id: 'tttttttt-1' }); };
+  go(1);
+  const oldT = new Date(Date.now() - 3 * 86400e3); utimesSync(docT, oldT, oldT);
+  const startT = readFileSync(docT, 'utf8'); go(2);
+  ok(readFileSync(prevT, 'utf8') === startT && Math.abs(statSync(prevT).mtimeMs - Date.now()) < 3600e3, 'the copy of a days-old handoff.md is dated when it is made');
+  go(3);
+  ok(readFileSync(prevT, 'utf8') === startT, 'the second Stop of the day leaves the start-of-day copy alone');
 }
 
 // 1.5.3 holes: the small readers of a transcript record, on the odd records a real transcript holds (null blocks, no message,
