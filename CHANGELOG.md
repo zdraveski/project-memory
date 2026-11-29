@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.2 (2026-11-29)
 
 ### Notes health
 
@@ -10,11 +10,6 @@
 ### For contributors
 
 - **`check.mjs` no longer fails on a tracked file that was deleted and not yet staged.** The `.mjs` and `.json` lists now skip files that are gone from the disk.
-
-## 1.7.2 (2026-11-29)
-
-### For contributors
-
 - **`check.mjs` stops on conflict markers.** Any file in the tree with a line starting `<<<<<<< `, `>>>>>>> ` or `|||||||` fails the check and is named as `file:line`; a 1.7.1 merge left them in `src/memory.mjs`, and they were caught only by hand before the push. `=======` is not looked for (Markdown underlines headings with it).
 
 ## 1.7.1 (2026-11-28)
