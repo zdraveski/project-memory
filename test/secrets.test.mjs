@@ -432,4 +432,19 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   }
 }
 
+// 1.7.2 release review: (1) an opener that starts its line opens a real span even when prose follows it on that line; only text before
+// the opener on its line ("Typing <private> hides...") excuses a sentence. (2) the glued -u is curl's only. (3) the glued sshpass -p is
+// one of sshpass's own options, before the wrapped command. (4) echo and printf literals in backticks are no command: cut.
+{
+  const O = '<' + 'private>';
+  for (const t of [`${O} Here are the codes for the staging box:\nPIN 4821, door code 7719`, `${O} Don't save this, it is the vault combination\n12-34-56`, `intro\n- ${O} the vault combination is on the next line\n12-34-56`,
+    `  ${O} Here are the codes for the staging box:\nPIN 4821`]) ok(holdsSecret(t), `an opener that starts its line holds: ${JSON.stringify(t.slice(0, 50))}`);
+  for (const t of [`Typing ${O} hides the turn from the journal.\nSee \`src/x.mjs:12\` and 2026-11-28.`, `- [Note](n.md) — the ${O} tag works since 1.4`]) ok(!holdsSecret(t), `a mention after text is kept: ${JSON.stringify(t.slice(0, 50))}`);
+  for (const s of ['ps -uroot:wheel', 'docker run -uapp:app img', 'useradd -u1001:group bob', 'ps -Uroot:wheel -f']) ok(redact(s) === s, `a glued -u that is no curl's is kept: ${s}`);
+  for (const s of ['curl -uadmin:S3cr3tpass1 https://x.io', 'curl -sS -u"admin:S3cr3tpass1" https://x.io', 'curl -k -Uadmin:S3cr3tpass1 https://x.io']) ok(!redact(s).includes('S3cr3tpass1'), `curl glued is cut: ${s}`);
+  for (const s of ['sshpass -f ~/.pw rsync -prtv src host:dst', 'sshpass -e ssh -p2222 host', 'sshpass -f /etc/pw scp -P22 -prv a b:c']) ok(redact(s) === s, `a wrapped command's -p is kept: ${s}`);
+  for (const s of ['sshpass -pS3cr3tpass1 ssh x', 'sshpass -v -pS3cr3tpass1 ssh x', "sshpass -p'S3cr3tpass1' ssh x"]) ok(!redact(s).includes('S3cr3tpass1'), `sshpass glued is cut: ${s}`);
+  for (const s of ['export DB_PASSWORD=`echo Hunter2xSecret!`', 'DB_PASSWORD=`printf S3cr3tPassw0rd`', 'API_TOKEN=`echo hunter22xyz`']) ok(!/Hunter2x|S3cr3tPassw0rd|hunter22xyz/.test(redact(s)), `an echo literal in backticks is cut: ${s} -> ${redact(s)}`);
+}
+
 console.log(`secrets.test.mjs: ${checks} checks passed`);
