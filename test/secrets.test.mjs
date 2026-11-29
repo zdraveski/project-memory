@@ -558,6 +558,7 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     'sshpass ' + '-P "-x" '.repeat(3000) + '-p', 'sshpass '.repeat(3000),
     'docker run ' + '-v a:b '.repeat(3000) + '-u', 'docker run ' + '-u a:b '.repeat(3000), 'docker exec ' + '--user a:b '.repeat(3000), 'usermod ' + '-u a:b '.repeat(3000), 'docker run ' + '-d '.repeat(3000) + '-u', 'docker run ' + '--name '.repeat(3000) + '-u a:b',
     'docker compose container exec '.repeat(1000) + '-u a:b', 'docker run ' + '-e '.repeat(3000),
+    'curl -u ' + '='.repeat(60000), 'docker run -u ' + '='.repeat(60000), 'docker run --user ' + ' '.repeat(60000), 'usermod -u ' + '='.repeat(60000), 'docker run -u ' + 'a='.repeat(30000), '-u '.repeat(20000),
     'mysql ' + '--password=$(x)a '.repeat(3000), 'mysql ' + '-p$(x)a '.repeat(3000), 'mysql ' + '-p$('.repeat(3000), 'mysql ' + '-p"'.repeat(3000), 'mysql ' + '-p`'.repeat(3000), 'mysql ' + '-p"`x`"a '.repeat(3000), '7z ' + '-p$(x)'.repeat(3000), 'mysql ' + '-p$(' + 'x'.repeat(20000),
   ]) {
     const a = Date.now(); redact(s); const ms = Date.now() - a;

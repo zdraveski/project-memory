@@ -94,7 +94,7 @@ const SSH_WALK = String.raw`(?:\s+(?:-[fdP](?:\s+|(?=[^\s-]))${SSH_VAL}|-[^\sfdP
 const OWN_VAL = String.raw`(?:"[^"\n]*"|'[^'\n]*'|[^\s-]\S*)`;
 const OWN_DOCKER = String.raw`(?:\s+(?:-[dPqTit]|--(?:rm|detach|interactive|tty|privileged|init|read-only|no-healthcheck|sig-proxy|oom-kill-disable|publish-all|quiet|quiet-pull|no-deps|no-TTY|service-ports|use-aliases|build|remove-orphans|disable-content-trust|no-trunc|help)|-[A-Za-z]\S+|--[\w-]+=\S*|(?:-[evpwhlmcfa]|--(?:env|env-file|volume|mount|publish|expose|name|workdir|network|net|entrypoint|hostname|label|label-file|memory|cpus|cpu-shares|restart|platform|pull|cap-add|cap-drop|device|dns|add-host|ulimit|log-driver|log-opt|shm-size|tmpfs|security-opt|group-add|pid|ipc|uts|cgroupns|runtime|stop-signal|stop-timeout|volumes-from|file|project-name|project-directory|profile|index|detach-keys|health-cmd|health-interval|isolation|gpus|ip|mac-address|link|sysctl|storage-opt|cidfile|annotation|attach|domainname|cpuset-cpus|memory-swap|pids-limit|userns|volume-driver|scale|timeout))[ =]+${OWN_VAL})){0,12}`;
 const OWN_USER = String.raw`(?:\s+(?:-[mMNorUaLl]|--(?:create-home|no-create-home|system|no-log-init|non-unique|no-user-group|user-group|append|lock|unlock)|-[A-Za-z]\S+|--[\w-]+=\S*|(?:-[cdefgGkKsbRZ]|--(?:comment|home-dir|expiredate|inactive|gid|groups|login|shell|base-dir|skel|root|key|selinux-user|prefix|uid|new-name))[ =]+${OWN_VAL})){0,12}`;
-const OWN_U = String.raw`(?<!\b(?:docker|podman|nerdctl)(?:\s+(?:compose|container))?\s+(?:run|exec|create)${OWN_DOCKER}\s+-{1,2}(?:u|user)[ =]+)(?<!\b(?:usermod|useradd)${OWN_USER}\s+-{1,2}(?:u|user)[ =]+)`;
+const OWN_U = String.raw`(?<!\b(?:docker|podman|nerdctl)(?:\s+(?:compose|container))?\s+(?:run|exec|create)${OWN_DOCKER}\s+-{1,2}(?:u|user))(?<!\b(?:usermod|useradd)${OWN_USER}\s+-{1,2}(?:u|user))`;
 // A substitution with something glued after it (`$(x)S3cr3t`) is no reference.
 const glued = (v) => /^(?:\$\([^)\n]*\)|`[^`\n]*`)[^\s'"]/.test(v);
 const SECRETS = [
@@ -172,7 +172,7 @@ const SECRETS = [
   [/\b([a-z][a-z0-9+.-]{1,20}:\/\/[^\s:@/]{0,100}:)(?!\d{1,5}[/?#])(?:(?!:\/\/)[^\s"'<>]){1,2000}@/gi, '$1[redacted]@'],
   // curl -u user:it, --user user:it, quoted too, to the closing quote (review, 2026-11-01). Not `docker run -u 1000:1000`, a user
   // and group.
-  [new RegExp(/((?:^|\s)(?:-[uU](?:[ =]+|(?<=\bcurl\b[^\n|;&]{0,300}\s-[uU]))|--(?:proxy-)?user[ =]+)@@OWNU@@(?!=)(?:\\?["'])?(?![A-Za-z][\w+.-]{0,20}:\/\/)(?!\d+:\d+(?![^\s'"]))[^\s:'"]{1,100}:)((?<=:)\\"[^"\n]{1,200}(?=")|(?<="[^\s:'"]{1,100}:)[^"\n]{1,200}(?=")|(?<='[^\s:'"]{1,100}:)[^'\n]{1,200}(?=')|(?<=:)"[^"\n]{1,200}(?=")|(?<=:)'[^'\n]{1,200}(?=')|[^\s'"]{1,200})/.source.replaceAll('@@OWNU@@', OWN_U), 'g'), (m, pre, v) => (argQ(v.replace(/^["']/, ''), v[0] === "'" || /'/.test(pre)) ? m : pre + '[redacted]')],
+  [new RegExp(/((?:^|\s)(?:-[uU](?:@@OWNU@@[ =]+|(?<=\bcurl\b[^\n|;&]{0,300}\s-[uU]))|--(?:proxy-)?user@@OWNU@@[ =]+)(?!=)(?:\\?["'])?(?![A-Za-z][\w+.-]{0,20}:\/\/)(?!\d+:\d+(?![^\s'"]))[^\s:'"]{1,100}:)((?<=:)\\"[^"\n]{1,200}(?=")|(?<="[^\s:'"]{1,100}:)[^"\n]{1,200}(?=")|(?<='[^\s:'"]{1,100}:)[^'\n]{1,200}(?=')|(?<=:)"[^"\n]{1,200}(?=")|(?<=:)'[^'\n]{1,200}(?=')|[^\s'"]{1,200})/.source.replaceAll('@@OWNU@@', OWN_U), 'g'), (m, pre, v) => (argQ(v.replace(/^["']/, ''), v[0] === "'" || /'/.test(pre)) ? m : pre + '[redacted]')],
   // --password it (--token, --client-secret); docker login, az login, sshpass
   // and twine take it as -p it. Not --no-password, whose next word is the
   // command's own; nor "the --token flag", in prose.
