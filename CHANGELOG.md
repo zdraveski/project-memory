@@ -2,6 +2,11 @@
 
 ## 1.7.2 (2026-11-29)
 
+### Notes and lessons
+
+- **A key at the cut of a lesson line is now redacted whole.** The dead-end lines (200 characters) and the lesson block (300) were cut before the redaction, so a token that straddled the cut printed as a raw fragment no rule matched; they are redacted first, then cut.
+- **The temp copies of `.mistakes.json` and `.lessons.json` are now swept.** A hook killed between the write and the rename left `.mistakes.json.tmp<pid>` or `.lessons.json.tmp<pid>` for good, because the sweep only matched dotfiles with one dot.
+
 ### For contributors
 
 - **`check.mjs` stops on conflict markers.** Any file in the tree with a line starting `<<<<<<< `, `>>>>>>> ` or `|||||||` fails the check and is named as `file:line`; a 1.7.1 merge left them in `src/memory.mjs`, and they were caught only by hand before the push. `=======` is not looked for (Markdown underlines headings with it).
