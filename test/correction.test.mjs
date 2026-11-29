@@ -123,6 +123,13 @@ for (const [text, id] of [["that's wrong", 'A-wrong'], ['thats wrong', 'A-wrong'
 }
 for (const text of ['i agree', 'i do agree', 'i didnt know that', 'i dont know', 'I asked for it', 'we dont agree on the name', 'thats right', 'that is right']) ok(!isCorrection(text, spyOf().ctx), `no correction: ${text}`);
 
+// 1.7.3 fix1 (item 18): a bare `nt` is a negative only in a contraction's own stems; any other word ending in nt is no negative.
+for (const text of ['run the deployment again', 'I want the old version again', 'print it again', 'ask the client again', 'the agent again', 'change the front again', 'open the comment again', 'go to the point again'])
+  ok(!correction(`That is wrong, ${text}`, spyOf().ctx).ids.includes('B-again'), `no B-again: ${text}`);
+for (const text of ['dont do that again', 'you wont do that again', 'it doesnt work again', 'thats not it, cant you do it again', 'I told you, you shouldnt do that again', "aint doing that again"]) ok(correction(`That is wrong, ${text}`, spyOf().ctx).ids.includes('B-again'), `B-again: ${text}`);
+// "I didn't ask the client yet." is a report, not a correction; "I didn't ask for that" is.
+for (const text of ["I didn't ask the client yet.", 'i didnt ask him yet']) ok(!isCorrection(text, spyOf().ctx), `no correction: ${text}`);
+
 // Never throws, whatever the text.
 const kinds = ['', ' ', '\ud800', 'x\udc00y', '\ud83d', 'a'.repeat(1e7), '`'.repeat(1e6), '\n'.repeat(1e6), '>'.repeat(1e6), 'No, always ' + 'x'.repeat(1e7), '`a`'.repeat(1e5)];
 for (const t of kinds) { const r = correction(t, spyOf().ctx); ok(typeof r.fire === 'boolean' && Array.isArray(r.ids) && typeof r.drop === 'string', 'a verdict for any text'); }
