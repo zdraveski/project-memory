@@ -418,6 +418,13 @@ for (const [c, f, has] of [['powershell -NoProfile -ExecutionPolicy Bypass -Comm
   ok(hits({ on: 'push', has: [has], unless: [] }, c).on, `1.7.2 review: hits sees the git push in ${c}`);
 }
 ok(hits({ on: 'push', has: ['--force'], unless: [] }, 'powershell.exe -ExecutionPolicy Bypass -c "git push --force"').hit, '1.7.2 review: a --force rule matches through powershell.exe -ExecutionPolicy Bypass -c');
+ok(F('pwsh -NoProfile -WorkingDirectory "C:\\my dir" -Command "git push"') === 'push' && hits({ on: 'push', has: ['origin'], unless: [] }, 'pwsh -NoProfile -WorkingDirectory "C:\\my dir" -Command "git push"').on, '1.7.2 review 2: a valued option with a spaced value does not end the search');
+ok(F('bash -v -c "git push"') === 'push', '1.7.2 review 2: -v before -c with no value (bash) is no valued option');
+// Round 2: the shell's leading words only; a script's own options (-c, -Confirm, -exec ...) are not the shell's.
+for (const [c, f] of [['bash deploy.sh -c "prod eu"', 'deploy'], ['pwsh -File deploy.ps1 -Confirm "yes now"', 'deploy'], ['pwsh -File deploy.ps1 -Cluster "eu west"', 'deploy'], ['bash run.sh -exec "git push"', ''], ['bash run.sh -rc "git push"', ''], ['bash run.sh -cfg "git push"', ''], ['bash run.sh -acc "git push"', ''], ['pwsh run.ps1 -Comment "git push"', '']]) {
+  ok(F(c) === f, `1.7.2 review 2: familyOf(${c}) is ${f || 'none'} (got ${F(c)})`);
+  ok(!hits({ on: 'push', has: ['origin'], unless: [] }, c).on, `1.7.2 review 2: hits does not read a script option of ${c} as a command`);
+}
 { const ADDR = { on: 'add', has: ['-A'], unless: [] };
   ok(hits(ADDR, 'bash -c "git add -A"').hit && hits(ADDR, 'pwsh -Command "git add -A"').hit, '1.7.2 F4: hits reads the command after -c and -Command');
   ok(!hits(ADDR, 'bash build.sh "git add -A"').on, '1.7.2 F4: hits does not read a spaced argument of a script as a command'); }
