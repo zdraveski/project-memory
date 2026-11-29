@@ -5,6 +5,7 @@ import { readFileSync, appendFileSync, writeFileSync, mkdirSync, existsSync, rea
 import { join, dirname, basename, posix, isAbsolute, resolve } from 'node:path';
 import { foldCase, projectsRoot, sharedStore, withLock, replaceIfUnchanged, raw, tag, keyed, local } from './store.mjs';
 import { gate, PRIVATE } from './privacy.mjs';
+import { redact } from './secrets.mjs';
 import { sessionsOf, readSession, sessionLine } from './sessions.mjs';
 import { fit } from './text.mjs';
 import { notesOf, hits, familyOf } from './enforce.mjs';
@@ -45,11 +46,11 @@ export function updateCounters(store, edit) {
 }
 
 // H3. The dead ends of this project (lessons with `instead`, none retired, resolved or hidden), as the briefing prints them: a header, at most
-// 3 lines of 200 characters, and the count of the rest; [] for none. `opts` goes to notesOf ({ write: false } leaves the cache alone).
+// 3 lines of 200 characters (redacted before they are cut), and the count of the rest; [] for none. `opts` goes to notesOf ({ write: false } leaves the cache alone).
 export function deadEnds(store, now = Date.now(), opts) {
   const ends = lessonsFor(store, opts).filter((x) => !x.shared && x.l.instead).map((lesson) => ({ lesson, how: 0 }));
   const shown = order(ends, readCounters(store), now).slice(0, 3).map(({ lesson: { name, l, mtime } }) => {
-    const head = `- [${Math.max(0, Math.floor((now - mtime) / 864e5))}d] `, tail = ` (note: ${name})`, body = `${l.desc || l.name}: Instead: ${l.instead}`, room = 200 - head.length - tail.length;
+    const head = `- [${Math.max(0, Math.floor((now - mtime) / 864e5))}d] `, tail = ` (note: ${name})`, body = redact(`${l.desc || l.name}: Instead: ${l.instead}`), room = 200 - head.length - tail.length;
     return `${head}${body.length > room ? `${body.slice(0, Math.max(0, room - 1))}…` : body}${tail}`;
   });
   return shown.length ? ['Dead ends in this project (records, check them against the code):', ...shown, ...(ends.length > 3 ? [`and ${ends.length - 3} more: memory skill, lessons`] : [])] : [];
@@ -160,7 +161,7 @@ export function blockFor(ordered, what, kind, more = 0, now = Date.now()) {
   if (!ordered.length) return none;
   const lines = ordered.map(({ lesson: { name, l, mtime } }) => {
     const head = l.instead ? '- [dead end, ' : '- [lesson, ', tail = ` (note: ${name})`, age = `${Math.max(0, Math.floor((now - mtime) / 864e5))}d] `;
-    const body = `${l.desc || l.name}${l.instead ? ` Instead: ${l.instead}` : ''}`, room = 300 - head.length - age.length - tail.length;
+    const body = redact(`${l.desc || l.name}${l.instead ? ` Instead: ${l.instead}` : ''}`), room = 300 - head.length - age.length - tail.length;
     return `${head}${age}${body.length > room ? `${body.slice(0, room - 1)}…` : body}${tail}`;
   });
   const quoted = /[\s"']/.test(what) ? JSON.stringify(what) : what, tail = kind === 'edit' ? `search --file ${quoted}` : 'lessons';

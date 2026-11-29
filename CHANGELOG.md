@@ -12,6 +12,11 @@
 - **An unreadable forget list no longer wipes this session's lines from `handoff.md`.** When `journal/.forgotten` could not be read (a scanner holding it, no permission), the Stop rewrote the file without the session's own last exchanges; now it adds nothing and leaves the file as it was.
 - **The daily `handoff.md.prev` copy is dated when it is made, on Windows too.** The copy kept the source's old date, so the second Stop of the day copied again over the start-of-day state; the copy is now stamped with the time it was made.
 
+### Notes and lessons
+
+- **A key at the cut of a lesson line is now redacted whole.** The dead-end lines (200 characters) and the lesson block (300) were cut before the redaction, so a token that straddled the cut printed as a raw fragment no rule matched; they are redacted first, then cut.
+- **The temp copies of `.mistakes.json` and `.lessons.json` are now swept.** A hook killed between the write and the rename left `.mistakes.json.tmp<pid>` or `.lessons.json.tmp<pid>` for good, because the sweep only matched dotfiles with one dot.
+
 ### For contributors
 
 - **`check.mjs` no longer fails on a tracked file that was deleted and not yet staged.** The `.mjs` and `.json` lists now skip files that are gone from the disk.
