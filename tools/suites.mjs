@@ -30,7 +30,7 @@ export const sourceSuites = {
   'src/store.mjs': ['test/store.test.mjs', 'test/lessons.test.mjs', 'test/mistakes.test.mjs'],
   'src/mistakes.mjs': ['test/mistakes.test.mjs', 'test/briefing.test.mjs'],
   // Most of the detector's corpus still lives in handoff-log.test.mjs.
-  'src/secrets.mjs': ['test/secrets.test.mjs', 'test/handoff-log.test.mjs'],
+  'src/secrets.mjs': ['test/secrets.test.mjs', 'test/handoff-log.test.mjs', 'test/golden.test.mjs'],
   'src/compact-gate.mjs': 'test/compact-gate.test.mjs',
   'src/handoff-log.mjs': 'test/handoff-log.test.mjs',
   'src/memory-tier.mjs': 'test/memory-tier.test.mjs',
@@ -42,7 +42,7 @@ export const sourceSuites = {
   'tools/deploy.mjs': 'test/handoff-log.test.mjs',
   'src/brief.mjs': 'test/handoff-log.test.mjs',
   'src/briefing.mjs': ['test/handoff-log.test.mjs', 'test/briefing.test.mjs', 'test/compact-gate.test.mjs', 'test/recall-compact.test.mjs', 'test/journal.test.mjs', 'test/memory-switch.test.mjs', 'test/memory-tier.test.mjs', 'test/sessions.test.mjs'],
-  'src/enforce.mjs': ['test/enforce.test.mjs', 'test/enforce-timed.test.mjs', 'test/lessons.test.mjs'],
+  'src/enforce.mjs': ['test/enforce.test.mjs', 'test/enforce-timed.test.mjs', 'test/lessons.test.mjs', 'test/golden.test.mjs'],
   'src/lessons.mjs': ['test/lessons.test.mjs', 'test/briefing.test.mjs', 'test/recall-hook.test.mjs'],
   'src/switches.mjs': 'test/lessons.test.mjs',
   'src/enforce-hook.mjs': 'test/enforce-hook.test.mjs',

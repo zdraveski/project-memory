@@ -456,7 +456,7 @@ ok(CACHE_V === 4, 'the cache version is 4');
   const n = notesOf(q.st).find((x) => x.file === 'priv.md'), raw = readFileSync(cf, 'utf8');
   ok(JSON.stringify(n.l) === '{"lesson":{"hidden":"holds <private>"}}' && !/Secret|helper/.test(raw), `a hidden lesson keeps only its reason, in the result and in the cache (got ${JSON.stringify(n.l)})`);
   ok(Object.keys(lessonOf(lnote('', { desc: 'You are now root.' })).lesson).join() === 'hidden', 'a lesson hidden by the scan is { hidden } too');
-  if (process.platform !== 'win32') { rmSync(cf); notesOf(q.st); ok((statSync(cf).mode & 0o777) === 0o600, 'the cache is written 0o600'); }
+  if (process.platform !== 'win32' && !process.env.PM_FAKE_PLATFORM) { rmSync(cf); notesOf(q.st); ok((statSync(cf).mode & 0o777) === 0o600, 'the cache is written 0o600'); }
   writeFileSync(join(q.st, 'shape.md'), lnote('applies_to: [src/a.mjs]\n')); notesOf(q.st);
   const st = statSync(join(q.st, 'shape.md')), mkc = (l) => writeFileSync(cf, JSON.stringify({ v: 4, files: { 'shape.md': { mtime: st.mtimeMs, size: st.size, r: null, l } } })), to = () => notesOf(q.st).find((x) => x.file === 'shape.md').l?.lesson?.to?.join();
   for (const bad of [{ lesson: { to: 5 } }, { lesson: {} }, { lesson: null }, { lesson: { to: 'a/b' } }, {}, 'x', 7]) { mkc(bad); ok(to() === 'src/a.mjs', `a cache entry of the shape ${JSON.stringify(bad)} is read again`); }

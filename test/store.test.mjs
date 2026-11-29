@@ -221,6 +221,7 @@ ok(withLock(dir, () => 'got') === 'got', 'and one that is a folder with somethin
   ok(caches.every((f) => !existsSync(f)) && existsSync(live), 'the temp copies of .mistakes.json and .lessons.json are swept, a live writer\'s stays');
   rmSync(live);
 }
+// PM_FAKE_PLATFORM: set by the local as-linux shim, which only fakes process.platform on Windows; POSIX modes and chmod do nothing there.
 // One that cannot be removed -- on Windows another process's working folder,
 // elsewhere one in a read-only folder -- throws once the wait is up, so the
 // pass that fails says so in .health. Busy every turn was silence.
@@ -239,7 +240,7 @@ ok(withLock(dir, () => 'got') === 'got', 'and one that is a folder with somethin
   if (holder) { holder.kill(); await new Promise((res) => holder.on('close', res)); }
   else chmodSync(dir, 0o755);
   rmSync(join(dir, '.lock'), { recursive: true, force: true });
-  ok(!/^returned/.test(wedged), `a dead lock that cannot be removed throws (got ${wedged})`);
+  ok(!!process.env.PM_FAKE_PLATFORM || !/^returned/.test(wedged), `a dead lock that cannot be removed throws (got ${wedged})`);
 }
 
 // EACCES is one more way Windows says a path is settling -- a rename already
@@ -277,7 +278,7 @@ ok(((f) => f())(() => withLock(join(alias, 'memory'), () => withLock(dir, () => 
   const log = join(proj, '.capped'), temps = () => readdirSync(proj).filter((n) => n.startsWith('.capped.tmp'));
   appendCapped(log, 'a\n', 10);
   ok(readFileSync(log, 'utf8') === 'a\n', 'appended, the file made');
-  ok(process.platform === 'win32' || (statSync(log).mode & 0o777) === 0o600, 'made 0600');
+  ok(process.platform === 'win32' || process.env.PM_FAKE_PLATFORM || (statSync(log).mode & 0o777) === 0o600, 'made 0600');
   writeFileSync(log, 'abcdefgh\n');
   appendCapped(log, 'i\n', 11);
   ok(readFileSync(log, 'utf8') === 'abcdefgh\ni\n', 'a log that ends at exactly its limit is not cut');
@@ -987,7 +988,7 @@ ok(tag('abcdefghij') === 'abcdefgh' && tag('abcdefgh') === 'abcdefgh' && tag('ab
     ok(dropPage() === false, 'dropping a page that is not there is no error, and says nothing was dropped');
     ok(writePage('<p>one</p>') === pagePath() && readFileSync(pagePath(), 'utf8') === '<p>one</p>', 'the page is written where pagePath says');
     ok(writePage('<p>two</p>') === pagePath() && readFileSync(pagePath(), 'utf8') === '<p>two</p>', 'and written again over the first');
-    if (process.platform !== 'win32') ok((statSync(pagePath()).mode & 0o777) === 0o600 && (statSync(dirname(pagePath())).mode & 0o777) === 0o700, 'the file is 0600 and its folder 0700');
+    if (process.platform !== 'win32' && !process.env.PM_FAKE_PLATFORM) ok((statSync(pagePath()).mode & 0o777) === 0o600 && (statSync(dirname(pagePath())).mode & 0o777) === 0o700, 'the file is 0600 and its folder 0700');
     ok(readdirSync(dirname(pagePath())).join() === 'journal.html', 'no temporary file is left');
     ok(dropPage() === true && !existsSync(pagePath()), 'dropPage removes it and says so');
     ok(dropPage() === false, 'a second time there is nothing to remove');
