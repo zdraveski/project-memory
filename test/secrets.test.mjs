@@ -589,6 +589,21 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     'run vault login first', 'vault login with OIDC', 'vault login before the deploy', 'Do a vault login now', 'vault login -method=oidc\nnext step', 'vault login using the ldap method',
     "printf 'pass: %s\\n' passed", "printf 'pass: %s\\n' ok", "printf 'pass: %s\\n' failed", "printf 'pass: %s\\n' running", "printf 'pass: %d fail: %d\\n' 10 2", "printf 'password=%s\\n' required", "printf 'password=%s\\n' '<hidden>'", "printf 'pwd: %s\\n' /tmp",
   ]) ok(kept(s), `round 2 kept: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  // Round 2, outside cases (kintsugi-core, gitleaks; both MIT): the same five leaks hold for a realistic password, not only a short one.
+  { const L = 'Zq9xK2wLpT42abcR7mNs8Yt3u', W = 'Zq9xK2wLpT', S = 'Zq9!xK2#wLp';
+    for (const p of [W, L, S]) for (const s of [
+      `redis-cli -a${p} ping`, `sudo redis-cli -a${p}`, `redis-cli -h h -a${p}`, `redis-cli --no-auth-warning -a${p}`, `redis-cli -a ${p} ping`, `redis-cli -a"${p}" ping`, `redis-cli -a'${p}' ping`,
+      `sqlldr userid=scott/${p}@orcl`, `sqlplus scott/${p}@orcl`, `sqlplus "scott/${p}"@orcl`, `expdp system/${p}@db`, `impdp system/${p}@db`, `rman target sys/${p}@db`, `sqlldr userid2=scott/${p}@orcl control=x.ctl`,
+      `curl -u ":${p}" h`, `curl -u ':${p}' h`, `curl -u :${p} h`, `curl -u "${p}:" h`, `curl -u "${p}:" -H "X: y" h`, `curl -u '${p}:' h`, `curl -u ${p}: h`, `curl --user "${p}:" h`,
+      `curl --user "{a}":"{${p}}" h`, `curl --user "a":"${p}" h`, `curl --user 'a':'${p}' h`, `curl -X POST --user "{acd3c08b-74e8}":"{${p}}" --header "Accept: application/json" h`,
+    ]) ok(!redact(s).includes(p), `round 2 outside cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+    for (const s of [`git clone https://${L}@github.com/o/r.git`, `git remote add o https://${L}@github.com/o/r.git`, `git clone https://tok-${L}@github.com/r`]) ok(!redact(s).includes(L), `round 2 outside cut: ${s} -> ${redact(s)}`);
+    for (const s of [
+      'redis-cli -a', 'redis-cli --askpass', 'redis-cli -h host -p 6379 ping', 'grep -a foo file', 'ls -a', 'sort -ab x', 'redis-cli -a $REDIS_PASS ping', 'redis-cli -a$REDIS_PASS ping', 'redis-cli -a"$REDIS_PASS" ping', 'redis-cli -a ~/redis.pw',
+      'sqlplus /nolog', 'sqlplus / as sysdba', 'sqlplus -s /nolog', 'sqlldr control=x.ctl', 'sqlplus scott/$ORA_PW@orcl', 'rman target /', 'sqlplus user@db',
+      'git clone https://git@github.com/o/r.git', 'git clone ssh://git@host/r.git', 'git clone https://github.com/o/r.git', 'git clone https://deploy@host/r', 'git clone https://alice-the-builder@host/r', 'git clone git@github.com:o/r.git',
+      'curl -u "$USER:$PASS" h', 'curl -u "$USER:" h', 'curl -u :$PASS h', 'curl -u "${USER}":"${PASS}" h', 'curl -u $USER: h', 'curl -s https://x.io/a', 'curl --user-agent x h',
+    ]) ok(kept(s), `round 2 outside kept: ${s} -> ${redact(s)}`); }
   // printf stays linear: 64 KB of statements is a pass over the text, not a pass of every rule per argument.
   redact('warm');
   for (const unit of [" printf 'password=%s' x", " printf 'pass=%s' hunter2", " printf 'password=%s' word", " printf 'token: %s' \"$(echo x)\"", " printf 'password=%s%s%s' a b c"]) {
@@ -605,6 +620,8 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     'docker run ' + '-d\n'.repeat(3000) + '-u a:b', 'docker run ' + '-it\t'.repeat(3000) + '-u a:b', 'sshpass ' + '-v '.repeat(3000) + '-p', 'sshpass ' + '-f '.repeat(3000) + '-p', 'sshpass ' + '-d3 '.repeat(3000) + '-p x', 'SSHPASS '.repeat(3000),
     'vault login ' + '-a=b '.repeat(3000), 'vault login ' + '-method x '.repeat(3000) + 'hvs.z', 'VAULT LOGIN '.repeat(3000), 'vault login hvs.a '.repeat(3000), 'CURL -sSu '.repeat(3000), 'curl\t-u\t'.repeat(3000), 'curl ' + '-sSu\t'.repeat(3000),
     "printf 'password=%s\\n' ".repeat(3000), "printf 'password=%s\\n' \"a b\" ".repeat(3000), "printf 'password=%s\\n' 'a\"b' ".repeat(3000), 'mysql ' + '-p"$(x) '.repeat(3000), 'mysql ' + '-p$(x)$(y)'.repeat(3000), 'mysql ' + '--password="$(x)"a '.repeat(3000),
+    'redis-cli ' + '-a'.repeat(3000), 'redis-cli ' + '-ax '.repeat(3000), 'redis-cli '.repeat(3000) + '-a', 'sqlldr ' + 'userid='.repeat(3000), 'sqlldr ' + 'userid=a/'.repeat(3000), 'sqlplus ' + 'a/'.repeat(3000) + '@', 'userid2='.repeat(3000),
+    'https://'.repeat(3000), 'https://' + 'a1'.repeat(3000) + '@', 'https://' + 'a1-'.repeat(3000), 'https://a1b2c3d4e5f6g7h8@'.repeat(3000), 'curl -u :'.repeat(3000), 'curl -u "a":'.repeat(3000), 'curl -u "'.repeat(3000), 'curl -u ' + 'a:'.repeat(3000), 'curl --user "{a}"' + ':"'.repeat(3000),
     'curl -u ' + '='.repeat(60000), 'docker run -u ' + '='.repeat(60000), 'docker run --user ' + ' '.repeat(60000), 'usermod -u ' + '='.repeat(60000), 'docker run -u ' + 'a='.repeat(30000), '-u '.repeat(20000),
     'vault login ' + 'x '.repeat(3000), 'vault login ' + '-a '.repeat(3000), 'vault login ' + '-method x '.repeat(3000), 'vault login '.repeat(3000), 'curl ' + '-su '.repeat(3000), 'curl -' + 's'.repeat(3000) + 'u', 'curl ' + '-sSu a:b '.repeat(3000),
     'sshpass ' + '-pass '.repeat(3000), 'mysql ' + '--password=$(x '.repeat(3000), 'mysql ' + '--password=`x '.repeat(3000), 'mysql ' + '--password=$(x y)a '.repeat(3000),

@@ -27,6 +27,9 @@ const CARRIERS = [
   'ftp://u:PW@h/f', 'openssl enc -k PW -in f', 'zip -P PW a.zip f', '7z a -pPW a.7z f', 'unzip -P PW a.zip', 'rar a -pPW a.rar f',
   'net use \\\\h\\s PW /user:me', 'rdesktop -u me -p PW h', 'xfreerdp /u:me /p:PW /v:h', 'ldapsearch -w PW -D cn=x', 'vault login PW',
   'the password is PW', 'password: PW', 'pw=PW', '--password PW', '-password PW',
+  // 1.7.3 round 2, from outside cases (kintsugi-core, gitleaks): a glued redis -a, Oracle's userid=, curl -u with an empty half or quoted halves.
+  'redis-cli -aPW ping', 'redis-cli -h h -aPW', 'redis-cli --no-auth-warning -aPW', 'sqlldr userid=scott/PW@orcl', 'sqlplus scott/PW@orcl', 'sqlplus "scott/PW"@orcl', 'rman target sys/PW@db',
+  'curl -u ":PW" h', 'curl -u "PW:" h', 'curl -u PW: h', 'curl --user "{a}":"{PW}" h', 'curl --user "a":"PW" h',
 ];
 const PREFIXES = ['', 'sudo ', 'docker exec web ', 'docker exec -it web ', 'docker exec -u app web ', 'docker compose exec web ', 'podman exec web ',
   'nerdctl exec web ', 'docker run --rm -u 1000 img ', 'docker container exec web ', 'kubectl exec pod -- ', 'sshpass -f f ', "sshpass -P 'Enter pw' -f f ",

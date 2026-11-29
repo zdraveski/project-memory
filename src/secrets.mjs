@@ -159,7 +159,8 @@ const SECRETS = [
   [/(\boauth_(?:signature|verifier|token_secret)["']?[ \t]*[:=][ \t]*["']?)[^"'&,\s]{6,}/gi, '$1[redacted]'],
   // A webhook's signature header (X-Hub-Signature-256: sha256=...).
   [/(\b(?:x-[\w-]{0,30}|stripe-)signature(?:-256)?["']?[ \t]*[:=][ \t]*["']?(?:sha\d+=|t=\d+,v\d=)?)[A-Za-z0-9+/=]{40,}/gi, '$1[redacted]'],
-  [/(\bredis-cli\b(?:(?!\bredis-cli(?![\w.-]))[^\n|;&]){0,200}?\s-a[ \t]+["']?)((?<=")[^"\n]{1,2000}(?=")|(?<=')[^'\n]{1,2000}(?=')|[^\s"']+)/g, (m, pre, v) => (argQ(v, pre.endsWith("'")) ? m : pre + '[redacted]')],
+  // A glued -aPW is the password too (redis-cli takes its value either way); a lone -a, or -a- , is none.
+  [/(\bredis-cli\b(?:(?!\bredis-cli(?![\w.-]))[^\n|;&]){0,200}?\s-a(?:[ \t]+|(?=[^\s-]))["']?)((?<=")[^"\n]{1,2000}(?=")|(?<=')[^'\n]{1,2000}(?=')|[^\s"']+)/g, (m, pre, v) => (argQ(v, pre.endsWith("'")) ? m : pre + '[redacted]')],
   // The curl rule first: the header rule reads to the next quote, which may be the one that opens a -b value.
   [/(\bcurl\b(?:(?!\bcurl\b)[^\n|;&]){0,300}?\s(?:-b|--cookie)[ =]+["']?)((?<=")[^"\n]{1,2000}(?=")|(?<=')[^'\n]{1,2000}(?=')|[^\s"']+)/g, (m, pre, v) => (v.includes('=') ? `${pre}[redacted]` : m)],
   [/((?:^|[\s'"])(?:set-)?cookie["']?[ \t]*:[ \t]*["']?)[\w.%!#$&*+^~-]{1,100}=[^\s;'"]*(?:;[ \t]*[\w.%!#$&*+^~-]{1,100}=[^\s;'"]*)*/gim,
@@ -176,10 +177,15 @@ const SECRETS = [
   // before `?user=me@x` was cut as a password.
   // A token alone as a URL's user (git clone https://<token>@github.com/…): long, with a digit (1.3.1 audit B-6).
   [/(\/\/)(?=[A-Za-z0-9_-]{0,200}\d)[A-Za-z0-9_-]{30,200}@/g, '$1[redacted]@'],
+  // 1.7.3: on https a shorter one too (16+ characters, a digit; no colon: that is a user:password, cut below). `git@` and `ssh://git@` stay.
+  [/(\bhttps:\/\/)(?=[A-Za-z0-9_-]{0,200}\d)[A-Za-z0-9_-]{16,200}@/gi, '$1[redacted]@'],
   [/\b([a-z][a-z0-9+.-]{1,20}:\/\/[^\s:@/]{0,100}:)(?!\d{1,5}[/?#])(?:(?!:\/\/)[^\s"'<>]){1,2000}@/gi, '$1[redacted]@'],
   // curl -u user:it, --user user:it, quoted too, to the closing quote (review, 2026-11-01). Not `docker run -u 1000:1000`, a user
   // and group.
-  [new RegExp(/((?:^|\s)(?:-[uU](?:@@OWNU@@[ \t=]+|(?<=\b@@CURL@@\b[^\n|;&]{0,300}\s-[uU]))|-[A-Za-z]{1,9}[uU](?:[ \t=]+|(?<=\b@@CURL@@\b[^\n|;&]{0,300}\s-[A-Za-z]{1,9}[uU]))|--(?:proxy-)?user@@OWNU@@[ \t=]+)(?!=)(?:\\?["'])?(?![A-Za-z][\w+.-]{0,20}:\/\/)(?!\d+:\d+(?![^\s'"]))[^\s:'"]{1,100}:)((?<=:)\\"[^"\n]{1,200}(?=")|(?<="[^\s:'"]{1,100}:)[^"\n]{1,200}(?=")|(?<='[^\s:'"]{1,100}:)[^'\n]{1,200}(?=')|(?<=:)"[^"\n]{1,200}(?=")|(?<=:)'[^'\n]{1,200}(?=')|[^\s'"]{1,200})/.source.replaceAll('@@OWNU@@', OWN_U).replaceAll('@@CURL@@', ci('curl')), 'g'), (m, pre, v) => (argQ(v.replace(/^["']/, ''), v[0] === "'" || /'/.test(pre)) ? m : pre + '[redacted]')],
+  [new RegExp(/((?:^|\s)(?:-[uU](?:@@OWNU@@[ \t=]+|(?<=\b@@CURL@@\b[^\n|;&]{0,300}\s-[uU]))|-[A-Za-z]{1,9}[uU](?:[ \t=]+|(?<=\b@@CURL@@\b[^\n|;&]{0,300}\s-[A-Za-z]{1,9}[uU]))|--(?:proxy-)?user@@OWNU@@[ \t=]+)(?!=)(?:\\?["'])?(?![A-Za-z][\w+.-]{0,20}:\/\/)(?!\d+:\d+(?![^\s'"]))[^\s:'"]{0,100}(?:["'](?=:))?:)((?=["']?(?:\s|$))|(?<=:)\\"[^"\n]{1,200}(?=")|(?<="[^\s:'"]{0,100}:)[^"\n]{1,200}(?=")|(?<='[^\s:'"]{0,100}:)[^'\n]{1,200}(?=')|(?<=:)"[^"\n]{1,200}(?=")|(?<=:)'[^'\n]{1,200}(?=')|[^\s'"]{1,200})/.source.replaceAll('@@OWNU@@', OWN_U).replaceAll('@@CURL@@', ci('curl')), 'g'), (m, pre, v) => {
+    if (v === '') { const u = /([^\s:'"]{1,100}):$/.exec(pre); return u && !argQ(u[1], /'/.test(pre)) ? pre.slice(0, -u[0].length) + '[redacted]:' : m; } // -u "PW:" , -u PW: : the password is the user
+    return argQ(v.replace(/^["']/, ''), v[0] === "'" || /'/.test(pre)) ? m : pre + '[redacted]';
+  }],
   // --password it (--token, --client-secret); docker login, az login, sshpass
   // and twine take it as -p it. Not --no-password, whose next word is the
   // command's own; nor "the --token flag", in prose.
@@ -404,7 +410,7 @@ const SECRETS = [
   [/(?<![\w-])[0-9a-f]{32}:[0-9a-f]{32}(?![\w-])/gi, '[redacted]'],
   [/\b01000000d08c9ddf0115d1118c7a00c04fc297eb[0-9a-f]{20,}/gi, '[redacted]'],
   // Oracle: user/pass@db after sqlplus and friends, and in a JDBC URL; IDENTIFIED BY with no quotes (a digit or symbol in it, as prose says "identified by the admin").
-  [/(\b(?:sqlplus|sqlldr|impdp|expdp|rman|tnsping)\b[^\n|;&]{0,200}?\s["']?[\w$#.-]{1,60}\/"?)([^\s"'@/]{3,200})(?=@|["'\s]|$)/gi, (m, p, v) => (arg(v) ? m : `${p}[redacted]`)],
+  [/(\b(?:sqlplus|sqlldr|impdp|expdp|rman|tnsping)\b[^\n|;&]{0,200}?(?:\s|\buserid2?=)["']?[\w$#.-]{1,60}\/"?)([^\s"'@/]{3,200})(?=@|["'\s]|$)/gi, (m, p, v) => (arg(v) ? m : `${p}[redacted]`)],
   [/(\bjdbc:oracle:[a-z]{2,5}\d*:["']?[\w$#.-]{1,60}\/)([^\s"'@/]{3,200})(?=@)/gi, '$1[redacted]'],
   [/(\bidentified\s{1,5}(?:with\s{1,5}\w{1,40}\s{1,5})?by\s{1,5})(?=[^\s"';,()[]*[\d!@#$%^&*])([^\s"';,()[]{3,200})/gi, (m, p, v) => (arg(v) || code(v) ? m : `${p}[redacted]`)],
   [/(\b(?:set\s{1,5}password\b[^\n;=]{0,100}?|password)\s{0,5}=\s{0,5}N?)(["'])([^"'\n]{1,200})(?=\2)/gi, (m, pre, q, v) => (arg(v) || code(v) ? m : `${pre}${q}[redacted]`)],
