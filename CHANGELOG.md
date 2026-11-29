@@ -1,9 +1,39 @@
 # Changelog
 
-## Unreleased
+## 1.7.2 (2026-11-29)
+
+A bug-fix release: more password shapes are cut before they reach the journal, a note that only names the private tag is snapshotted again, lessons start for `.exe` commands, `kubectl -n x delete` and scripts with spaced arguments, the handoff keeps its lines and its daily copy, and the stale check reads non-ASCII paths and globs.
+
+### Secrets
+
+- **A note that only names the private tag is no longer held back from the snapshots.** A line such as "Typing the tag hides the turn" (an opener with no closer, text before it and plain words after) counted as a private span, so the whole note was skipped; an opener that starts its line, a closed span, or one with a digit or symbol after it still holds.
+- **Single-quoted passwords after `mysql -p`, `redis-cli -a` and `xfreerdp /p:` are cut whole.** A quoted value with a blank left its tail (`-p'Hunter 2x!'`), and a `$` or `~` start was kept as a reference; for `redis-cli` and `xfreerdp` a `$NAME` reference stays.
+- **A backtick command as a value stays readable:** ``API_TOKEN=`openssl rand -hex 32` `` was cut in half. A backtick `echo` or `printf` of a literal is still cut. `$(...)` values were already kept whole and are now covered by a test.
+- **`curl -uUSER:PASS` and `-u"USER:PASS"`, glued to the flag, are cut** like the spaced form; other commands' glued `-u` (`ps -uroot:wheel`, `docker run -uapp:app`) and `--user` are unchanged.
+- **Escaped JSON `{\"token\":\"...\"}` is cut** like `secret` and `password` already were.
+- **`sshpass -pPASS`, glued, is cut** like the spaced form, among sshpass's own options only (`sshpass -e ssh -p2222 host` keeps its port).
+- **A key at the cut of a lesson line is now redacted whole.** The dead-end lines (200 characters) and the lesson block (300) were cut before the redaction, so a token that straddled the cut printed as a raw fragment no rule matched; they are redacted first, then cut.
+
+### Lessons
+
+- **The `.exe` forms of risky commands now start the hook.** `rm.exe -rf x`, `terraform.exe apply`, `kubectl.exe delete`, `docker.exe push`, `gh.exe pr merge` and `twine.exe upload` showed no lesson, because only `git.exe` had a filter; `gh.exe`, `docker.exe`, `kubectl.exe`, `twine.exe` and `rm.exe` (which also covers `terraform.exe`) now have one in both shells.
+- **`kubectl -n x delete pod y` is read as a destroy.** An option with a value before the subcommand (`-n`, `--namespace`, `--context`, `--kubeconfig` ... for kubectl; `-H`, `--context` ... for docker) is skipped, so the subcommand is still seen.
+- **A script called with a spaced argument is read as the script.** `bash scripts/deploy.sh --msg "hello world"` and `sh deploy.sh "a b"` showed no deploy lesson, because the spaced word was taken for a command; a shell's spaced word is now read as a command only right after `-c` (or an option group holding `c`), `-Command` or `/c`, so `powershell -ExecutionPolicy Bypass -Command "git push"` is still read, in the lesson reader and in the rule matcher.
+
+### Handoff and store
+
+- **An unreadable forget list no longer wipes this session's lines from `handoff.md`.** When `journal/.forgotten` could not be read (a scanner holding it, no permission), the Stop rewrote the file without the session's own last exchanges; now it adds nothing and leaves the file as it was.
+- **The daily `handoff.md.prev` copy is dated when it is made, on Windows too.** The copy kept the source's old date, so the second Stop of the day copied again over the start-of-day state; the copy is now stamped with the time it was made.
+- **The temp copies of `.mistakes.json` and `.lessons.json` are now swept.** A hook killed between the write and the rename left `.mistakes.json.tmp<pid>` or `.lessons.json.tmp<pid>` for good, because the sweep only matched dotfiles with one dot.
+
+### Notes health
+
+- **The stale check finds notes that name a file with a non-ASCII name.** `git log` printed such paths in quotes with octal escapes, so a note naming `src/café.js` never matched; the log is now read with `core.quotepath=off`.
+- **A glob in a note's path, like `src/hook-*.mjs`, now matches the files it spells.** It matched nothing; `*` now stands for a run of characters inside one name and `?` for one character.
 
 ### For contributors
 
+- **`check.mjs` no longer fails on a tracked file that was deleted and not yet staged.** The `.mjs` and `.json` lists now skip files that are gone from the disk.
 - **`check.mjs` stops on conflict markers.** Any file in the tree with a line starting `<<<<<<< `, `>>>>>>> ` or `|||||||` fails the check and is named as `file:line`; a 1.7.1 merge left them in `src/memory.mjs`, and they were caught only by hand before the push. `=======` is not looked for (Markdown underlines headings with it).
 
 ## 1.7.1 (2026-11-28)
@@ -497,7 +527,6 @@ This release fixes what the 1.5.0 review found: search that joined words that on
 ### To rebuild older journal entries
 
 Entries saved before 1.5.0 lack the failed-command marks, the multiple-choice picks and the middle of replies. To rebuild them: once, in each store, delete `journal/.imported` and `journal/.looked`. The next Stops read your transcripts again, replace the entries and redact them under the newer rules. Forgotten entries stay gone and private conversations stay swept.
-
 
 ## 1.5.0 "Maat" (2026-11-17)
 

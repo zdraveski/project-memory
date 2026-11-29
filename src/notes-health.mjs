@@ -102,11 +102,14 @@ const DAY = 864e5, GIT_WAIT = 5000;
 const defaultGit = (args, opts) => execFileSync('git', args, { timeout: GIT_WAIT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024, ...opts });
 // A name in a note that is no path of the project: home, absolute, parent, or one git would read as pathspec magic.
 const outside = (p) => /^(?:~|[A-Za-z]:|[\\/]|:)/.test(p) || p.split(/[\\/]/).includes('..');
-// A changed file against a name a note gives: a path (a folder or a glob's fixed start counts), or a bare file name.
-// shortcut: a glob is read as its text before the first `*`, so `src/*.mjs` counts every file under src/; upgrade if that is too loud.
+// A changed file against a name a note gives: a path (a folder counts), a glob (`*` any run inside one name, `?` one character), or a
+// bare file name (in any folder).
 const touches = (file, p) => {
-  const f = foldCase(file), q = foldCase(p.replace(/[\\/]+$/, '').replace(/[*?[].*$/, '').replace(/\/+$/, ''));
-  return q !== '' && (f === q || f.startsWith(`${q}/`) || (!p.includes('/') && f.endsWith(`/${q}`)));
+  const f = foldCase(file), q = foldCase(p.replace(/[\\/]+$/, ''));
+  if (q === '') return false;
+  if (!/[*?]/.test(q)) return f === q || f.startsWith(`${q}/`) || (!p.includes('/') && f.endsWith(`/${q}`));
+  const re = q.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*+/g, (m) => (m.length > 1 ? '.*' : '[^/]*')).replace(/\?/g, '[^/]');
+  return new RegExp(`^${p.includes('/') ? '' : '(?:.*/)?'}${re}(?:/.*)?$`).test(f);
 };
 
 // [{ code, level: 'note', text }] for the notes whose paths changed in 3 or more commits since the note (S01), or are gone (S02).
@@ -125,7 +128,7 @@ export function stale(dir, repo, { run = defaultGit, now = Date.now() } = {}) {
   let log;
   // Only the notes' paths, in any case (touches() is the judge of case): a folder and a glob as written, a bare file name in any folder. shortcut: past 200 names the log is not narrowed.
   const specs = [...new Set(of.flatMap((n) => n.paths).map((p) => `:(icase)${p.includes('/') ? p : `*${p}`}`))];
-  try { log = run(['log', `--since=@${Math.floor(since / 1000)}`, '--name-only', '--format=@@%ct', ...(specs.length <= 200 ? ['--', ...specs] : [])], { cwd: repo }); } catch (e) {
+  try { log = run(['-c', 'core.quotepath=off', 'log', `--since=@${Math.floor(since / 1000)}`, '--name-only', '--format=@@%ct', ...(specs.length <= 200 ? ['--', ...specs] : [])], { cwd: repo }); } catch (e) {
     return skip(e?.code === 'ENOENT' ? 'git was not found' : e?.code === 'ETIMEDOUT' ? `git took more than ${GIT_WAIT / 1000} seconds` : 'git could not read the history');
   }
   const commits = []; // [ct in ms, files]

@@ -185,6 +185,17 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   const f = store([['alpha', 'Edit three carefully', 'applies_to: [SRC/three.js]\n']]);
   old(f, 10);
   ok(stale(f, repo).map((x) => x.code).join() === (foldCase('A') === 'a' ? 'S01' : ''), 'a path in another case follows foldCase');
+  // F6: a non-ASCII path is read as written, not as git's octal-quoted form.
+  for (let i = 0; i < 3; i++) touch('src/café.js', 5);
+  const u = store([['alpha', 'Edit cafe carefully', 'applies_to: [src/café.js]\n']]);
+  old(u, 10);
+  ok(stale(u, repo).map((x) => `${x.code} ${x.text.split(' ')[0]}`).join() === 'S01 alpha.md', `a non-ASCII path is found in the history (got ${JSON.stringify(stale(u, repo))})`);
+  // F7: a * inside a name matches the files it spells, and only those.
+  for (let i = 0; i < 3; i++) touch('src/hook-a.mjs', 5);
+  for (let i = 0; i < 3; i++) touch('src/other.mjs', 5);
+  const w = store([['alpha', 'Edit the hooks carefully', 'applies_to: [src/hook-*.mjs]\n'], ['beta', 'Edit the others carefully', 'applies_to: [src/hook-*.json]\n'], ['gamma', 'Edit a bare glob carefully', 'applies_to: [hook-*.mjs]\n']]);
+  old(w, 10);
+  ok(stale(w, repo).map((x) => `${x.code} ${x.text.split(' ')[0]}`).join() === 'S01 alpha.md,S01 gamma.md', `src/hook-*.mjs matches src/hook-a.mjs, not src/other.mjs or src/hook-*.json (got ${JSON.stringify(stale(w, repo))})`);
   rmSync(join(repo, 'src'), { recursive: true });
 }
 // The runner: the one git call, its arguments, the 365-day cap, and the skipped lines
@@ -196,17 +207,17 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   utimesSync(join(d, 'alpha.md'), day(400), day(400));
   const now = Date.now();
   stale(d, join(base, 'norepo'), { run, now });
-  ok(calls.length === 1 && calls[0].args.join(' ') === `log --since=@${Math.floor((now - 365 * DAY) / 1000)} --name-only --format=@@%ct -- :(icase)x/y.js` && calls[0].opts.cwd === join(base, 'norepo'), `one git call, from the repo, at most 365 days back (got ${JSON.stringify(calls)})`);
+  ok(calls.length === 1 && calls[0].args.join(" ") === `-c core.quotepath=off log --since=@${Math.floor((now - 365 * DAY) / 1000)} --name-only --format=@@%ct -- :(icase)x/y.js` && calls[0].opts.cwd === join(base, 'norepo'), `one git call, from the repo, at most 365 days back (got ${JSON.stringify(calls)})`);
   // The log is narrowed to the notes' paths: a folder, a glob, a bare file name (any folder), each once; a path git would read as magic or
   // that is no path of the project (home, absolute, parent) is left out.
   const p = store([['alpha', 'Edit it', 'applies_to: [x/y.js, src/, src/*.mjs, ~/z.js, :(top)odd]\n'], ['beta', 'Look at foo.js and x/y.js', '', 'feedback'], ['gamma', 'Edit it too', 'applies_to: [x/y.js]\n']]);
   utimesSync(join(p, 'alpha.md'), day(100), day(100)); utimesSync(join(p, 'beta.md'), day(3), day(3));
   calls.length = 0;
   stale(p, join(base, 'norepo'), { run, now });
-  ok(calls[0].args.slice(1).join(' ') === `--since=@${Math.floor((now - 100 * DAY) / 1000)} --name-only --format=@@%ct -- :(icase)x/y.js :(icase)src/ :(icase)src/*.mjs :(icase)*foo.js`, `the date is the oldest of the notes; the paths are narrowed (got ${calls[0].args.join(' ')})`);
+  ok(calls[0].args.slice(3).join(' ') === `--since=@${Math.floor((now - 100 * DAY) / 1000)} --name-only --format=@@%ct -- :(icase)x/y.js :(icase)src/ :(icase)src/*.mjs :(icase)*foo.js`, `the date is the oldest of the notes; the paths are narrowed (got ${calls[0].args.join(' ')})`);
   utimesSync(join(d, 'alpha.md'), day(3), day(3));
   stale(d, join(base, 'norepo'), { run });
-  ok(calls.length === 2 && Math.abs(Number(calls[1].args[1].slice(9)) * 1000 - (Date.now() - 3 * DAY)) < 2000, 'the date is the oldest note\'s mtime');
+  ok(calls.length === 2 && Math.abs(Number(calls[1].args[3].slice(9)) * 1000 - (Date.now() - 3 * DAY)) < 2000, 'the date is the oldest note\'s mtime');
   const skip = (e, repoArg = join(base, 'norepo')) => stale(d, repoArg, { run: () => { throw e; } });
   ok(JSON.stringify(skip(Object.assign(new Error('x'), { code: 'ENOENT' }))) === '[{"code":"S00","level":"note","text":"stale check skipped: git was not found"}]', 'ENOENT: git was not found');
   ok(skip(Object.assign(new Error('x'), { code: 'ETIMEDOUT' }))[0].text === 'stale check skipped: git took more than 5 seconds', 'ETIMEDOUT: the timeout');

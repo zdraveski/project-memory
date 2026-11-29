@@ -108,6 +108,19 @@ const LEAD = ['!', 'do', 'then', 'else', 'elif', 'if', 'while', 'until', 'env', 
 // Options of a lead word that take a value in the next word (`sudo -u bob`); other options, and `cmd /c`, are one word.
 const LEAD_VALUE = { sudo: ['-u', '-g', '-h', '-p', '-r', '-t', '-C', '-D', '-R', '-T', '-U'], env: ['-u', '-C', '-S'], exec: ['-a'] };
 const OPTS_WITH_VALUE = ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix', '--attr-source'], SHELL = /^(?:.*[\\/])?(?:(?:ba|z|da)?sh|pwsh|powershell)(?:\.exe)?$/i;
+// The command a shell is told to run: the word after -c, an option group with a c (-lc, -ce, -cwa), -Command or /c, found among the shell's
+// own leading options (`powershell -ExecutionPolicy Bypass -Command "..."`), else ''. The walk stops at the script (the first bare word)
+// or -File: what follows is the script's, so `bash deploy.sh -c "prod eu"` has no command. A valued option's next word is its value.
+const SHELL_VALUED = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file', '-executionpolicy', '-ep', '-workingdirectory', '-wd', '-windowstyle', '-w', '-outputformat', '-of', '-inputformat', '-if', '-configurationname', '-version', '-v', '-psconsolefile', '-custompipename', '-settingsfile', '-executiontimeout']);
+const shellCmd = (args) => {
+  for (let j = 0; j < args.length && /^(?:[-+]|\/c$)/i.test(args[j]); j++) {
+    const t = args[j];
+    if (SHELL_VALUED.has(t) || SHELL_VALUED.has(t.toLowerCase())) { if (!/^[-+]/.test(args[j + 1] ?? '-')) j++; continue; } // checked first: -ExecutionPolicy holds a c; -v of bash takes none, so a next word with a dash is no value
+    if (/^(?:-[a-z]*c[a-z]*|-command|\/c)$/i.test(t)) return args[j + 1] ?? '';
+    if (/^-f(?:ile)?$/i.test(t)) break;
+  }
+  return '';
+};
 // Whether `command` is the rule's git subcommand (`on`), and whether it also holds a word of `has` and none of `unless`.
 // A command wrapped in quotes for a shell (`cmd /c "git add -A"`, `bash -c "..."`) is read on its own. shortcut: `$(...)`, aliases and anything after `--` are not seen (said in the README).
 export function hits(rule, command) {
@@ -115,7 +128,7 @@ export function hits(rule, command) {
   let on = false, hit = false;
   for (const toks of segs) {
     let i = afterLead(toks);
-    if (!/^(?:.*[\\/])?git(?:\.exe)?$/i.test(toks[i++] ?? '')) { const q = /\s/.test(toks[i - 1] ?? '') ? toks[i - 1] : SHELL.test(toks[i - 1] ?? '') ? toks.slice(i).find((t) => /\s/.test(t)) : ''; if (q) { const n = hits(rule, q); on ||= n.on; hit ||= n.hit; } continue; }
+    if (!/^(?:.*[\\/])?git(?:\.exe)?$/i.test(toks[i++] ?? '')) { const q = /\s/.test(toks[i - 1] ?? '') ? toks[i - 1] : SHELL.test(toks[i - 1] ?? '') ? shellCmd(toks.slice(i)) : ''; if (q) { const n = hits(rule, q); on ||= n.on; hit ||= n.hit; } continue; }
     while (toks[i]?.startsWith('-')) i += OPTS_WITH_VALUE.includes(toks[i]) ? 2 : 1;
     if (toks[i] !== rule.on) continue;
     on = true;
@@ -208,6 +221,11 @@ function afterLead(toks) {
   }
   return i;
 }
+// Options of a command that take their value in the next word, before its subcommand (`kubectl -n x delete`); `-n=x` is one word.
+const SUB_OPTS = {
+  kubectl: ['-n', '--namespace', '--context', '--cluster', '--user', '--kubeconfig', '-s', '--server', '--token', '--as', '--as-group', '--as-uid', '--request-timeout', '--cache-dir', '--certificate-authority', '--client-certificate', '--client-key', '--tls-server-name', '-v', '--v', '--profile', '--profile-output', '--log-flush-frequency'],
+  docker: ['-H', '--host', '--context', '-c', '--config', '-l', '--log-level', '--tlscacert', '--tlscert', '--tlskey'],
+};
 const flag = (args, short, long) => args.some((a) => a === `--${long}` || new RegExp(`^-[A-Za-z]*${short}[A-Za-z]*$`).test(a));
 const INTERPRETER = /^(?:node(?:js)?|(?:ba|z|da)?sh|python3?|pwsh|powershell|ruby|perl|bun|deno)$/;
 
@@ -219,11 +237,13 @@ export function familyOf(command) {
   try {
     for (const toks of segments(command).map(tokens)) {
       const i = afterLead(toks), word = toks[i] ?? '', cmd = word.replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
-      const q = /\s/.test(word) ? word : SHELL.test(word) ? toks.slice(i + 1).find((t) => /\s/.test(t)) : '';
+      const q = /\s/.test(word) ? word : SHELL.test(word) ? shellCmd(toks.slice(i + 1)) : '';
       if (q) { familyOf(q).forEach((x) => out.add(x)); continue; }
       let args = toks.slice(i + 1); const stop = args.indexOf('--'); if (stop !== -1) args = args.slice(0, stop);
       let a = 0; if (cmd === 'git') while (args[a]?.startsWith('-')) a += OPTS_WITH_VALUE.includes(args[a]) ? 2 : 1;
-      const rest = args.slice(a), plain = args.filter((x) => !x.startsWith('-')), sub = cmd === 'git' ? rest[0] : plain[0];
+      const skip = SUB_OPTS[cmd] ?? [], plain = []; // the words that are no option, and no value of one that takes a value (`kubectl -n x delete`)
+      for (let k = 0; k < args.length; k++) if (args[k].startsWith('-')) { if (skip.includes(args[k])) k++; } else plain.push(args[k]);
+      const rest = args.slice(a), sub = cmd === 'git' ? rest[0] : plain[0];
       if (cmd === 'git' && sub === 'push') { out.add('push'); if (flag(rest, 'f', 'force')) out.add('destroy'); }
       if (cmd === 'git' && sub === 'merge') out.add('merge');
       if (cmd === 'git' && sub === 'reset' && rest.includes('--hard')) out.add('destroy');

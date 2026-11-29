@@ -389,9 +389,10 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
     writeFileSync(join(copy, 'lessons.mjs'), `const t = performance.now(); while (performance.now() - t < 250);\nexport * from './lessons-real.mjs';\n`);
     q = cp({ 'push.md': ['Check before pushing.', W('push')] }); quiet(via(q.payload('git push'), CMD), 'a load of 250 ms is past the 150 ms'); ok(q.session().length === 0, 'and writes no line'); }
   // hooks.json: one wide filter per risky command word, in both shells, Remove-Item in both and Deploy in Bash (1.7.1 G5 widened them: familyOf decides).
-  const FILTERS = ['*git *', '*git.exe *', '*publish*', '*twine *', '*gh *', '*docker *', '*deploy*', '*release.mjs*', '*rm *', '*kubectl *']; // no terraform filter: `*rm *` matches every terraform command ("terraform " ends in "rm "), so one would start the hook twice
+  const FILTERS = ['*git *', '*git.exe *', '*publish*', '*twine *', '*gh *', '*docker *', '*deploy*', '*release.mjs*', '*rm *', '*kubectl *',
+    '*twine.exe *', '*gh.exe *', '*docker.exe *', '*rm.exe *', '*kubectl.exe *']; // no terraform filter: `*rm *` matches every terraform command ("terraform " ends in "rm "), so one would start the hook twice; `*rm.exe *` does the same for terraform.exe (1.7.2 P2 added the other .exe twins)
   const want = ['Bash(*Deploy*)', 'Bash(*Remove-Item *)', 'PowerShell(*Remove-Item *)', ...FILTERS.flatMap((f) => [`Bash(${f})`, `PowerShell(${f})`])].sort().join('\n');
-  ok(pre[0].hooks.length === 23 && pre[0].hooks.map((h) => h.if).sort().join('\n') === want, `the Bash|PowerShell group holds 23 entries: ${FILTERS.length} filters in both shells, Deploy, Remove-Item (got ${pre[0].hooks.length})`);
+  ok(pre[0].hooks.length === 33 && pre[0].hooks.map((h) => h.if).sort().join('\n') === want, `the Bash|PowerShell group holds 33 entries: ${FILTERS.length} filters in both shells, Deploy, Remove-Item (got ${pre[0].hooks.length})`);
   ok(pre[0].hooks.every((h) => h.type === 'command' && h.command === 'node' && h.timeout === 5 && !('onFailure' in h) && !('statusMessage' in h) && h.args.join() === '${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs'), 'every entry is the same command as the git ones');
 }
 
@@ -409,7 +410,10 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
     'git push origin main', 'git push --force', 'git -C d push --force', 'git merge dev', 'git reset --hard HEAD~1', 'git clean -fd', 'sudo git push', 'rtk git push', 'FOO=1 git push', 'cd x && git push', '/usr/bin/git.exe push', 'bash -c "git push --force"',
     'docker push me/x:1', 'sudo docker push me/x:1', 'gh pr merge 5 --squash', 'gh release create v1', 'sudo gh release upload v1 a.zip', 'echo a; npm publish',
     'node tools/release.mjs 1.7.0', 'node ./tools/release.mjs', './deploy.sh', 'npm-deploy now', 'scripts/deploy-prod.sh', 'bash tools/deploy.mjs',
-    './Deploy.sh', 'bash scripts/Deploy-Prod.sh', 'powershell -Command "Remove-Item -Recurse x"', 'pwsh -c "Remove-Item -Recurse x"'];
+    './Deploy.sh', 'bash scripts/Deploy-Prod.sh', 'powershell -Command "Remove-Item -Recurse x"', 'pwsh -c "Remove-Item -Recurse x"',
+    // 1.7.2 P2: the .exe forms of the commands start the hook as well; P3: an option with a value before the subcommand.
+    'rm.exe -rf x', 'sudo rm.exe -rf x', 'terraform.exe apply', 'terraform.exe destroy', 'kubectl.exe apply -f x.yaml', 'kubectl.exe delete pod x', 'docker.exe push me/x:1', 'gh.exe pr merge 5 --squash', 'gh.exe release create v1',
+    'twine.exe upload dist/*', 'C:\\tools\\rm.exe -rf x', 'kubectl -n x delete pod y'];
   const PS = ['Remove-Item -Recurse x', 'remove-item x -recurse -force', 'cd x; Remove-Item x -Rec'];
   for (const c of [...BOTH, ...PS]) ok(familyOf(c).length > 0, `${c} is a positive of familyOf`);
   for (const c of BOTH) for (const shell of ['Bash', 'PowerShell']) ok(started(c, shell), `${shell}: \`${c}\` matches an \`if\` filter`);

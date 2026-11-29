@@ -214,6 +214,12 @@ ok(withLock(dir, () => 'got') === 'got', 'and one that is a folder with somethin
   sweepTemps(dir, ['.log']);
   ok(!existsSync(mine) && existsSync(theirs), 'swept for some files: only their temp copies go');
   rmSync(theirs);
+  // F9: the cache files are dotfiles with a second dot (.mistakes.json, .lessons.json): their copies go too, a live writer's stays.
+  const caches = ['.mistakes.json', '.lessons.json'].map((n) => join(dir, `${n}.tmp${gone}`)), live = join(dir, `.lessons.json.tmp${process.pid}`);
+  for (const f of [...caches, live]) writeFileSync(f, 'c');
+  sweepTemps(dir);
+  ok(caches.every((f) => !existsSync(f)) && existsSync(live), 'the temp copies of .mistakes.json and .lessons.json are swept, a live writer\'s stays');
+  rmSync(live);
 }
 // One that cannot be removed -- on Windows another process's working folder,
 // elsewhere one in a read-only folder -- throws once the wait is up, so the
