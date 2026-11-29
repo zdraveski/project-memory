@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.7.3 (2026-11-29)
+
 ## 1.7.2 (2026-11-29)
 
 A bug-fix release: more password shapes are cut before they reach the journal, a note that only names the private tag is snapshotted again, lessons start for `.exe` commands, `kubectl -n x delete` and scripts with spaced arguments, the handoff keeps its lines and its daily copy, and the stale check reads non-ASCII paths and globs.
