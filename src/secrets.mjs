@@ -451,17 +451,18 @@ const TAG = /<\s*(\/\s*)?private(?![-_\w])([^>]*)>?/gi;
 const mention = (s) => /^\s*tags?\b(?!\W*\w*\d)/i.test(s) ||
   (s.length < 40 && /^(?:\.{3}|…|x|and|or|(?:your|the|a|my)?(?:text|secret|value|key|password)s?)?$/i.test(s.replace(/[\s`'"]/g, '')));
 // 1.7.2 P1: an opener that never closes is a real span only when what follows is no sentence: a note that says "Typing <private> hides
-// the turn." names the tag. A sentence is 4 words or more of plain letters and punctuation (no digit, no symbol) with a function word in
-// it. shortcut: a secret of plain words with a function word in it ("my cat is called Tom") that follows an unclosed opener passes.
+// the turn." names the tag. Judged by the rest of the opener's own line only (later lines of a real note hold digits, paths and links). A
+// sentence is 4 words or more of plain letters and punctuation (no digit, no symbol) with a function word in it. shortcut: a secret of plain words with a function word in it ("my cat is called Tom") that follows an unclosed opener passes.
 const sentence = (s) => /^[\sA-Za-z,.;:'"()-]+$/.test(s) && s.trim().split(/\s+/).length >= 4 && s.toLowerCase().split(/[^a-z']+/).some((w) => FUNC.has(w));
 export const holdsSecret = (t) => {
-  let open = -1;
+  let open = -1; const ends = [];
   for (const m of t.matchAll(TAG)) {
     if (t[m.index - 1] === '`' && t[m.index + m[0].length] === '`') continue;   // `<private>` as inline code names the tag
-    if (!m[1]) { if (open < 0) open = m.index + m[0].length; }
+    if (!m[1]) { ends.push(m.index + m[0].length); if (open < 0) open = m.index + m[0].length; }
     else if (open >= 0) { if (!mention(t.slice(open, m.index))) return true; open = -1; }
   }
-  if (open >= 0 && !mention(t.slice(open)) && !sentence(t.slice(open))) return true;
+  // An unclosed opener: each one from the first on is judged by the rest of its own line, so a line that names the tag does not hide a real one below it.
+  if (open >= 0 && !mention(t.slice(open)) && ends.some((e) => e >= open && !sentence(t.slice(e).split('\n', 1)[0]))) return true;
   const n = t.replace(TAG, (_, c, a) => ` ${a.replace(/\/\s*$/, '')} `); return redact(n) !== n;
 };
 

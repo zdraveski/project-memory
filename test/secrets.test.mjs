@@ -418,4 +418,18 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   for (const s of ['sshpass -e ssh a@b', 'sshpass -f /etc/pw ssh a@b', 'sshpass -p$PW ssh a@b', 'sshpass -p "$PW" ssh a@b', 'sshpass -P assword -f pw ssh a@b']) ok(redact(s) === s, `kept: ${s}`);
 }
 
+// 1.7.2 P1 (review): a real note has digits, paths, links and dates on other lines; only the opener's own line is judged, and a tag in
+// backticks is a mention.
+{
+  const O = '<' + 'private>', B = '`';
+  const tail = 'See `src/x.mjs:12` and the [link](file.md), written 2026-11-28 [draft].\nPath C:\a\b.md and 3 more things: 40%.';
+  for (const t of [`# Notes\n\nTyping ${O} hides the turn from the journal.\n${tail}`, `# Notes\nThe ${B}${O}${B} tag hides a turn\n${tail}`, `- [Note](n.md) — the ${O} tag works since 1.4\n${tail}`,
+    `- [Note](n.md) — the ${O} tag works since 1.4`, `Typing ${O} hides the turn from the journal.\r\n${tail}`]) {
+    ok(!holdsSecret(t), `a note that names the tag among real lines is kept: ${JSON.stringify(t.slice(0, 60))}`);
+  }
+  for (const t of [`Typing ${O} hides the turn from the journal.\nOffice code: ${O}4821\n${tail}`, `intro\n${O}\n4821\n`, `intro\nthe code is ${O}\n${tail}`]) {
+    ok(holdsSecret(t), `a real opener still holds: ${JSON.stringify(t.slice(0, 60))}`);
+  }
+}
+
 console.log(`secrets.test.mjs: ${checks} checks passed`);
