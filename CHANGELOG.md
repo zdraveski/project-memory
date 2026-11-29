@@ -2,6 +2,15 @@
 
 ## 1.7.2 (2026-11-29)
 
+### Secrets
+
+- **A note that only names the private tag is no longer held back from the snapshots.** A sentence such as "Typing the tag hides the turn" (an opener with no closer, followed by plain words) counted as a private span, so the whole note was skipped; an opener with a digit or symbol after it, or a closed span, still holds.
+- **Single-quoted passwords after `mysql -p`, `redis-cli -a` and `xfreerdp /p:` are cut whole.** A quoted value with a blank left its tail (`-p'Hunter 2x!'`), and a `$` or `~` start was kept as a reference; a `$NAME` reference stays.
+- **A backtick command as a value stays readable:** ``API_TOKEN=`openssl rand -hex 32` `` was cut in half. `$(...)` values were already kept whole and are now covered by a test.
+- **`curl -uUSER:PASS` and `-u"USER:PASS"`, glued to the flag, are cut** like the spaced form (`--user` is unchanged).
+- **Escaped JSON `{\"token\":\"...\"}` is cut** like `secret` and `password` already were.
+- **`sshpass -pPASS`, glued, is cut** like the spaced form.
+
 ### For contributors
 
 - **`check.mjs` stops on conflict markers.** Any file in the tree with a line starting `<<<<<<< `, `>>>>>>> ` or `|||||||` fails the check and is named as `file:line`; a 1.7.1 merge left them in `src/memory.mjs`, and they were caught only by hand before the push. `=======` is not looked for (Markdown underlines headings with it).

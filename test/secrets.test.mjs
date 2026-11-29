@@ -356,4 +356,66 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   ok(listed.size === corpus.secret.length + corpus.setting.length, 'no name sits in the corpus twice');
 }
 
+// 1.7.2 P1: a note that only names the tag (an opener with no closer, in a sentence) holds no secret and stays in the snapshots; an
+// opener with a real value after it, or a closed span, still holds. Built from parts: the tag is written out in no one string here.
+{
+  const O = '<' + 'private>', C = '</' + 'private>';
+  for (const t of [`Typing ${O} hides the turn from the journal.`, `The word ${O} opens a span of hidden text.`, `Wrapping a line in ${O} is how it is kept out of the notes.`]) {
+    ok(!holdsSecret(t), `a note that names the tag is kept: ${t}`);
+  }
+  for (const t of [`Office alarm code: ${O}4821`, `Note to self: ${O}my cat is called Tom 4`, `${O} hides the turn, and ${C}`, `password=${O}hunter2hunter2`, `Use it like so: ${O}x ${C}`.replace('x ', 'my pin ')]) {
+    ok(holdsSecret(t), `a real span still holds: ${t}`);
+  }
+}
+
+// 1.7.2 P4: single (and double) quotes after mysql -p, redis-cli -a and freerdp /p: cut the value whole; in single quotes a `$` or `~` start
+// is a literal password, a `$NAME` or `${NAME}` stays a reference.
+{
+  const V = 'Ecr3t!pass9', D = '$';
+  for (const s of [`mysql -u root -p'${V}' mydb`, `mysql -u root -p"${V}" mydb`, "mysql -u root -p'Hunter 2x!' mydb", `mysql -u root -p'${D}${V}' mydb`, `mycli -p'${V}' db`,
+    `redis-cli -a '${D}${V}' ping`, `redis-cli -a '~${V}' ping`, `redis-cli -a '${V}' ping`, `xfreerdp /v:h /u:bob /p:'${D}${V}' /cert:ignore`, `xfreerdp /v:h /p:'~${V}' /cert:ignore`, `xfreerdp /v:h /p:'${V}' /cert:ignore`]) {
+    const r = redact(s);
+    ok(!/Ecr3t|Hunter|2x!/.test(r) && holdsSecret(s), `quoted password cut whole: ${s} -> ${r}`);
+  }
+  for (const s of ["redis-cli -a '$TOKEN' ping", 'redis-cli -a "$TOKEN" ping', "redis-cli -a '${REDIS_PASS}' ping", "xfreerdp /v:h /p:'$PW' /cert:ignore", 'xfreerdp /v:h /p:"$PW" /cert:ignore']) ok(redact(s) === s, `reference kept: ${s}`);
+}
+
+// 1.7.2 P5: a command substitution as a value (`$(...)` or backticks) holds no secret: it stays readable whole, never half cut.
+{
+  for (const s of ['SECRET_KEY_BASE=$(openssl rand -hex 64)', 'export SECRET_KEY_BASE=$(openssl rand -hex 64) && rails db:migrate', 'JWT_SECRET=$(openssl rand -base64 32) bundle exec rails s',
+    'SECRET_KEY_BASE=`openssl rand -hex 64`', 'API_TOKEN=`openssl rand -hex 32` bundle exec rails s', 'echo "SECRET_KEY_BASE=`openssl rand -hex 64`" >> .env']) {
+    ok(redact(s) === s, `a command substitution value is kept whole: ${s} -> ${redact(s)}`);
+  }
+  ok(!redact('API_TOKEN=`hunter22xyz`').includes('hunter22xyz') && !redact('API_TOKEN=`hunter22xyz abc`').includes('hunter22xyz'), 'a secret in backticks is still cut');
+}
+
+// 1.7.2 F1: curl -uUSER:PASS and -u"USER:PASS", glued to the short flag, are cut like the spaced form; --user stays spaced or `=`.
+{
+  for (const s of ['curl -uadmin:S3cr3tpass1 https://x.io', 'curl -u"admin:S3cr3tpass1" https://x.io', "curl -u'admin:S3cr3tpass1' https://x.io", 'curl -Uadmin:S3cr3tpass1 https://x.io', 'curl -sS -uadmin:S3cr3tpass1 https://x.io', 'curl -u admin:S3cr3tpass1 https://x.io', 'curl --user=admin:S3cr3tpass1 https://x.io']) {
+    ok(!redact(s).includes('S3cr3tpass1') && holdsSecret(s), `glued curl login cut: ${s} -> ${redact(s)}`);
+  }
+  for (const s of ['docker run -u1000:1000 img', 'docker run -u 1000:1000 img', 'curl -uadmin:$PASS https://x.io', 'curl -u"admin:$PASS" https://x.io', 'curl -uadmin https://x.io']) ok(redact(s) === s, `kept: ${s}`);
+}
+
+// 1.7.2 F18: escaped JSON ({\"token\":\"VALUE\"}, a body inside a string) is cut for a bare `token` as it is for `secret` and `password`,
+// to the escaped closing quote, and no stray quote or backslash is left.
+{
+  const V = 'abcDEF123ghi456', E = '\\"';
+  for (const k of ['password', 'secret', 'token']) {
+    const s = `{${E}${k}${E}:${E}${V}${E}}`;
+    ok(redact(s) === `{${E}${k}${E}:${E}[redacted]${E}}` && holdsSecret(s), `escaped JSON ${k} is cut whole: ${s} -> ${redact(s)}`);
+  }
+  const body = `curl -d "{${E}user${E}:${E}bob${E},${E}token${E}: ${E}${V}${E}}" https://x.io`;
+  ok(!redact(body).includes(V), `a spaced escaped token is cut: ${redact(body)}`);
+  for (const s of [`{${E}token${E}:${E}null${E}}`, `{${E}token${E}:${E}{{ token }}${E}}`, `{${E}token${E}:${E}$TOKEN${E}}`, '{"token":"abcDEF123ghi456"}'.replace(V, 'process.env.TOKEN')]) ok(redact(s) === s, `kept: ${s}`);
+}
+
+// 1.7.2 F19: sshpass -pPASS, the password glued to the flag, is cut like the spaced form.
+{
+  for (const s of ['sshpass -pS3cr3tpass1 ssh a@b', "sshpass -p'S3cr3tpass1' ssh a@b", 'sshpass -p"S3cr3t pass1" ssh a@b', 'sshpass -v -pS3cr3tpass1 scp f a@b:/x', 'sshpass -p S3cr3tpass1 ssh a@b']) {
+    ok(!/S3cr3t/.test(redact(s)) && holdsSecret(s), `glued sshpass password cut: ${s} -> ${redact(s)}`);
+  }
+  for (const s of ['sshpass -e ssh a@b', 'sshpass -f /etc/pw ssh a@b', 'sshpass -p$PW ssh a@b', 'sshpass -p "$PW" ssh a@b', 'sshpass -P assword -f pw ssh a@b']) ok(redact(s) === s, `kept: ${s}`);
+}
+
 console.log(`secrets.test.mjs: ${checks} checks passed`);
