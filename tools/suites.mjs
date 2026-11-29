@@ -76,10 +76,15 @@ export const pool = async (items, width, fn) => {
   return out;
 };
 
-const runOne = (file) => new Promise((done) => {
+// A suite that runs longer than this is stopped and fails with its name, so a hang fails in minutes, not at CI's 20-minute cancel.
+const LIMIT_S = Number(process.env.SUITE_LIMIT_S) || 360; // twice the slowest suite seen on CI (175 s, Windows, 1.7.2)
+export const runOne = (file, dir = join(repo, 'test'), limitS = LIMIT_S) => new Promise((done) => {
   const t0 = Date.now();
-  execFile(process.execPath, [`test/${file}`], { cwd: repo, encoding: 'utf8', maxBuffer: 64 << 20 }, (e, out, err) =>
-    done({ file, seconds: (Date.now() - t0) / 1000, failure: e && ((err + out).trim().split('\n').slice(-20).join('\n') || e.message) }));
+  execFile(process.execPath, [join(dir, file)], { cwd: repo, encoding: 'utf8', maxBuffer: 64 << 20, timeout: limitS * 1000, killSignal: 'SIGKILL' }, (e, out, err) => {
+    const tail = (err + out).trim().split('\n').slice(-20).join('\n');
+    const failure = e && (e.killed ? `timed out after ${limitS} s (hung or too slow)${tail ? `\n${tail}` : ''}` : tail || e.message);
+    done({ file, seconds: (Date.now() - t0) / 1000, failure });
+  });
 });
 // Resolves to [{ file, seconds, failure }], failure being the end of a failing suite's output.
 export const runSuites = async () => {
