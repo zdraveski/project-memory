@@ -3619,7 +3619,7 @@ process.exit(s.code || 0);
     `echo ${V} | SSH_ASKPASS_REQUIRE=force ssh-add k`, `echo ${V} | gpg --batch --passphrase-fd 0 -d f`, `echo ${V} | openconnect --user=me --passwd-on-stdin h`,
     `echo -n ${V} | az devops login --organization https://dev.azure.com/o`, `echo -n ${V} | gcloud secrets create s --data-file=-`, `echo -n ${V} | gh secret set NAME`,
     `mysql -u r <<< "${V}"`, `send "${V}\\r"`],
-  ['echo hello | sudo -S true', 'echo $PW | docker login --password-stdin', 'echo done | tee log.txt', 'echo build-ready | kinit', 'send "ls\\r"']);
+  ['echo hello | sudo true', 'echo hello | cat', 'echo $PW | docker login --password-stdin', 'echo done | tee log.txt', 'echo build-ready | kinit', 'send "ls\\r"']);
   E('registry and storage logins', [`helm registry login r.io -u me -p ${V}`, `skopeo copy --src-creds me:${V} docker://a docker://b`, `skopeo copy --dest-creds=me:${V} docker://a docker://b`,
     `crane auth login r.io -u me -p ${V}`, `oras login -u me -p ${V} r.io`, `az acr login -n r -u me -p ${V}`, `mc alias set m https://m:9000 admin ${V}`,
     `rclone ls --s3-access-key-id AKIAXN3LNY3ZCW3M3D0W --s3-secret-access-key ${V} :s3:b`, `az storage blob list --account-name a --account-key ${V}== -c c`],

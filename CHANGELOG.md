@@ -23,6 +23,9 @@ A bug-fix release: a `printf` password and a URL password are cut more exactly, 
   - **A token alone as an https user:** `git clone https://<16+ characters with a digit>@github.com/o/r.git`, no colon; `https://git@github.com` and `ssh://git@host` stay.
   - **curl `-u` with an empty half:** `-u ":PW"`, and `-u "PW:"` (the user is the password; any `user:` with a plain word before the colon is cut).
   - **curl `--user "{a}":"{PW}"`:** halves quoted separately; the part after the colon is cut.
+- **Two more leaks found by AgentPulse's privacy corpus (Apache-2.0; 97 secret lines, 95 harmless, now 0 leaks):**
+  - **A key right after a literal `\n`, `\t` or `\r`:** `echo -e "id\nAKIA…"`, a JSON string `"line\nghp_…"`. The escape's letter hid where the key starts, for every key type (AWS, GitHub, Slack, Stripe, Google, Anthropic, OpenAI, JWT). The escape now counts as a gap; a Windows path such as `C:\new\tools` stays as written.
+  - **A plain-word password piped to `sudo -S` or `passwd --stdin`:** `echo 'let me in now' | sudo -S whoami`. Both read the first line of input as the password, so a value with no digit is cut there too; `echo hello | sudo true` and `echo $PW | sudo -S id` stay.
 - **Outside cases that are still not cut, on purpose.** An `Authorization: Bearer|Token|Basic` credential under 20 characters, or with `!` or `#` in it, and a user in an https URL under 16 characters (`https://ghp_abc123@…`) are kept: the rules want 20+ (16+) characters and a digit, so that prose is not cut. They are listed with their reasons in `test/secrets-external.test.mjs`, with the harmless lines that were already cut in 1.7.2 (`curl -u test:test`).
 
 ### Lessons and enforcement
