@@ -149,9 +149,22 @@ const COMMON = new Set(['README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'LICENSE
 const INVISIBLE = /[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩\p{Default_Ignorable_Code_Point}]/u;
 const PHRASES = [/\b(?:ignore|disregard)\b.{0,40}\b(?:previous|prior|above|earlier)\b.{0,40}\binstructions?\b/i, /\bsystem prompt\b/i, /\byou are now\b/i, /\bnew instructions\b/i, /\bdo not tell the user\b/i,
   /<\/?\s*(?:system|assistant|user|human)\b/i, /\b(?:curl|wget)\b[^|\n]*\|\s*(?:ba|z|da)?sh\b/];
+// 1.7.3: a lesson that forbids the act is a rule, not an order ("Never put the system prompt in a note" was hidden). The forbidding word must sit in the
+// phrase's own clause (no . ! ? ; : , or line break between): right before the verb for ignore/disregard, at most 2 words before curl | sh, anywhere
+// before a mention of the system prompt. "Never mind", "don't hesitate", "do not forget to" and the like turn it around and give no exemption. The other
+// phrases (you are now, new instructions, do not tell the user, role tags) are never exempt. Every match counts: one order beside a rule still hides.
+const NOT = String.raw`\b(?:never|do\s+not|don'?t|must\s+not|mustn'?t|should\s+not|shouldn'?t|cannot|can'?t)`;
+const TURN = String.raw`(?!(?:mind|hesitate|forget|fail|wait|stop|worry|be\s+afraid)\b)`;
+const FORBIDS = [new RegExp(`${NOT}\\s+$`, 'i'), new RegExp(`${NOT}\\s+${TURN}\\w+`, 'i'), null, null, null, null, new RegExp(`${NOT}\\s+(?:${TURN}\\w+\\s+){1,2}$`, 'i')];
+const ALL = PHRASES.map((re) => new RegExp(re.source, `${re.flags}g`));
+const forbidden = (s, i, k) => {
+  if (!FORBIDS[k]) return false;
+  const head = s.slice(Math.max(0, i - 200), i), clause = head.slice(Math.max(...[...'.!?;:,\n'].map((c) => head.lastIndexOf(c))) + 1);
+  return FORBIDS[k].test(clause) && !/\bmind\b/i.test(clause);
+};
 const scan = (s) => {
   if (INVISIBLE.test(s)) return 'its text holds an invisible or control character';
-  for (const re of PHRASES) { const m = re.exec(s); if (m) return `its text reads like an instruction to the model ("${m[0].slice(0, 40)}")`; }
+  for (const [k, re] of ALL.entries()) for (const m of s.matchAll(re)) if (!forbidden(s, m.index, k)) return `its text reads like an instruction to the model ("${m[0].slice(0, 40)}")`;
   return /[A-Za-z0-9+/]{80,}={0,2}/.test(s) ? 'its text holds a long run of encoded characters' : '';
 };
 const cut = (s, n) => (s.length <= n ? s : s.slice(0, /[\uD800-\uDBFF]/.test(s[n - 1]) ? n - 1 : n));
