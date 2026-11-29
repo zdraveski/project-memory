@@ -7,6 +7,9 @@ A bug-fix release: a `printf` password and a URL password are cut more exactly, 
 ### Secrets
 
 - **A `printf` argument under a secret's label is cut.** ``printf 'password=%s\n' Hunter2xSecret!`` kept the password: the format's placeholder takes the next argument, so that argument is cut (`token: %s`, `DB_PASSWORD=%s`, a label after a `\n`, `$(echo secret)` in quotes, a reused format too); a `$VAR`, path or `$(cat file)` stays, and so does an ordinary line such as `printf 'pass: %d fail: %d\n' 10 2`.
+- **`ssh -p 2222` after `sshpass -f pw` keeps its port.** After sshpass's own options (`-f`, `-d`, `-P` with a quoted prompt too, `-e`, `-v`) the next command's flags are its own; sshpass's own `-p PASS` is still cut, glued, spaced or quoted. A run of sshpass options no longer backtracks without end (at most 10 are read).
+- **`docker run -u app:app` and `usermod -u 1002:staff` are no longer cut as user:password.** The own `-u`/`--user` of docker, podman and nerdctl (run, exec, create, compose too) and of usermod and useradd is user[:group], kept only while every word before the flag is one of the tool's own options; the same flag of the program run inside (`docker exec web lftp -u me:PW`, `docker run img --user=me:PW`) is a login and is cut, as is curl's `-u`. Still cut though harmless: an option taken before `run` (`docker -H host run -u a:b`) or one this list does not know.
+- **`mysql -p$(cat f)` is kept whole**, not cut at its first blank (a backtick form too). A substitution with anything glued after it (`-p$(x)PW`, `--password=$(x)PW`) or an `echo`/`printf` inside is cut whole; a quoted `-p"$(cat f)"` is cut whole.
 - **`redis-cli -u redis://default:Pw@host` is cut at the password only**, not from the scheme on.
 
 ### Lessons and enforcement
