@@ -510,4 +510,59 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   ok(ms < 2000, `a long printf is redacted in time: ${ms} ms`);
 }
 
+// 1.7.3 fix1 F2/F3/F7: each narrowing (docker's own -u, sshpass's wrapped -p, a `$(...)` after mysql's -p) keeps the harmless text and cuts every password.
+{
+  const PW = 'S3cr3tpass1', cut = (s) => !redact(s).includes(PW) && redact(s).includes('[redacted]') && holdsSecret(s), kept = (s) => redact(s) === s && !holdsSecret(s);
+  // F2: docker/podman/nerdctl run|exec|create and usermod/useradd keep their own user[:group]; the same flag of anything else is a login.
+  for (const s of [
+    `docker exec etcd etcdctl --user root:${PW} put k v`, `docker exec etcd etcdctl --user=root:${PW} put k v`, `docker compose exec web etcdctl --user root:${PW} put k v`,
+    `podman exec web lftp -u me:${PW} host`, `nerdctl exec web lftp -u me:${PW} host`, `docker exec web lftp -u me:${PW} host`, `docker container exec web lftp -u me:${PW} host`,
+    `docker run -u 1000 img --user=me:${PW}`, `docker exec web smbclient -U me:${PW} //h/s`, `the docker job used -u admin:${PW} for the api`,
+    `docker run -d img lftp -u me:${PW} h`, `docker run --rm -it img curl -u me:${PW} https://x.io`, `docker run -v a:b -e X=1 img lftp -u me:${PW} h`,
+    `docker exec -u root web curl --user me:${PW} https://x.io`, `usermod -u 1002 bob; curl --user me:${PW} https://x.io`, `docker run --user=root --name x img lftp -u me:${PW} h`,
+    `docker compose run --rm web lftp -u me:${PW} h`, `podman run -it img lftp -u me:${PW} h`, `curl -u me:${PW} https://x.io`, `useradd -m bob && lftp -u me:${PW} h`,
+  ]) ok(cut(s), `F2 cut: ${s} -> ${redact(s)}`);
+  for (const s of [
+    'docker run -u app:app img', 'docker run --rm -it -u app:staff img', 'docker exec -u app:staff web ls', 'docker compose run --rm -u app:app web', 'docker run --user app:app img', 'docker run --user=app:app img',
+    'podman exec -u app:app web ls', 'nerdctl run -u app:app img', 'docker run -v a:b -e X=1 -u app:app img', 'docker exec -it -u app:app web sh', 'docker run -d -u app:app img',
+    'usermod -u 1002:staff bob', 'useradd -u 1002:staff bob', 'useradd -m -u 1002:staff bob',
+  ]) ok(kept(s), `F2 kept: ${s} -> ${redact(s)}`);
+  // F3: sshpass's own options (-f/-d/-P take a value, quoted too), then its -p; the wrapped command's own -p is a port.
+  for (const s of [
+    `sshpass -P "Enter passphrase for key" -p ${PW} ssh -i k host`, `sshpass -P 'Enter passphrase' -p ${PW} ssh -i k host`, `sshpass -f pw -p ${PW} ssh h`, `sshpass -v -p ${PW} ssh h`, `sshpass -fpw -p ${PW} ssh h`,
+    `sshpass -d3 -p ${PW} ssh h`, `sshpass -d 3 -p ${PW} ssh h`, `sshpass --verbose -p ${PW} ssh h`, `sshpass -p ${PW} ssh h`, `sshpass -p${PW} ssh h`, `sshpass -p '${PW}' ssh -p 2222 h`, `sshpass -p"${PW}" ssh h`,
+    `sshpass -e -p ${PW} ssh h`, `sshpass -P "a b" -v -f pw -p ${PW} ssh h`, `sshpass -P'a b' -p ${PW} ssh h`, `sshpass -f pw -P "x y" -p${PW} ssh h`, `ssh-copy-id && sshpass -p ${PW} scp a b:c`,
+  ]) ok(cut(s), `F3 cut: ${s} -> ${redact(s)}`);
+  for (const s of ['sshpass -e ssh -p 2222 h', 'sshpass -f pw ssh -p 2222 h', 'sshpass -f ~/.pw scp -p a b:c', 'sshpass -d 3 ssh -p 2222 host', 'sshpass -v -f /etc/pw rsync -e "ssh -p 2222" a b:c', 'sshpass -P "a b" -f pw ssh -p 2222 h', "sshpass -P 'a b' -e ssh -p 2222 h"])
+    ok(kept(s), `F3 kept: ${s} -> ${redact(s)}`);
+  ok(redact(`sshpass -p '${PW}' ssh -p 2222 h`).includes('-p 2222'), 'F3: the port of the wrapped ssh stays beside a cut password');
+  // F7: a substitution after mysql's -p is a reference only when nothing glued follows its close.
+  for (const s of [
+    `mysql -p$(xxx)${PW} db`, `mysql -p\`cat f\`${PW} db`, `mysql -p"\`cat f\`"${PW} db`, `mysql -p"$(x)"${PW} db`, `mysql --password=$(x)${PW} db`, `mysql -p${PW} db`, `mysql -p$(echo ${PW}) db`, `mysql -p\`echo ${PW}\` db`,
+    `mysqldump -u root -p$(x)${PW} db`, `mariadb -p$(cat f)${PW}`, `7z a -p$(cat f)${PW} x.7z y`, `mysql -u root -p"${PW} x" db`, `mysql -p'$(x)'${PW} db`, `mysql -p$(x)$(y)${PW} db`, `mysql -p$(cat f)"${PW}" db`,
+  ]) ok(cut(s), `F7 cut: ${s} -> ${redact(s)}`);
+  for (const s of ['mysql -p$(cat f) -u root', 'mysql -u root -p$(cat /etc/db.pw) mydb', 'mysqldump -u root -p$(pass show db/root) mydb > out.sql', 'mysql -p`cat f` -u root', '7z a -p$(cat f) x.7z y', 'mysql -u root -p$(cat /run/secrets/pw) appdb'])
+    ok(kept(s), `F7 kept: ${s} -> ${redact(s)}`);
+  // A quoted substitution is whole or cut whole (the generic quoted -p"x" rule cuts it: a harmless case that is still cut).
+  ok(['mysql -p"$(cat f)" -u root', 'mysql -p[redacted] -u root'].includes(redact('mysql -p"$(cat f)" -u root')), `F7: a quoted substitution is whole or cut whole: ${redact('mysql -p"$(cat f)" -u root')}`);
+  // Neighbours of F2 and F3: another flag, a second -u, an image or program between, a list that runs on.
+  for (const s of [
+    `docker run --rm -it --name x -v /a:/b -e A=1 img lftp -u me:${PW}`, `docker exec -u app:app web lftp -u me:${PW} h`, `docker run img sh -c "lftp -u me:${PW} h"`, `docker run -i img --user me:${PW}`,
+    `docker run -u app:app -it img --user=me:${PW}`, `docker run -u app:app --user=me:${PW} img`, `docker run -u 1000 --user me:${PW} img`, `docker run -u app:app -u me:${PW} img`,
+    `sshpass -p ${PW} -v ssh h`, `sshpass -v -p ${PW} -f ssh`, `sshpass -p  ${PW} ssh`, `echo x|sshpass -p ${PW} ssh`, `sshpass -e -P prompt -p ${PW} ssh h`, `sshpass -P assword -p ${PW} ssh -p 2222 h`,
+  ]) ok(cut(s), `F2/F3 neighbour cut: ${s} -> ${redact(s)}`);
+  ok(kept('sudo docker run -u app:app img'), 'F2: sudo docker run -u app:app is kept');
+  // Hostile input, 3000 repeats of each new or changed shape: under 200 ms each.
+  for (const s of [
+    'sshpass ' + '-P "a b" '.repeat(3000) + '-p', 'sshpass ' + "-P 'a b' ".repeat(3000) + '-p', 'sshpass ' + '-P "'.repeat(3000), 'sshpass ' + '-fx '.repeat(3000) + '-p', 'sshpass ' + '-f x '.repeat(3000) + '-p', 'sshpass ' + '-vx '.repeat(3000) + '-p',
+    'sshpass ' + '-P "-x" '.repeat(3000) + '-p', 'sshpass '.repeat(3000),
+    'docker run ' + '-v a:b '.repeat(3000) + '-u', 'docker run ' + '-u a:b '.repeat(3000), 'docker exec ' + '--user a:b '.repeat(3000), 'usermod ' + '-u a:b '.repeat(3000), 'docker run ' + '-d '.repeat(3000) + '-u', 'docker run ' + '--name '.repeat(3000) + '-u a:b',
+    'docker compose container exec '.repeat(1000) + '-u a:b', 'docker run ' + '-e '.repeat(3000),
+    'mysql ' + '--password=$(x)a '.repeat(3000), 'mysql ' + '-p$(x)a '.repeat(3000), 'mysql ' + '-p$('.repeat(3000), 'mysql ' + '-p"'.repeat(3000), 'mysql ' + '-p`'.repeat(3000), 'mysql ' + '-p"`x`"a '.repeat(3000), '7z ' + '-p$(x)'.repeat(3000), 'mysql ' + '-p$(' + 'x'.repeat(20000),
+  ]) {
+    const a = Date.now(); redact(s); const ms = Date.now() - a;
+    ok(ms < 200, `hostile input is redacted in time: ${ms} ms for ${s.slice(0, 30)}...`);
+  }
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
