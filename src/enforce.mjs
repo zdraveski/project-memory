@@ -166,16 +166,17 @@ export function lessonOf(text) {
     const f = front(t);
     if (f.tier === 'archive') return null;
     const lines = t.slice(0, end).split('\n'), top = {}, meta = {};
-    let indented = '', block = false, inMeta = false;
+    let indented = '', block = false, inMeta = false, kids = null; // kids: the indent of the keys directly under metadata:
     lines.forEach((l, at) => {
       // The lines of a `description: |` or `>` block are text, whatever they quote.
       if (/^description:[ \t]*[>|]/.test(l)) { block = true; return; }
       if (block && (/^[ \t]/.test(l) || !/\S/.test(l))) return;
       block = false;
-      if (/\S/.test(l) && !/^[ \t]/.test(l)) inMeta = /^metadata:[ \t]*$/.test(l); // Claude Code's memory writer moves the keys under metadata:
+      if (/\S/.test(l) && !/^[ \t]/.test(l)) { inMeta = /^metadata:[ \t]*$/.test(l); kids = null; } // Claude Code's memory writer moves the keys under metadata:
+      else if (inMeta && kids === null && /\S/.test(l) && !/^[ \t]*(?:-|#)/.test(l)) kids = /^[ \t]*/.exec(l)[0];
       const m = /^([ \t]*)(applies_to|applies_when|instead|resolves):[ \t]*(.*)$/.exec(l);
       if (!m) return;
-      if (!m[1]) top[m[2]] ??= { v: m[3].trimEnd(), at }; else if (inMeta) meta[m[2]] ??= { v: m[3].trimEnd(), at }; else indented ||= m[2];
+      if (!m[1]) top[m[2]] ??= { v: m[3].trimEnd(), at }; else if (inMeta && m[1] === kids) meta[m[2]] ??= { v: m[3].trimEnd(), at }; else indented ||= m[2];
     });
     const got = { ...meta, ...top };
     if (f.type !== 'feedback' && !indented && !LESSON_KEYS.some((k) => k in got)) return null;
@@ -256,7 +257,7 @@ export function familyOf(command) {
       const skip = SUB_OPTS[cmd] ?? [], plain = []; // the words that are no option, and no value of one that takes a value (`kubectl -n x delete`)
       for (let k = 0; k < args.length; k++) if (args[k].startsWith('-')) { if (skip.includes(args[k])) k++; } else plain.push(args[k]);
       const rest = args.slice(a), sub = cmd === 'git' ? rest[0] : plain[0];
-      if (cmd === 'git' && sub === 'push') { out.add('push'); if (flag(rest, 'f', 'force') || rest.some((x) => /^--force-with-lease(?:=|$)/.test(x))) out.add('destroy'); } // a lease push rewrites history as --force does
+      if (cmd === 'git' && sub === 'push') { out.add('push'); if (flag(rest, 'f', 'force') || rest.some((x) => /^--force-with-lease(?:=|$)|^\+[^\s+]/.test(x))) out.add('destroy'); } // a lease push or a `+refspec` rewrites history as --force does
       if (cmd === 'git' && sub === 'merge') out.add('merge');
       if (cmd === 'git' && sub === 'reset' && rest.includes('--hard')) out.add('destroy');
       if (cmd === 'git' && sub === 'clean' && flag(rest, 'f', 'force')) out.add('destroy');
