@@ -17,7 +17,7 @@
 // secrets (SECRETS), the answer to a <private> message and the files its turn
 // changed (answer()), and every entry of a conversation marked
 // <private-session> (hushed(), in privacy.mjs).
-import { readFileSync, existsSync, openSync, closeSync, statSync, statfsSync, mkdirSync, copyFileSync, renameSync, rmSync } from 'node:fs';
+import { readFileSync, existsSync, openSync, closeSync, statSync, statfsSync, mkdirSync, copyFileSync, renameSync, rmSync, utimesSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as T from './timing.mjs';
@@ -349,7 +349,8 @@ export function handoff(input, sink = null, keptUnder = null, note = null) {
       return k !== null && k !== mineT;
     };
     if (!quiet) backup(dir);
-    const w = put(dir, quiet || shut ? [] : fresh.filter((t) => !forgot(t) && !copy(t)), drop, s, got.whole, quiet ? null : note);
+    // Nothing new goes in, so the read is not whole either: a whole read drops every entry of its writer (F10).
+    const w = put(dir, quiet || shut ? [] : fresh.filter((t) => !forgot(t) && !copy(t)), drop, s, got.whole && !shut, quiet ? null : note);
     return quiet ? 'private' : w;
   });
   return r ?? 'busy';
@@ -365,6 +366,8 @@ function backup(dir) {
     let at = 0; try { at = statSync(prev).mtimeMs; } catch {}
     if (new Date(at).toDateString() === new Date().toDateString()) return;
     copyFileSync(file, `${prev}.tmp`); renameSync(`${prev}.tmp`, prev);
+    // Windows keeps the source's mtime on a copy, and the day check above reads it: dated now, the copy is today's (F12).
+    const now = new Date(); utimesSync(prev, now, now);
   } catch {}
 }
 

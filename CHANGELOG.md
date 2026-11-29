@@ -7,6 +7,11 @@
 - **The stale check finds notes that name a file with a non-ASCII name.** `git log` printed such paths in quotes with octal escapes, so a note naming `src/café.js` never matched; the log is now read with `core.quotepath=off`.
 - **A glob in a note's path, like `src/hook-*.mjs`, now matches the files it spells.** It matched nothing; `*` now stands for a run of characters inside one name and `?` for one character.
 
+### Handoff
+
+- **An unreadable forget list no longer wipes this session's lines from `handoff.md`.** When `journal/.forgotten` could not be read (a scanner holding it, no permission), the Stop rewrote the file without the session's own last exchanges; now it adds nothing and leaves the file as it was.
+- **The daily `handoff.md.prev` copy is dated when it is made, on Windows too.** The copy kept the source's old date, so the second Stop of the day copied again over the start-of-day state; the copy is now stamped with the time it was made.
+
 ### For contributors
 
 - **`check.mjs` no longer fails on a tracked file that was deleted and not yet staged.** The `.mjs` and `.json` lists now skip files that are gone from the disk.
