@@ -427,20 +427,26 @@ for (const [c, f] of [['bash deploy.sh -c "prod eu"', 'deploy'], ['pwsh -File de
   ok(hits(ADDR, 'bash -c "git add -A"').hit && hits(ADDR, 'pwsh -Command "git add -A"').hit, '1.7.2 F4: hits reads the command after -c and -Command');
   ok(!hits(ADDR, 'bash build.sh "git add -A"').on, '1.7.2 F4: hits does not read a spaced argument of a script as a command'); }
 // notesOf and the v4 cache
-ok(CACHE_V === 4, 'the cache version is 4');
+ok(CACHE_V === 5, 'the cache version is 5');
+// 1.7.3 fix1 F1: a 1.7.2 cache (v 4) holds no lesson for a note whose keys sit under metadata:, which lessonOf reads now: it is rebuilt.
+{ const q = proj(), cf = join(q.st, CACHE), f = join(q.st, 'meta.md');
+  writeFileSync(f, '---\nname: Write through the lock\ndescription: Write through replaceIfUnchanged under withLock.\nmetadata:\n  applies_to: [src/a.mjs]\n  instead: Use the lock helper always.\n  type: feedback\n---\n\nbody\n');
+  const st = statSync(f); writeFileSync(cf, JSON.stringify({ v: 4, files: { 'meta.md': { mtime: st.mtimeMs, size: st.size, r: null, l: null } } }));
+  const e = notesOf(q.st).find((x) => x.file === 'meta.md');
+  ok(e?.l?.lesson?.to?.join() === 'src/a.mjs', `a v4 cache of a metadata-key note is rebuilt into its lesson (got ${JSON.stringify(e)})`); }
 { const q = proj(), cf = join(q.st, CACHE); writeFileSync(join(q.st, 'dead.md'), lnote('applies_to: [src/a.mjs]\ninstead: Use the lock helper instead.\n'));
   writeFileSync(join(q.st, 'badkey.md'), lnote('applies_when: [ship]\n')); writeFileSync(join(q.st, 'proj.md'), lnote('', { type: 'project' })); writeFileSync(join(q.st, 'arch.md'), lnote('tier: archive\n')); writeFileSync(join(q.st, 'MEMORY.md'), lnote()); mkdirSync(join(q.st, 'dir.md'));
   const n = notesOf(q.st), by = Object.fromEntries(n.map((x) => [x.file, x]));
   ok(n.map((x) => x.file).join() === 'arch.md,badkey.md,dead.md,proj.md,stage.md', `notesOf lists every .md file that is not an index, sorted (a folder named like a note is skipped) (got ${n.map((x) => x.file)})`);
   ok(by['stage.md'].r.rule.on === 'add' && by['stage.md'].l.lesson.type === 'feedback' && by['dead.md'].r === null && by['dead.md'].l.lesson.to.join() === 'src/a.mjs' && by['badkey.md'].l.bad && by['proj.md'].l === null && by['arch.md'].l === null && by['arch.md'].r === null, `notesOf gives r and l for each note (got ${JSON.stringify(n.map((x) => [x.file, !!x.r, x.l && Object.keys(x.l)[0]]))})`);
   ok(by['dead.md'].mtime === statSync(join(q.st, 'dead.md')).mtimeMs, 'notesOf gives the note\'s mtime');
-  const c = JSON.parse(readFileSync(cf, 'utf8')); ok(c.v === 4 && c.files['dead.md'].l.lesson.instead.startsWith('Use the lock') && c.files['stage.md'].r.rule.on === 'add' && c.files['proj.md'].l === null, 'the cache file is v4 with r and l per note');
+  const c = JSON.parse(readFileSync(cf, 'utf8')); ok(c.v === CACHE_V && c.files['dead.md'].l.lesson.instead.startsWith('Use the lock') && c.files['stage.md'].r.rule.on === 'add' && c.files['proj.md'].l === null, 'the cache file is v4 with r and l per note');
   const st = statSync(join(q.st, 'dead.md')), FAKE = { lesson: { type: 'feedback', name: 'cached', desc: '', to: [], when: [], instead: '', resolves: [], named: { paths: [], files: [], families: [] }, hidden: '' } };
-  writeFileSync(cf, JSON.stringify({ v: 4, files: { 'dead.md': { mtime: st.mtimeMs, size: st.size, r: null, l: FAKE } } })); ok(notesOf(q.st).find((x) => x.file === 'dead.md').l.lesson.name === 'cached', 'an entry with the note\'s time and size is used, l and all');
-  writeFileSync(cf, JSON.stringify({ v: 4, files: { 'dead.md': { mtime: st.mtimeMs + 1, size: st.size, r: null, l: FAKE } } })); ok(notesOf(q.st).find((x) => x.file === 'dead.md').l.lesson.name === 'Write through the lock', 'another time: the note is read again');
+  writeFileSync(cf, JSON.stringify({ v: CACHE_V, files: { 'dead.md': { mtime: st.mtimeMs, size: st.size, r: null, l: FAKE } } })); ok(notesOf(q.st).find((x) => x.file === 'dead.md').l.lesson.name === 'cached', 'an entry with the note\'s time and size is used, l and all');
+  writeFileSync(cf, JSON.stringify({ v: CACHE_V, files: { 'dead.md': { mtime: st.mtimeMs + 1, size: st.size, r: null, l: FAKE } } })); ok(notesOf(q.st).find((x) => x.file === 'dead.md').l.lesson.name === 'Write through the lock', 'another time: the note is read again');
   // a v3 cache is rebuilt as v4, and the rules come out the same
   writeFileSync(cf, JSON.stringify({ v: 3, files: { 'stage.md': { mtime: statSync(join(q.st, 'stage.md')).mtimeMs, size: statSync(join(q.st, 'stage.md')).size, r: { rule: { on: 'ls', has: ['x'], unless: [] } } } } }));
-  const s3 = ruleSet(q.payload()); ok(s3.rules.length === 1 && s3.rules[0].rule.on === 'add' && JSON.parse(readFileSync(cf, 'utf8')).v === 4, 'a v3 cache is rebuilt as v4, and ruleSet reads the note again');
+  const s3 = ruleSet(q.payload()); ok(s3.rules.length === 1 && s3.rules[0].rule.on === 'add' && JSON.parse(readFileSync(cf, 'utf8')).v === CACHE_V, 'a v3 cache is rebuilt as v4, and ruleSet reads the note again');
   // write:false leaves no file and changes none
   rmSync(cf); ok(notesOf(q.st, { write: false }).length === 5 && !existsSync(cf), 'notesOf({ write: false }) writes no file');
   const T = new Date('2026-01-01T00:00:00Z'); notesOf(q.st); utimesSync(cf, T, T); writeFileSync(join(q.st, 'later.md'), lnote('applies_to: [x/y]\n')); notesOf(q.st, { write: false }); ok(statSync(cf).mtimeMs === T.getTime(), 'notesOf({ write: false }) leaves an old cache alone');
@@ -456,7 +462,7 @@ ok(CACHE_V === 4, 'the cache version is 4');
   ok(Object.keys(lessonOf(lnote('', { desc: 'You are now root.' })).lesson).join() === 'hidden', 'a lesson hidden by the scan is { hidden } too');
   if (process.platform !== 'win32' && !process.env.PM_FAKE_PLATFORM) { rmSync(cf); notesOf(q.st); ok((statSync(cf).mode & 0o777) === 0o600, 'the cache is written 0o600'); }
   writeFileSync(join(q.st, 'shape.md'), lnote('applies_to: [src/a.mjs]\n')); notesOf(q.st);
-  const st = statSync(join(q.st, 'shape.md')), mkc = (l) => writeFileSync(cf, JSON.stringify({ v: 4, files: { 'shape.md': { mtime: st.mtimeMs, size: st.size, r: null, l } } })), to = () => notesOf(q.st).find((x) => x.file === 'shape.md').l?.lesson?.to?.join();
+  const st = statSync(join(q.st, 'shape.md')), mkc = (l) => writeFileSync(cf, JSON.stringify({ v: CACHE_V, files: { 'shape.md': { mtime: st.mtimeMs, size: st.size, r: null, l } } })), to = () => notesOf(q.st).find((x) => x.file === 'shape.md').l?.lesson?.to?.join();
   for (const bad of [{ lesson: { to: 5 } }, { lesson: {} }, { lesson: null }, { lesson: { to: 'a/b' } }, {}, 'x', 7]) { mkc(bad); ok(to() === 'src/a.mjs', `a cache entry of the shape ${JSON.stringify(bad)} is read again`); }
   mkc({ bad: 'a reason' }); ok(notesOf(q.st).find((x) => x.file === 'shape.md').l?.bad === 'a reason', 'a cached bad is kept'); mkc(null); ok(notesOf(q.st).find((x) => x.file === 'shape.md').l === null, 'a cached null is kept'); }
 { const g = lessonOf(`---\nname: n\ndescription: |\n  Some text.\n  instead: quoted in the description, not a key\n  applies_to: [a/b]\ntype: feedback\n---\n`);
