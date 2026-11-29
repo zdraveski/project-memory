@@ -403,6 +403,17 @@ for (const [c, f] of [['git push origin main', 'push'], ['docker push me/x:1', '
 for (const c of ['echo deploy', 'git commit -m "push later"', 'cat deploy.log', 'cat <<EOF\nnpm publish\nEOF', 'curl -m 4 x', 'rm -r build', 'rm -f x', 'git clean -n', 'git push-all', 'ls', '', 'git reset --soft HEAD~1', 'Remove-Item x', 'git status # git push', 'npm install', 'node build.js', 'docker run x', 'gh pr view 5', 'twine check dist/*', 'git pull'])
   ok(F(c) === '', `familyOf(${JSON.stringify(c)}) is none (got ${F(c)})`);
 ok(JSON.stringify(familyOf('git push --force')) === '["push","destroy"]' && familyOf(undefined).length === 0 && familyOf(5).length === 0, 'familyOf gives FAMILIES order, and no throw on a non-string');
+// 1.7.2 G2. P3: an option with a value before the subcommand (`kubectl -n x delete`) is skipped, not taken for the subcommand.
+for (const [c, f] of [['kubectl -n x delete pod y', 'destroy'], ['kubectl --namespace x delete pod y', 'destroy'], ['kubectl --context prod -n x apply -f a.yaml', 'deploy'], ['kubectl.exe -n x delete pod y', 'destroy'], ['kubectl -n=x delete pod y', 'destroy'], ['docker --context c push me/x:1', 'push'], ['docker -H tcp://h push me/x:1', 'push'], ['rm.exe -rf x', 'destroy'], ['terraform.exe destroy', 'destroy'], ['C:\\bin\\kubectl.exe delete pod x', 'destroy']])
+  ok(F(c) === f, `1.7.2 P3: familyOf(${c}) is ${f} (got ${F(c)})`);
+for (const c of ['kubectl -n x get pods', 'kubectl -n delete get pods', 'docker -H tcp://h ps']) ok(F(c) === '', `1.7.2 P3: familyOf(${c}) is none (got ${F(c)})`);
+// 1.7.2 F4: a shell word takes a spaced token as a command only after -c, -Command or /c; a spaced argument of a script is no command.
+for (const [c, f] of [['bash scripts/deploy.sh --msg "hello world"', 'deploy'], ['sh deploy.sh "a b"', 'deploy'], ['bash -c "git push"', 'push'], ['bash -lc "git push --force"', 'push,destroy'], ['bash -x -o pipefail -c "git push"', 'push'], ['pwsh -NoProfile -Command "git push"', 'push'], ['powershell -command "git merge x"', 'merge'], ['sh -c "echo a b; git push"', 'push'], ['cmd /c "git push"', 'push']])
+  ok(F(c) === f, `1.7.2 F4: familyOf(${c}) is ${f} (got ${F(c)})`);
+for (const c of ['bash build.sh "git push now"', 'sh run.sh -m "gh pr merge 5"']) ok(F(c) === '', `1.7.2 F4: familyOf(${c}) is none (got ${F(c)})`);
+{ const ADDR = { on: 'add', has: ['-A'], unless: [] };
+  ok(hits(ADDR, 'bash -c "git add -A"').hit && hits(ADDR, 'pwsh -Command "git add -A"').hit, '1.7.2 F4: hits reads the command after -c and -Command');
+  ok(!hits(ADDR, 'bash build.sh "git add -A"').on, '1.7.2 F4: hits does not read a spaced argument of a script as a command'); }
 // notesOf and the v4 cache
 ok(CACHE_V === 4, 'the cache version is 4');
 { const q = proj(), cf = join(q.st, CACHE); writeFileSync(join(q.st, 'dead.md'), lnote('applies_to: [src/a.mjs]\ninstead: Use the lock helper instead.\n'));
