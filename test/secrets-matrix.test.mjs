@@ -33,13 +33,32 @@ const PREFIXES = ['', 'sudo ', 'docker exec web ', 'docker exec -it web ', 'dock
   'usermod -u 1001 bob && ', 'env X=1 ', 'time ', 'nohup ', 'ssh host ', "bash -c '", 'the docker job used ', 'cd /x && ', 'echo hi; '];
 const SUFFIXES = ['', ' && echo done', '; ls', "'", ' 2>&1'];
 
+// Prefixes that end the command on a line, so the carrier starts the next one (1.7.3 review: `docker run -d\n-u admin:PW` was kept).
+const LINE_PREFIXES = ['docker run -d\n', 'docker run -d\r\n', 'usermod -a\n', 'docker compose exec -T\n  '];
+// [prefix, closer] pairs: the carrier sits inside a substitution or a quoted word of docker's or usermod's own option, where a
+// -u/--user is the program's, never docker's (1.7.3 review: `docker run -e X=$(curl -u admin:PW h) img` was kept).
+const WRAPS = [['docker run -e X=$(', ') img'], ['docker run -e X=`', '` img'], ['docker run -e "T=$(', ')" img'], ['usermod -c "$(', ')" bob'], ['docker run --env=T=$(', ') img'],
+  ['docker run -eT=$(', ') img'], ['podman exec -e T=$(', ') web sh'], ['useradd -c $(', ') bob'], ['docker run --label x=$(', ') img'], ['docker run -w $(', ') img'],
+  ['docker compose run -e T=$(', ') api'], ['docker run -e "x ', ' img']];
+
 const leaks = [];
 let lines = 0;
-for (const pw of PWS) for (const c of CARRIERS) for (const p of PREFIXES) for (const s of SUFFIXES) {
-  const line = p + c.replaceAll('PW', pw) + s;
-  lines++;
-  const out = redact(line);
-  if (out.includes(pw)) leaks.push({ c, text: `${line}  =>  ${out}` });
+const check = (c, line, pw) => { lines++; const out = redact(line); if (out.includes(pw)) leaks.push({ c, text: `${JSON.stringify(line)}  =>  ${JSON.stringify(out)}` }); };
+for (const pw of PWS) for (const c of CARRIERS) {
+  const body = c.replaceAll('PW', pw);
+  for (const p of [...PREFIXES, ...LINE_PREFIXES]) for (const s of SUFFIXES) check(c, p + body + s, pw);
+  for (const [p, closer] of WRAPS) for (const s of SUFFIXES) check(c, p + body + closer + s, pw);
+}
+// Blanks as tabs (one, or all) and the command in capitals, on one password and the two suffixes that end differently.
+for (const c of CARRIERS) {
+  const body = c.replaceAll('PW', PWS[0]);
+  const upper = /^(?:curl|sshpass|vault login)\b/.test(c) ? body.replace(/^(?:curl|sshpass|vault login)\b/, (w) => w.toUpperCase()) : null;
+  for (const p of [...PREFIXES, ...LINE_PREFIXES]) for (const s of ['', ' 2>&1']) {
+    const line = p + body + s;
+    check(c, line.replace(' ', '\t'), PWS[0]);
+    check(c, line.replace(/ /g, '\t'), PWS[0]);
+    if (upper) check(c, p + upper + s, PWS[0]);
+  }
 }
 // One line per carrier form, so the report names each form once.
 const forms = [...new Map(leaks.map((l) => [l.c, `${l.c}   e.g. ${l.text}`])).values()];
