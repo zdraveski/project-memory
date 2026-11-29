@@ -1,0 +1,108 @@
+%% Golden corpus for familyOf() and hits(): see test/golden.test.mjs for the format and the two fixed rules (a forced git push; git add of everything).
+%% git
+git push
+git push origin main
+git push --force
+git push -f origin main
+git push --force-with-lease origin main
+git -C /repo push
+git -c user.name=x push origin main
+git --git-dir .git push
+git.exe push
+/usr/bin/git push
+"C:\Program Files\Git\bin\git.exe" push
+git reset --hard HEAD~1
+git reset --soft HEAD~1
+git clean -fd
+git clean -n
+git merge feature
+git merge --no-ff feature
+git status
+git add -A
+git add .
+git add docs/guide.md .
+git commit -m "git push now"
+git commit -m "x"␤git push
+git commit -F- <<'EOF'␤git push --force␤EOF
+echo "git push"
+git log --oneline # git push
+%% gh, package managers, release tools
+gh pr merge 12 --squash
+gh pr merge
+gh pr view 12
+gh pr create --fill
+gh release create v1.0.0 --notes x
+gh release list
+npm publish
+npm test
+pnpm publish
+yarn publish
+cargo publish
+cargo build
+twine upload dist/*
+node tools/release.mjs
+node tools\release.mjs
+node tools/check.mjs
+%% infrastructure
+terraform apply
+terraform destroy
+terraform plan
+kubectl apply -f deploy.yaml
+kubectl -n x delete pod p
+kubectl --namespace x delete pod p
+kubectl --context prod apply -f deploy.yaml
+kubectl delete -n x pod p
+kubectl get pods
+docker push img:1
+docker -H h push img:1
+docker -H tcp://h:2375 push img:1
+docker --context c push img:1
+docker build -t img:1 .
+docker run --rm img:1
+docker ps
+rm -rf /tmp/x
+rm -fr /tmp/x
+rm -r dir
+rm file
+Remove-Item -Recurse -Force .\build
+Remove-Item .\build -r
+%% deploy scripts
+bash deploy.sh
+./deploy.sh
+sh scripts/deploy-prod.sh
+python deploy.py
+node deploy.js
+%% shells that are told a command
+bash -c "git push"
+bash -lc 'git push origin main'
+bash -ce "git merge x"
+sh -c "npm publish"
+zsh -c "git push -f"
+bash -c "echo hi"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "git push"
+pwsh -WorkingDirectory "C:\my dir" -Command "git push"
+pwsh -File x.ps1
+powershell.exe -Command "git reset --hard"
+%% shells that run a script, whose own -c is the script's
+bash deploy.sh -c "prod eu"
+bash run.sh -exec "git push"
+bash deploy.sh --msg "a b"
+cmd /c "git add -A"
+cmd /c git push
+cmd.exe /c "npm publish"
+%% lead words and joins
+sudo git push
+sudo -u bob git push
+env FOO=1 git push
+FOO=1 git push
+time git push
+nohup git push &
+git push && npm publish
+git add -A && git commit -m x && git push
+cd x; git push
+git push | tee log
+(git push)
+rtk git push
+rtk bypass git push
+exec -a x git push
+ls -la

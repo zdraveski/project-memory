@@ -1,0 +1,148 @@
+%% Golden corpus for redact() and holdsSecret(): see test/golden.test.mjs for the format. All values are fake.
+%% curl -u: glued, spaced, long form, no password
+curl -u admin:Hunter2xSecret! https://api.example.com/v1/items
+curl -uadmin:Hunter2xSecret! https://api.example.com/v1/items
+curl --user admin:Hunter2xSecret! https://api.example.com/v1/items
+curl -u "admin:Hunter2xSecret!" https://api.example.com/v1/items
+curl -u admin https://api.example.com/v1/items
+curl -s -o /dev/null -w "%{http_code}" https://api.example.com/health
+curl -H "Authorization: Bearer @@GH@@" https://api.github.com/user
+curl -H 'Authorization: token @@GH@@' https://api.github.com/user
+curl -s -X POST -d '{"password":"Hunter2xSecret!"}' https://x.example.test/login
+curl -X POST https://hooks.example.test/T000/B000/@@SLACK@@ -d '{"text":"deployed"}'
+%% -u that is no user:password pair
+ps -uroot:wheel
+ps -u root -o pid,cmd
+docker run -uapp:app alpine id
+docker run -u app:app alpine id
+docker run -u 1000:1000 -e DB_PASSWORD=Hunter2xSecret! alpine env
+useradd -u1001:group bob
+useradd -u 1001 -g staff bob
+usermod -u 1002:staff bob
+%% sshpass: the password flag in each of its spellings
+sshpass -p Hunter2xSecret! ssh user@host uptime
+sshpass -pHunter2xSecret! ssh user@host uptime
+sshpass -p 'Hunter2xSecret!' ssh user@host uptime
+sshpass -d 3 -pHunter2xSecret! ssh user@host uptime
+sshpass -P assword: -pHunter2xSecret! ssh user@host uptime
+sshpass -f /tmp/pwfile rsync -prtv ./build/ user@host:/srv/app/
+sshpass -f /tmp/pwfile ssh -p 2222 user@host uptime
+sshpass -e ssh -p2222 user@host uptime
+sshpass -e rsync -e "ssh -p 2222" -av ./a user@host:/b
+%% database and cache clients
+mysql -u root -p'Hunter2xSecret!' -h db1 appdb
+mysql -uroot -pHunter2xSecret! appdb
+mysql -u root -p$DB_PASS appdb
+mysql -u root -p"$MYSQL_PWD" appdb
+mysql -u root -p'Hunter2xSecret!' -p$DB_PASS appdb
+mysql -u root -p appdb
+mysqldump -u root -pHunter2xSecret! appdb > dump.sql
+psql -h db1 -p 5432 -U app appdb
+PGPASSWORD=Hunter2xSecret! psql -h db1 -U app appdb
+redis-cli -a Hunter2xSecret! ping
+redis-cli -h cache -p 6379 -a Hunter2xSecret! get session:1
+redis-cli -h cache -p 6379 ping
+redis-cli -u redis://default:Hunter2xSecret!@cache:6379/0 ping
+mongosh "mongodb://app:Hunter2xSecret!@db1:27017/appdb"
+%% remote desktop
+xfreerdp /v:host /u:admin /p:Hunter2xSecret!
+xfreerdp /v:host /u:admin /p:'Hunter2xSecret!' /cert:ignore
+xfreerdp /v:host /u:admin /p:$RDP_PASS /cert:ignore
+xfreerdp /v:host /u:admin /cert:ignore
+%% backtick values
+openssl enc -aes-256-cbc -pass pass:`cat key.txt` -in a -out b
+openssl enc -aes-256-cbc -pass pass:Hunter2xSecret! -in a -out b
+echo `password=Hunter2xSecret!` >> notes.txt
+echo "password: `pwgen 16 1`"
+export TOKEN=`vault read -field=token secret/app`
+export API_KEY=`cat ~/.api_key`
+printf 'password=%s\n' `cat /run/secrets/pw`
+printf 'password=%s\n' Hunter2xSecret!
+Update the `password:` field and the `token=` param in settings.yml
+Set the `password` option to a long phrase and keep `api_key` out of the repo.
+The `secret:` key holds the value; the `token` is read from the environment.
+%% $(...) values
+export DB_PASSWORD=$(vault kv get -field=pw secret/db)
+export TOKEN=$(cat /run/secrets/token)
+password=$(pass show db)
+mysql -u root -p$(cat /run/secrets/pw) appdb
+curl -H "Authorization: Bearer $(gh auth token)" https://api.github.com/user
+%% JSON, escaped JSON, YAML
+{"token":"@@GH@@"}
+"{\"token\":\"@@GH@@\"}"
+"{\\\"password\\\":\\\"Hunter2xSecret!\\\"}"
+{"name":"password","value":"Hunter2xSecret!"}
+{"user":"app","password":"Hunter2xSecret!","host":"db1"}
+{"tokens": {"db": "hello1"}}
+password: Hunter2xSecret!
+api_key: "Hunter2xSecret!"
+- name: DB_PASSWORD␤  value: Hunter2xSecret!
+%% export, .env, shell and PowerShell assignments
+export DB_PASSWORD=Hunter2xSecret!
+export AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+export AWS_ACCESS_KEY_ID=@@AWS@@
+DB_PASSWORD="Hunter2xSecret!"
+API_KEY=Hunter2xSecret!
+SECRET_KEY_BASE=Hunter2xSecretBase64ishValue
+NODE_ENV=production
+PASSWORD_MIN_LENGTH=12
+TOKEN_LIMIT=100
+set PGPASSWORD=Hunter2xSecret!
+$env:GITHUB_TOKEN = "@@GH@@"
+setx API_TOKEN "@@GH@@"
+export SLACK_BOT_TOKEN=@@SLACK@@
+OPENAI_API_KEY=@@SK@@
+//registry.npmjs.org/:_authToken=@@NPM@@
+%% URLs and logins
+git remote add origin https://user:Hunter2xSecret!@github.com/o/r.git
+git clone https://x-access-token:@@GH@@@github.com/o/r.git
+git clone https://github.com/o/r.git
+docker login -u me -p Hunter2xSecret! registry.example.com
+docker login -u me --password Hunter2xSecret! registry.example.com
+docker login -u me --password-stdin registry.example.com
+gh auth login --with-token < token.txt
+ssh -i ~/.ssh/id_ed25519 user@host
+ssh -p 2222 user@host
+scp -P 2222 ./a user@host:/b
+wget --user=admin --password=Hunter2xSecret! https://files.example.test/a.zip
+htpasswd -b .htpasswd admin Hunter2xSecret!
+%% note and chat text
+Password is Hunter2xSecret! for the staging box
+The password for staging is stored in 1Password
+My PIN is 4821
+Remember to rotate the token next week
+the login password: correct horse battery staple
+Authorization: Basic dXNlcjpQYXNzMTIzNDU2
+Cookie: sessionid=abcdef0123456789; Path=/
+Run the tests, then push the branch and open a PR.
+The deploy token expires on Friday, ask ops for a new one.
+%% private tags: redact() and holdsSecret()
+<private>4821</private>
+<private>my pin is 4821</private>
+<private>␤4821␤</private>
+<private>␤PIN 4821
+- <private>␤4821
+1. <private>␤hunter2xSecret
+A note: <private>Hunter2xSecret!</private> inside prose
+<private/> 4821
+<PRIVATE>4821
+<private> tag 4821
+Typing <private> hides the turn from the journal.
+Typing <private> hides the turn from the journal.␤<private>␤4821
+Use `<private>` to keep a turn out of the journal.
+<private>x</private>
+<private>...</private>
+<private>your secret</private>
+<private> tag is new in 1.4.2
+the <private> tag is new in 1.4.2 and hides a turn
+Say <private> then the text; the tag ends at the end of the turn.
+%% plain commands and text that hold no secret
+git status
+git log --oneline -5
+npm test
+node tools/check.mjs
+ls -la /var/log
+grep -rn "password" src/
+echo hello world
+The password field is validated before the form is sent.
+Use a strong passphrase; never share a token.
