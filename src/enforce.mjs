@@ -169,9 +169,11 @@ export function lessonOf(text) {
     let indented = '', block = false, inMeta = false, kids = null; // kids: the indent of the keys directly under metadata:
     lines.forEach((l, at) => {
       // The lines of a `description: |` or `>` block are text, whatever they quote.
-      if (/^description:[ \t]*[>|]/.test(l)) { block = true; return; }
-      if (block && (/^[ \t]/.test(l) || !/\S/.test(l))) return;
+      // It may sit under metadata: too (indented); it ends at a line no deeper than its key.
+      if (block !== false && (!/\S/.test(l) || /^[ \t]*/.exec(l)[0].length > block)) return;
       block = false;
+      const d = /^([ \t]*)description:[ \t]*[>|]/.exec(l);
+      if (d) { block = d[1].length; return; }
       if (/\S/.test(l) && !/^[ \t]/.test(l)) { inMeta = /^metadata:[ \t]*$/.test(l); kids = null; } // Claude Code's memory writer moves the keys under metadata:
       else if (inMeta && kids === null && /\S/.test(l) && !/^[ \t]*(?:-|#)/.test(l)) kids = /^[ \t]*/.exec(l)[0];
       const m = /^([ \t]*)(applies_to|applies_when|instead|resolves):[ \t]*(.*)$/.exec(l);
