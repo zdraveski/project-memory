@@ -112,12 +112,12 @@ const OPTS_WITH_VALUE = ['-C', '-c', '--git-dir', '--work-tree', '--namespace', 
 // own leading options (`powershell -ExecutionPolicy Bypass -Command "..."`), else ''. The walk stops at the script (the first bare word)
 // or -File: what follows is the script's, so `bash deploy.sh -c "prod eu"` has no command. A valued option's next word is its value.
 const SHELL_VALUED = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file', '-executionpolicy', '-ep', '-workingdirectory', '-wd', '-windowstyle', '-w', '-outputformat', '-of', '-inputformat', '-if', '-configurationname', '-version', '-v', '-psconsolefile', '-custompipename', '-settingsfile', '-executiontimeout']);
-const shellCmd = (args) => {
+const shellCmd = (args, shell = '') => {
   for (let j = 0; j < args.length && /^(?:[-+]|\/c$)/i.test(args[j]); j++) {
     const t = args[j];
     if (SHELL_VALUED.has(t) || SHELL_VALUED.has(t.toLowerCase())) { if (!/^[-+]/.test(args[j + 1] ?? '-')) j++; continue; } // checked first: -ExecutionPolicy holds a c; -v of bash takes none, so a next word with a dash is no value
     if (/^(?:-[a-z]*c[a-z]*|-command|\/c)$/i.test(t)) return args[j + 1] ?? '';
-    if (/^-f(?:ile)?$/i.test(t)) break;
+    if (/^-f(?:ile)?$/i.test(t) && !(t === '-f' && !/pwsh|powershell/i.test(shell))) break; // a lone -f is -File of PowerShell, noglob of sh
   }
   return '';
 };
@@ -128,7 +128,7 @@ export function hits(rule, command) {
   let on = false, hit = false;
   for (const toks of segs) {
     let i = afterLead(toks);
-    if (!/^(?:.*[\\/])?git(?:\.exe)?$/i.test(toks[i++] ?? '')) { const q = /\s/.test(toks[i - 1] ?? '') ? toks[i - 1] : SHELL.test(toks[i - 1] ?? '') ? shellCmd(toks.slice(i)) : ''; if (q) { const n = hits(rule, q); on ||= n.on; hit ||= n.hit; } continue; }
+    if (!/^(?:.*[\\/])?git(?:\.exe)?$/i.test(toks[i++] ?? '')) { const q = /\s/.test(toks[i - 1] ?? '') ? toks[i - 1] : SHELL.test(toks[i - 1] ?? '') ? shellCmd(toks.slice(i), toks[i - 1]) : ''; if (q) { const n = hits(rule, q); on ||= n.on; hit ||= n.hit; } continue; }
     while (toks[i]?.startsWith('-')) i += OPTS_WITH_VALUE.includes(toks[i]) ? 2 : 1;
     if (toks[i] !== rule.on) continue;
     on = true;
@@ -165,32 +165,43 @@ export function lessonOf(text) {
     if (end === -1) return null;
     const f = front(t);
     if (f.tier === 'archive') return null;
-    const lines = t.slice(0, end).split('\n'), got = {};
-    let indented = '', block = false;
+    const lines = t.slice(0, end).split('\n'), top = {}, meta = {};
+    let indented = '', block = false, inMeta = false;
     lines.forEach((l, at) => {
       // The lines of a `description: |` or `>` block are text, whatever they quote.
       if (/^description:[ \t]*[>|]/.test(l)) { block = true; return; }
       if (block && (/^[ \t]/.test(l) || !/\S/.test(l))) return;
       block = false;
+      if (/\S/.test(l) && !/^[ \t]/.test(l)) inMeta = /^metadata:[ \t]*$/.test(l); // Claude Code's memory writer moves the keys under metadata:
       const m = /^([ \t]*)(applies_to|applies_when|instead|resolves):[ \t]*(.*)$/.exec(l);
       if (!m) return;
-      if (m[1]) indented ||= m[2]; else got[m[2]] ??= { v: m[3].trimEnd(), at };
+      if (!m[1]) top[m[2]] ??= { v: m[3].trimEnd(), at }; else if (inMeta) meta[m[2]] ??= { v: m[3].trimEnd(), at }; else indented ||= m[2];
     });
+    const got = { ...meta, ...top };
     if (f.type !== 'feedback' && !indented && !LESSON_KEYS.some((k) => k in got)) return null;
-    if (indented) return { bad: `write \`${indented}:\` at the start of a line, not indented or under metadata:` };
-    const words = (key) => {
+    if (indented) return { bad: `write \`${indented}:\` at the start of a line or under metadata:, not indented under another key` };
+    // The words of a key: a flow list, a block list or one value. Only applies_to takes quoted words, and a space only inside quotes.
+    const words = (key, quoted = false) => {
       const g = got[key];
       if (!g) return [];
       const v = g.v;
-      if (/["']/.test(v)) return { bad: `\`${key}\` has quotes; write the words bare` };
-      if (v === '') return /^[ \t]*-(?:[ \t]|$)/.test(lines.slice(g.at + 1).find((l) => /\S/.test(l)) ?? '') ? { bad: `\`${key}\` is a block list, which is not read; write a flow list like [a, b]` } : [];
-      if (v.startsWith('[') && !v.endsWith(']')) return { bad: `\`${key}\` list is not closed with ]` };
-      const w = /^\[.*\]$/.test(v) ? v.slice(1, -1).split(',').map((x) => x.trim()) : [v];
-      if (w.length === 1 && w[0] === '' && v.startsWith('[')) return [];
-      if (w.some((x) => !x || /\s/.test(x))) return { bad: `\`${key}\` holds an empty word or a word with a space` };
+      let w;
+      if (v === '') { // a block list: the `- word` lines below the key
+        w = [];
+        for (const l of lines.slice(g.at + 1)) { if (!/\S/.test(l)) continue; const m = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(l); if (!m) break; w.push((m[1] ?? '').trim()); }
+        if (!w.length) return [];
+      } else {
+        if (v.startsWith('[') && !v.endsWith(']')) return { bad: `\`${key}\` list is not closed with ]` };
+        w = /^\[.*\]$/.test(v) ? v.slice(1, -1).split(',').map((x) => x.trim()) : [v];
+        if (w.length === 1 && w[0] === '' && v.startsWith('[')) return [];
+      }
+      const q = w.map((x) => (quoted ? /^(["'])(.*)\1$/.exec(x) : null)); // a word in matching quotes: its inside
+      w = w.map((x, k) => q[k]?.[2] ?? x);
+      if (w.some((x, k) => !q[k] && /["']/.test(x))) return { bad: `\`${key}\` has quotes${quoted ? ' that do not wrap a whole word' : '; write the words bare'}` };
+      if (w.some((x, k) => !x || (!q[k] && /\s/.test(x)))) return { bad: `\`${key}\` holds an empty word or a word with a space` };
       return w.length > MAX ? { bad: `\`${key}\` holds more than ${MAX} words` } : w;
     };
-    const to = words('applies_to'), when = words('applies_when'), resolves = words('resolves');
+    const to = words('applies_to', true), when = words('applies_when'), resolves = words('resolves');
     for (const w of [to, when, resolves]) if (w.bad) return w;
     const odd = when.find((w) => !FAMILIES.includes(w));
     if (odd) return { bad: `\`applies_when\` word "${odd}" is not one of ${FAMILIES.join(', ')}` };
@@ -237,14 +248,15 @@ export function familyOf(command) {
   try {
     for (const toks of segments(command).map(tokens)) {
       const i = afterLead(toks), word = toks[i] ?? '', cmd = word.replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
-      const q = /\s/.test(word) ? word : SHELL.test(word) ? shellCmd(toks.slice(i + 1)) : '';
+      // A spaced path to git (`"C:\Program Files\Git\bin\git.exe" push`) is git, not a command line for a shell.
+      const q = /\s/.test(word) && !/^(?:[A-Za-z]:|[\\/]|\.{1,2}[\\/]|~)[^]*[\\/]git(?:\.exe)?$/i.test(word) ? word : SHELL.test(word) ? shellCmd(toks.slice(i + 1), word) : '';
       if (q) { familyOf(q).forEach((x) => out.add(x)); continue; }
       let args = toks.slice(i + 1); const stop = args.indexOf('--'); if (stop !== -1) args = args.slice(0, stop);
       let a = 0; if (cmd === 'git') while (args[a]?.startsWith('-')) a += OPTS_WITH_VALUE.includes(args[a]) ? 2 : 1;
       const skip = SUB_OPTS[cmd] ?? [], plain = []; // the words that are no option, and no value of one that takes a value (`kubectl -n x delete`)
       for (let k = 0; k < args.length; k++) if (args[k].startsWith('-')) { if (skip.includes(args[k])) k++; } else plain.push(args[k]);
       const rest = args.slice(a), sub = cmd === 'git' ? rest[0] : plain[0];
-      if (cmd === 'git' && sub === 'push') { out.add('push'); if (flag(rest, 'f', 'force')) out.add('destroy'); }
+      if (cmd === 'git' && sub === 'push') { out.add('push'); if (flag(rest, 'f', 'force') || rest.some((x) => /^--force-with-lease(?:=|$)/.test(x))) out.add('destroy'); } // a lease push rewrites history as --force does
       if (cmd === 'git' && sub === 'merge') out.add('merge');
       if (cmd === 'git' && sub === 'reset' && rest.includes('--hard')) out.add('destroy');
       if (cmd === 'git' && sub === 'clean' && flag(rest, 'f', 'force')) out.add('destroy');
