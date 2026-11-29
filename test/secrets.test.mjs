@@ -604,6 +604,20 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
       'git clone https://git@github.com/o/r.git', 'git clone ssh://git@host/r.git', 'git clone https://github.com/o/r.git', 'git clone https://deploy@host/r', 'git clone https://alice-the-builder@host/r', 'git clone git@github.com:o/r.git',
       'curl -u "$USER:$PASS" h', 'curl -u "$USER:" h', 'curl -u :$PASS h', 'curl -u "${USER}":"${PASS}" h', 'curl -u $USER: h', 'curl -s https://x.io/a', 'curl --user-agent x h',
     ]) ok(kept(s), `round 2 outside kept: ${s} -> ${redact(s)}`); }
+  // Round 3, AgentPulse's privacy corpus (Apache-2.0, internal/privacy/testdata): a key glued after a literal \n, \t or \r escape
+  // (echo -e, JSON, a source string) leaked, as the escape's letter hid the word start; and a password of plain words piped to sudo -S
+  // or passwd --stdin leaked, as the no-digit shortcut kept it (those readers take the first line of stdin as the password).
+  // Keys built from parts, so a push scanner does not take this file for a leak.
+  { const KEYS = ['AK' + 'IAUJZDE8GXD6NCF10E', 'gh' + 'p_qnsGpWLuqIA1id6Vw5DQL05HA064GiIjHGb3', 'xo' + 'xb-34782450400-bUGJmGEp7CgQ0PBQFI14zGtS', 'sk' + '_live_01T5GOBUSZGi6HWGK10Zb0RL',
+      'AI' + 'zaMrb9h-ImB-LK777pzNk8cL6j5IXAAjlsHUq', 'sk' + '-ant-api03-rvWdFrK9xiRGHOY32nfr5pyzPCB9t2039bicBTW5', 'gl' + 'pat-xQ3mZ8vK2nL5pR7tY9wB', 'o+hBKqFYY+kv5ZJr3J1TWDtkwtDDb/xHKas1VOqg',
+      'ey' + 'JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U'];
+    for (const k of KEYS) for (const esc of ['\\n', '\\t', '\\r', '\\\\n']) for (const s of [`echo -e "id${esc}${k}"`, `{"out":"line${esc}${k}${esc}"}`, `printf 'a${esc}${k}'`, `x = "${esc}${k}"`])
+      ok(!redact(s).includes(k), `round 3 escape cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+    for (const s of [`echo 'let me in now' | sudo -k -S whoami`, 'echo -n swordfish | passwd --stdin deploy', 'echo swordfish | sudo -S apt update', 'printf swordfish | sudo -S -v', 'echo "swordfish" | sudo --user=root -S id'])
+      ok(!/swordfish|let me in/.test(redact(s)), `round 3 piped cut: ${s} -> ${redact(s)}`);
+    for (const s of ['dir C:\\new\\tools\\readme.md', 'cd C:\\temp\\notes && ls', '"a\\nb\\tc\\rd"', 'print("done\\n")', "'x\\tnpm run test'", 'echo -e "line one\\nline two\\tend"', '{"msg":"ok\\nnext\\ttab"}',
+      'echo hello | sudo true', 'echo hello | cat', 'echo $PW | sudo -S id', 'echo "$PW" | passwd --stdin me', 'echo done | tee log.txt', 'echo y | sudo -S apt install x'])
+      ok(kept(s), `round 3 kept: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`); }
   // printf stays linear: 64 KB of statements is a pass over the text, not a pass of every rule per argument.
   redact('warm');
   for (const unit of [" printf 'password=%s' x", " printf 'pass=%s' hunter2", " printf 'password=%s' word", " printf 'token: %s' \"$(echo x)\"", " printf 'password=%s%s%s' a b c"]) {
@@ -625,7 +639,8 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     'curl -u ' + '='.repeat(60000), 'docker run -u ' + '='.repeat(60000), 'docker run --user ' + ' '.repeat(60000), 'usermod -u ' + '='.repeat(60000), 'docker run -u ' + 'a='.repeat(30000), '-u '.repeat(20000),
     'vault login ' + 'x '.repeat(3000), 'vault login ' + '-a '.repeat(3000), 'vault login ' + '-method x '.repeat(3000), 'vault login '.repeat(3000), 'curl ' + '-su '.repeat(3000), 'curl -' + 's'.repeat(3000) + 'u', 'curl ' + '-sSu a:b '.repeat(3000),
     'sshpass ' + '-pass '.repeat(3000), 'mysql ' + '--password=$(x '.repeat(3000), 'mysql ' + '--password=`x '.repeat(3000), 'mysql ' + '--password=$(x y)a '.repeat(3000),
-    'mysql ' + '--password=$(x)a '.repeat(3000), 'mysql ' + '-p$(x)a '.repeat(3000), 'mysql ' + '-p$('.repeat(3000), 'mysql ' + '-p"'.repeat(3000), 'mysql ' + '-p`'.repeat(3000), 'mysql ' + '-p"`x`"a '.repeat(3000), '7z ' + '-p$(x)'.repeat(3000), 'mysql ' + '-p$(' + 'x'.repeat(20000),
+    '\\n'.repeat(30000), 'a\\nb'.repeat(20000), '\\\\\\\\\\\\\\\\n'.repeat(6000), 'echo -e "' + 'x\\nAKIA'.repeat(6000), 'echo x | sudo '.repeat(3000) + '-S', 'echo x | ' + 'sudo -k '.repeat(3000) + '-S', 'echo x | passwd ' + '--stdi '.repeat(3000),
+    'mysql ' + '--password=$(x)a '.repeat(3000),'mysql ' + '-p$(x)a '.repeat(3000), 'mysql ' + '-p$('.repeat(3000), 'mysql ' + '-p"'.repeat(3000), 'mysql ' + '-p`'.repeat(3000), 'mysql ' + '-p"`x`"a '.repeat(3000), '7z ' + '-p$(x)'.repeat(3000), 'mysql ' + '-p$(' + 'x'.repeat(20000),
   ]) {
     const a = Date.now(); redact(s); const ms = Date.now() - a;
     ok(ms < 200, `hostile input is redacted in time: ${ms} ms for ${s.slice(0, 30)}...`);
