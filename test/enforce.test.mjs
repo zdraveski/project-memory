@@ -359,9 +359,7 @@ const L = (text) => lessonOf(text);
   ok(L(lnote('tier: archive\napplies_to: a/b\n')) === null && L(lnote('superseded-by: new.md\n')) === null && L(lnote('resolved-by: e3f1a2b4\ninstead: Use the lock helper.\n')) === null, 'an archived, superseded or resolved note is no lesson'); }
 { const bl = (keys, re, msg, opt) => { const g = L(lnote(keys, opt)); ok(g?.bad && re.test(g.bad), `${msg} (got ${JSON.stringify(g)})`); };
   bl('  applies_to: [a/b]\n', /start of a line/, 'an indented key');
-  bl('metadata:\n  applies_when: [push]\n', /start of a line/, 'a key under metadata:');
-  bl('applies_to: ["a/b"]\n', /quote/, 'a quoted applies_to'); bl("applies_when: ['push']\n", /quote/, 'a quoted applies_when'); bl('resolves: ["e3f1a2b4"]\n', /quote/, 'a quoted resolves');
-  bl('applies_to:\n  - src/a.mjs\n', /block list/, 'a block list');
+  bl("applies_when: ['push']\n", /quote/, 'a quoted applies_when'); bl('resolves: ["e3f1a2b4"]\n', /quote/, 'a quoted resolves');
   bl('applies_to: [a/1, a/2, a/3, a/4, a/5, a/6, a/7, a/8, a/9]\n', /more than 8/, 'nine words');
   bl('applies_to: [a/b\n', /not closed/, 'a list not closed');
   bl('applies_to: [a/b, , c/d]\n', /empty word or a word with a space/, 'an empty word'); bl('applies_to: a b\n', /empty word or a word with a space/, 'a word with a space');
@@ -468,5 +466,37 @@ ok(CACHE_V === 4, 'the cache version is 4');
   ok(lessonOf(`---\nname: n\ndescription: d\nmetadata:\n  instead: x\ntype: feedback\n---\n`)?.bad, 'an indented key outside a block is still bad'); }
 for (const f of ['-r', '-R', '-re', '-rec', '-Recurs', '-Recurse', '-RECURSE']) ok(F(`Remove-Item x ${f}`) === 'destroy', `Remove-Item ${f} is destroy`);
 for (const f of ['-Recursive', '-Force', '-Path', '-x', '-recurses']) ok(F(`Remove-Item x ${f}`) === '', `Remove-Item ${f} is not`);
+
+// 1.7.3 G2. E1: a shell's own flags before -c (a lone -f of bash is noglob) are skipped; for pwsh -f is -File and ends the search.
+for (const [c, f] of [['bash -f -c "git push"', 'push'], ['sh -f -c "git push --force"', 'push,destroy'], ['bash -fc "git push"', 'push'], ['bash -ec "git push"', 'push'], ['bash -e -f -c "git push"', 'push'], ['zsh -f -c "git merge x"', 'merge']]) {
+  ok(F(c) === f, `1.7.3 E1: familyOf(${c}) is ${f} (got ${F(c)})`);
+  ok(hits({ on: f.split(',')[0], has: [], unless: [] }, c).on, `1.7.3 E1: hits reads ${c}`);
+}
+for (const c of ['pwsh -f run.ps1 -Cluster "git push"', 'pwsh -File x.ps1 -c "git push"', 'bash -f x.sh "git push"']) ok(F(c) === '', `1.7.3 E1: familyOf(${c}) is none (got ${F(c)})`);
+// E2: a quoted first word that is a path ending in git(.exe) is git, not a command line for a shell.
+for (const [c, f] of [['"C:\\Program Files\\Git\\bin\\git.exe" push', 'push'], ['"C:\\Program Files\\Git\\cmd\\git" push --force', 'push,destroy'], ['"/opt/my tools/git" merge x', 'merge'], ['cd x && "C:\\Program Files\\Git\\bin\\git.exe" push', 'push']])
+  ok(F(c) === f, `1.7.3 E2: familyOf(${c}) is ${f} (got ${F(c)})`);
+ok(F('cmd /c "cd C:\\x\\git"') === '' && F('"echo push git"') === '', '1.7.3 E2: a quoted command line that ends in git is no git');
+ok(hits({ on: 'push', has: [], unless: [] }, '"C:\\Program Files\\Git\\bin\\git.exe" push').on, '1.7.3 E2: hits sees the quoted git.exe');
+// E3: a lease push is a force push, as --force and -f are.
+for (const c of ['git push --force-with-lease', 'git push --force-with-lease origin main', 'git push --force-with-lease=main:abc origin main', 'git push --force-if-includes --force-with-lease', 'git -C d push --force-with-lease'])
+  ok(F(c) === 'push,destroy', `1.7.3 E3: familyOf(${c}) is push,destroy (got ${F(c)})`);
+ok(F('git push --force-with-leased') === 'push' && F('git clean --force-with-lease') === '', '1.7.3 E3: only a git push, only the lease word');
+// Item 55: lesson keys under metadata: are read (flow list, block list, scalar), quoted words and words with a space in applies_to.
+const meta = (inner) => `---\nname: Write through the lock\ndescription: Write through replaceIfUnchanged under withLock.\nmetadata:\n${inner}  type: feedback\n---\n\nbody\n`;
+{ const a = L(meta('  applies_to: [src/a.mjs, docs/]\n  applies_when: [push]\n  instead: Use the lock helper always.\n  resolves: [e3f1a2b4]\n'));
+  ok(a?.lesson && a.lesson.to.join() === 'src/a.mjs,docs/' && a.lesson.when.join() === 'push' && a.lesson.instead === 'Use the lock helper always.' && a.lesson.resolves.join() === 'e3f1a2b4', `1.7.3 55: keys under metadata: are read (got ${JSON.stringify(a)})`);
+  const b = L(meta('  applies_to:\n    - src/a.mjs\n    - "reports/Analyzed URLs.md"\n  applies_when:\n    - push\n    - merge\n  originSessionId: c1d7a5d9\n  modified: 2026-11-29\n'));
+  ok(b?.lesson && b.lesson.to.join('|') === 'src/a.mjs|reports/Analyzed URLs.md' && b.lesson.when.join() === 'push,merge', `1.7.3 55: a block list under metadata: is read (got ${JSON.stringify(b)})`);
+  const c = L(`---\nname: n\ndescription: d\ntype: feedback\napplies_to:\n  - a/b.md\n- c/d.md\napplies_when: [push]\n---\n`);
+  ok(c?.lesson?.to.join() === 'a/b.md,c/d.md' && c.lesson.when.join() === 'push', `1.7.3 55: a top-level block list is read too (got ${JSON.stringify(c)})`);
+  ok(L(meta("  applies_to: ['x/Some File.md', \"y/z.md\"]\n"))?.lesson?.to.join('|') === 'x/Some File.md|y/z.md', '1.7.3 55: quoted words in a flow list, a space inside quotes');
+  ok(L(meta('  applies_to: "reports/Analyzed URLs.md"\n'))?.lesson?.to.join() === 'reports/Analyzed URLs.md', '1.7.3 55: one quoted scalar with a space');
+  ok(L(`---\nname: n\ndescription: d\ntype: feedback\napplies_to: [a/b]\nmetadata:\n  applies_to: [x/y]\n---\n`)?.lesson?.to.join() === 'a/b', '1.7.3 55: a top-level key wins over the same key under metadata:');
+  ok(L(meta('  applies_to: [x/y]\n'))?.lesson?.to.join() === 'x/y' && L(meta('  tier: archive\n  applies_to: [x/y]\n')) === null && L(meta('  resolved-by: e3f1a2b4\n  applies_to: [x/y]\n')) === null, '1.7.3 55: an archived or resolved note under metadata: is no lesson');
+  ok(L(`---\nname: n\ndescription: d\ntype: feedback\nother:\n  applies_to: [x/y]\n---\n`)?.bad?.includes('start of a line'), '1.7.3 55: a key indented under something other than metadata: is still bad');
+  for (const [k, re] of [['  applies_when: ["push"]\n', /quote/], ['  resolves: ["e3f1a2b4"]\n', /quote/], ['  applies_to: [a b]\n', /space/], ['  applies_to: ["a/b, c]\n', /quote/], ['  applies_to: [/etc/x]\n', /relative/]]) ok(re.test(L(meta(k))?.bad ?? ''), `1.7.3 55: ${k.trim()} is still bad (got ${JSON.stringify(L(meta(k)))})`);
+  const q = proj(); writeFileSync(join(q.st, 'm.md'), meta('  applies_to:\n    - src/a.mjs\n')); const n = notesOf(q.st, { write: false }).find((x) => x.file === 'm.md');
+  ok(n?.l?.lesson?.to.join() === 'src/a.mjs', `1.7.3 55: notesOf gives the lesson of a note with keys only under metadata: (got ${JSON.stringify(n)})`); }
 
 console.log(`enforce: ${checks} checks passed`);

@@ -2,6 +2,13 @@
 
 ## 1.7.3 (2026-11-29)
 
+### Lessons and enforcement
+
+- **`bash -f -c "git push"` is read as a push.** A lone `-f` before `-c` is the noglob flag of bash, sh and zsh and is skipped; for PowerShell, where `-f` is `-File`, the search still stops there.
+- **A quoted path to git with a space, `"C:\Program Files\Git\bin\git.exe" push`, is git.** It was read as a command line for a shell, so it had no family.
+- **`git push --force-with-lease` counts as a force push** (push and destroy), as `--force` and `-f` already did.
+- **Lesson keys under `metadata:` are read.** `applies_to`, `applies_when`, `instead` and `resolves` are found there, where Claude Code's memory writer moves them, and N07 no longer fires for them. A block list (`- a/b.md`) is read, under `metadata:` or at the top. `applies_to` accepts quoted words, so `"reports/Analyzed URLs.md"` works; a bare word with a space is still refused.
+
 ## 1.7.2 (2026-11-29)
 
 A bug-fix release: more password shapes are cut before they reach the journal, a note that only names the private tag is snapshotted again, lessons start for `.exe` commands, `kubectl -n x delete` and scripts with spaced arguments, the handoff keeps its lines and its daily copy, and the stale check reads non-ASCII paths and globs.
