@@ -520,4 +520,16 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   ok(!redact('curl -u me:S3cr3tpass1 https://x.io').includes('S3cr3tpass1'), "curl's -u is still cut");
 }
 
+// 1.7.3: the sshpass option walk let one `-fx` match two ways, so a run of them backtracked without end. Each option now
+// matches one way only, at most 10 of them.
+{
+  for (const s of ['sshpass ' + '-fx '.repeat(3000), 'sshpass ' + '-f x '.repeat(3000) + '-p', 'sshpass ' + '-vx '.repeat(3000) + '-p']) {
+    const a = Date.now(); redact(s); const ms = Date.now() - a;
+    ok(ms < 2000, `a long run of sshpass options is redacted in time: ${ms} ms for ${s.slice(0, 24)}...`);
+  }
+  for (const [s, keep] of [['sshpass -d 3 -p Hunter2xSecret! ssh h', false], ['sshpass --verbose -p Hunter2xSecret! ssh h', false], ['sshpass -f/tmp/pw -pHunter2xSecret! ssh h', false], ['sshpass -e ssh -p 2222 h', true]]) {
+    ok(redact(s).includes(keep ? '2222' : '[redacted]') && !redact(s).includes('Hunter2xSecret!'), `sshpass after the walk fix: ${s} -> ${redact(s)}`);
+  }
+}
+
 console.log(`secrets.test.mjs: ${checks} checks passed`);
