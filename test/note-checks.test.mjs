@@ -238,4 +238,13 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
   eq(adds(old, old, 'n.md').filter((f) => f.code === 'A01'), [], 'an unchanged note gives no new A01');
   ok(adds('', `my pin: ${O}\n\n\n4821\n`, 'n.md').some((f) => f.code === 'A01'), 'a value after blank lines is still a span'); }
 
+// Fix 2: the 4 words of a tail after a plain first sentence must each be plain letters (a stop after them is fine) or a version or date shape; a value in any of them is a span, as in 1.7.3. A domain
+// tail excuses it only when the rest of the line is plain words.
+{ const O = '<' + 'private>', V = 'it is in the vault.';
+  for (const tail of [`Code: ${VAL} and more`, `A ${VAL} b c`, `Is ${VAL} ok yes`, 'Pin, 4821 7730 9911', 'Pin; 4821 7730 9911', `x.io ${VAL}`, `see x.io, then ${VAL}`]) {
+    const t = `Login: ${O} ${V} ${tail}`;
+    ok(holdsSecret(t), `a value in the tail is a span: ${JSON.stringify(t)}`); eq(codes(t), ['A01:private-span'], `reported as a span: ${JSON.stringify(t)}`); }
+  for (const tail of ['Since 1.4.2 it also hides links', 'See v1.4.2 and 2026-12-03 for more', 'x.io is the site for it', 'docs.example.org: the page here'])
+    ok(!holdsSecret(`Typing ${O} hides the turn from the journal. ${tail}`), `plain words, a version or a date in the tail are kept: ${JSON.stringify(tail)}`); }
+
 console.log(`note-checks: ${checks} checks passed`);

@@ -552,10 +552,14 @@ const sentence = (s) => /^[\sA-Za-z,.;:'"()-]+$/.test(s) && s.trim().split(/\s+/
 // plain first one ("<private> keeps this out of the files. 4821") passes.
 // Review fix: only when what follows that sentence is itself 4 words or more, or starts with a path or a link ("<private> the code is below. 4821 7730" has a 2-word tail: the value). shortcut: a value
 // of 4 words or more, or one that looks like a path or a link, after a plain first sentence passes.
+// Round 4: each of the 4 words is plain letters (a stop, a bracket or a quote around them is fine), a version or date shape (`1.4.2`, `v1.4.2`, `2026-12-03`) or a path to a file or folder (`docs/a.md`), else the value may be one of them (`Code: Hunt3r!x9q and more`, `Pin, 4821 7730 9911`);
+// a domain is followed by a slash and more, or by nothing but plain words.
+const PLAIN = String.raw`["'(]*(?:[A-Za-z]+(?:['-][A-Za-z]+)*|v?\d+(?:[.-]\d+)+|[\w.~-]*\/[\w.~/-]*(?:\.[A-Za-z]{1,5}(?::\d{1,5})?|\/))[)"']*[:,;.!?]*`;
+const TAIL4 = new RegExp(String.raw`^\s*${PLAIN}(?:\s+${PLAIN}){3}`), TAILDOM = new RegExp(String.raw`^\s*(?:[A-Za-z][\w+.-]{1,10}:\/\/|[\w.~-]*[\\/]\S|[A-Za-z][\w-]*\.[A-Za-z]{2,5}(?:\/|:?(?:\s+${PLAIN})*\s*$))`);
 const first = (r) => {
   const i = r.search(/[.!?](?=\s|$)/); if (i < 0) return r;
   const tail = r.slice(i + 1);
-  return /^\s*$/.test(tail) || /^\s*[A-Za-z][a-z]*[:,;]?(?:\s+\S+){3}/.test(tail) || /^\s*(?:[A-Za-z][\w+.-]{1,10}:\/\/|[\w.~-]*[\\/]\S|[A-Za-z][\w-]*\.[A-Za-z]{2,5}(?=[\s/:]|$))/.test(tail) ? r.slice(0, i + 1) : r;
+  return /^\s*$/.test(tail) || TAIL4.test(tail) || TAILDOM.test(tail) ? r.slice(0, i + 1) : r;
 };
 // 1.8.0 step 7: an opener in the middle of a line whose line goes on with only a closing bracket or quote ("(keys by prefix, password=..., <private>)") names the tag: no value follows it.
 // A bare opener (nothing after it) stays a span, as does one that starts its line: the secret may be on the next line.
