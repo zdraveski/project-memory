@@ -219,4 +219,8 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
   for (const t of ['v1.0.5 = 1e37e99: clip() redacts secrets (keys by prefix, password=..., <private>)', 'v1.0.5 = 1e37e99: clip() redacts secrets (keys by prefix, password=..., <private>)\nthe next line is plain prose\nmore', 'v1.0.5 = 1e37e99: clip() redacts secrets (keys by prefix, password=..., <private>)\n\ndone\n',
     'v1.0.6 = 0a1b2c3: clip() hides turns (a b 100k, c d): <private> answer withheld, <private-session>\n- next item here', 'The tag is typed as "<private>".\nThen the note goes on with words.', 'The tag is typed as "<private>".\n---\nx']) ok(!holdsSecret(t) && codes(t).length === 0, `a mention with plain prose below stays quiet: ${JSON.stringify(t)}`); }
 
+// Fix 5: the prose prefix of a hyphenated value is lowercase letters (`per-audit`); a capital after the hyphen or in the prefix (`re-Swordfish`, `SELF-Destruct`) is a password.
+{ for (const t of ['audit pass: re-Swordfish', 'same pass: SELF-Destruct', 'all pass: anti-Hunter', 'final pass = co-Pilot']) leak(t, 'a capitalised hyphenated value after a pass noun');
+  for (const t of ['audit pass: per-audit', 'same pass: non-blocking', 'the audit-speed pass: per-audit fetch cache', 'final pass = post-merge']) hush(t, 'a lowercase prose prefix and word stays quiet'); }
+
 console.log(`note-checks: ${checks} checks passed`);

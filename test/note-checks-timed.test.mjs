@@ -46,5 +46,8 @@ for (const [what, make] of [['an opener closing a bracket, then 100,000 blank li
   ['an opener closing a bracket, then 50,000 blank lines of blanks', (i) => `x (a b <private>)${' \n'.repeat(50000)}run ${i}\n`], ['5,000 mentions each followed by a token with a digit', (i) => `${'x (a b <private>)\na1\n'.repeat(5000)}run ${i}\n`],
   ['an opener closing a bracket, then 100,000 characters in one token', (i) => `x (a b <private>)\n${'a'.repeat(100000)}\nrun ${i}\n`]]) {
   const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
+for (const [what, make] of [['5,000 lines of "audit pass: re-" and 50 letters', (i) => `${('audit pass: re-' + 'a'.repeat(50) + '\n').repeat(5000)}run ${i}\n`], ['"audit pass: re-" and 100,000 letters', (i) => `audit pass: re-${'a'.repeat(100000)}\nrun ${i}\n`],
+  ['"audit pass: re-" and 100,000 capitals', (i) => `audit pass: re-${'A'.repeat(100000)}\nrun ${i}\n`], ['20,000 "audit-x pass: " noun runs', (i) => `${'audit-x pass: '.repeat(20000)}\nrun ${i}\n`]]) {
+  const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
 
 console.log(`note-checks-timed: ${checks} checks passed`);
