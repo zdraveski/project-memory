@@ -332,7 +332,7 @@ tier();
   // doctor: one line for the enforce hook of the plugin copy that runs, even when memory is off.
   const efHome = join(home, '.claude', 'plugins', 'cache', 'ef', '1.4.0');
   mkdirSync(join(efHome, 'hooks'), { recursive: true }); mkdirSync(join(efHome, 'src'));
-  const EF = ['enforce-hook.mjs', 'enforce.mjs', 'note-checks.mjs', 'store.mjs', 'secrets.mjs', 'timing.mjs', 'handoff-log.mjs', 'text.mjs', 'privacy.mjs', 'transcript.mjs', 'run-records.mjs', 'recall-hook.mjs', 'recall.mjs', 'sessions.mjs'];
+  const EF = ['enforce-hook.mjs', 'enforce.mjs', 'note-checks.mjs', 'store.mjs', 'secrets.mjs', 'timing.mjs', 'handoff-log.mjs', 'text.mjs', 'privacy.mjs', 'transcript.mjs', 'run-records.mjs', 'recall-hook.mjs', 'recall.mjs', 'sessions.mjs', 'switches.mjs'];
   for (const f of EF) writeFileSync(join(efHome, 'src', f), readFileSync(tool(`src/${f}`)));
   writeFileSync(join(efHome, 'hooks', 'hooks.json'), readFileSync(join(ROOT, 'hooks', 'hooks.json')));
   installed('project-memory@project-memory', efHome, { source: 'github', repo: 'zdraveski/project-memory' });
@@ -342,6 +342,21 @@ tier();
   ok(logged() === beforeDoc, 'doctor: its empty hook calls write no .timing line');
   process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1';
   try { ok(/^ok +the enforce and recall hooks run/m.test(await doc()), 'doctor: the line shows when memory is off'); } finally { delete process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY; }
+  // 1.8.0 step 5 (check 27): doctor sends the hook a Write of a fake key into a note path and wants a deny back.
+  ok(/^ok +the enforce and recall hooks run and are wired \(PreToolUse\); the write barrier answers$/m.test(await doc()), `doctor: a good copy says the barrier answers (got ${await doc()})`);
+  process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1';
+  try { ok(/the write barrier answers/.test(await doc()), 'doctor: the barrier answers even when auto memory is off in the parent env'); } finally { delete process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY; }
+  process.env.PROJECT_MEMORY_BARRIER = 'watch';
+  try { const w = await doc(); ok(/^ok [^\n]*the write barrier answers; note: PROJECT_MEMORY_BARRIER=watch/m.test(w) && !/^PROBLEM[^\n]*barrier/m.test(w), `doctor: the user's own watch mode is a note, not a problem (got ${w})`); } finally { delete process.env.PROJECT_MEMORY_BARRIER; }
+  process.env.PROJECT_MEMORY_BARRIER = '0';
+  try { const w = await doc(); ok(/the write barrier answers; note: PROJECT_MEMORY_BARRIER=0/.test(w) && !/^PROBLEM[^\n]*barrier/m.test(w), `doctor: the user's own barrier off is a note, not a problem (got ${w})`); } finally { delete process.env.PROJECT_MEMORY_BARRIER; }
+  { // A copy with note-checks.mjs missing: the hook fails open, which doctor must say.
+    const nc = join(efHome, 'src', 'note-checks.mjs'), ncText = readFileSync(nc);
+    rmSync(nc);
+    const d = await cli('doctor');
+    ok(/^PROBLEM the write barrier does not answer/m.test(d.stdout) && d.status === 1, `doctor: no note-checks.mjs is a PROBLEM and exit 1 (got ${d.status} ${d.stdout})`);
+    writeFileSync(nc, ncText);
+  }
   const hookFile = join(efHome, 'src', 'enforce-hook.mjs'), good = readFileSync(hookFile);
   writeFileSync(hookFile, 'process.exitCode = 1;\n');
   ok(/^PROBLEM [^\n]*enforce hook[^\n]*exit code 1/m.test(await doc()), 'doctor: a hook that exits 1 is a problem');
@@ -1159,9 +1174,11 @@ again ${key2}
   // The enforce hook: its file, its two hook groups, then what it does for an empty call.
   // This fixture is flat, as a pre-1.5.6 copy is: doctor reads it as well as a src/ one (above).
   const hooks = join(at, 'hooks', 'hooks.json'), hook = join(at, 'enforce-hook.mjs'), enf = (env) => doctor(env).stdout.split('\n').find((l) => /enforce hook|hooks\.json in/.test(l)) ?? '';
+  // A stub that answers the barrier probe (a Write into a note path gets a deny) and is silent for the empty calls.
+  const answers = "let t = ''; process.stdin.on('data', (c) => { t += c; }).on('end', () => { if (t.includes('Write')) console.log(JSON.stringify({ hookSpecificOutput: { permissionDecision: 'deny' } })); });";
   writeFileSync(hooks, '{}');
   ok(/^PROBLEM .*enforce-hook\.mjs is missing: the enforce hook cannot run/.test(enf()), `no enforce-hook.mjs is said (got ${enf()})`);
-  writeFileSync(hook, '');
+  writeFileSync(hook, answers);
   for (const [json, what, text] of [['{ not json', 'a hooks.json that is not JSON', 'has no PreToolUse group'], ['{}', 'a hooks.json with no hooks', 'has no PreToolUse group'], ['{"hooks":{}}', 'no groups', 'has no PreToolUse group'], ['{"hooks":{"PreToolUse":[]}}', 'an empty PreToolUse', 'has no PreToolUse group'],
     ['{"hooks":{"PreToolUse":[{"matcher":"Edit|Write"}]}}', 'no SubagentStop', 'has no SubagentStop group'], ['{"hooks":{"PreToolUse":[{"matcher":"Edit|Write"}],"SubagentStop":[]}}', 'an empty SubagentStop', 'has no SubagentStop group'],
     ['{"hooks":{"PreToolUse":[{"matcher":"Edit|Write"}],"SubagentStop":[1]}}', 'no PostToolUseFailure', 'has no PostToolUseFailure group'], ['{"hooks":{"PreToolUse":[{"matcher":"Edit|Write"}],"SubagentStop":[1],"PostToolUseFailure":[]}}', 'an empty PostToolUseFailure', 'has no PostToolUseFailure group']]) {
@@ -1179,7 +1196,7 @@ again ${key2}
     ok(enf({ PROJECT_MEMORY_LESSONS: '1' }).startsWith('PROBLEM') && enf({ PROJECT_MEMORY_LESSONS: '0' }).startsWith('ok'), 'the switch is read as lessonsOn reads it (1 on, 0 off)');
   }
   writeFileSync(hooks, '{"hooks":{"PreToolUse":[{"matcher":"Edit|Write"}],"SubagentStop":[1],"PostToolUseFailure":[1]}}');
-  ok(/^ok +the enforce and recall hooks run and are wired \(PreToolUse\)$/m.test(doctor().stdout), 'a hook that prints nothing and exits 0 is fine');
+  ok(/^ok +the enforce and recall hooks run and are wired \(PreToolUse\); the write barrier answers$/m.test(doctor().stdout), 'a hook that prints nothing on empty calls and refuses the probe is fine');
   // 1.7.0 H2: a Bash group with the git filters only (a pre-1.7.0 copy) is a problem while `command` is on (the default), a note once it is off; the real file is fine.
   writeFileSync(hooks, '{"hooks":{"PreToolUse":[{"matcher":"Bash|PowerShell","hooks":[{"if":"Bash(git *)"},{"if":"PowerShell(git *)"}]},{"matcher":"Edit|Write"}],"SubagentStop":[1],"PostToolUseFailure":[1]}}');
   ok(enf().startsWith('PROBLEM') && enf().includes('is missing') && enf({ PROJECT_MEMORY_LESSONS: '-command' }).startsWith('ok') && enf({ PROJECT_MEMORY_LESSONS: '-command' }).includes('PROJECT_MEMORY_LESSONS=command turns them on'), `git filters only: a problem, a note with -command (got ${enf()})`);
@@ -1192,7 +1209,7 @@ again ${key2}
   writeFileSync(hooks, JSON.stringify(shipped));
   ok(enf().startsWith('PROBLEM') && enf().includes('PowerShell(*publish*)') && !enf().includes('Bash(*publish*)'), `one shipped filter missing is named (got ${enf()})`);
   writeFileSync(hooks, readFileSync(new URL('../hooks/hooks.json', import.meta.url), 'utf8'));
-  ok(/^ok +the enforce and recall hooks run and are wired \(PreToolUse\)$/m.test(doctor().stdout), 'the real hooks.json is wired');
+  ok(/^ok +the enforce and recall hooks run and are wired \(PreToolUse\); the write barrier answers$/m.test(doctor().stdout), 'the real hooks.json is wired');
   writeFileSync(hooks, '{"hooks":{"PreToolUse":[{"matcher":"Edit|Write"}],"SubagentStop":[1],"PostToolUseFailure":[1]}}');
   writeFileSync(hook, 'console.log("noise");');
   ok(/^PROBLEM the enforce hook printed output for an empty call \(noise\): it must print nothing$/m.test(doctor().stdout), 'a hook that prints for an empty call is a problem');
@@ -1203,7 +1220,7 @@ again ${key2}
   const speaksFor = (word, say) => `let t = ''; process.stdin.on('data', (c) => { t += c; }).on('end', () => { if (t.includes('${word}')) console.log('${say}'); });`;
   writeFileSync(hook, speaksFor('Bash', 'risky noise'));
   ok(/^PROBLEM the enforce hook printed output for an empty call \(risky noise\): it must print nothing$/m.test(doctor().stdout), 'a hook that prints for a shell call with no command is a problem');
-  writeFileSync(hook, '');
+  writeFileSync(hook, answers);
   writeFileSync(join(at, 'recall-hook.mjs'), speaksFor('PostToolUseFailure', 'failure noise'));
   ok(/^PROBLEM the recall hook printed output for an empty call \(failure noise\): it must print nothing$/m.test(doctor().stdout), 'a hook that prints for a failure with no command is a problem');
   writeFileSync(join(at, 'recall-hook.mjs'), "let t = ''; process.stdin.on('data', (c) => { t += c; }).on('end', () => { if (t.includes('PostToolUseFailure')) process.exitCode = 4; });");
@@ -1211,7 +1228,7 @@ again ${key2}
   writeFileSync(join(at, 'recall-hook.mjs'), '');
   writeFileSync(hook, 'process.exit(3);');
   ok(/^PROBLEM the enforce hook failed an empty call \(exit code 3\): /m.test(doctor().stdout), 'a hook that exits 3 is a problem, with its code');
-  writeFileSync(hook, 'setTimeout(() => {}, 6000);');
+  writeFileSync(hook, answers + 'setTimeout(() => {}, 6000);');
   ok(/^ok +the enforce and recall hooks run and are wired/m.test(doctor().stdout), 'a hook slow to start (6 s) is not a problem');
   // Past the 15 s limit: a note, and the recall hook is still checked.
   const starts = join(h.home, 'starts');
