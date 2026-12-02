@@ -597,6 +597,8 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   refused(r, 'an Edit with the probed payload shape');
   // Round 2 of the review of step 7: an opener that is blank to the end of its line holds the value on the next line, and the barrier refuses it (made-up values).
   for (const t of ['my pin: <private>\n4821', 'my pin: <private>   \n4821', 'Login: <private>\nHunt3r!x9q', '<private>\nHunt3r!x9q']) refused(run(q.write(q.file('bl.md'), `# n\n${t}\n`), NO_LESSONS), `a blank-ended opener, ${JSON.stringify(t)}`);
+  for (const t of ['Bank login (see below <private>)\nHunt3r!x9q', 'password typed as "<private>".\nHunt3r!x9q', 'Login [creds <private>]\nHunt3r!x9q', "my pin 'is <private>'.\n4821"]) refused(run(q.write(q.file('bl.md'), `# n\n${t}\n`), NO_LESSONS), `a closed mention with the value below, ${JSON.stringify(t)}`);
+  quiet(run(q.write(q.file('bl.md'), '# n\nv1.0.5: clip() redacts secrets (keys by prefix, password=..., <private>)\nthe note goes on in words\n'), NO_LESSONS), 'a mention of the tag with prose below');
   // 11. Not a note of a store: nothing.
   const repoNote = join(home, 'repo', 'docs', 'memory', 'n.md'); mkdirSync(join(home, 'repo', 'docs', 'memory'), { recursive: true });
   mkdirSync(join(q.store, 'journal'), { recursive: true });

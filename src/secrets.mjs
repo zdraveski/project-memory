@@ -559,6 +559,9 @@ const first = (r) => {
 // Also: plain words with no digit or symbol, then another tag's name (`<private-session>`) and nothing more: a line that lists tags ("<private> answer withheld, <private-session>").
 // Review fix: only `<private-session>` is that name (`<private-end>` is a value); a closing bracket counts only when it closes a bracket opened on this line with words between it and the opener
 // (`(keys, <private>)`; `(<private>)`, `Login: <private>)` are spans), and a closing quote only when words come before it and a stop after it (`typed as "<private>".`; a bare `"<private>"` is a span).
+// Round 2: none of it excuses an opener when the next non-blank line is one token with a digit or symbol (`Bank login (see below <private>)` then `Hunt3r!x9q`): that token is the value.
+const BELOW = /\n(?:[ \t\r]*\n)*[ \t]*(\S+)[ \t\r]*(?=\n|$)/y;
+const valueBelow = (t, at) => { BELOW.lastIndex = at; const m = BELOW.exec(t); return !!m && /[^A-Za-z.,;:'"()[\]{}-]/.test(m[1]); };
 const openBracket = (h) => { const st = []; for (let i = 0; i < h.length; i++) { const c = h[i]; if (c === '(' || c === '[' || c === '{') st.push(i); else if (c === ')' || c === ']' || c === '}') st.pop(); } return st.length ? h.slice(st.at(-1) + 1) : null; };
 const closed = (s, head = '') => {
   const m = /^(["'`]*)([)\]}]*)([.,;:!?]*)\s*$/.exec(s), h = head.slice(-200);
@@ -578,7 +581,7 @@ export const holdsSecret = (t) => {
   if (open >= 0 && !mention(t.slice(open)) && ends.some(([s, e]) => {
     if (e < open) return false;
     const head = t.slice(t.lastIndexOf('\n', s - 1) + 1, s);
-    return /^\s*(?:[-*+>]|\d+[.)])?\s*$/.test(head) || !((r) => sentence(first(r)) || closed(r, head))(t.slice(e).split('\n', 1)[0]);
+    return /^\s*(?:[-*+>]|\d+[.)])?\s*$/.test(head) || !((r) => sentence(first(r)) || closed(r, head) && !valueBelow(t, e + r.length))(t.slice(e).split('\n', 1)[0]);
   })) return true;
   const n = t.replace(TAG, (_, c, a) => ` ${a.replace(/\/\s*$/, '')} `); return redact(n) !== n;
 };

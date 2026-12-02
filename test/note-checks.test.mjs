@@ -213,4 +213,10 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
 { for (const t of [`<password>${VAL}<br>`, `<password>${VAL} <!-- x -->`, `<token>${VAL}<token>`, `<pwd>${VAL}<pwd>`, `<token>${VAL}<br/>`, `<secret>${VAL}<br>and more`]) ok(holdsSecret(t) && redact(t) !== t && !redact(t).includes(VAL), `an XML value before a non-closing tag is cut: ${JSON.stringify(t)}`);
   for (const t of ['<token> ... <token>', '<token> and <token>', '<pwd> and <pwd>', 'use <token> and <token> twice']) hush(t, 'two placeholders on a line, or a plain word before a tag, stay quiet'); }
 
+// Fix 4: a bracket, quote or tag-name tail after the opener names the tag only when the next non-blank line is no single token holding a digit or symbol (that token is the value).
+{ for (const t of [`Bank login (see below <private>)\n${VAL}`, `password typed as "<private>".\n${VAL}`, `Login [creds <private>]\n${VAL}`, "my pin 'is <private>'.\n4821", `Bank login (see below <private>)\n\n  ${VAL}  \n`, `v1.0.6: <private> answer withheld, <private-session>\n${VAL}`]) {
+    ok(holdsSecret(t) && codes(t).join() === 'A01:private-span', `a value on the line below the mention is a span: ${JSON.stringify(t)}`); }
+  for (const t of ['v1.0.5 = 1e37e99: clip() redacts secrets (keys by prefix, password=..., <private>)', 'v1.0.5 = 1e37e99: clip() redacts secrets (keys by prefix, password=..., <private>)\nthe next line is plain prose\nmore', 'v1.0.5 = 1e37e99: clip() redacts secrets (keys by prefix, password=..., <private>)\n\ndone\n',
+    'v1.0.6 = 0a1b2c3: clip() hides turns (a b 100k, c d): <private> answer withheld, <private-session>\n- next item here', 'The tag is typed as "<private>".\nThen the note goes on with words.', 'The tag is typed as "<private>".\n---\nx']) ok(!holdsSecret(t) && codes(t).length === 0, `a mention with plain prose below stays quiet: ${JSON.stringify(t)}`); }
+
 console.log(`note-checks: ${checks} checks passed`);

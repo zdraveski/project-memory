@@ -58,7 +58,9 @@ const cutTags = (t) => {
     // shortcut: places() compares the opener's line only, so a second value under an opener already in the old note is not new.
     const nl = t.indexOf('\n', end), to = c < closers.length ? closers[c].index + closers[c][0].length : nl === -1 || /^[ \t]*$/.test(t.slice(end, nl)) ? t.length : nl;
     // Judged from the start of its line: what stands before the tag excuses a mention (secrets.mjs:533-535), as holdsSecret does on the whole note.
-    spans.push({ at: m.index, text: t.slice(t.lastIndexOf('\n', m.index - 1) + 1, to) }); cut += t.slice(last, m.index) + blank(t.slice(m.index, to)); last = to;
+    // An opener with no closer is also judged with its next non-blank line (a mention that closes a bracket, then a token with a digit: that token is the value, secrets.mjs valueBelow); the cut still ends at `to`.
+    const below = c >= closers.length && to === nl ? /\n(?:[ \t]*\n)*[^\n]*/y : null; if (below) below.lastIndex = to;
+    spans.push({ at: m.index, text: t.slice(t.lastIndexOf('\n', m.index - 1) + 1, below ? to + (below.exec(t)?.[0].length ?? 0) : to) }); cut += t.slice(last, m.index) + blank(t.slice(m.index, to)); last = to;
   }
   return { cut: cut + t.slice(last), spans };
 };
