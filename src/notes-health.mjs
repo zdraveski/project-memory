@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { POINTER, ARCHIVE, indexLines, opener, frontEnd, front, foldCase, budgetOf, local, repoRoot, overflowWaiting } from './store.mjs';
 import { notesOf } from './enforce.mjs';
+import { prose } from './note-checks.mjs';
 import { readCounters, topOf } from './lessons.mjs';
 
 // The plugin's own files in a store: not notes, and no note's rules apply to them.
@@ -20,7 +21,8 @@ const text = (p) => { try { return isFile(p) ? readFileSync(p, 'utf8').replace(/
 // the note. A fence starts after a newline: ^ starts a line at a lone \r or a U+2028 too, and lines of ~~~ split by them took 3 s per
 // 100 KB.
 // shortcut: unclosed fences of many lengths each rescan the rest (0.2 s for a hostile 300 KB note), upgrade to a line scanner if notes get that big.
-export const linksOf = (t) => [...new Set([...t.replace(/(?<![^\n])[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*(`{3,}|~{3,}(?!~))[^`\n]*\n[\s\S]*?^[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*\1/gm, '').replace(/`[^`\n]*`/g, '').matchAll(/\[\[([^\]|#]+)/g)].map((m) => m[1].trim().replace(/\.md$/i, '')))];
+// The two replace() calls that drop code live in note-checks.mjs as prose(), so the audit reads the same prose.
+export const linksOf = (t) => [...new Set([...prose(t).matchAll(/\[\[([^\]|#]+)/g)].map((m) => m[1].trim().replace(/\.md$/i, '')))];
 
 // What names clash: two file names that are one name on Windows or macOS (case, Unicode form), or a note named like a file the plugin keeps.
 export function clashes(names) {
