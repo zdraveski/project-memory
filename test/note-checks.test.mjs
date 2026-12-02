@@ -3,6 +3,7 @@
 // Run: node test/note-checks.test.mjs
 import assert from 'node:assert';
 import { findings, adds } from '../src/note-checks.mjs';
+import { holdsSecret } from '../src/secrets.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -24,6 +25,9 @@ const codes = (t, name = 'n.md') => findings(t, name).map((f) => `${f.code}:${f.
 { const f = findings('a\n<private>4821</private>\n', 'n.md');
   eq(f.map((x) => `${x.code}:${x.rule}:${x.line}`), ['A01:private-span:2'], 'private span');
   eq(findings('Typing `<private>` hides the turn.\n', 'n.md'), [], 'a mention of the tag is no finding'); }
+// 2a. A sentence that names the tag is no span: what stands before the tag on its line excuses it (secrets.mjs:533-535), as holdsSecret judges the note.
+{ for (const t of ['Typing <private> hides the turn and more.\n', 'a\nTyping <private> hides the whole turn.\nb\n']) {
+    eq(holdsSecret(t), false, 'holdsSecret agrees the note is clean'); eq(findings(t, 'n.md'), [], `no finding for ${JSON.stringify(t)}`); } }
 // 2b. A mention of the tag before a key does not name the rule or the line: the key is a secret on its own line.
 { const at = (t) => findings(t, 'n.md').map((x) => `${x.code}:${x.rule}:${x.line}`);
   eq(at(lines(1, 'Use `<private>` to hide', 'x', 'y', KEY)), ['A01:secret:5'], 'a backticked tag, then a key');
@@ -81,5 +85,4 @@ const codes = (t, name = 'n.md') => findings(t, name).map((f) => `${f.code}:${f.
   eq(at(`${KEY}\nold`, `${KEY}\nnew line`), [], 'an edit of another line in a note that holds a secret adds none');
   eq(at(`${KEY}\n${SPAN}\nold`, 'old'), [], 'removing the secrets adds none');
   eq(at(`${KEY}\n${TOKEN}`, KEY), [], 'removing one of two adds none'); }
-
 console.log(`note-checks: ${checks} checks passed`);

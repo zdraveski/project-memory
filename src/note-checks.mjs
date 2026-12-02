@@ -50,7 +50,8 @@ const cutTags = (t) => {
     if (t[m.index - 1] === '`' && t[end] === '`') { cut += t.slice(last, m.index) + blank(m[0]); last = end; continue; }
     while (c < closers.length && closers[c].index < end) c++;
     const nl = t.indexOf('\n', end), to = c < closers.length ? closers[c].index + closers[c][0].length : nl === -1 ? t.length : nl;
-    spans.push({ at: m.index, text: t.slice(m.index, to) }); cut += t.slice(last, m.index) + blank(t.slice(m.index, to)); last = to;
+    // Judged from the start of its line: what stands before the tag excuses a mention (secrets.mjs:533-535), as holdsSecret does on the whole note.
+    spans.push({ at: m.index, text: t.slice(t.lastIndexOf('\n', m.index - 1) + 1, to) }); cut += t.slice(last, m.index) + blank(t.slice(m.index, to)); last = to;
   }
   return { cut: cut + t.slice(last), spans };
 };
@@ -64,7 +65,7 @@ export function findings(text, name = '') {
   if (name && redact(name) !== name) add('A01', 'PROBLEM', 1, 'file-name');
   // holdsSecret() is the test the snapshot uses (snapshot.mjs:299). Rule private-span: a real <private> span (line of its opener). Rule secret: the first
   // line redact() changes once the tags are cut out (it can join lines, secrets.mjs:507, so no line-by-line redact). Both can be in one note.
-  const { cut, spans } = cutTags(t), span = spans.find((p) => holdsSecret(p.text));
+  const { cut, spans } = cutTags(t), whole = holdsSecret(t), span = whole ? spans.find((p) => holdsSecret(p.text)) : null;
   if (span) add('A01', 'PROBLEM', lineAt(t, span.at), 'private-span');
   if (holdsSecret(cut)) { const red = redact(cut); let i = 0; while (i < cut.length && cut[i] === red[i]) i++; add('A01', 'PROBLEM', lineAt(cut, i), 'secret'); }
   for (const [rule, re] of CHECKS) { const m = re.exec(t); if (m) add('A02', 'PROBLEM', lineAt(t, m.index), rule); }
@@ -87,7 +88,7 @@ const read = (text) => String(text).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
 // already holds one secret must not hide a second, so adds() counts places, not codes. shortcut: a marker's line is its line in redact()'s output, which is
 // the note's line unless redact() joined lines (secrets.mjs:507); a note that already says "[redacted]" in plain text shifts which marker counts as new.
 const places = (t) => {
-  const { cut, spans } = cutTags(t), out = spans.filter((p) => holdsSecret(p.text)).map((p) => ({ line: lineAt(t, p.at), rule: 'private-span' }));
+  const { cut, spans } = cutTags(t), out = (holdsSecret(t) ? spans.filter((p) => holdsSecret(p.text)) : []).map((p) => ({ line: lineAt(t, p.at), rule: 'private-span' }));
   if (holdsSecret(cut)) {
     const red = redact(cut), mark = /\[redacted\]/g, own = cut.split('[redacted]').length - 1, at = [...red.matchAll(mark)].map((m) => lineAt(red, m.index)).slice(own);
     if (!at.length) { let i = 0; while (i < cut.length && cut[i] === red[i]) i++; at.push(lineAt(cut, i)); }
