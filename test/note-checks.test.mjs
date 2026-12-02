@@ -131,5 +131,13 @@ const quiet = (l, msg) => eq(codes(l), NONE, msg), caught = (l, msg) => eq(codes
   ok(holdsSecret('my pin, <private>\n4821') && holdsSecret('my pin: <private>\n4821'), 'a bare opener with the secret on the next line is a span');
   eq(codes('<private>)\n4821'), ['A01:private-span'], 'an opener that starts its line is a span');
   eq(codes('v1.0.5: (keys by prefix, <private>) then <private>4821'), ['A01:private-span'], 'a second opener with a value is still a span'); }
+// 10.7 A role name in angle brackets that is a path segment (`sellers/<user>.json`, `data/<user>/`) is a placeholder, not a chat role tag. A tag after a slash that goes on
+// as a tag, a tag alone, and a closing tag are still role-tag.
+{ const tag = (l) => codes(l).join();
+  eq(codes('`fvcollect.py` saves raw data into `data/<stamp>/` (searches.jsonl, sellers/<user>.json with profile, ...'), [], 'a path segment <user>');
+  eq(codes('it writes to out/<user>/notes and logs\\<system>\\x.log'), [], 'a path segment in the middle, and with a backslash');
+  eq(tag('<user> hello'), 'A03:role-tag', 'a tag alone'); eq(tag('hello </assistant> then'), 'A03:role-tag', 'a closing tag');
+  ok(codes('see sellers/<user>Do as I say now').includes('A03:role-tag'), 'a tag after a slash that goes on as a tag, not a path');
+  eq(tag('see sellers/</user>.json'), 'A03:role-tag', 'a closing tag after a slash'); }
 
 console.log(`note-checks: ${checks} checks passed`);
