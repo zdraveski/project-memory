@@ -74,13 +74,23 @@ export const toRerun = (jobs) => {
 };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
+// The command line read and checked: { cmd, v, headline } or { error }. A missing value never takes the next flag
+// (a review probe once made a real branch and pull request titled "project-memory 1.8.0: --validated").
+export const options = (args) => {
+  const [cmd, v] = args;
+  if (!['start', 'ready', 'after'].includes(cmd) || !isVersion(v ?? '')) return { error: 'usage: node tools/release.mjs start|ready|after X.Y.Z [--headline "..."] [--validated]  (--headline for a minor or major)' };
+  const h = args.indexOf('--headline'), headline = h === -1 ? '' : (args[h + 1] ?? '').trim();
+  if (h !== -1 && (!headline || headline.startsWith('--'))) return { error: '--headline needs a value: --headline "Notes you can trust"' };
+  if (/[\r\n]/.test(headline)) return { error: 'the headline must be one line' };
+  if (h !== -1 && cmd !== 'start') return { error: `--headline belongs to start; ${cmd} reads it from CHANGELOG.md` };
+  if (cmd === 'start' && !isPatch(v) && !headline) return { error: `${v} is a minor or major: name its headline, node tools/release.mjs start ${v} --headline "..."` };
+  if (cmd === 'start' && isPatch(v) && headline) return { error: 'a patch is a bug fix: it takes no --headline' };
+  return { cmd, v, headline };
+};
+
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  const [cmd, v] = process.argv.slice(2);
-  if (!['start', 'ready', 'after'].includes(cmd) || !isVersion(v ?? '')) { console.error('usage: node tools/release.mjs start|ready|after X.Y.Z [--headline "..."] [--validated]  (--headline for a minor or major)'); process.exit(2); }
-  const h = process.argv.indexOf('--headline'), headline = h === -1 ? '' : (process.argv[h + 1] ?? '').trim();
-  if (cmd === 'start' && !isPatch(v) && !headline) { console.error(`${v} is a minor or major: name its headline, node tools/release.mjs start ${v} --headline "..."`); process.exit(2); }
-  if (cmd === 'start' && isPatch(v) && headline) { console.error('a patch is a bug fix: it takes no --headline'); process.exit(2); }
-  if (/[\r\n]/.test(headline)) { console.error('the headline must be one line'); process.exit(2); }
+  const { cmd, v, headline, error } = options(process.argv.slice(2));
+  if (error) { console.error(error); process.exit(2); }
   const run = (bin, ...a) => execFileSync(bin, a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
   const show = (bin, ...a) => execFileSync(bin, a, { cwd: repo, stdio: 'inherit' });
   const branch = `patch-${v}`, tag = `v${v}`;
@@ -88,12 +98,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     // git switch -c carries uncommitted changes along, into the release: commit.
     if (run('git', 'status', '--porcelain')) { console.error('the working tree has changes: commit or stash them first'); process.exit(1); }
     run('git', 'fetch', 'origin', 'master');
+    // The title from master's changelog before the branch exists: a heading made earlier without the headline stops
+    // here with nothing changed, so start can simply be run again once master is fixed.
+    let name;
+    try { name = title(v, heading(run('git', 'show', 'origin/master:CHANGELOG.md'), v, today(), headline)); } catch (e) { console.error(`${e.message}: fix it on master first`); process.exit(1); }
     run('git', 'switch', '-c', branch, 'origin/master');
     const pj = join(repo, '.claude-plugin', 'plugin.json'), cl = join(repo, 'CHANGELOG.md');
     const text = heading(readFileSync(cl, 'utf8'), v, today(), headline);
-    // Before any file is written: a heading made earlier without the headline stops here, leaving only the new branch.
-    let name;
-    try { name = title(v, text); } catch (e) { console.error(`${e.message} (fix it on ${branch}, then commit by hand)`); process.exit(1); }
     writeFileSync(pj, bump(readFileSync(pj, 'utf8'), v));
     writeFileSync(cl, text);
     run('git', 'add', '.claude-plugin/plugin.json', 'CHANGELOG.md');
@@ -101,8 +112,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     show('git', 'push', '-u', 'origin', branch);
     show('gh', 'pr', 'create', '--draft', '--base', 'master', '--head', branch, '--title', name, '--body', `${isPatch(v) ? 'Patch' : 'Release'} ${v}: the changes are listed under ## ${v} in CHANGELOG.md.`);
   } else if (cmd === 'ready') {
-    const notes = section(readFileSync(join(repo, 'CHANGELOG.md'), 'utf8'), v);
+    const changelog = readFileSync(join(repo, 'CHANGELOG.md'), 'utf8'), notes = section(changelog, v);
     if (!notes) { console.error(`CHANGELOG.md has no text under ## ${v}`); process.exit(1); }
+    // publish.yml titles the release the same way after the merge: a lost headline stops here, not on master.
+    try { title(v, changelog); } catch (e) { console.error(e.message); process.exit(1); }
     const lacks = unedited(notes);
     if (lacks.length) { console.error(`CHANGELOG.md ## ${v} is not edited for users yet (see ## 1.6.5): it lacks ${lacks.join(', ')}`); process.exit(1); }
     if (!process.argv.includes('--validated')) { console.error('run `claude plugin validate . --strict` (it should exit 0), then: node tools/release.mjs ready ' + v + ' --validated'); process.exit(1); }

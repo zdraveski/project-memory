@@ -21,7 +21,7 @@ import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
 import { srcFiles, pluginFiles, plan, pool, isTimed, sourceSuites, testsOf } from './suites.mjs';
 import { decide } from './pretested.mjs';
-import { bump, heading, section, unedited, isPatch, isVersion, title, missingAssets, toRerun } from './release.mjs';
+import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun } from './release.mjs';
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
@@ -97,6 +97,13 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.throws(() => title('1.8.0', heading(cl, '1.8.0', '2026-12-03')), /no headline/);
   assert.throws(() => title('1.8.0', cl), /no headline/);
   assert.throws(() => heading(cl, '1.8.0', '2026-12-03', 'two\nlines'), /one line/);
+  // The command line: a missing headline never takes the next flag.
+  assert.deepEqual(options(['start', '1.8.0', '--headline', 'Notes you can trust']), { cmd: 'start', v: '1.8.0', headline: 'Notes you can trust' });
+  assert.deepEqual(options(['start', '1.7.4']), { cmd: 'start', v: '1.7.4', headline: '' });
+  assert.deepEqual(options(['ready', '1.8.0', '--validated']), { cmd: 'ready', v: '1.8.0', headline: '' });
+  for (const bad of [['start', '1.8.0', '--headline', '--validated'], ['start', '1.8.0', '--headline'], ['start', '1.8.0', '--headline', ' '],
+    ['start', '1.8.0'], ['start', '1.7.4', '--headline', 'x'], ['start', '1.8.0', '--headline', 'a\nb'], ['ready', '1.8.0', '--headline', 'x'],
+    ['start', '1.8'], ['publish', '1.8.0'], []]) assert.ok(options(bad).error, `refused: ${JSON.stringify(bad)}`);
   assert.deepEqual(missingAssets(['project-memory-v1.6.6.zip', 'SHA256SUMS'], 'v1.6.6'), ['project-memory-v1.6.6.tar.gz']);
   assert.deepEqual(missingAssets(['project-memory-v1.6.6.tar.gz', 'project-memory-v1.6.6.zip', 'SHA256SUMS'], 'v1.6.6'), []);
   const job = (name, conclusion) => ({ name, conclusion, databaseId: name.length });
