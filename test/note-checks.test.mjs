@@ -85,4 +85,15 @@ const codes = (t, name = 'n.md') => findings(t, name).map((f) => `${f.code}:${f.
   eq(at(`${KEY}\nold`, `${KEY}\nnew line`), [], 'an edit of another line in a note that holds a secret adds none');
   eq(at(`${KEY}\n${SPAN}\nold`, 'old'), [], 'removing the secrets adds none');
   eq(at(`${KEY}\n${TOKEN}`, KEY), [], 'removing one of two adds none'); }
+// 7c. A swap (one secret out, another in) is new: the secret's line is compared, in memory only. Nothing of it reaches the finding.
+{ const TOKEN = `${['gh', 'p'].join('')}_${'Ab1Cd2Ef3G'.repeat(4)}`, AWS = `${['AK', 'IA'].join('')}${'ABCDEFGH23456789'}`, SPAN = (n) => `<private>${n}</private>`;
+  const at = (x, y) => adds(x, y, 'n.md');
+  for (const [x, y, what] of [[`${WORD}: "Sup3rS3cret99x"`, `token = "${TOKEN}"`, 'password to token'], [KEY, `${WORD}: "Other9Secret77x"`, 'password to another password'],
+    [`aws ${AWS}`, `token ${TOKEN}`, 'AWS key to token'], [SPAN('4821'), SPAN('9999'), 'span to another span'], [`P\n${KEY}`, `P\n${TOKEN}`, 'second line swapped']]) {
+    const f = at(x, y); eq(f.map((g) => g.code), ['A01'], `swap: ${what}`); eq(Object.keys(f[0]).sort(), ['code', 'level', 'line', 'rule'], 'four fields only');
+    ok(!JSON.stringify(f).includes('Other9') && !JSON.stringify(f).includes('Ab1Cd2'), 'no secret text in the finding'); }
+  eq(at('[redacted] literal', `[redacted] literal\n${KEY}`).map((g) => g.code), ['A01'], 'a literal "[redacted]" does not hide a new key');
+  eq(at(`${KEY}\nold`, `${KEY}\nnew`), [], 'an edit of another line still adds none'); eq(at(`${KEY}\n${KEY}`, KEY), [], 'removing one of two equal lines adds none');
+  eq(at(KEY, `${KEY}\n${KEY}`).map((g) => g.code), ['A01'], 'a second equal line counts twice'); }
+
 console.log(`note-checks: ${checks} checks passed`);
