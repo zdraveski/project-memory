@@ -101,6 +101,9 @@ const pointer = (v, quoted, before, rest) => {
 // A form's own words in place of a value: "required", "optional", "Enter your password".
 const placeholder = (v) => /^(?:required|optional)$/i.test(v) || /^(?:please\s+)?(?:enter|re-?enter|type|confirm|choose)\s+(?:your|a|the)\s+(?:new\s+)?(?:password|passphrase|pin)$/i.test(v);
 // 1.8.0 step 7: the noun may carry one hyphenated modifier before it (`audit-speed pass:`), and the value may be hyphenated words (`per-audit`); letters only, so a digit or symbol stays cut.
+// 1.8.0 step 7: a word in Markdown bold (`**content**`, or a closing `workspace-wide**`) holds no symbol: the stars are the emphasis. For the rules that wait for a digit or
+// symbol in the value (`the pin is X`, `identified by X`): only a pair of stars at an end, once off, leaves a value with none of them. One star, or any digit or other symbol, is still one.
+const plain = (v) => !/[\d!@#$%^&*]/.test(v.replace(/^\*{2}(?=[^*])/, '').replace(/(?<=[^*])\*{2}$/, ''));
 // 1.8.0 step 7: a value in angle brackets is a placeholder (`<their choice>`, `plane_api_<token>`): letters, blanks, `_` or `-` in the brackets, nothing but
 // word-and-separator parts before them. The value ends at a blank, so `rest` (the text after it) is joined back. A digit or symbol in or before the brackets, or no `>`, is a value.
 const angled = (v, rest) => /^(?:[A-Za-z]{1,20}[_-]){0,5}<[A-Za-z][A-Za-z _-]{0,40}>/.test(v + rest.slice(0, 60));
@@ -370,7 +373,7 @@ const SECRETS = [
   [/\b((?:password|passwd)\s{1,3}(?:(?:=>|-)\s{1,3}["']?)?)(?=[^\s"',;]{0,200}\d)(?=[^\s"',;]{0,200}[A-Za-z])[^\s"',;:]{6,}/gi, '$1[redacted]'],
   // 1.4.1 H: prose and chat (redaction-corpus-39, secret-paths-7). Each value has a digit or a symbol, as a password has.
   // "set the password to X", "change my pw to X", "the PIN is X".
-  [/(\b(?:(?:set|change|reset|update)\b[^\n.;:]{0,30}?\b(?:password|passwd|passphrase|passcode|pwd|pw|pin)\s{1,5}(?:to|as)|(?:pw|pin|passcode)\s{1,5}(?:is|was))\s{1,5}["']?)(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{3,200}[^\s"',;.])/gi, (m, pre, v) => (arg(v) || code(v) ? m : pre + '[redacted]')],
+  [/(\b(?:(?:set|change|reset|update)\b[^\n.;:]{0,30}?\b(?:password|passwd|passphrase|passcode|pwd|pw|pin)\s{1,5}(?:to|as)|(?:pw|pin|passcode)\s{1,5}(?:is|was))\s{1,5}["']?)(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{3,200}[^\s"',;.])/gi, (m, pre, v) => (arg(v) || code(v) || plain(v) ? m : pre + '[redacted]')],
   // `pin: 4821`: 4 to 8 digits (rule 323 wants 6 characters); a word after it is prose (`pin: ctrl-click`).
   [/((?<![\w-])pin[ \t]{0,3}[:=][ \t]{0,3}["']?)\d{4,8}(?![\w-])/gi, '$1[redacted]'],
   // "PW X" in capitals; "and pass X", "with pwd X".
@@ -436,7 +439,7 @@ const SECRETS = [
   // Oracle: user/pass@db after sqlplus and friends, and in a JDBC URL; IDENTIFIED BY with no quotes (a digit or symbol in it, as prose says "identified by the admin").
   [/(\b(?:sqlplus|sqlldr|impdp|expdp|rman|tnsping)\b[^\n|;&]{0,200}?(?:\s|\buserid2?=)["']?[\w$#.-]{1,60}\/"?)([^\s"'@/]{3,200})(?=@|["'\s]|$)/gi, (m, p, v) => (arg(v) ? m : `${p}[redacted]`)],
   [/(\bjdbc:oracle:[a-z]{2,5}\d*:["']?[\w$#.-]{1,60}\/)([^\s"'@/]{3,200})(?=@)/gi, '$1[redacted]'],
-  [/(\bidentified\s{1,5}(?:with\s{1,5}\w{1,40}\s{1,5})?by\s{1,5})(?=[^\s"';,()[]*[\d!@#$%^&*])([^\s"';,()[]{3,200})/gi, (m, p, v) => (arg(v) || code(v) ? m : `${p}[redacted]`)],
+  [/(\bidentified\s{1,5}(?:with\s{1,5}\w{1,40}\s{1,5})?by\s{1,5})(?=[^\s"';,()[]*[\d!@#$%^&*])([^\s"';,()[]{3,200})/gi, (m, p, v) => (arg(v) || code(v) || plain(v) ? m : `${p}[redacted]`)],
   [/(\b(?:set\s{1,5}password\b[^\n;=]{0,100}?|password)\s{0,5}=\s{0,5}N?)(["'])([^"'\n]{1,200})(?=\2)/gi, (m, pre, q, v) => (arg(v) || code(v) ? m : `${pre}${q}[redacted]`)],
   [/(\bchangeUserPassword\(\s*["'][^"'\n]{1,100}["']\s*,\s*["'])([^"'\n]{1,200})/g, (m, p, v) => (arg(v) || code(v) ? m : `${p}[redacted]`)],
   // A redis-cli session's prompt line (`127.0.0.1:6379> AUTH [user] pass`), Mosquitto's -b, Confluent's key and secret.

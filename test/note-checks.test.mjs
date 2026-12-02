@@ -113,5 +113,15 @@ const quiet = (l, msg) => eq(codes(l), NONE, msg), caught = (l, msg) => eq(codes
   caught('IN_PASSWORD=<their choice1>      # append to the env', 'a digit inside the brackets is a value');
   caught(`X-API-Key: plane_api_${SAME}<token> header`, 'real characters before the brackets are a value');
   caught(`X-API-Key: plane_api_9<token> header`, 'a digit before the brackets is a value'); }
+// 10.4 and 10.5 Bold marks (`**`) around a word are no symbol in it: "the pin is workspace-wide**", "identified by **content**". A digit or another symbol still counts.
+{ quiet('**Leave `userWorkspaceId` null and the pin is workspace-wide** — it was only', 'pin is word** (a closing bold)');
+  quiet("- The schedule is identified by **content** (a first column full of door marks), not title: the drawing says `DOOR AND FRAME SCHEDULE` while the sheet's title block says `DOOR AND HARDWARE SCHEDULE`.", 'identified by **content**');
+  caught(`**Leave it and the pin is ${SAME}**`, 'a made-up value before a closing bold is still caught');
+  caught('**Leave it and the pin is workspace-wide!** it was only', 'a ! before the closing bold is still caught');
+  caught('**Leave it and the pin is workspace-wide1**', 'a digit before the closing bold is still caught');
+  caught('the pin is workspace-wide* it was only', 'one star is still a symbol');
+  caught('identified by **content1** (a first column)', 'a digit inside the bold is still caught');
+  caught('identified by **content!** (a first column)', 'a ! inside the bold is still caught');
+  caught(`identified by **${SAME}**`, 'a made-up value inside the bold is still caught'); }
 
 console.log(`note-checks: ${checks} checks passed`);
