@@ -571,11 +571,11 @@ const first = (r) => {
 // answer is kept by text and place: every opener on one line asks the same question, and 100,000 blank lines must be read once.
 const BELOW = /\n(?:[ \t\r]*\n)*[ \t]*([^\n]*)/y, MARK = /^(?:(?:[-*+]|\d+[.)])[ \t]+|>[ \t]*)+/;
 // A line below that starts a block of its own (a fence, a heading, a rule, a table rule) ends the read: no value is there. Round 4: an image or a link, a code span with code in it, and a token that is a version, a date, an issue
-// number, a tag, a link or a path to a file or folder are ordinary markdown, no value; so is a table row's `|`. shortcut: `Pa55/word.x`, a path-shaped value with an extension, passes.
+// number, a tag, a link or a path to a file or folder are ordinary markdown, no value; so is a table row's `|`; and so is a token under 4 characters (`- step 2`, a lone `1.`; a PIN has 4). shortcut: `Pa55/word.x`, a path-shaped value with an extension, passes, and so does a value of under 4 characters.
 const BLOCK = /^(?:`{3,}|~{3,}|#{1,6}[ \t]|(?:[-*_=][ \t]*){3,}$)/, TABLERULE = /^[|:\t -]+$/, LINK = /!?\[[^\]\n]*\]\([^)\n]*\)/g, SPAN4 = /`([^`\n]*)`/g;
 const valueTok = (w) => {
   w = w.replace(/^[*_~]+|[*_~.,;:!?)]+$/g, '');
-  return /[^\p{L}.,;:'"’…—–()[\]{}-]/u.test(w) && !/^(?:v?\d+(?:[.-]\d+)+|#\d+|<\/?[A-Za-z][\w-]*\/?>|[A-Za-z][\w+.-]{1,10}:\/\/\S+)$/.test(w) && !(/^[\w.~-]*(?:[\\/][\w.~-]*)+$/.test(w) && /(?:\.[A-Za-z]{1,5}|\/)$/.test(w));
+  return w.length >= 4 && /[^\p{L}.,;:'"’…—–()[\]{}-]/u.test(w) && !/^(?:v?\d+(?:[.-]\d+)+|#\d+|<\/?[A-Za-z][\w-]*\/?>|[A-Za-z][\w+.-]{1,10}:\/\/\S+)$/.test(w) && !(/^[\w.~-]*(?:[\\/][\w.~-]*)+$/.test(w) && /(?:\.[A-Za-z]{1,5}|\/)$/.test(w));
 };
 let vbT = '', vbAt = -1, vbR = false;
 const valueBelow = (t, at) => {

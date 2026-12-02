@@ -265,4 +265,10 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     ok(holdsSecret(t) && redact(t) !== t && !/Swordfish|sk_live|Secret Words/.test(redact(t)), `an XML value of letters before an opener tag is cut: ${JSON.stringify(t)}`);
   for (const t of ['<token> and <token>', 'use <token> and <token> twice', '<token> ... <token>', '<pwd> and <pwd>', 'send <password> or <token> now']) hush(t, 'a placeholder, blanks and words, then a placeholder stays quiet'); }
 
+// Fix 5b: a token under 4 characters is no value (a step number, a list marker alone: `- step 2`, `1.`); a PIN has 4 or more.
+{ const O = '<' + 'private>';
+  for (const next of ['- step 2', '1.', '2.', 'Step 2 of 3', 'in 3 weeks, see 12', 'a1'])
+    ok(!holdsSecret(`Use "${O}".\n${next}\n`) && !holdsSecret(`Use the tag, e.g. (any text ${O})\n\n\n${next}`), `a short number below a mention is no value: ${JSON.stringify(next)}`);
+  ok(holdsSecret(`Use "${O}".\nPin 4821`) && holdsSecret(`Use "${O}".\n- Zq9!x`) && holdsSecret(`Use "${O}".\n${VAL}`), 'a value of 4 characters or more is still a span'); }
+
 console.log(`note-checks: ${checks} checks passed`);
