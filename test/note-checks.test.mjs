@@ -168,5 +168,9 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
 { for (const t of ['audit pass: correct-horse-battery-staple', 'first-login pass: correct-horse-battery-staple', 'next-door pass = letmein-please', 'the all-db pass: Swordfish', 'each-user pass: correcthorse', 'the audit-speed pass: hunter-two', 'audit pass: correct-horse'])
     leak(t, 'a hyphenated passphrase after a pass noun');
   for (const t of ['description: "The 2026-09-02 audit-speed pass: per-audit fetch cache shared by the four crawlers"', 'same pass: worked fetch', 'audit pass: checked PDFs', 'ALL PASS = healthy only']) hush(t, 'the word pass in prose stays quiet'); }
+// Fix 3: a closing `**` is emphasis only when a `**` opens before it on the line (an odd number of pairs of stars before the value): a password that ends in two stars is still one.
+{ for (const t of ['set the password to Summer**', 'identified by Tiger**', 'the pin is Summer**', '**Done.** the pin is Summer**'])
+    leak(t, 'a value ending in two stars, with no bold open before it');
+  for (const t of ['**Leave `userWorkspaceId` null and the pin is workspace-wide** — it was only', "- The schedule is identified by **content** (a first column full of door marks), not title.", '**Note: set the password to workspace-wide** and move on', 'the pin is **content** here']) hush(t, 'a word in bold stays quiet'); }
 
 console.log(`note-checks: ${checks} checks passed`);
