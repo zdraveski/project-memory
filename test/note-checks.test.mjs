@@ -254,4 +254,10 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     ok(holdsSecret(t) && codes(t).join() === 'A01:private-span', `a value below the mention, behind a marker or a word, is a span: ${JSON.stringify(t)}`);
   for (const t of [`Bank login (see below ${O})\nthe user is kire\nthen go on\n${VAL}`, `Bank login (see below ${O})\n- the user\n- the next item`]) ok(!holdsSecret(t), `plain lines below the mention, the value 3 lines down: ${JSON.stringify(t)}`); }
 
+// Fix 5: an opener that closes a bracket, then an ordinary markdown line (a fence, a rule, a table rule, a version, a link, an image, a tag, an issue number, a code span), names the tag: no value is there.
+{ const O = '<' + 'private>';
+  for (const next of ['```js\nconst x = 1;\n```', '~~~\nx\n~~~', '***', '---', '___', '|---|---|', '| a | b |\n|---|---|', 'v1.4.2', '1.8.0', '#42', '<br>', '![img](x.png)', 'https://x.io/a', '`npm run build`', '`holdsSecret()`', '## Next 2 steps', '**Done** in 2026-12-03', 'See [the doc](docs/a.md) for it', 'docs/a.md', '- v1.4.2', '- [x] done'])
+    ok(!holdsSecret(`Wrap the value in the tag (like ${O}):\n${next}\n`) && codes(`Wrap the value in the tag (like ${O}):\n${next}\n`).length === 0, `an ordinary markdown line below a mention is no value: ${JSON.stringify(next)}`);
+  for (const next of [VAL, `\`${VAL}\``, `- \`${VAL}\``, '4821', `user: kire\n${VAL}`]) ok(holdsSecret(`Wrap the value in the tag (like ${O}):\n${next}\n`), `a value below a mention is still a span: ${JSON.stringify(next)}`); }
+
 console.log(`note-checks: ${checks} checks passed`);

@@ -570,13 +570,21 @@ const first = (r) => {
 // Round 4: a list marker or `>` is read past (`- Hunt3r!x9q`), a line is judged by every token in it (`Hunt3r!x9q is it`), and the next 2 non-blank lines are read (`user: kire`, then the value). The last
 // answer is kept by text and place: every opener on one line asks the same question, and 100,000 blank lines must be read once.
 const BELOW = /\n(?:[ \t\r]*\n)*[ \t]*([^\n]*)/y, MARK = /^(?:(?:[-*+]|\d+[.)])[ \t]+|>[ \t]*)+/;
+// A line below that starts a block of its own (a fence, a heading, a rule, a table rule) ends the read: no value is there. Round 4: an image or a link, a code span with code in it, and a token that is a version, a date, an issue
+// number, a tag, a link or a path to a file or folder are ordinary markdown, no value; so is a table row's `|`. shortcut: `Pa55/word.x`, a path-shaped value with an extension, passes.
+const BLOCK = /^(?:`{3,}|~{3,}|#{1,6}[ \t]|(?:[-*_=][ \t]*){3,}$)/, TABLERULE = /^[|:\t -]+$/, LINK = /!?\[[^\]\n]*\]\([^)\n]*\)/g, SPAN4 = /`([^`\n]*)`/g;
+const valueTok = (w) => {
+  w = w.replace(/^[*_~]+|[*_~.,;:!?)]+$/g, '');
+  return /[^\p{L}.,;:'"’…—–()[\]{}-]/u.test(w) && !/^(?:v?\d+(?:[.-]\d+)+|#\d+|<\/?[A-Za-z][\w-]*\/?>|[A-Za-z][\w+.-]{1,10}:\/\/\S+)$/.test(w) && !(/^[\w.~-]*(?:[\\/][\w.~-]*)+$/.test(w) && /(?:\.[A-Za-z]{1,5}|\/)$/.test(w));
+};
 let vbT = '', vbAt = -1, vbR = false;
 const valueBelow = (t, at) => {
   if (t === vbT && at === vbAt) return vbR;
   let r = false;
   for (let k = 0, pos = at; k < 2 && !r; k++) {
     BELOW.lastIndex = pos; const m = BELOW.exec(t); if (!m || !m[1]) break;
-    pos = BELOW.lastIndex; r = m[1].replace(MARK, '').split(/\s+/).some((w) => /[^A-Za-z.,;:'"()[\]{}-]/.test(w));
+    pos = BELOW.lastIndex; const line = m[1].trim(); if (BLOCK.test(line) || (TABLERULE.test(line) && line.includes('-'))) break;
+    r = line.replace(MARK, '').replace(LINK, ' ').replace(SPAN4, (x, v) => (/[\s(/.=]/.test(v) ? ' ' : v)).split(/[\s|]+/).some(valueTok);
   }
   vbT = t; vbAt = at; vbR = r; return r;
 };

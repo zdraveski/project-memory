@@ -61,4 +61,11 @@ for (const [what, make] of [['a first-sentence tail of 100,000 plain words then 
   ['a first-sentence tail of a domain and 100,000 plain words', (i) => `x: <private> it is in the vault. a.io ${'ab '.repeat(100000)}9\nrun ${i}\n`], ['a first-sentence tail of 100,000 quotes and brackets', (i) => `x: <private> it is in the vault. ${'("'.repeat(50000)}\nrun ${i}\n`],
   ['5,000 lines of a tail with a path word', (i) => `${'x: <private> it is in the vault. See a/b.md and c/d.\n'.repeat(5000)}run ${i}\n`]]) {
   const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
+// Round 4: the lines below a mention (secrets.mjs valueBelow).
+for (const [what, make] of [['a line of 100,000 dashes then a letter below a mention', (i) => `x (a b <private>)\n${'-'.repeat(100000)}a\nrun ${i}\n`], ['a line of 50,000 "- " then a letter below a mention', (i) => `x (a b <private>)\n${'- '.repeat(50000)}a\nrun ${i}\n`],
+  ['a table row of 50,000 pipes below a mention', (i) => `x (a b <private>)\n${'|a'.repeat(50000)}\nrun ${i}\n`], ['a line of 20,000 links below a mention', (i) => `x (a b <private>)\n${'[a](b) '.repeat(20000)}\nrun ${i}\n`],
+  ['a line of 50,000 code spans below a mention', (i) => `x (a b <private>)\n${'`a` '.repeat(50000)}\nrun ${i}\n`], ['a line of 20,000 path words below a mention', (i) => `x (a b <private>)\n${'a/b.c '.repeat(20000)}\nrun ${i}\n`],
+  ['a line of 100,000 markers and stars below a mention', (i) => `x (a b <private>)\n${'*'.repeat(100000)} a\nrun ${i}\n`], ['2,000 openers on a line, then 100,000 blank lines', (i) => `${'x (a b <private>) '.repeat(2000)}${'\n'.repeat(100000)}z\nrun ${i}\n`],
+  ['5,000 mentions, each followed by 2 lines of words', (i) => `${'x (a b <private>)\nthe user\nis kire\n'.repeat(5000)}run ${i}\n`]]) {
+  const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
 console.log(`note-checks-timed: ${checks} checks passed`);
