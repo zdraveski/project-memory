@@ -317,9 +317,12 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   ok(f.length === 1 && f[0].level === 'note' && f[0].text === 'quote.md line 4: quotes words only a reply of 2026-11-20 09:15 holds: check who said it', `a reply-only run is a note A04 with the reply's time (got ${JSON.stringify(f)})`);
   ok(!JSON.stringify(f).includes(RUN), 'the finding never quotes the words');
   ok(a04([E('k1', `use ${RUN} please`, `ok: **${RUN}**`)]).length === 0, 'a request holds it too: nothing');
-  ok(a04([E('subagent-k1', `use ${RUN} please`, 'done')]).length === 0, 'a run only in a helper request, in no reply: nothing');
+  ok(a04([E('subagent-k1', `use ${RUN} please`, 'done')]).length === 1, "a run only in a helper's request is still Claude's words: A04 (spec check 23)");
   ok(a04([E('subagent-k1', `use ${RUN} please`, `got ${RUN}`)]).length === 1, "a helper's request is Claude's words, not the user's: still A04");
   ok(a04([E('k2', 'unrelated', 'unrelated too')]).length === 0, 'a run found nowhere says nothing');
+  { const dc = store([A], { files: { 'curly.md': `# Q\n\nHe said \u201c${RUN}\u201d and left.\n` } });
+    const fc = audit(dc, { entries: [E('k1', 'plan it', `ok: ${RUN}`)] }).filter((x) => x.code === 'A04');
+    ok(fc.length === 1 && fc[0].text.includes('curly.md line 3'), `a run in curly double quotes is read too (got ${JSON.stringify(fc)})`); }
   ok(audit(d).every((x) => x.code !== 'A04') && a04([]).length === 0, 'no entries: no A04');
   // Short runs, fenced code and a run over two lines are not read.
   const odd = ['a "only four words here" b', '```', `"${RUN}"`, '```', `and "${RUN.split(' ').slice(0, 4).join(' ')}`, `${RUN.split(' ').slice(4).join(' ')}" x`, ''].join('\n');

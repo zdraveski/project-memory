@@ -191,7 +191,8 @@ export function audit(dir, { entries } = {}) {
   if (entries === null) add('A00', 'note', 'A04 (words only Claude wrote) was not checked: the journal could not be read');
   else if (entries) {
     asked = entries.filter((e) => !isHelper(e)).map((e) => squash(e.asked)).join('\n');
-    said = entries.map((e) => [squash(e.answered), e.at]);
+    // A helper's request is Claude's prompt to the helper, so it counts as Claude's words too (spec check 23).
+    said = entries.map((e) => [squash(isHelper(e) ? `${e.asked}\n${e.answered}` : e.answered), e.at]);
   }
   let listed; try { listed = readdirSync(dir).sort(); } catch { add('A00', 'note', `${dir} could not be read, so it was not checked`); return done(); }
   for (const f of listed) {
@@ -210,7 +211,7 @@ export function audit(dir, { entries } = {}) {
     // Only the body: the front matter (as findings() reads it; unclosed, all of it) is printed at startup and A03 reads it. Code is blanked, not cut, so a match's index
     // is its index in the body, and the line counts from the top of the file.
     const end = frontEnd(body), fe = end !== -1 ? end : /^---[ \t]*\r?\n/.test(body) ? body.length : 0;
-    for (const m of proseAt(body.slice(fe)).matchAll(/"([^"\n]{1,300})"/g)) {
+    for (const m of proseAt(body.slice(fe)).matchAll(/["“]([^"“”\n]{1,300})["”]/g)) {
       const run = squash(m[1]);
       if (run.split(' ').length < 5) continue;
       if (++runs > RUNS) { capped = true; break; }
