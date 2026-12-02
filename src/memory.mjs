@@ -77,6 +77,7 @@ import { WINDOW, MODEL_WINDOW, TRIGGER, COMPACTS_AT, compactOff } from './compac
 import { clip } from './text.mjs';
 import { sectionOf, parse, stalled, GRACE, tag, unsay, handWritten } from './handoff-log.mjs';
 import { redact, holdsSecret } from './secrets.mjs';
+import { findings as noteFindings } from './note-checks.mjs';
 import { BLOCK, transcripts, lastTurn, chunk as chunkOf } from './transcript.mjs';
 import { tame, STOP, words, count, has, termRe, isHelper, changedFile, inConversation, changers, whoChanged, about } from './recall.mjs';
 import { dropSessions, others, ACTIVE, readSession, sessionsOf } from './sessions.mjs';
@@ -685,6 +686,9 @@ export function promote(dir, file, { force = false } = {}) {
     try { utf8Only(src, text); } catch (e) { return e.message; }
     // Every project reads the shared store: a secret copied there is read by all of them and kept in its git history.
     if (!force && holdsSecret(text)) return `${file} holds what looks like a key, token or password, and every project reads the shared store; nothing moved. Remove it, or promote --force to copy it as it is`;
+    // Same for a note that hides characters (A02) or holds an order to the model (A03): the rule is named, never the text.
+    const bad = force ? null : noteFindings(text).find((f) => f.level === 'PROBLEM' && (f.code === 'A02' || f.code === 'A03'));
+    if (bad) return `${file} has ${bad.code} ${bad.rule} on line ${bad.line} (${bad.code === 'A02' ? 'a hidden or control character' : 'a phrase that reads like an order to the model'}), and every project reads the shared store; nothing moved. Remove it, or promote --force to copy it as it is`;
     for (const p of [join(dir, 'MEMORY.md'), join(dir, ARCHIVE)]) {
       const t = raw(p), l = t && take(t, its).line;
       if (l) { home = p; homeText = t; line = l; break; }
