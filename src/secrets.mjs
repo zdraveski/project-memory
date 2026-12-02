@@ -544,7 +544,13 @@ const sentence = (s) => /^[\sA-Za-z,.;:'"()-]+$/.test(s) && s.trim().split(/\s+/
 // 1.8.0 step 7: only the first sentence of the rest of the line is judged (up to the first . ! or ? before a blank or the end): a note's sentence about the tag may be followed by
 // digits, paths and links in the next ones. A digit or symbol in the first sentence, or a first sentence under 4 words, is still a span. shortcut: a value in a sentence after a
 // plain first one ("<private> keeps this out of the files. 4821") passes.
-const first = (r) => { const i = r.search(/[.!?](?=\s|$)/); return i < 0 ? r : r.slice(0, i + 1); };
+// Review fix: only when what follows that sentence is itself 4 words or more, or starts with a path or a link ("<private> the code is below. 4821 7730" has a 2-word tail: the value). shortcut: a value
+// of 4 words or more, or one that looks like a path or a link, after a plain first sentence passes.
+const first = (r) => {
+  const i = r.search(/[.!?](?=\s|$)/); if (i < 0) return r;
+  const tail = r.slice(i + 1);
+  return /^\s*$/.test(tail) || /^\s*\S+(?:\s+\S+){3}/.test(tail) || /^\s*(?:[A-Za-z][\w+.-]{1,10}:\/\/|[\w.~-]*[\\/]\S|[A-Za-z][\w-]*\.[A-Za-z]{2,5}(?![\w]))/.test(tail) ? r.slice(0, i + 1) : r;
+};
 // 1.8.0 step 7: an opener in the middle of a line whose line goes on with only a closing bracket or quote ("(keys by prefix, password=..., <private>)") names the tag: no value follows it.
 // A bare opener (nothing after it) stays a span, as does one that starts its line: the secret may be on the next line.
 // Also: plain words with no digit or symbol, then another tag's name (`<private-session>`) and nothing more: a line that lists tags ("<private> answer withheld, <private-session>").

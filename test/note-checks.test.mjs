@@ -172,5 +172,11 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
 { for (const t of ['set the password to Summer**', 'identified by Tiger**', 'the pin is Summer**', '**Done.** the pin is Summer**'])
     leak(t, 'a value ending in two stars, with no bold open before it');
   for (const t of ['**Leave `userWorkspaceId` null and the pin is workspace-wide** — it was only', "- The schedule is identified by **content** (a first column full of door marks), not title.", '**Note: set the password to workspace-wide** and move on', 'the pin is **content** here']) hush(t, 'a word in bold stays quiet'); }
+// Fix 4: only the first sentence after an unclosed <private> is judged when what follows it is itself 4 words or more, or a path or a link. A short tail (a code, a PIN) is the value.
+{ const O = '<' + 'private>';
+  for (const t of [`Wifi: ${O} this is the code we use. Xk92mmq`, `Note: ${O} the code for the safe is below. 4821 7730`, `see ${O} and the rest is plain for the note.   ${VAL}`, `Wifi: ${O} this is the code we use! Xk92mmq`])
+    ok(holdsSecret(t) && codes(t).join() === 'A01:private-span', `a short tail after the first sentence is the value: ${JSON.stringify(t)}`);
+  for (const t of [`Typing ${O} hides the turn from the journal. See src/x.mjs:12 and docs/a.md.`, `Typing ${O} hides the turn from the journal. docs/notes.md`, `Typing ${O} hides the turn from the journal. https://example.com/a`, `Typing ${O} hides the turn from the journal. Then more prose follows it here.`])
+    ok(!holdsSecret(t), `a sentence about the tag, then 4 words or a path or a link, is kept: ${JSON.stringify(t)}`); }
 
 console.log(`note-checks: ${checks} checks passed`);

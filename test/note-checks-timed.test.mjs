@@ -21,7 +21,9 @@ const best = (make, lim = 1000) => { let m = Infinity; for (let i = 0; i < 5 && 
 for (const [what, make] of [['100,000 closing brackets', (i) => `x <private>${')'.repeat(100000)}\nrun ${i}\n`], ['many closing runs ending in a letter', (i) => `x <private>${').'.repeat(50000)}a\nrun ${i}\n`],
   ['a long run of words after the opener, then <private-x>', (i) => `x <private>${' a'.repeat(50000)}, <private-x>\nrun ${i}\n`], ['5,000 lines of x <private> a, <private-x>', (i) => `${'x <private> a, <private-x>\n'.repeat(5000)}run ${i}\n`],
   ['a first sentence of 100,000 dots glued to words', (i) => `x <private> ${'a.'.repeat(100000)}\nrun ${i}\n`], ['5,000 lines of x <private> a b c d the e.', (i) => `${'x <private> a b c d the e. 9\n'.repeat(5000)}run ${i}\n`],
-  ['5,000 lines of (<private>)', (i) => `${'(<private>)\n'.repeat(5000)}run ${i}\n`]]) {
+  ['one line of 2,000 openers, each with a short tail', (i) => `${'x <private> a b c the. 9 '.repeat(2000)}\nrun ${i}\n`], ['a tail of 100,000 blanks and words', (i) => `x <private> a b c the.${' a'.repeat(100000)}\nrun ${i}\n`],
+  ['a tail of 100,000 slashes', (i) => `x <private> a b c the. ${'/'.repeat(100000)}\nrun ${i}\n`], ['a tail of 100,000 dots', (i) => `x <private> a b c the. ${'a.'.repeat(100000)}\nrun ${i}\n`],
+  ['5,000 lines of (<private>)',(i) => `${'(<private>)\n'.repeat(5000)}run ${i}\n`]]) {
   const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
 // 1.8.0 step 7: the role-tag phrase after a slash (note-checks.mjs PHRASES).
 for (const [what, make] of [['50,000 "/<user" openers', (i) => `${'/<user'.repeat(50000)}\nrun ${i}\n`], ['50,000 "/< " runs', (i) => `${'/< '.repeat(50000)}user\nrun ${i}\n`]]) {
