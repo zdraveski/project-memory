@@ -663,7 +663,8 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     'password=' + 'aB'.repeat(20000) + 'Password', 'password: ' + '*'.repeat(40000), '{"password": "' + 'enter your '.repeat(5000) + 'password"}', 'first_pass = '.repeat(3000), 'over_first_pass='.repeat(3000),
     // 1.8.0 step 7: the angle-bracket placeholder and the hyphenated pass noun
     'IN_PASSWORD=<' + 'a b '.repeat(30000), 'password=' + 'a-'.repeat(30000) + '<', 'password=<'.repeat(6000), 'IN_PASSWORD=' + 'ab_'.repeat(20000) + '<x', 'password=' + 'a_'.repeat(30000) + '<', 'audit-speed pass: ' + 'a-'.repeat(30000), 'audit-'.repeat(10000) + 'pass: x',
-    'the pin is ' + '*'.repeat(40000), 'identified by ' + '**a'.repeat(20000), 'the pin is ' + 'a*'.repeat(30000), 'identified by ' + '*'.repeat(40000) + 'x', 'pin is **' + 'a'.repeat(40000),
+    'password=<a>' + ' '.repeat(40000) + 'x', 'password=<a>' + ' a'.repeat(20000) + '1', 'password=<a>' + ' <a>'.repeat(10000), 'password=<a>' + '\t'.repeat(40000), 'password=<' + 'a '.repeat(20000) + '>',
+    'the pin is ' + '*'.repeat(40000), 'identified by '+ '**a'.repeat(20000), 'the pin is ' + 'a*'.repeat(30000), 'identified by ' + '*'.repeat(40000) + 'x', 'pin is **' + 'a'.repeat(40000),
   ]) {
     const a = Date.now(); redact(s); const ms = Date.now() - a;
     ok(ms < 200, `hostile input is redacted in time: ${ms} ms for ${s.slice(0, 30)}...`);

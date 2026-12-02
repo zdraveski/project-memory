@@ -3,7 +3,7 @@
 // Run: node test/note-checks.test.mjs
 import assert from 'node:assert';
 import { findings, adds } from '../src/note-checks.mjs';
-import { holdsSecret } from '../src/secrets.mjs';
+import { holdsSecret, redact } from '../src/secrets.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -153,5 +153,15 @@ const quiet = (l, msg) => eq(codes(l), NONE, msg), caught = (l, msg) => eq(codes
 // 10.8 The one true hit of the real-store audit (a made-up value of the same shape) stays an A01 after all of the above.
 { caught('after one password (`1q2w3e4r5t6`) had been reused across', 'a password in backticks after "one password" is still caught');
   caught('after one password (`1q2w3e4r5t7`) had been reused across the sites', 'and with another value'); }
+
+// 10.9 Review of 1.8.0 step 7: each narrowing above let a real-looking password through the barrier, the journal and the snapshots. A shape the review found is cut again
+// (holdsSecret and redact both); the false alarms of 10.1-10.7 stay quiet. Values are made up.
+const VAL = 'Hunt3r!x9q';
+const leak = (t, msg) => ok(holdsSecret(t) && redact(t) !== t, `${msg}: ${JSON.stringify(t)}`);
+const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t) === t, `${msg}: ${JSON.stringify(t)}`);
+// Fix 1: the `>` of a placeholder ends the value; text glued after it (`<x>Hunt3r!x9q`, `my_<x>Hunt3r!x9q`) is the value.
+{ for (const t of [`secret: my_<x>${VAL}`, `PASSWORD=foo_<x>${VAL}`, `password: <their choice>${VAL}`, 'PASSWORD=<x>realsecret', `password: <x>${VAL}`, `password: <their choice> ${VAL}`]) leak(t, 'a value after the placeholder');
+  for (const t of ['IN_PASSWORD=<their choice>      # append to /opt/invoiceninja/.env', '`X-API-Key: plane_api_<token>` header', 'password: <their choice>.', 'password: <their choice>, then ask', 'password: <their choice> is set in the vault', 'password: <their choice>\nnext line'])
+    hush(t, 'a placeholder that ends the value stays quiet'); }
 
 console.log(`note-checks: ${checks} checks passed`);
