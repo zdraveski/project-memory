@@ -109,7 +109,10 @@ const plain = (v) => !/[\d!@#$%^&*]/.test(v.replace(/^\*{2}(?=[^*])/, '').replac
 // The `>` must END the value: a closing mark or a line end right after it, or blanks and then a `#` comment, a line end or a plain word (`<their choice> is set`). Text glued after it
 // (`my_<x>Hunt3r!x9q`), or a word with a digit or symbol after blanks (`<their choice> Hunt3r!x9q`), is the value. shortcut: a letters-only word after the blanks (`<their choice> Summer`) is kept as prose.
 const angled = (v, rest) => /^(?:[A-Za-z]{1,20}[_-]){0,5}<[A-Za-z][A-Za-z _-]{0,40}>(?=$|[\r\n.,;:)\]'"`]|[ \t]+(?:#|$|[\r\n]|[A-Za-z]+(?:[\s.,;:)\]'"`]|$)))/.test(v + rest.slice(0, 200));
-const passNoun = (b, v) => /^(?:[A-Za-z]+(?:-[A-Za-z]+)*|`[A-Za-z_]+`)$/.test(v) && /\b(?:same|audit|all|full|final|first|second|last|green|clean|each|every|this|that|next|another)(?:-[a-z]+)?\s+pass\s*[:=]\s*["']?$/i.test(b);
+// Review fix: at most one hyphen in the value, and then only a prose prefix and a word (`per-audit`, not `letmein-please` or `correct-horse-battery-staple`); a noun with its own hyphenated
+// modifier (`audit-speed pass:`) takes only that prefixed form, so a plain word after it (`all-db pass: Swordfish`) is cut. shortcut: after a bare noun (`same pass: Swordfish`) a plain word is kept, as before 1.8.0.
+const PASS_NOUN = /\b(?:same|audit|all|full|final|first|second|last|green|clean|each|every|this|that|next|another)(-[a-z]+)?\s+pass\s*[:=]\s*["']?$/i;
+const passNoun = (b, v) => { const m = PASS_NOUN.exec(b); return !!m && (/^(?:per|non|pre|post|re|co|self|multi|cross|semi|anti)-[A-Za-z]+$/i.test(v) || (!m[1] && /^(?:[A-Za-z]+|`[A-Za-z_]+`)$/.test(v))); };
 // A capital first letter and a closing `.` are allowed (`password: Required.`); `changeme`, `Sunshine` are in no list, so stay cut.
 const prose = (v, rest) => (v = v.replace(/\.$/, '')) && /^[A-Z]?[a-z]{4,}$/.test(v) && (FUNC.has(v = v.toLowerCase()) || (/(?:ed|ing)$/.test(v) && FUNC.has((/^ ([a-z]+)\b/.exec(rest) ?? [])[1])));
 // A command word typed in any case (CURL, Sshpass): each letter as a class, because the rules carry no i flag.

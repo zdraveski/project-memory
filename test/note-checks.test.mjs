@@ -163,5 +163,10 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
 { for (const t of [`secret: my_<x>${VAL}`, `PASSWORD=foo_<x>${VAL}`, `password: <their choice>${VAL}`, 'PASSWORD=<x>realsecret', `password: <x>${VAL}`, `password: <their choice> ${VAL}`]) leak(t, 'a value after the placeholder');
   for (const t of ['IN_PASSWORD=<their choice>      # append to /opt/invoiceninja/.env', '`X-API-Key: plane_api_<token>` header', 'password: <their choice>.', 'password: <their choice>, then ask', 'password: <their choice> is set in the vault', 'password: <their choice>\nnext line'])
     hush(t, 'a placeholder that ends the value stays quiet'); }
+// Fix 2: a hyphenated value is prose only as one prefix and a word (`per-audit`): a passphrase of 2 or more hyphens, or of two plain words, is a password; so is any plain word after a
+// hyphenated noun (`all-db pass: Swordfish`).
+{ for (const t of ['audit pass: correct-horse-battery-staple', 'first-login pass: correct-horse-battery-staple', 'next-door pass = letmein-please', 'the all-db pass: Swordfish', 'each-user pass: correcthorse', 'the audit-speed pass: hunter-two', 'audit pass: correct-horse'])
+    leak(t, 'a hyphenated passphrase after a pass noun');
+  for (const t of ['description: "The 2026-09-02 audit-speed pass: per-audit fetch cache shared by the four crawlers"', 'same pass: worked fetch', 'audit pass: checked PDFs', 'ALL PASS = healthy only']) hush(t, 'the word pass in prose stays quiet'); }
 
 console.log(`note-checks: ${checks} checks passed`);
