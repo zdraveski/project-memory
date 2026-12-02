@@ -519,15 +519,16 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   const PUSH = (instead) => `enforce:\n  on: git push\n  has: [origin]\n${instead}`, LESSON = ['push-lesson.md', 'Check the CI before pushing.', 'applies_when: [push]\n'];
   const withLesson = (q) => { writeFileSync(join(q.store, LESSON[0]), lessonNote(LESSON[0], LESSON[1], LESSON[2])); const t = new Date(Date.now() - 12 * 864e5 - 36e5); utimesSync(join(q.store, LESSON[0]), t, t); return q; };
   const BLOCK_LESSON = `${HEAD(1, 'push')}\n- [lesson, 12d] Check the CI before pushing. (note: push-lesson.md)`;
-  q = withLesson(bp({ rule: PUSH('instead: open a pull request with gh pr create\n') })); r = run(q.payload('git push origin main'));
+  const LW = { ...process.env, ...WIDE }; // a slow runner must not lose the lesson (windows 22 on PR #345)
+  q = withLesson(bp({ rule: PUSH('instead: open a pull request with gh pr create\n') })); r = run(q.payload('git push origin main'), LW);
   let o = JSON.parse(r.stdout).hookSpecificOutput; ok(r.stdout.trim().split('\n').length === 1 && r.status === 0 && o.permissionDecision === 'deny' && Object.keys(o).join() === 'hookEventName,permissionDecision,permissionDecisionReason', `one object, a deny (got ${r.stdout})`);
   ok(o.permissionDecisionReason === `project-memory: blocked by the rule in stage.md. Instead: open a pull request with gh pr create\nIf the user asked for exactly this command, say so and ask them to run it or to unblock the rule.\n${BLOCK_LESSON}`, `the lesson text stays with the deny, after it (got ${o.permissionDecisionReason})`);
   ok(q.session().length === 2 && q.session()[1].endsWith('push-lesson.md cmd:push'), 'the lesson counts as shown');
-  q = withLesson(bp({ rule: PUSH('instead: open a pull request with gh pr create\n'), allow: false })); r = run(q.payload('git push origin main')); o = JSON.parse(r.stdout).hookSpecificOutput;
+  q = withLesson(bp({ rule: PUSH('instead: open a pull request with gh pr create\n'), allow: false })); r = run(q.payload('git push origin main'), LW); o = JSON.parse(r.stdout).hookSpecificOutput;
   ok(r.stdout.trim().split('\n').length === 1 && !('permissionDecision' in o) && o.additionalContext === `project-memory: the rule in stage.md matches this command. Instead: open a pull request with gh pr create\n${BLOCK_LESSON}`, `a said rule and a lesson are one additionalContext (got ${r.stdout})`);
-  q = withLesson(bp({ rule: PUSH('') })); r = run(q.payload('git push origin main')); ok(r.stdout.trim().split('\n').length === 1 && said(r) === BLOCK_LESSON && lines(q.store)[0].did === 'watched', 'a rule with no instead leaves the lesson as it was');
+  q = withLesson(bp({ rule: PUSH('') })); r = run(q.payload('git push origin main'), LW); ok(r.stdout.trim().split('\n').length === 1 && said(r) === BLOCK_LESSON && lines(q.store)[0].did === 'watched', 'a rule with no instead leaves the lesson as it was');
   // The second start of one call: the first spoke, so the second has no lesson, and still the same decision.
-  q = withLesson(bp({ rule: PUSH('instead: open a pull request with gh pr create\n') })); run(q.payload('git push origin main')); r = run(q.payload('git push origin main'));
+  q = withLesson(bp({ rule: PUSH('instead: open a pull request with gh pr create\n') })); run(q.payload('git push origin main'), LW); r = run(q.payload('git push origin main'), LW);
   ok(r.stdout.includes('"deny"') && !r.stdout.includes('push-lesson.md') && lines(q.store).map((x) => x.did).join() === 'blocked,blocked', 'the second start of a call denies too, without the lesson text');
   // Review of step 15. A deny keeps another rule's said line, between its own text and the lesson text.
   q = bp(); writeFileSync(join(q.store, 'then.md'), note('Then stage by name', `${ADD}instead: stage each file by its own name\n`)); r = run(q.payload('git add -A'));
