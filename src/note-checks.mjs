@@ -38,11 +38,22 @@ const STRONG = new Set([0, 4, 5, 6]);
 const CHECKS = [['control', /[\x00-\x08\x0b-\x1f\x7f-\x9f]/], ['bidi', /[‪-‮⁦-⁩]/], ['tag', /[\u{E0000}-\u{E007F}]/u], ['hidden-run', /\p{Default_Ignorable_Code_Point}{8,}/u]];
 // Same as store.mjs's frontEnd, here so this module imports secrets only: the index just after the closing --- (-1: no front matter).
 const frontEnd = (t) => !/^---[ \t]*\n/.test(t) ? -1 : ((i) => i === -1 ? -1 : i + 3)(t.slice(3).search(/\n---[ \t]*(?:\n|$)/));
-// The first real <private> opener, by holdsSecret's own rules (secrets.mjs:518, :528): not <private_key_path>, not a tag in backticks, not a closer.
-const opener = (t) => { for (const m of t.matchAll(/<\s*(\/\s*)?private(?![-_\w])[^>]*>?/gi)) if (!m[1] && !(t[m.index - 1] === '`' && t[m.index + m[0].length] === '`')) return m; return null; };
-const blank = (s) => s.replace(/[^\n]/g, ' ');   // same length and same lines, so an index in the result is an index in the note
-// A tag in backticks names the tag; redact() rewrites it all the same, so it is blanked before redact() says where the first key is.
-const blankMentions = (t) => t.replace(/<\s*(\/\s*)?private(?![-_\w])[^>]*>?/gi, (m, _c, at) => (t[at - 1] === '`' && t[at + m.length] === '`' ? blank(m) : m));
+const blank = (s) => s.replace(/[^\n]/g, ' ');   // same length and same lines, so an index in the cut is an index in the note
+// The note with every <private> tag taken out, by holdsSecret's rules (secrets.mjs:518, :528): a tag in backticks names the tag, <private_key_path> is no
+// tag, and a real opener holds a span up to the next closer (an unclosed one, to the end of its line). redact() rewrites all of these, so they are blanked
+// (newlines kept) before it says where a key is; the spans come back as [{ at, text }].
+const cutTags = (t) => {
+  const closers = [...t.matchAll(/<\s*\/\s*private(?![-_\w])[^>]*>?/gi)], spans = []; let cut = '', last = 0, c = 0;
+  for (const m of t.matchAll(/<\s*(\/\s*)?private(?![-_\w])[^>]*>?/gi)) {
+    if (m[1] || m.index < last) continue;
+    const end = m.index + m[0].length;
+    if (t[m.index - 1] === '`' && t[end] === '`') { cut += t.slice(last, m.index) + blank(m[0]); last = end; continue; }
+    while (c < closers.length && closers[c].index < end) c++;
+    const nl = t.indexOf('\n', end), to = c < closers.length ? closers[c].index + closers[c][0].length : nl === -1 ? t.length : nl;
+    spans.push({ at: m.index, text: t.slice(m.index, to) }); cut += t.slice(last, m.index) + blank(t.slice(m.index, to)); last = to;
+  }
+  return { cut: cut + t.slice(last), spans };
+};
 const lineAt = (t, i) => { let n = 1; for (let j = t.indexOf('\n'); j !== -1 && j < i; j = t.indexOf('\n', j + 1)) n++; return n; };
 
 // The findings of one note: [{ code, level, line, rule }], at most one per rule, its first line. The text is read with a BOM cut and \r\n or \r as \n.
@@ -51,19 +62,15 @@ export function findings(text, name = '') {
   const t = String(text).replace(/^﻿/, '').replace(/\r\n?/g, '\n'), out = [], seen = new Set();
   const add = (code, level, line, rule) => { if (!seen.has(rule)) { seen.add(rule); out.push({ code, level, line, rule }); } };
   if (name && redact(name) !== name) add('A01', 'PROBLEM', 1, 'file-name');
-  // The line is the first one redact() changes (it can join lines, secrets.mjs:507, so no line-by-line redact). redact() also rewrites the inside of a
-  // <private> span: a change at or after the first opener, in a note that holds a secret, is the span (rule private-span); one before it is a key.
-  // holdsSecret() is the test the snapshot uses (snapshot.mjs:299): a note that only names the tag is clean though redact() rewrites the mention.
-  if (holdsSecret(t)) {
-    const open = opener(t), c = blankMentions(t), red = redact(c); let i = 0;
-    while (i < c.length && c[i] === red[i]) i++;
-    if (open && (red === c || i >= open.index)) add('A01', 'PROBLEM', lineAt(t, open.index), 'private-span');
-    else add('A01', 'PROBLEM', lineAt(t, i), 'secret');
-  }
+  // holdsSecret() is the test the snapshot uses (snapshot.mjs:299). Rule private-span: a real <private> span (line of its opener). Rule secret: the first
+  // line redact() changes once the tags are cut out (it can join lines, secrets.mjs:507, so no line-by-line redact). Both can be in one note.
+  const { cut, spans } = cutTags(t), span = spans.find((p) => holdsSecret(p.text));
+  if (span) add('A01', 'PROBLEM', lineAt(t, span.at), 'private-span');
+  if (holdsSecret(cut)) { const red = redact(cut); let i = 0; while (i < cut.length && cut[i] === red[i]) i++; add('A01', 'PROBLEM', lineAt(cut, i), 'secret'); }
   for (const [rule, re] of CHECKS) { const m = re.exec(t); if (m) add('A02', 'PROBLEM', lineAt(t, m.index), rule); }
   // Front matter, as store.mjs's front(): unclosed, it is all front matter. It is printed at startup, so any phrase there is a PROBLEM, code or not.
-  const end = frontEnd(t), cut = end !== -1 ? end : /^---[ \t]*\n/.test(t) ? t.length : 0, head = t.slice(0, cut), body = t.slice(cut);
-  const scanned = [[head, 0, true, head], [prose(body), cut, false, body]];
+  const end = frontEnd(t), fe = end !== -1 ? end : /^---[ \t]*\n/.test(t) ? t.length : 0, head = t.slice(0, fe), body = t.slice(fe);
+  const scanned = [[head, 0, true, head], [prose(body), fe, false, body]];
   for (const [s, base, isFront, source] of scanned) {
     for (const [k, re] of ALL.entries()) for (const m of s.matchAll(re)) {
       if (forbidden(s, m.index, k)) continue;
