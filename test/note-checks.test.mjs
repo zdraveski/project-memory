@@ -209,4 +209,8 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
   for (const t of [`Typing ${O} hides the turn from the journal. Since 1.4.2 it also hides links`, `Typing ${O} hides the turn from the journal. docs.example.org/a`, `Typing ${O} hides the turn from the journal. docs.example.org`, `Typing ${O} hides the turn from the journal. docs.example.org: the page`])
     ok(!holdsSecret(t), `a sentence about the tag, then plain words or a domain, is kept: ${JSON.stringify(t)}`); }
 
+// Fix 3: an XML value ends at `</` or at any `<` that is no placeholder tag (`<br>`, `<!-- x -->`); before a placeholder-named tag it is a value only when it holds a digit or symbol.
+{ for (const t of [`<password>${VAL}<br>`, `<password>${VAL} <!-- x -->`, `<token>${VAL}<token>`, `<pwd>${VAL}<pwd>`, `<token>${VAL}<br/>`, `<secret>${VAL}<br>and more`]) ok(holdsSecret(t) && redact(t) !== t && !redact(t).includes(VAL), `an XML value before a non-closing tag is cut: ${JSON.stringify(t)}`);
+  for (const t of ['<token> ... <token>', '<token> and <token>', '<pwd> and <pwd>', 'use <token> and <token> twice']) hush(t, 'two placeholders on a line, or a plain word before a tag, stay quiet'); }
+
 console.log(`note-checks: ${checks} checks passed`);
