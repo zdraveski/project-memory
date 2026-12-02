@@ -133,6 +133,11 @@ const quiet = (l, msg) => eq(codes(l), NONE, msg), caught = (l, msg) => eq(codes
   eq(codes('v1.0.5: (keys by prefix, <private>) then <private>4821'), ['A01:private-span'], 'a second opener with a value is still a span');
   // The real note's second line of this kind (project-memory-plugin-work.md line 80): plain words, then another tag's name (`<private-session>`), name no secret.
   quiet('v1.0.6 = 0a1b2c3: clip() hides turns (a b 100k, c d): <private> answer withheld, <private-session>', 'a mention followed by plain words and another tag name');
+  // A third, real one (line 116): a sentence about the tag, and digits and paths only in the sentences after it. Only the first sentence of the rest of the line is judged.
+  quiet('Lesson: the persona test found what the code audit cannot: <private> keeps text out of the files only (the briefing goes to the model), "nothing leaves" overclaimed. Tools: scratchpad 999dc9d9.../doclinks.mjs (links + anchors)', 'a first sentence of plain words, digits only after it');
+  eq(codes('Lesson: the persona test found what we cannot: <private> keeps text out of the files with 4821. Tools: x'), ['A01:private-span'], 'a digit in the first sentence is a value');
+  eq(codes('Lesson: the persona test found what we cannot: <private> hunter. then some more prose follows here and ok 4821'), ['A01:private-span'], 'a first sentence of one word is not a sentence');
+  eq(codes('Lesson: the persona test found what we cannot: <private> the door code is 4821. Then more prose follows here'), ['A01:private-span'], 'a digit before the first full stop is a value');
   eq(codes('v1.0.6: <private> answer 4821, <private-session>'), ['A01:private-span'], 'a digit between the two is a value');
   eq(codes('v1.0.6: <private> answer withheld! <private-session>'), ['A01:private-span'], 'a symbol between the two is a value');
   eq(codes('v1.0.6: <private> answer withheld, <private-session> 4821'), ['A01:private-span'], 'a value after the second tag name is still a span'); }

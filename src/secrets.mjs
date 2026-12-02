@@ -529,6 +529,10 @@ const mention = (s) => /^\s*tags?\b(?!\W*\w*\d)/i.test(s) ||
 // the turn." names the tag. Judged by the rest of the opener's own line only (later lines of a real note hold digits, paths and links). A
 // sentence is 4 words or more of plain letters and punctuation (no digit, no symbol) with a function word in it. shortcut: a secret of plain words with a function word in it ("my cat is called Tom") that follows an unclosed opener passes.
 const sentence = (s) => /^[\sA-Za-z,.;:'"()-]+$/.test(s) && s.trim().split(/\s+/).length >= 4 && s.toLowerCase().split(/[^a-z']+/).some((w) => FUNC.has(w));
+// 1.8.0 step 7: only the first sentence of the rest of the line is judged (up to the first . ! or ? before a blank or the end): a note's sentence about the tag may be followed by
+// digits, paths and links in the next ones. A digit or symbol in the first sentence, or a first sentence under 4 words, is still a span. shortcut: a value in a sentence after a
+// plain first one ("<private> keeps this out of the files. 4821") passes.
+const first = (r) => { const i = r.search(/[.!?](?=\s|$)/); return i < 0 ? r : r.slice(0, i + 1); };
 // 1.8.0 step 7: an opener in the middle of a line whose line goes on with only a closing bracket or quote ("(keys by prefix, password=..., <private>)") names the tag: no value follows it.
 // A bare opener (nothing after it) stays a span, as does one that starts its line: the secret may be on the next line.
 // Also: plain words with no digit or symbol, then another tag's name (`<private-session>`) and nothing more: a line that lists tags ("<private> answer withheld, <private-session>").
@@ -543,7 +547,7 @@ export const holdsSecret = (t) => {
   // An unclosed opener: each one from the first on is judged by the rest of its own line, so a line that names the tag does not hide a real one below it.
   // Only text before the opener on its line ("Typing <private> hides the turn") excuses a sentence after it; one that starts its line (after blanks or
   // a list marker) opens a real span, and the secret may be on the next line.
-  if (open >= 0 && !mention(t.slice(open)) && ends.some(([s, e]) => e >= open && !(!/^\s*(?:[-*+>]|\d+[.)])?\s*$/.test(t.slice(t.lastIndexOf('\n', s - 1) + 1, s)) && ((r) => sentence(r) || closed(r))(t.slice(e).split('\n', 1)[0])))) return true;
+  if (open >= 0 && !mention(t.slice(open)) && ends.some(([s, e]) => e >= open && !(!/^\s*(?:[-*+>]|\d+[.)])?\s*$/.test(t.slice(t.lastIndexOf('\n', s - 1) + 1, s)) && ((r) => sentence(first(r)) || closed(r))(t.slice(e).split('\n', 1)[0])))) return true;
   const n = t.replace(TAG, (_, c, a) => ` ${a.replace(/\/\s*$/, '')} `); return redact(n) !== n;
 };
 
