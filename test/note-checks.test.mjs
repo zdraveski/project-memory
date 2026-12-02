@@ -260,4 +260,9 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     ok(!holdsSecret(`Wrap the value in the tag (like ${O}):\n${next}\n`) && codes(`Wrap the value in the tag (like ${O}):\n${next}\n`).length === 0, `an ordinary markdown line below a mention is no value: ${JSON.stringify(next)}`);
   for (const next of [VAL, `\`${VAL}\``, `- \`${VAL}\``, '4821', `user: kire\n${VAL}`]) ok(holdsSecret(`Wrap the value in the tag (like ${O}):\n${next}\n`), `a value below a mention is still a span: ${JSON.stringify(next)}`); }
 
+// Fix 4: an XML value of letters before an opener tag of the same kind is cut again (`<pwd>Swordfish<pwd>`); only a value that starts AND ends with a blank (prose spacing) before such a tag is kept.
+{ for (const t of ['<pwd>Swordfish<pwd>', '<password>Swordfish<token>', '<apikey>sk_live_abcdef<apikey>', '<token>My Secret Words<token>', '<password>Swordfish <token>', '<password> Swordfish<token>'])
+    ok(holdsSecret(t) && redact(t) !== t && !/Swordfish|sk_live|Secret Words/.test(redact(t)), `an XML value of letters before an opener tag is cut: ${JSON.stringify(t)}`);
+  for (const t of ['<token> and <token>', 'use <token> and <token> twice', '<token> ... <token>', '<pwd> and <pwd>', 'send <password> or <token> now']) hush(t, 'a placeholder, blanks and words, then a placeholder stays quiet'); }
+
 console.log(`note-checks: ${checks} checks passed`);

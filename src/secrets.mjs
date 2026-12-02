@@ -406,9 +406,9 @@ const SECRETS = [
   [/(\b(?:password(?:\s{1,5}\(?|\()|identified\s{1,5}(?:with\s{1,5}\w{1,40}\s{1,5})?by)\s{0,5})(["'])([^"'\n]{1,200})(?=\2)/gi, (m, pre, q, v) => (arg(v) || code(v) ? m : `${pre}${q}[redacted]`)],
   // XML: `<password>x</password>` (the tag's name ends in the word), and `<add key="DbPassword" value="x"/>` (1.3.2).
   // Review fix: the value ends at a CLOSING tag (`</password>`): two placeholders on a line (`<token> and <token>`) are no pair.
-  // Round 2: it ends at any `<` (`<br>`, `<!-- x -->`); one that opens a placeholder-named tag (`<token>x<token>`) ends it only when the value holds a digit or symbol (`<token> and <token>` stays quiet).
+  // Round 2: it ends at any `<` (`<br>`, `<!-- x -->`); one that opens a placeholder-named tag (`<token>x<token>`) ends it only when the value starts AND ends with a blank, a closing quote or backtick before the first and an opening one after the last allowed (`<token> and <token>`, "`<token>` and `Bearer <token>`" stay quiet; round 4: a value of letters, `<pwd>Swordfish<pwd>`, is cut).
   [/(<[\w.:-]{0,40}(?:password|passwd|pwd|secret|apikey|token)(?=[\s>])[^>]{0,100}>(?:<!\[CDATA\[)?)([^<\n]{3,500})(?=<)/gi,
-    (m, pre, v, at, all) => (arg(v) || code(v) || (/^<[\w.:-]{0,40}(?:password|passwd|pwd|secret|apikey|token)[\s>]/i.test(all.slice(at + m.length, at + m.length + 60)) && !/[\d!@#$%^&*]/.test(v)) ? m : `${pre}[redacted]`)],
+    (m, pre, v, at, all) => (arg(v) || code(v) || (/^<[\w.:-]{0,40}(?:password|passwd|pwd|secret|apikey|token)[\s>]/i.test(all.slice(at + m.length, at + m.length + 60)) && /^[`'")\]]*\s/.test(v) && /\s[`'"(\[]*$/.test(v)) ? m : `${pre}[redacted]`)],
   [/(\bkey=["'][\w.-]{0,40}(?:password|passwd|pwd|secret|apikey|token)["']\s{1,5}value=["'])[^"'\n]{3,500}/gi, '$1[redacted]'],
   // Windows: PowerShell's ConvertTo-SecureString "x" and `$pw = "x"`, `net use Z: \\host\share x`, `schtasks /rp x` (1.3.2).
   [/(\bConvertTo-SecureString\s{1,5}(?:-String\s{1,5})?)("[^"\n]{1,200}"|'[^'\n]{1,200}'|[^\s"'-]\S{0,200})/gi, (m, pre, v) => (arg(v.replace(/^["']/, '')) ? m : `${pre}[redacted]`)],
