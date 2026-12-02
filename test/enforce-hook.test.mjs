@@ -575,9 +575,12 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
 
   // 10. A Write with a key to a note of a store: refused; the reason names the file, the code, the rule and the line, and not the key.
   let q = barProject(), r = run(q.write(q.file(), `# Deploy\nsome text\nGITHUB_TOKEN=${KEY}\n`), NO_LESSONS), why = refused(r, 'a Write with a key');
-  ok(why.startsWith('project-memory: not written. n.md would hold') && why.includes('line 3') && why.includes('A01') && why.includes('secret'), `the reason names file, code, rule, line (got ${why})`);
+  const PINNED = (name, line) => `project-memory: not written. ${name} would hold what looks like a key, token or password (line ${line}). Write the note without it. If the user wants this exact text in the note, they can put it there themselves. Do not repeat the value in your reply.`;
+  ok(why === PINNED('n.md', 3), `the pinned text for a token, whole (got ${why})`);
+  { const pr = run(q.write(q.file('pr.md'), 'a\n<private>4821</private>\n'), NO_LESSONS), w = refused(pr, 'a Write with a private span');
+    ok(w === `${PINNED('pr.md', 2)} A mention of the tag goes in backticks: \`<private>\`.`, `the pinned text, and the backtick sentence only for a private span (got ${w})`); }
   ok(!r.stdout.includes(KEY) && !r.stdout.includes(KEY.slice(4, 20)), 'the refusal never quotes the key');
-  ok(why.includes('`<private>`'), `an A01 refusal tells Claude that a mention of the tag goes in backticks (got ${why})`);
+  ok(!why.includes('`<private>`'), 'a token refusal has no backtick sentence');
   ok(!existsSync(q.file()), 'and nothing was written');
   // A Write that adds hidden characters: refused, rule named, character not.
   r = run(q.write(q.file(), `a\n${String.fromCharCode(0x202e)}b\n`), NO_LESSONS); why = refused(r, 'a Write with U+202E');
