@@ -21,7 +21,7 @@ import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
 import { srcFiles, pluginFiles, plan, pool, isTimed, sourceSuites, testsOf } from './suites.mjs';
 import { decide } from './pretested.mjs';
-import { bump, heading, section, unedited, isPatch, missingAssets, toRerun } from './release.mjs';
+import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun } from './release.mjs';
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
@@ -85,6 +85,25 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.deepEqual(unedited('- a fix\n- b\n- c\n- d'), ['an intro line before the first fix', 'a **bold lead** on every fix', '### groups (more than 3 fixes)']);
   assert.deepEqual(unedited('A bug-fix release.\n\n- **One fix.** It works now.'), []);
   assert.ok(isPatch('1.6.6') && !isPatch('1.7.0') && !isPatch('1.6'));
+  // A minor or major release goes through the same steps: its heading carries the headline, and the title names it.
+  assert.ok(isVersion('1.8.0') && isVersion('2.0.0') && isVersion('1.7.4') && !isVersion('1.8') && !isVersion('v1.8.0') && !isVersion('1.8.0-rc1'));
+  const minor = heading(cl, '1.8.0', '2026-12-03', 'Notes you can trust');
+  assert.equal(minor, '# Changelog\n\n## 1.8.0 (2026-12-03): Notes you can trust\n\n- a fix\n\n## 1.6.5 (2026-11-27)\n\nold\n');
+  assert.equal(heading(minor, '1.8.0', '2026-12-04', 'Other'), minor);   // twice is once, the headline kept
+  assert.equal(section(minor, '1.8.0'), '- a fix');   // publish.yml's awk reads the same section
+  assert.equal(title('1.7.4', cl), 'project-memory 1.7.4 (bug fix)');
+  assert.equal(title('1.8.0', minor), 'project-memory 1.8.0: Notes you can trust');
+  assert.equal(title('1.8.0', minor.replace(/\n/g, '\r\n')), 'project-memory 1.8.0: Notes you can trust');
+  assert.throws(() => title('1.8.0', heading(cl, '1.8.0', '2026-12-03')), /no headline/);
+  assert.throws(() => title('1.8.0', cl), /no headline/);
+  assert.throws(() => heading(cl, '1.8.0', '2026-12-03', 'two\nlines'), /one line/);
+  // The command line: a missing headline never takes the next flag.
+  assert.deepEqual(options(['start', '1.8.0', '--headline', 'Notes you can trust']), { cmd: 'start', v: '1.8.0', headline: 'Notes you can trust' });
+  assert.deepEqual(options(['start', '1.7.4']), { cmd: 'start', v: '1.7.4', headline: '' });
+  assert.deepEqual(options(['ready', '1.8.0', '--validated']), { cmd: 'ready', v: '1.8.0', headline: '' });
+  for (const bad of [['start', '1.8.0', '--headline', '--validated'], ['start', '1.8.0', '--headline'], ['start', '1.8.0', '--headline', ' '],
+    ['start', '1.8.0'], ['start', '1.7.4', '--headline', 'x'], ['start', '1.8.0', '--headline', 'a\nb'], ['ready', '1.8.0', '--headline', 'x'],
+    ['start', '1.8'], ['publish', '1.8.0'], []]) assert.ok(options(bad).error, `refused: ${JSON.stringify(bad)}`);
   assert.deepEqual(missingAssets(['project-memory-v1.6.6.zip', 'SHA256SUMS'], 'v1.6.6'), ['project-memory-v1.6.6.tar.gz']);
   assert.deepEqual(missingAssets(['project-memory-v1.6.6.tar.gz', 'project-memory-v1.6.6.zip', 'SHA256SUMS'], 'v1.6.6'), []);
   const job = (name, conclusion) => ({ name, conclusion, databaseId: name.length });
