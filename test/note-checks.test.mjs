@@ -271,4 +271,16 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     ok(!holdsSecret(`Use "${O}".\n${next}\n`) && !holdsSecret(`Use the tag, e.g. (any text ${O})\n\n\n${next}`), `a short number below a mention is no value: ${JSON.stringify(next)}`);
   ok(holdsSecret(`Use "${O}".\nPin 4821`) && holdsSecret(`Use "${O}".\n- Zq9!x`) && holdsSecret(`Use "${O}".\n${VAL}`), 'a value of 4 characters or more is still a span'); }
 
+// Fix 5c: a word of letters joined by slashes (`Edit/Write/NotebookEdit`, `backup/sync`) is prose, not a value (a real wrapped line, project-memory-plugin-work.md:33): a slash with a digit or symbol in the word still is one.
+{ const O = '<' + 'private>';
+  for (const next of ['before the handoff, briefing and compaction note\n(Edit/Write/NotebookEdit file names, last 8). Ideas', 'opt-in git backup/sync, briefing cost in status'])
+    ok(!holdsSecret(`v1.0.5 = 1e37e99: clip() redacts secrets (keys by prefix, password=..., ${O})\n${next}\n`), `slash words in the lines below a mention are prose: ${JSON.stringify(next)}`);
+  ok(holdsSecret(`Use "${O}".\nPa55/word`) && holdsSecret(`Use "${O}".\nHunter/x9q`), 'a slash word with a digit is still a value'); }
+
+// Fix 5d: letters and short numbers joined by `-`, `_` or `.` (`7-day`, `gpt-4`, `3-5`) are prose below a mention (a real line, project-memory-plugin-work.md:81); a part with a symbol, letters and digits glued, or 4 or more digits still is a value.
+{ const O = '<' + 'private>';
+  for (const next of ['(.private-sessions by tag), superseded-by archives, status lists 7-day changes, own() strips Claude Code tags', 'we use gpt-4 and top-3 of the 10-minute runs'])
+    ok(!holdsSecret(`Use "${O}".\n${next}\n`), `short numbers joined to words below a mention are prose: ${JSON.stringify(next)}`);
+  for (const next of ['Pa55-word', 'Hunter2', 'abc-1234', 'abc-d!f']) ok(holdsSecret(`Use "${O}".\n${next}\n`), `a glued or longer value is still a span: ${JSON.stringify(next)}`); }
+
 console.log(`note-checks: ${checks} checks passed`);

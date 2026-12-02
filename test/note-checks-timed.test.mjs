@@ -72,4 +72,7 @@ for (const [what, make] of [['a line of 100,000 dashes then a letter below a men
 { const best2 = (make, lim = 1000) => { let m = Infinity; for (let i = 0; i < 5 && m >= lim; i++) { const t = make(i), s = performance.now(); adds('', t, 'n.md'); m = Math.min(m, performance.now() - s); } return m; };
   for (const [what, make] of [['20,000 lines of "ab <private> x"', (i) => `${'ab <private> x\n'.repeat(20000)}run ${i}\n`], ['20,000 lines of a private span with a value', (i) => `${'my pin: <private>4821</private>\n'.repeat(20000)}run ${i}\n`]]) {
     const m = best2(make); ok(m < 1000, `adds() on ${what} in under 1 s (${m.toFixed(0)} ms)`); } }
+for (const [what, make] of [['a line below a mention of 100,000 hyphenated letters', (i) => `x (a b <private>)\n${'a-'.repeat(50000)}b c\nrun ${i}\n`], ['a line below a mention of 20,000 "a-1" words', (i) => `x (a b <private>)\n${'a-1 '.repeat(20000)}\nrun ${i}\n`],
+  ['a line below a mention of 100,000 letters then a symbol', (i) => `x (a b <private>)\n${'a'.repeat(100000)}!\nrun ${i}\n`]]) {
+  const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
 console.log(`note-checks-timed: ${checks} checks passed`);
