@@ -44,13 +44,15 @@ const NOTE_PATH = /[\\/]memory[\\/][^\\/]+\.md$/i, MAX = 1024 * 1024;
 const WHAT = { A01: 'what looks like a key, token or password', A02: 'hidden or control characters' };
 async function barrier(input) {
   const file = input?.tool_input?.file_path, kind = input?.tool_name;
-  if ((kind !== 'Write' && kind !== 'Edit') || typeof file !== 'string' || !NOTE_PATH.test(file)) return null;
+  // Windows drops a trailing dot or space and opens `::$DATA` as the file itself: `n.md.` is the note n.md. Elsewhere those are other file names.
+  const typed = typeof file === 'string' && process.platform === 'win32' ? file.replace(/(?:::\$data|[. ]+)+$/i, '') : file;
+  if ((kind !== 'Write' && kind !== 'Edit') || typeof typed !== 'string' || !NOTE_PATH.test(typed)) return null;
   try {
     const mode = (await import('./switches.mjs')).barrierMode();
     if (mode === 'off') return null;
     const { projectsRoot, same, memoryOff } = await import('./store.mjs'), { isOff } = await import('./privacy.mjs');
     const { resolve, dirname, basename } = await import('node:path'), fs = await import('node:fs');
-    const name = basename(file.replace(/\\/g, '/')), parent = dirname(resolve(file)), fold = (s) => process.platform === 'linux' ? s : s.toLowerCase();
+    const name = basename(typed.replace(/\\/g, '/')), parent = dirname(resolve(typed)), fold = (s) => process.platform === 'linux' ? s : s.toLowerCase();
     if (/^(?:handoff|journal)\.md$/i.test(name)) return null;
     // A store is `<projects>/<folder>/memory`. As typed first; else by real path (a link, or a case the typed path got wrong on a case-blind disk).
     let store = fold(basename(parent)) === 'memory' && same(dirname(dirname(parent)), projectsRoot()) ? parent : null;

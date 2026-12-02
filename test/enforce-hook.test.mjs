@@ -582,6 +582,11 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   ok(!r.stdout.includes(KEY) && !r.stdout.includes(KEY.slice(4, 20)), 'the refusal never quotes the key');
   ok(!why.includes('`<private>`'), 'a token refusal has no backtick sentence');
   ok(!existsSync(q.file()), 'and nothing was written');
+  // Windows ignores a trailing dot or space and opens `::$DATA` as the file itself: each is still the note.
+  for (const dodge of ['.', ' ', '::$DATA']) {
+    const f = `${q.file('dodge.md')}${dodge}`, o = run(q.write(f, `GITHUB_TOKEN=${KEY}\n`), NO_LESSONS);
+    if (process.platform === 'win32') refused(o, `Windows: a path ending ${JSON.stringify(dodge)}`); else quiet(o, `${process.platform}: ${JSON.stringify(dodge)} is another file name`);
+  }
   // A Write that adds hidden characters: refused, rule named, character not.
   r = run(q.write(q.file(), `a\n${String.fromCharCode(0x202e)}b\n`), NO_LESSONS); why = refused(r, 'a Write with U+202E');
   ok(why.includes('n.md') && why.includes('A02') && why.includes('bidi') && why.includes('line 2') && !r.stdout.includes(String.fromCharCode(0x202e)), `the A02 reason (got ${why})`);
