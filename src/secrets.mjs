@@ -115,7 +115,8 @@ const lineBefore = (all, at, n) => { const s = all.slice(Math.max(0, at + n - 30
 // word-and-separator parts before them. The value ends at a blank, so `rest` (the text after it) is joined back. A digit or symbol in or before the brackets, or no `>`, is a value.
 // The `>` must END the value: a closing mark or a line end right after it, or blanks and then a `#` comment, a line end or a plain word (`<their choice> is set`). Text glued after it
 // (`my_<x>Hunt3r!x9q`), or a word with a digit or symbol after blanks (`<their choice> Hunt3r!x9q`), is the value. shortcut: a letters-only word after the blanks (`<their choice> Summer`) is kept as prose.
-const angled = (v, rest) => /^(?:[A-Za-z]{1,20}[_-]){0,5}<[A-Za-z][A-Za-z _-]{0,40}>(?=$|[\r\n.,;:)\]'"`]|[ \t]+(?:#|$|[\r\n]|[A-Za-z]+(?:[\s.,;:)\]'"`]|$)))/.test(v + rest.slice(0, 200));
+// Round 2: that word is lowercase or a function word (`<their choice> Summer` is the value, `<their choice> The vault` is prose); the word is read off the match, the regex stays linear.
+const angled = (v, rest) => { const m = /^(?:[A-Za-z]{1,20}[_-]){0,5}<[A-Za-z][A-Za-z _-]{0,40}>(?=$|[\r\n.,;:)\]'"`]|[ \t]+(?:#|$|[\r\n]|([A-Za-z]+)(?:[\s.,;:)\]'"`]|$)))/.exec(v + rest.slice(0, 200)); return !!m && (m[1] === undefined || /^[a-z]+$/.test(m[1]) || FUNC.has(m[1].toLowerCase())); };
 // Review fix: at most one hyphen in the value, and then only a prose prefix and a word (`per-audit`, not `letmein-please` or `correct-horse-battery-staple`); a noun with its own hyphenated
 // modifier (`audit-speed pass:`) takes only that prefixed form, so a plain word after it (`all-db pass: Swordfish`) is cut. shortcut: after a bare noun (`same pass: Swordfish`) a plain word is kept, as before 1.8.0.
 const PASS_NOUN = /\b(?:same|audit|all|full|final|first|second|last|green|clean|each|every|this|that|next|another)(-[a-z]+)?\s+pass\s*[:=]\s*["']?$/i;

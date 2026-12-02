@@ -223,4 +223,8 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
 { for (const t of ['audit pass: re-Swordfish', 'same pass: SELF-Destruct', 'all pass: anti-Hunter', 'final pass = co-Pilot']) leak(t, 'a capitalised hyphenated value after a pass noun');
   for (const t of ['audit pass: per-audit', 'same pass: non-blocking', 'the audit-speed pass: per-audit fetch cache', 'final pass = post-merge']) hush(t, 'a lowercase prose prefix and word stays quiet'); }
 
+// Fix 6: after a placeholder and blanks, only a lowercase word or a function word goes on as prose; a capitalised word that is no function word (`<their choice> Summer`) is the value.
+{ for (const t of ['password: <their choice> Summer', 'password: <their choice> Tiger', 'IN_PASSWORD=<their choice> Swordfish']) leak(t, 'a capitalised word after the placeholder');
+  for (const t of ['IN_PASSWORD=<their choice>      # append to /opt/invoiceninja/.env', 'password: <their choice> is set', 'password: <their choice> The vault holds it', 'password: <their choice> and then ask']) hush(t, 'a comment, a lowercase word or a function word after the placeholder stays quiet'); }
+
 console.log(`note-checks: ${checks} checks passed`);
