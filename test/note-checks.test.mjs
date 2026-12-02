@@ -203,4 +203,10 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     ok(adds('', `${t}\n`, 'n.md').some((f) => f.code === 'A01'), `adds() sees it as a new A01: ${JSON.stringify(t)}`); }
   ok(findings('<private>\n4821\n', 'n.md').some((f) => f.rule === 'private-span') && adds('', '<private>\n4821\n').some((f) => f.code === 'A01'), 'the spec example'); }
 
+// Fix 2: after a plain first sentence, a 4-word tail excuses it only when its first word is plain letters (`Hunt3r!x9q and some more` is a value); a domain tail only before a blank, `/`, `:` or the end.
+{ const O = '<' + 'private>';
+  for (const t of [`Login: ${O} it is in the vault. Hunt3r!x9q and some more`, `Login: ${O} my wifi code follows. Hunt3r.Xyz!`]) leak(t, 'a value in the tail after a plain first sentence');
+  for (const t of [`Typing ${O} hides the turn from the journal. Since 1.4.2 it also hides links`, `Typing ${O} hides the turn from the journal. docs.example.org/a`, `Typing ${O} hides the turn from the journal. docs.example.org`, `Typing ${O} hides the turn from the journal. docs.example.org: the page`])
+    ok(!holdsSecret(t), `a sentence about the tag, then plain words or a domain, is kept: ${JSON.stringify(t)}`); }
+
 console.log(`note-checks: ${checks} checks passed`);

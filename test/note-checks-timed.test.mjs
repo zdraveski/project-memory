@@ -36,5 +36,8 @@ for (const [what, make] of [['50,000 "/<user" openers', (i) => `${'/<user'.repea
 for (const [what, make] of [['5,000 lines of "x <private>" with blank ends', (i) => `${'x <private>  \n'.repeat(5000)}run ${i}\n`], ['one line of 100,000 blanks after an opener', (i) => `x <private>${' '.repeat(100000)}\nrun ${i}\n`],
   ['5,000 openers with a value line each', (i) => `${'<private>\n4821\n'.repeat(5000)}run ${i}\n`]]) {
   const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
+for (const [what, make] of [['a first-sentence tail of 100,000 letters', (i) => `x: <private> it is in the vault. ${'a'.repeat(100000)}\nrun ${i}\n`], ['a first-sentence tail of 50,000 "a:" words', (i) => `x: <private> it is in the vault. ${'a: '.repeat(50000)}\nrun ${i}\n`],
+  ['a first-sentence tail of a domain and 100,000 dots', (i) => `x: <private> it is in the vault. a.bc${'.'.repeat(100000)}\nrun ${i}\n`], ['5,000 lines of a tail with a word and a domain', (i) => `${'x: <private> it is in the vault. docs.example.org. 9\n'.repeat(5000)}run ${i}\n`]]) {
+  const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
 
 console.log(`note-checks-timed: ${checks} checks passed`);

@@ -550,7 +550,7 @@ const sentence = (s) => /^[\sA-Za-z,.;:'"()-]+$/.test(s) && s.trim().split(/\s+/
 const first = (r) => {
   const i = r.search(/[.!?](?=\s|$)/); if (i < 0) return r;
   const tail = r.slice(i + 1);
-  return /^\s*$/.test(tail) || /^\s*\S+(?:\s+\S+){3}/.test(tail) || /^\s*(?:[A-Za-z][\w+.-]{1,10}:\/\/|[\w.~-]*[\\/]\S|[A-Za-z][\w-]*\.[A-Za-z]{2,5}(?![\w]))/.test(tail) ? r.slice(0, i + 1) : r;
+  return /^\s*$/.test(tail) || /^\s*[A-Za-z][a-z]*[:,;]?(?:\s+\S+){3}/.test(tail) || /^\s*(?:[A-Za-z][\w+.-]{1,10}:\/\/|[\w.~-]*[\\/]\S|[A-Za-z][\w-]*\.[A-Za-z]{2,5}(?=[\s/:]|$))/.test(tail) ? r.slice(0, i + 1) : r;
 };
 // 1.8.0 step 7: an opener in the middle of a line whose line goes on with only a closing bracket or quote ("(keys by prefix, password=..., <private>)") names the tag: no value follows it.
 // A bare opener (nothing after it) stays a span, as does one that starts its line: the secret may be on the next line.
