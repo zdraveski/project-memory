@@ -227,4 +227,8 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
 { for (const t of ['password: <their choice> Summer', 'password: <their choice> Tiger', 'IN_PASSWORD=<their choice> Swordfish']) leak(t, 'a capitalised word after the placeholder');
   for (const t of ['IN_PASSWORD=<their choice>      # append to /opt/invoiceninja/.env', 'password: <their choice> is set', 'password: <their choice> The vault holds it', 'password: <their choice> and then ask']) hush(t, 'a comment, a lowercase word or a function word after the placeholder stays quiet'); }
 
+// Fix 7 (L1): `password=<a> Hunt3r!x9q`: a placeholder with a real value after it, a token of 6 or more characters with a digit or symbol, is cut by redact on its own.
+{ for (const t of ['password=<a> Hunt3r!x9q', 'password: <name>   Hunt3r!x9q', 'Password=<their-choice> 4821x7730']) ok(redact(t) !== t && !redact(t).includes('Hunt3r') && !redact(t).includes('4821x'), `a value after the placeholder is redacted: ${JSON.stringify(t)}`);
+  for (const t of ['password=<a> is set', 'password=<a> # comment 12345', 'password=<a> abcdefgh', 'password=<a> a1!', 'password=<a>', 'password: <a> see docs/x.md']) ok(redact(t) === t, `a placeholder with prose or a short or plain word after it stays: ${JSON.stringify(t)}`); }
+
 console.log(`note-checks: ${checks} checks passed`);

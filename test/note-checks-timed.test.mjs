@@ -52,5 +52,8 @@ for (const [what, make] of [['5,000 lines of "audit pass: re-" and 50 letters', 
 for (const [what, make] of [['"password: <a b>" and 100,000 blanks then a capital', (i) => `password: <a b>${' '.repeat(100000)}Summer\nrun ${i}\n`], ['5,000 lines of "password: <their choice> Summer"', (i) => `${'password: <their choice> Summer\n'.repeat(5000)}run ${i}\n`],
   ['"password: <a b>" and a word of 100,000 capitals', (i) => `password: <a b> ${'A'.repeat(100000)}\nrun ${i}\n`], ['5,000 "password: <a b> The " runs on a line', (i) => `${'password: <a b> The '.repeat(5000)}\nrun ${i}\n`]]) {
   const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
+for (const [what, make] of [['"password=<a> " and 100,000 letters', (i) => `password=<a> ${'a'.repeat(100000)}\nrun ${i}\n`], ['"password=<a> " and 100,000 digits', (i) => `password=<a> ${'1'.repeat(100000)}\nrun ${i}\n`], ['5,000 "password=<a> abcdef1" runs', (i) => `${'password=<a> abcdef1 '.repeat(5000)}\nrun ${i}\n`],
+  ['"password=" and 100,000 blanks then <a>', (i) => `password=${' '.repeat(100000)}<a> Hunt3r!x9q\nrun ${i}\n`], ['"password=<a>" and 100,000 blanks', (i) => `password=<a>${' '.repeat(100000)}x\nrun ${i}\n`], ['5,000 "password=<a-" openers', (i) => `${'password=<a-'.repeat(5000)}\nrun ${i}\n`]]) {
+  const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
 
 console.log(`note-checks-timed: ${checks} checks passed`);
