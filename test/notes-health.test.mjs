@@ -329,6 +329,10 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   ok(few('He said "this is fine indeed" once.', 'this is fine indeed ok').length === 0, 'a 4-word quote a reply holds is not an A04');
   ok(few('He said "this is fine" once.', 'this is fine ok').length === 0, 'a 3-word quote a reply holds is not an A04');
   ok(few(`He said "the migration needs  the old\tschema kept until friday" once.`, `Plan: ${RUN}`).length === 1, 'a double space and a tab inside the quote still match a reply with single spaces');
+  // A curly apostrophe or double quote in the reply is the straight one in the user's words (1.8.0 review).
+  const typed = 'don\'t ship it before friday';
+  ok(audit(store([A], { files: { 'c.md': 'He said "don’t ship it before friday" once.\n' } }), { entries: [E('k1', typed, 'Noted: don’t ship it before friday')] }).every((x) => x.code !== 'A04'), 'a curly apostrophe in the reply and the note, a straight one typed by the user: not an A04');
+  ok(audit(store([A], { files: { 'c.md': `He said "${typed}" once.\n` } }), { entries: [E('k1', 'I said: “don’t ship it before friday”', `Noted: ${typed}`)] }).every((x) => x.code !== 'A04'), 'curly marks the user typed are the straight ones in the note: not an A04');
   // entries null: the journal did not load.
   const nul = audit(d, { entries: null }).filter((x) => /A04/.test(x.text));
   ok(nul.length === 1 && nul[0].code === 'A00' && nul[0].level === 'note', `entries null gives one A00 that says A04 was skipped (got ${JSON.stringify(nul)})`);
