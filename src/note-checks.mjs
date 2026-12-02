@@ -82,8 +82,25 @@ export function findings(text, name = '') {
   return out;
 }
 
-// What `after` has that `before` did not: the findings of `after` whose code `before` lacks.
+const read = (text) => String(text).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+// Every place in a note that holds a secret, as [{ line, rule }] by line: each real <private> span, and each place redact() writes its marker. A note that
+// already holds one secret must not hide a second, so adds() counts places, not codes. shortcut: a marker's line is its line in redact()'s output, which is
+// the note's line unless redact() joined lines (secrets.mjs:507); a note that already says "[redacted]" in plain text shifts which marker counts as new.
+const places = (t) => {
+  const { cut, spans } = cutTags(t), out = spans.filter((p) => holdsSecret(p.text)).map((p) => ({ line: lineAt(t, p.at), rule: 'private-span' }));
+  if (holdsSecret(cut)) {
+    const red = redact(cut), mark = /\[redacted\]/g, own = cut.split('[redacted]').length - 1, at = [...red.matchAll(mark)].map((m) => lineAt(red, m.index)).slice(own);
+    if (!at.length) { let i = 0; while (i < cut.length && cut[i] === red[i]) i++; at.push(lineAt(cut, i)); }
+    out.push(...at.map((line) => ({ line, rule: 'secret' })));
+  }
+  return out.sort((a, b) => a.line - b.line);
+};
+
+// What `after` has that `before` did not. A02 and A03 by code: the findings of `after` whose code `before` lacks. A01 by count of places: when `after` has
+// more, one A01 on the line of the first new one (the place at the index `before` has places), so a secret added beside an old one is not hidden.
 export function adds(before, after, name = '') {
-  const had = new Set(findings(before, name).map((f) => f.code));
-  return findings(after, name).filter((f) => !had.has(f.code));
+  const had = new Set(findings(before, name).map((f) => f.code)), out = findings(after, name).filter((f) => f.code !== 'A01' && !had.has(f.code));
+  const was = places(read(before)), now = places(read(after));
+  if (now.length > was.length) out.unshift({ code: 'A01', level: 'PROBLEM', ...now[was.length] });
+  return out;
 }

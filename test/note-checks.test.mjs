@@ -72,5 +72,14 @@ const codes = (t, name = 'n.md') => findings(t, name).map((f) => `${f.code}:${f.
   eq(adds(a, b, 'n.md'), [], 'the same secret before and after adds none');
   eq(adds('clean\n', b, 'n.md').map((f) => f.code), ['A01'], 'a secret only after is A01');
   eq(adds(a, 'clean\n', 'n.md'), [], 'removing it adds none'); }
+// 7b. A note that already holds a secret does not mask a new one (the barrier would let it through); a count of places, not the code, is compared.
+{ const TOKEN = `${['gh', 'p'].join('')}_${'Ab1Cd2Ef3G'.repeat(4)}`, SPAN = '<private>4821</private>';
+  const at = (x, y) => adds(x, y, 'n.md').map((f) => `${f.code}:${f.rule}:${f.line}`);
+  eq(at(SPAN, `${SPAN}\nx\n${KEY}`), ['A01:secret:3'], 'a password added beside a private span');
+  eq(at(`${KEY}\nx`, `${KEY}\nx\ntoken ${TOKEN}`), ['A01:secret:3'], 'a token added beside a password');
+  eq(at(`${KEY}\nx`, `${KEY}\nx\n${SPAN}`), ['A01:private-span:3'], 'a private span added beside a password');
+  eq(at(`${KEY}\nold`, `${KEY}\nnew line`), [], 'an edit of another line in a note that holds a secret adds none');
+  eq(at(`${KEY}\n${SPAN}\nold`, 'old'), [], 'removing the secrets adds none');
+  eq(at(`${KEY}\n${TOKEN}`, KEY), [], 'removing one of two adds none'); }
 
 console.log(`note-checks: ${checks} checks passed`);
