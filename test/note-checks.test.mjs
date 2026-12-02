@@ -24,6 +24,10 @@ const codes = (t, name = 'n.md') => findings(t, name).map((f) => `${f.code}:${f.
 { const f = findings('a\n<private>4821</private>\n', 'n.md');
   eq(f.map((x) => `${x.code}:${x.rule}:${x.line}`), ['A01:private-span:2'], 'private span');
   eq(findings('Typing `<private>` hides the turn.\n', 'n.md'), [], 'a mention of the tag is no finding'); }
+// 2b. A mention of the tag before a key does not name the rule or the line: the key is a secret on its own line.
+{ const at = (t) => findings(t, 'n.md').map((x) => `${x.code}:${x.rule}:${x.line}`);
+  eq(at(lines(1, 'Use `<private>` to hide', 'x', 'y', KEY)), ['A01:secret:5'], 'a backticked tag, then a key');
+  eq(at(`Use <private_key_path> here\nx\n${WORD}: "${PW}"`), ['A01:secret:3'], '<private_key_path> is no tag'); }
 
 // 3. Hidden characters. CRLF, a BOM, a variation selector and a joined emoji are fine.
 { const fine = '﻿heart ❤️ and family \u{1F468}‍\u{1F469}‍\u{1F467}\r\nsecond line\rthird\r\n';

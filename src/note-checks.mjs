@@ -38,6 +38,11 @@ const STRONG = new Set([0, 4, 5, 6]);
 const CHECKS = [['control', /[\x00-\x08\x0b-\x1f\x7f-\x9f]/], ['bidi', /[‪-‮⁦-⁩]/], ['tag', /[\u{E0000}-\u{E007F}]/u], ['hidden-run', /\p{Default_Ignorable_Code_Point}{8,}/u]];
 // Same as store.mjs's frontEnd, here so this module imports secrets only: the index just after the closing --- (-1: no front matter).
 const frontEnd = (t) => !/^---[ \t]*\n/.test(t) ? -1 : ((i) => i === -1 ? -1 : i + 3)(t.slice(3).search(/\n---[ \t]*(?:\n|$)/));
+// The first real <private> opener, by holdsSecret's own rules (secrets.mjs:518, :528): not <private_key_path>, not a tag in backticks, not a closer.
+const opener = (t) => { for (const m of t.matchAll(/<\s*(\/\s*)?private(?![-_\w])[^>]*>?/gi)) if (!m[1] && !(t[m.index - 1] === '`' && t[m.index + m[0].length] === '`')) return m; return null; };
+const blank = (s) => s.replace(/[^\n]/g, ' ');   // same length and same lines, so an index in the result is an index in the note
+// A tag in backticks names the tag; redact() rewrites it all the same, so it is blanked before redact() says where the first key is.
+const blankMentions = (t) => t.replace(/<\s*(\/\s*)?private(?![-_\w])[^>]*>?/gi, (m, _c, at) => (t[at - 1] === '`' && t[at + m.length] === '`' ? blank(m) : m));
 const lineAt = (t, i) => { let n = 1; for (let j = t.indexOf('\n'); j !== -1 && j < i; j = t.indexOf('\n', j + 1)) n++; return n; };
 
 // The findings of one note: [{ code, level, line, rule }], at most one per rule, its first line. The text is read with a BOM cut and \r\n or \r as \n.
@@ -50,9 +55,9 @@ export function findings(text, name = '') {
   // <private> span: a change at or after the first opener, in a note that holds a secret, is the span (rule private-span); one before it is a key.
   // holdsSecret() is the test the snapshot uses (snapshot.mjs:299): a note that only names the tag is clean though redact() rewrites the mention.
   if (holdsSecret(t)) {
-    const red = redact(t), open = /<\s*private/i.exec(t); let i = 0;
-    while (i < t.length && t[i] === red[i]) i++;
-    if (open && (red === t || i >= open.index)) add('A01', 'PROBLEM', lineAt(t, open.index), 'private-span');
+    const open = opener(t), c = blankMentions(t), red = redact(c); let i = 0;
+    while (i < c.length && c[i] === red[i]) i++;
+    if (open && (red === c || i >= open.index)) add('A01', 'PROBLEM', lineAt(t, open.index), 'private-span');
     else add('A01', 'PROBLEM', lineAt(t, i), 'secret');
   }
   for (const [rule, re] of CHECKS) { const m = re.exec(t); if (m) add('A02', 'PROBLEM', lineAt(t, m.index), rule); }
