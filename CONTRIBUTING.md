@@ -243,14 +243,17 @@ reviews them instead.
 
 ## Releasing
 
-A patch (X.Y.Z with Z above 0) is one pull request, and merging it is the release:
+A release, patch or minor or major, is one pull request, and merging it is the release:
 
 1. `node tools/release.mjs start X.Y.Z` makes the branch `patch-X.Y.Z` from `master` with
    `version` bumped in `.claude-plugin/plugin.json` and `## Unreleased` in
    `CHANGELOG.md` turned into `## X.Y.Z (date)` (or that heading added), and
    opens it as a draft pull request, so CI runs on each push while the fixes
    are built. One commit per fix (each bug fix with a test that failed first),
-   and the changelog written for the people who use the plugin.
+   and the changelog written for the people who use the plugin. A minor or
+   major (X.Y.0) also takes `--headline "Notes you can trust"`: the heading
+   becomes `## X.Y.0 (date): Notes you can trust`, and the headline names the
+   pull request and the release.
 2. Run `claude plugin validate . --strict`. It should exit 0.
 3. While CI runs, one reviewer who did not write the code reviews the whole
    pull request. Findings become more commits on the same pull request,
@@ -267,7 +270,8 @@ A patch (X.Y.Z with Z above 0) is one pull request, and merging it is the releas
    moved `master`, a red or cancelled run), `publish` waits for every test job
    on `master`, as before, and after an early publish it finds the tag and
    does nothing. Either one (`publish.yml`) publishes the release as
-   "project-memory X.Y.Z (bug fix)" with the version's changelog section as
+   "project-memory X.Y.Z (bug fix)" for a patch, or "project-memory X.Y.0:
+   Headline" for a minor or major (a missing headline stops it, unpublished), with the version's changelog section as
    its notes, has `release.yml` attach the `.tar.gz`, the `.zip` and
    `SHA256SUMS` with their signed attestation, and updates the version line on
    the GitHub Pages site. A red test job on `master`, when the tree was not
@@ -285,10 +289,7 @@ linear) goes in a `test/*-timed.test.mjs` file, named under its source in
 timed files after them, one at a time, so a limit measures the code and not
 the other suites. The limit is not raised for it.
 
-A minor or major release takes the same steps up to the merge, then is
-published by hand: tag the merge commit `vX.Y.Z` and publish a GitHub release
-with a title naming its headline and the version's changelog section; the
-`release` workflow attaches the files. Before either kind, look at the last
+Before any release, look at the last
 run of the `test` workflow on `master`; a failure there is fixed first.
 
 ## The author's setup
