@@ -558,7 +558,9 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
 // a phrase that reads like an order (A03), or any finding with PROJECT_MEMORY_BARRIER=watch, is said. Test secrets are built here, never written whole.
 {
   const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['Zq8fR2', 'mL9xW3vB7n'].join('');
-  const BAR = (extra = {}) => { const e = { ...process.env, CLAUDE_CONFIG_DIR: join(home, '.claude'), ...extra }; for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k]; return e; };
+  // The child never inherits a switch of the dev shell that the barrier or the lessons read: each test sets the ones it means.
+  const SWITCHES = ['CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_PROJECT_DIR', 'PROJECT_MEMORY_BARRIER', 'PROJECT_MEMORY_LESSONS', 'PROJECT_MEMORY_LESSON_MS'];
+  const BAR = (extra = {}) => { const e = { ...process.env, CLAUDE_CONFIG_DIR: join(home, '.claude') }; for (const k of SWITCHES) delete e[k]; Object.assign(e, extra); for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k]; return e; };
   const NO_LESSONS = BAR({ PROJECT_MEMORY_BARRIER: undefined, PROJECT_MEMORY_LESSONS: undefined });
   const barProject = () => {
     const q = lessonProject(); // a store with one lesson note, edit-a.md, for src/a.mjs
