@@ -31,6 +31,8 @@ const USAGE = `node memory.mjs <command> [--store <dir> | --shared] [--session <
   help                                    this (--help and -h too)
   status [--all]                          index size, hot/archived, problems, dangling [[links]],
                                           the memories changed in the last 7 days
+  audit [--all] [--strict]                every note checked for a key, hidden characters or an instruction to the model; read-only;
+                                          exit 1 on a PROBLEM, with --strict on any finding but "not checked"
   history <memory> [--all] [--limit N]    the snapshots that changed it, the newest 30
   restore <memory> [--rev <commit>] [--force]   back from the snapshots, with its index line
   promote <memory> [--force]              move it to the shared store, for every project; refused when
@@ -71,7 +73,7 @@ import { busy, BUSY, packOrphans, gitWhy, git, gitBytes, real, tracked, ever, un
 import { gate, PRIVATE, PRIVATE_SESSION, isOff, switchOff, switchOn, hushed, isHushed, forgotten, FORGOTTEN } from './privacy.mjs';
 import { pageHtml, addDays } from './page.mjs';
 import { ruleOf, hits, commandsOf, tally, familyOf, lessonOf, ruleHash, blockList, BLOCK as ENFORCE_BLOCK } from './enforce.mjs';
-import { health as notesHealth, linksOf, workRoot } from './notes-health.mjs';
+import { health as notesHealth, audit as auditNotes, linksOf, workRoot } from './notes-health.mjs';
 import { read as readTimes, stats, FILE as TIMING } from './timing.mjs';
 import { WINDOW, MODEL_WINDOW, TRIGGER, COMPACTS_AT, compactOff } from './compact-gate.mjs';
 import { clip } from './text.mjs';
@@ -1134,11 +1136,11 @@ function page(stores, days, want, failed) {
 // the unknown-option refusal and where a value ends all read this one list: an option valued in one list and a flag
 // in another was how audit 5 and C-7 came about. USAGE names each one (memory-cli checks it).
 export const OPTIONS = { '--store': true, '--rev': true, '--limit': true, '--session': true, '--since': true, '--until': true, '--conversation': true, '--key': true, '--file': true, '--command': true, '--days': true, '--project': true, '--except': true, '--prompt': true,
-  '--all': false, '--shared': false, '--yes': false, '--force': false, '--same': false, '--purge': false, '--apply': false, '--help': false, '--asked': false, '--words': false, '--show': false };
+  '--all': false, '--shared': false, '--yes': false, '--force': false, '--same': false, '--purge': false, '--apply': false, '--help': false, '--asked': false, '--words': false, '--show': false, '--strict': false };
 const valued = new Set(Object.keys(OPTIONS).filter((o) => OPTIONS[o]));
 // Each command takes some options; --store, --shared and --session are for all. One it does not take was ignored:
 // `search x --rev R` listed every revision's hits (audit 5). A command not listed gets its own refusal in main().
-const TAKES = { search: ['--since', '--until', '--all', '--limit', '--file', '--asked', '--conversation', '--words'], show: ['--same', '--all'], forget: ['--key', '--same', '--since', '--until', '--conversation', '--yes', '--purge', '--all'], rescan: ['--apply', '--yes'], status: ['--all'], history: ['--all', '--limit'], restore: ['--rev', '--force'], promote: ['--force'], enforce: ['--all', '--yes'], incognito: [], off: [], on: [], doctor: [], preview: ['--file', '--prompt', '--command'], page: ['--days', '--project'], lessons: ['--days', '--all', '--show', '--except'] };
+const TAKES = { search: ['--since', '--until', '--all', '--limit', '--file', '--asked', '--conversation', '--words'], show: ['--same', '--all'], forget: ['--key', '--same', '--since', '--until', '--conversation', '--yes', '--purge', '--all'], rescan: ['--apply', '--yes'], status: ['--all'], audit: ['--all', '--strict'], history: ['--all', '--limit'], restore: ['--rev', '--force'], promote: ['--force'], enforce: ['--all', '--yes'], incognito: [], off: [], on: [], doctor: [], preview: ['--file', '--prompt', '--command'], page: ['--days', '--project'], lessons: ['--days', '--all', '--show', '--except'] };
 
 // The command line's words, read before any store is touched: { cmd, rest, args, opt } or the refusal to print.
 // rest is every word but the command, in order (--key repeats, and the first of an option wins in opt()); args
@@ -1340,6 +1342,7 @@ export function main(given) {
   } else if (cmd === 'history' && file) r = history(scope, file, rest.includes('--all'), n > 0 ? n : undefined, failed);
   else if (cmd === 'restore' && file) r = restore(here, named(here, file), { rev: opt('--rev'), force: rest.includes('--force') });
   else if (cmd === 'promote' && file) r = promote(here, onDisk(here, file), { force: rest.includes('--force') });
+  else if (cmd === 'audit') r = auditCommand(scope, rest.includes('--strict'), store);
   else if (cmd === 'doctor') r = doctor(here);
   else if (cmd === 'preview') r = preview(here, opt('--file'), opt('--prompt'), opt('--command'));
   else if (cmd === 'page') r = page(every(), opt('--days') === undefined ? PAGE_DAYS : opt('--days') === 'all' ? 'all' : Math.min(Number(opt('--days')), PAGE_MAX), opt('--project'), failed);
@@ -1374,6 +1377,25 @@ export function main(given) {
   console.log(r.lines.map(redact).join('\n'));
   // A forget that failed anywhere fails: exit 0 read as all gone.
   return r.ok && !((cmd === 'forget' || cmd === 'page') && failed.length) ? 0 : 1;
+}
+
+// audit: each store's path, then its findings as doctor prints them; the last line the counts. Read-only, and it never says a secret: the findings carry
+// rules, and main() passes every line through redact. The counts are the audit's totals, not the lines shown. A store that does not exist is left out
+// (the --all walk, the shared store), unless --store named it: then it is said and the exit is 1.
+function auditCommand(stores, strict, named) {
+  const lines = []; let notes = 0, problems = 0, others = 0, soft = 0, missing = false;
+  for (const d of stores) {
+    if (!existsSync(d)) {
+      if (named && d === named) { lines.push(`${d} does not exist: nothing was checked`); missing = true; }
+      continue;
+    }
+    const found = auditNotes(d);
+    notes += found.notes; problems += found.problems; others += found.others; soft += found.soft;
+    lines.push(d, ...found.map((f) => `${f.level.padEnd(7)} ${f.code} ${f.text}`));
+  }
+  const all = problems + others;
+  lines.push(all ? `${problems} problem${problems === 1 ? '' : 's'}, ${others} other finding${others === 1 ? '' : 's'} in ${notes} notes` : `nothing found in ${notes} notes`);
+  return { ok: !missing && (strict ? soft === 0 : problems === 0), lines };
 }
 
 // forget: the look, or under --yes the removal, of the exchanges in the store `here` that words, keys (--key, --same), `conversation` or
