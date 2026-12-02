@@ -86,6 +86,7 @@ import { nudgeWith } from './lessons.mjs';
 import { readMistakes, recurring, BUILD_DAYS, RECURS } from './mistakes.mjs';
 import * as correctionMod from './correction.mjs';
 import { norm } from './store.mjs';
+import { barrierMode } from './switches.mjs';
 // Loaded apart, as memory-tier loads it: a journal.mjs that will not load (or
 // a copy without it) costs search the journal, said in its output, never doctor
 // or restore. Imported statically, deploy.mjs would not start without it
@@ -883,7 +884,20 @@ function enforceHook(at) {
       return [false, `the ${name} hook failed an empty call (exit code ${e.status ?? e.code}): ${f}`];
     }
   }
-  const wired = slow || 'the enforce and recall hooks run and are wired (PreToolUse)';
+  // 1.8.0: the write barrier. A Write of a made-up key into a note path must come back as a deny. The barrier never writes (the path need not exist).
+  // The child's env turns auto memory on (the barrier does nothing with it off) and the barrier to its default; a missing sibling file (note-checks.mjs) fails open, which is what this finds.
+  let barrier = '';
+  if (!timedOut.has(file)) {
+    const probe = JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(projectsRoot(), 'doctor-probe-folder', 'memory', 'doctor-probe.md'), content: `token ${'ghp_' + 'aB3dE5gH7jK9'.repeat(3)}\n` } });
+    const env = { ...process.env, PROJECT_MEMORY_TIMING: '0', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '0' }; delete env.PROJECT_MEMORY_BARRIER;
+    let out = '';
+    try { out = execFileSync(process.execPath, [file], { input: probe, encoding: 'utf8', timeout: 15000, stdio: ['pipe', 'pipe', 'ignore'], env }); } catch (e) { if (e.code === 'ETIMEDOUT') { timedOut.add(file); slow ||= 'the enforce hook did not answer in time (15 s): the PC may be slow; run doctor again'; } }
+    let deny = false; try { deny = JSON.parse(out)?.hookSpecificOutput?.permissionDecision === 'deny'; } catch {}
+    if (!timedOut.has(file) && !deny) return [false, `the write barrier does not answer: a note write holding a key was not refused by ${file}, so notes can take secrets. Its files may be missing (note-checks.mjs). The user's fix: claude plugin update ${PLUGIN}`];
+    const mine = String(process.env.PROJECT_MEMORY_BARRIER ?? '').trim();
+    if (!timedOut.has(file)) barrier = `; the write barrier answers${barrierMode() === 'deny' ? '' : `; note: PROJECT_MEMORY_BARRIER=${mine} is set here, so the barrier ${barrierMode() === 'watch' ? 'only says what it would refuse' : 'is off'} in the user's own sessions`}`;
+  }
+  const wired = (slow || 'the enforce and recall hooks run and are wired (PreToolUse)') + barrier;
   // What is missing for a lesson trigger is a problem once that trigger is on, a note while it is off; every gap is judged, a problem wins.
   const groups = readJson(join(at, 'hooks', 'hooks.json'))?.hooks?.PreToolUse ?? [];
   const bashOf = (gs) => gs.find((g) => /\bBash\b/.test(g?.matcher))?.hooks ?? [];
