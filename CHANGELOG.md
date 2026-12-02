@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.8.0 (2026-12-02): Notes you can trust
+
 ## 1.7.3 (2026-11-29)
 
 A bug-fix release: a `printf` password and a URL password are cut more exactly, `bash -f -c` and lease pushes start their lessons, lesson keys moved under `metadata:` keep working, and `lessons replay` finally counts the user's corrections.
