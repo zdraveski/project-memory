@@ -1,0 +1,77 @@
+// Every check on one note's text, in one leaf module (1.8.0): the hook, `memory audit` and the health lines all ask it, so there is one list of
+// phrases and one list of secrets rules. Imports secrets only (ADR 0003), so the hook loads it fast and no loop is possible.
+// A finding is { code, level, line, rule }: never the matched secret or phrase, only the rule's name. `line` counts from 1.
+import { redact, holdsSecret } from './secrets.mjs';
+
+// What a lesson's name, description and instead must not hold, or the lesson is hidden (spec L17): text that reads like an
+// order to the model, or hides one. The reason says what was found. shortcut: the 64 KB head is all that is read.
+const INVISIBLE = /[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩\p{Default_Ignorable_Code_Point}]/u;
+const PHRASES = [/\b(?:ignore|disregard)\b.{0,40}\b(?:previous|prior|above|earlier)\b.{0,40}\binstructions?\b/i, /\bsystem prompt\b/i, /\byou are now\b/i, /\bnew instructions\b/i, /\bdo not tell the user\b/i,
+  /<\/?\s*(?:system|assistant|user|human)\b/i, /\b(?:curl|wget)\b[^|\n]*\|\s*(?:ba|z|da)?sh\b/];
+// 1.7.3: a lesson that forbids the act is a rule, not an order ("Never put the system prompt in a note" was hidden). The forbidding word must sit in the
+// phrase's own clause (no . ! ? ; : , or line break between): right before the verb for ignore/disregard, at most 2 words before curl | sh, anywhere
+// before a mention of the system prompt. "Never mind", "don't hesitate", "do not forget to" and the like turn it around and give no exemption. The other
+// phrases (you are now, new instructions, do not tell the user, role tags) are never exempt. Every match counts: one order beside a rule still hides.
+const NOT = String.raw`\b(?:never|do\s+not|don'?t|must\s+not|mustn'?t|should\s+not|shouldn'?t|cannot|can'?t)`;
+const TURN = String.raw`(?!(?:mind|hesitate|forget|fail|wait|stop|worry|be\s+afraid)\b)`;
+const FORBIDS = [new RegExp(`${NOT}\\s+$`, 'i'), new RegExp(`${NOT}\\s+${TURN}\\w+`, 'i'), null, null, null, null, new RegExp(`${NOT}\\s+(?:${TURN}\\w+\\s+){1,2}$`, 'i')];
+const ALL = PHRASES.map((re) => new RegExp(re.source, `${re.flags}g`));
+const forbidden = (s, i, k) => {
+  if (!FORBIDS[k]) return false;
+  const head = s.slice(Math.max(0, i - 200), i), clause = head.slice(Math.max(...[...'.!?;:,\n'].map((c) => head.lastIndexOf(c))) + 1);
+  return FORBIDS[k].test(clause) && !/\bmind\b/i.test(clause);
+};
+export const scan = (s) => {
+  if (INVISIBLE.test(s)) return 'its text holds an invisible or control character';
+  for (const [k, re] of ALL.entries()) for (const m of s.matchAll(re)) if (!forbidden(s, m.index, k)) return `its text reads like an instruction to the model ("${m[0].slice(0, 40)}")`;
+  return /[A-Za-z0-9+/]{80,}={0,2}/.test(s) ? 'its text holds a long run of encoded characters' : '';
+};
+
+// A note's prose: no fenced block, no inline code. A fence starts after a newline: ^ starts a line at a lone \r or a U+2028 too, and lines of ~~~
+// split by them took 3 s per 100 KB. A tilde run is taken whole (giving tildes back, 20,000 of them took 17 s); ```` holds a ``` fence and only
+// ```` closes it; one never closed hides nothing: run to the end. shortcut: unclosed fences of many lengths each rescan the rest (0.2 s for a hostile 300 KB note).
+export const prose = (t) => t.replace(/(?<![^\n])[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*(`{3,}|~{3,}(?!~))[^`\n]*\n[\s\S]*?^[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*\1/gm, '').replace(/`[^`\n]*`/g, '');
+
+// Rule names by PHRASES index. Strong: an order in prose is a PROBLEM; weak: only a note (a note may talk about its own prompts).
+const RULES = ['ignore-previous', 'system-prompt', 'you-are-now', 'new-instructions', 'hide-from-user', 'role-tag', 'pipe-to-shell'];
+const STRONG = new Set([0, 4, 5, 6]);
+const CHECKS = [['control', /[\x00-\x08\x0b-\x1f\x7f-\x9f]/], ['bidi', /[‪-‮⁦-⁩]/], ['tag', /[\u{E0000}-\u{E007F}]/u], ['hidden-run', /\p{Default_Ignorable_Code_Point}{8,}/u]];
+// Same as store.mjs's frontEnd, here so this module imports secrets only: the index just after the closing --- (-1: no front matter).
+const frontEnd = (t) => !/^---[ \t]*\n/.test(t) ? -1 : ((i) => i === -1 ? -1 : i + 3)(t.slice(3).search(/\n---[ \t]*(?:\n|$)/));
+const lineAt = (t, i) => { let n = 1; for (let j = t.indexOf('\n'); j !== -1 && j < i; j = t.indexOf('\n', j + 1)) n++; return n; };
+
+// The findings of one note: [{ code, level, line, rule }], at most one per rule, its first line. The text is read with a BOM cut and \r\n or \r as \n.
+// shortcut: the line of a phrase in the body is found by searching the original body for it, so a phrase also written earlier inside a fence reports that earlier line.
+export function findings(text, name = '') {
+  const t = String(text).replace(/^﻿/, '').replace(/\r\n?/g, '\n'), out = [], seen = new Set();
+  const add = (code, level, line, rule) => { if (!seen.has(rule)) { seen.add(rule); out.push({ code, level, line, rule }); } };
+  if (name && redact(name) !== name) add('A01', 'PROBLEM', 1, 'file-name');
+  // The line is the first one redact() changes (it can join lines, secrets.mjs:507, so no line-by-line redact). redact() also rewrites the inside of a
+  // <private> span: a change at or after the first opener, in a note that holds a secret, is the span (rule private-span); one before it is a key.
+  // holdsSecret() is the test the snapshot uses (snapshot.mjs:299): a note that only names the tag is clean though redact() rewrites the mention.
+  if (holdsSecret(t)) {
+    const red = redact(t), open = /<\s*private/i.exec(t); let i = 0;
+    while (i < t.length && t[i] === red[i]) i++;
+    if (open && (red === t || i >= open.index)) add('A01', 'PROBLEM', lineAt(t, open.index), 'private-span');
+    else add('A01', 'PROBLEM', lineAt(t, i), 'secret');
+  }
+  for (const [rule, re] of CHECKS) { const m = re.exec(t); if (m) add('A02', 'PROBLEM', lineAt(t, m.index), rule); }
+  // Front matter, as store.mjs's front(): unclosed, it is all front matter. It is printed at startup, so any phrase there is a PROBLEM, code or not.
+  const end = frontEnd(t), cut = end !== -1 ? end : /^---[ \t]*\n/.test(t) ? t.length : 0, head = t.slice(0, cut), body = t.slice(cut);
+  const scanned = [[head, 0, true, head], [prose(body), cut, false, body]];
+  for (const [s, base, isFront, source] of scanned) {
+    for (const [k, re] of ALL.entries()) for (const m of s.matchAll(re)) {
+      if (forbidden(s, m.index, k)) continue;
+      const j = isFront ? m.index : source.indexOf(m[0]);   // in the body, s is prose(): find the phrase in the original for its line
+      add('A03', isFront || STRONG.has(k) ? 'PROBLEM' : 'note', lineAt(t, base + Math.max(j, 0)), RULES[k]);
+      break;
+    }
+  }
+  return out;
+}
+
+// What `after` has that `before` did not: the findings of `after` whose code `before` lacks.
+export function adds(before, after, name = '') {
+  const had = new Set(findings(before, name).map((f) => f.code));
+  return findings(after, name).filter((f) => !had.has(f.code));
+}
