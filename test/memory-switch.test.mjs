@@ -1196,7 +1196,7 @@ again ${key2}
     ok(enf({ PROJECT_MEMORY_LESSONS: '1' }).startsWith('PROBLEM') && enf({ PROJECT_MEMORY_LESSONS: '0' }).startsWith('ok'), 'the switch is read as lessonsOn reads it (1 on, 0 off)');
   }
   writeFileSync(hooks, '{"hooks":{"PreToolUse":[{"matcher":"Edit|Write"}],"SubagentStop":[1],"PostToolUseFailure":[1]}}');
-  ok(/^ok +the enforce and recall hooks run and are wired \(PreToolUse\); the write barrier answers$/m.test(doctor().stdout), 'a hook that prints nothing and exits 0 is fine');
+  ok(/^ok +the enforce and recall hooks run and are wired \(PreToolUse\); the write barrier answers$/m.test(doctor().stdout), 'a hook that prints nothing on empty calls and refuses the probe is fine');
   // 1.7.0 H2: a Bash group with the git filters only (a pre-1.7.0 copy) is a problem while `command` is on (the default), a note once it is off; the real file is fine.
   writeFileSync(hooks, '{"hooks":{"PreToolUse":[{"matcher":"Bash|PowerShell","hooks":[{"if":"Bash(git *)"},{"if":"PowerShell(git *)"}]},{"matcher":"Edit|Write"}],"SubagentStop":[1],"PostToolUseFailure":[1]}}');
   ok(enf().startsWith('PROBLEM') && enf().includes('is missing') && enf({ PROJECT_MEMORY_LESSONS: '-command' }).startsWith('ok') && enf({ PROJECT_MEMORY_LESSONS: '-command' }).includes('PROJECT_MEMORY_LESSONS=command turns them on'), `git filters only: a problem, a note with -command (got ${enf()})`);

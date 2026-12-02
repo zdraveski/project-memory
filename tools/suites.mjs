@@ -45,7 +45,7 @@ export const sourceSuites = {
   'src/enforce.mjs': ['test/enforce.test.mjs', 'test/enforce-timed.test.mjs', 'test/lessons.test.mjs', 'test/golden.test.mjs'],
   'src/note-checks.mjs': ['test/note-checks.test.mjs', 'test/note-checks-timed.test.mjs', 'test/enforce.test.mjs', 'test/lessons.test.mjs', 'test/notes-health.test.mjs', 'test/enforce-hook.test.mjs', 'test/memory-cli.test.mjs', 'test/memory-doctor.test.mjs'],
   'src/lessons.mjs': ['test/lessons.test.mjs', 'test/briefing.test.mjs', 'test/recall-hook.test.mjs'],
-  'src/switches.mjs': 'test/lessons.test.mjs',
+  'src/switches.mjs': ['test/lessons.test.mjs', 'test/memory-switch.test.mjs'],
   'src/enforce-hook.mjs': 'test/enforce-hook.test.mjs',
   'src/recall-hook.mjs': ['test/recall-hook.test.mjs', 'test/sessions.test.mjs'],
   'src/timing.mjs': 'test/timing.test.mjs',
