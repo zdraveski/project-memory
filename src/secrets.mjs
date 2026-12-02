@@ -531,7 +531,8 @@ const mention = (s) => /^\s*tags?\b(?!\W*\w*\d)/i.test(s) ||
 const sentence = (s) => /^[\sA-Za-z,.;:'"()-]+$/.test(s) && s.trim().split(/\s+/).length >= 4 && s.toLowerCase().split(/[^a-z']+/).some((w) => FUNC.has(w));
 // 1.8.0 step 7: an opener in the middle of a line whose line goes on with only a closing bracket or quote ("(keys by prefix, password=..., <private>)") names the tag: no value follows it.
 // A bare opener (nothing after it) stays a span, as does one that starts its line: the secret may be on the next line.
-const closed = (s) => /^[)\]}'"`]+[.,;:!?]*\s*$/.test(s);
+// Also: plain words with no digit or symbol, then another tag's name (`<private-session>`) and nothing more: a line that lists tags ("<private> answer withheld, <private-session>").
+const closed = (s) => /^[)\]}'"`]+[.,;:!?]*\s*$/.test(s) || /^[ A-Za-z,.;:'"()-]{0,80}<private[-_][A-Za-z_-]{1,30}>[)\]}'"`.,;:!?\s]*$/.test(s);
 export const holdsSecret = (t) => {
   let open = -1; const ends = [];
   for (const m of t.matchAll(TAG)) {

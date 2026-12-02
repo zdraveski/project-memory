@@ -130,7 +130,12 @@ const quiet = (l, msg) => eq(codes(l), NONE, msg), caught = (l, msg) => eq(codes
   eq(codes('v1.0.5: clip() redacts secrets (keys by prefix, <private>4821)'), ['A01:private-span'], 'a value before the bracket is a span');
   ok(holdsSecret('my pin, <private>\n4821') && holdsSecret('my pin: <private>\n4821'), 'a bare opener with the secret on the next line is a span');
   eq(codes('<private>)\n4821'), ['A01:private-span'], 'an opener that starts its line is a span');
-  eq(codes('v1.0.5: (keys by prefix, <private>) then <private>4821'), ['A01:private-span'], 'a second opener with a value is still a span'); }
+  eq(codes('v1.0.5: (keys by prefix, <private>) then <private>4821'), ['A01:private-span'], 'a second opener with a value is still a span');
+  // The real note's second line of this kind (project-memory-plugin-work.md line 80): plain words, then another tag's name (`<private-session>`), name no secret.
+  quiet('v1.0.6 = 0a1b2c3: clip() hides turns (a b 100k, c d): <private> answer withheld, <private-session>', 'a mention followed by plain words and another tag name');
+  eq(codes('v1.0.6: <private> answer 4821, <private-session>'), ['A01:private-span'], 'a digit between the two is a value');
+  eq(codes('v1.0.6: <private> answer withheld! <private-session>'), ['A01:private-span'], 'a symbol between the two is a value');
+  eq(codes('v1.0.6: <private> answer withheld, <private-session> 4821'), ['A01:private-span'], 'a value after the second tag name is still a span'); }
 // 10.7 A role name in angle brackets that is a path segment (`sellers/<user>.json`, `data/<user>/`) is a placeholder, not a chat role tag. A tag after a slash that goes on
 // as a tag, a tag alone, and a closing tag are still role-tag.
 { const tag = (l) => codes(l).join();
