@@ -340,6 +340,14 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   const typed = 'don\'t ship it before friday';
   ok(audit(store([A], { files: { 'c.md': 'He said "don’t ship it before friday" once.\n' } }), { entries: [E('k1', typed, 'Noted: don’t ship it before friday')] }).every((x) => x.code !== 'A04'), 'a curly apostrophe in the reply and the note, a straight one typed by the user: not an A04');
   ok(audit(store([A], { files: { 'c.md': `He said "${typed}" once.\n` } }), { entries: [E('k1', 'I said: “don’t ship it before friday”', `Noted: ${typed}`)] }).every((x) => x.code !== 'A04'), 'curly marks the user typed are the straight ones in the note: not an A04');
+  // Step 7: words only. Punctuation and the space before it do not make a quote someone else's: the user typed "having ?", the note quotes "having?".
+  { const typedQ = 'if the project is not a competitor you still can find ideas worth having ?', noteQ = 'if the project is not a competitor you still can find ideas worth having?';
+    const run = (q, asked, said) => audit(store([A], { files: { 'w.md': `He asked "${q}" once.\n` } }), { entries: [E('k1', asked, said)] }).filter((x) => x.code === 'A04');
+    ok(run(noteQ, typedQ, `Noted: "${noteQ}"`).length === 0, 'a space before "?" in the typed words, none in the quote: not an A04');
+    ok(run(typedQ, noteQ, `Noted: "${typedQ}"`).length === 0, 'and the other way round');
+    ok(run('well, the migration needs the old schema kept until friday!', 'the migration needs the old schema kept until friday', 'Plan: the migration needs the old schema kept until friday').length === 0, 'a comma and a ! around typed words');
+    ok(run('if the project is not a competitor you still can find ideas worth really having?', typedQ, `Noted: if the project is not a competitor you still can find ideas worth really having`).length === 1, 'a word the user did not type is still an A04');
+    ok(run('one, two, three, four!', 'x', 'one, two, three, four!').length === 0 && run('a - b - c - d', 'x', 'a - b - c - d').length === 0 && run('a - b - c - d ... e', 'x', 'a - b - c - d ... e').length === 1, 'the 5-word count is on words: 4 words with dashes are not read, 5 words are'); }
   // Step 6 review: only the body is read (the front matter is printed at startup, A03 handles it), and the line is the note's own line.
   const Q = '"go to the park at ten"', say = [E('k1', 'hi', 'go to the park at ten')], FENCE = '`'.repeat(3);
   const lines = (txt) => audit(store([A], { files: { 'q.md': txt } }), { entries: say }).filter((x) => x.code === 'A04').map((x) => / line (\d+):/.exec(x.text)[1]);
