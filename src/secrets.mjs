@@ -100,7 +100,8 @@ const pointer = (v, quoted, before, rest) => {
 };
 // A form's own words in place of a value: "required", "optional", "Enter your password".
 const placeholder = (v) => /^(?:required|optional)$/i.test(v) || /^(?:please\s+)?(?:enter|re-?enter|type|confirm|choose)\s+(?:your|a|the)\s+(?:new\s+)?(?:password|passphrase|pin)$/i.test(v);
-const passNoun = (b, v) => /^(?:[A-Za-z]+|`[A-Za-z_]+`)$/.test(v) && /\b(?:same|audit|all|full|final|first|second|last|green|clean|each|every|this|that|next|another)\s+pass\s*[:=]\s*["']?$/i.test(b);
+// 1.8.0 step 7: the noun may carry one hyphenated modifier before it (`audit-speed pass:`), and the value may be hyphenated words (`per-audit`); letters only, so a digit or symbol stays cut.
+const passNoun = (b, v) => /^(?:[A-Za-z]+(?:-[A-Za-z]+)*|`[A-Za-z_]+`)$/.test(v) && /\b(?:same|audit|all|full|final|first|second|last|green|clean|each|every|this|that|next|another)(?:-[a-z]+)?\s+pass\s*[:=]\s*["']?$/i.test(b);
 // A capital first letter and a closing `.` are allowed (`password: Required.`); `changeme`, `Sunshine` are in no list, so stay cut.
 const prose = (v, rest) => (v = v.replace(/\.$/, '')) && /^[A-Z]?[a-z]{4,}$/.test(v) && (FUNC.has(v = v.toLowerCase()) || (/(?:ed|ing)$/.test(v) && FUNC.has((/^ ([a-z]+)\b/.exec(rest) ?? [])[1])));
 // A command word typed in any case (CURL, Sshpass): each letter as a class, because the rules carry no i flag.

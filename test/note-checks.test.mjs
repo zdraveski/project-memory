@@ -96,4 +96,14 @@ const codes = (t, name = 'n.md') => findings(t, name).map((f) => `${f.code}:${f.
   eq(at(`${KEY}\nold`, `${KEY}\nnew`), [], 'an edit of another line still adds none'); eq(at(`${KEY}\n${KEY}`, KEY), [], 'removing one of two equal lines adds none');
   eq(at(KEY, `${KEY}\n${KEY}`).map((g) => g.code), ['A01'], 'a second equal line counts twice'); }
 
+// 10. Step 7 (real-store audit): false alarms found in the user's own notes. Each line is quoted from a real note, so none may give a finding. The neighbour of
+// each (the real secret one character away) must still be an A01. The values are made up.
+const SAME = 'Zq9xK2wLpT', NONE = [], SECRET = ['A01:secret'];
+const quiet = (l, msg) => eq(codes(l), NONE, msg), caught = (l, msg) => eq(codes(l), SECRET, msg);
+// 10.1 "pass:" after an audit noun is the English word, and its value a hyphenated word.
+{ quiet('description: "The 2026-09-02 audit-speed pass: per-audit fetch cache shared by the four crawlers"', 'audit-speed pass: per-audit');
+  caught(`description: "the audit-speed pass: ${SAME}"`, 'audit-speed pass: with a made-up password is still caught');
+  caught('description: "the audit-speed pass: per-audit1 fetch cache"', 'a digit on the hyphenated word is still caught');
+  caught('description: "the audit-speed pass: per-audi! fetch cache"', 'a symbol on the hyphenated word is still caught'); }
+
 console.log(`note-checks: ${checks} checks passed`);
