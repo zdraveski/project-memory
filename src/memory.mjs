@@ -1410,6 +1410,10 @@ function auditCommand(stores, strict, named, everyStore) {
     const found = auditNotes(d, { entries: broken ? (said ? undefined : (said = true, null)) : es });
     notes += found.notes; problems += found.problems; others += found.others; soft += found.soft;
     lines.push(d, ...found.map((f) => `${f.level.padEnd(7)} ${f.code} ${f.text}`));
+    // Any other part of the journal that would not read (the forget list, a day, the private list) leaves A04 short, and a clean audit would hide that.
+    // The path is printed raw here and redacted with every line in main().
+    const part = failed.filter((x) => x.path !== 'journal.mjs');
+    if (!broken && part.length) { others++; lines.push(`${'note'.padEnd(7)} A00 A04 read only part of the journal: ${part[0].path} could not be read${part.length > 1 ? ` (and ${part.length - 1} more)` : ''}`); }
   }
   const all = problems + others;
   lines.push(all ? `${problems} problem${problems === 1 ? '' : 's'}, ${others} other finding${others === 1 ? '' : 's'} in ${notes} notes` : `nothing found in ${notes} notes`);

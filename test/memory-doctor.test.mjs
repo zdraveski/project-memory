@@ -794,6 +794,14 @@ lemur lemur lemur lemur
     r = spawnSync(process.execPath, [join(nj, 'memory.mjs'), 'audit', '--store', ja], { env, encoding: 'utf8' });
     const a00 = r.stdout.split('\n').filter((l) => /A00/.test(l) && /A04/.test(l));
     ok(r.status === 0 && a00.length === 1 && !/ A04 quote/.test(r.stdout) && !r.stderr, `24 c: a journal.mjs that will not load gives one A00 for A04, no A04, and the same exit (got ${r.status} ${r.stdout}${r.stderr})`);
+    // Step 6 review: a part of the journal that will not read (here the forget list is a folder) is said, with its path: A04 read only part of it.
+    const jb = join(root, 'C--jb', 'memory');
+    mkdirSync(join(jb, 'journal', '.forgotten'), { recursive: true });
+    writeFileSync(join(jb, 'MEMORY.md'), '- [clean](clean.md) — a note\n');
+    writeFileSync(join(jb, 'clean.md'), '---\nname: clean\ndescription: a note\ntype: project\n---\n\nnothing quoted here\n');
+    r = await run(['audit', '--store', jb]);
+    const L = r.stdout.split('\n'), at = L.indexOf(jb), part = /^note +A00 A04 read only part of the journal: .*\.forgotten could not be read$/.test(L[at + 1] ?? '');
+    ok(r.status === 0 && part && !/nothing found/.test(r.stdout) && !/other finding/.test(L[at + 1]), `an unreadable forget list gives an A00 under the store, naming it, not "nothing found" (got ${r.status} ${r.stdout}${r.stderr})`);
   }
   r = await jcli('search', 'deploy', 'error', '--since=2026-10-10', '--until', '2026-10-20');
   const dates = [...r.stdout.matchAll(/^ *\d+  journal   (\d{4}-\d\d-\d\d)/gm)].map((m) => m[1]);
