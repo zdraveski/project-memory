@@ -214,8 +214,9 @@ export function audit(dir, { entries } = {}) {
     // is its index in the body, and the line counts from the top of the file.
     const end = frontEnd(body), fe = end !== -1 ? end : /^---[ \t]*\r?\n/.test(body) ? body.length : 0;
     for (const m of proseAt(body.slice(fe)).matchAll(/["“]([^"“”\n]{1,300})["”]/g)) {
+      // Words are the quote's blank-separated pieces that hold a letter or a digit (a name like project-memory or X.Y.Z is one), not the pieces squash() makes.
+      if (m[1].trim().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length < 5) continue;
       const run = squash(m[1]);
-      if (run.split(' ').length < 5) continue;
       if (++runs > RUNS) { capped = true; break; }
       if (asked.includes(run)) continue;
       const hit = said.find(([s]) => s.includes(run));

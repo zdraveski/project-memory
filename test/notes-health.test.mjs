@@ -347,6 +347,8 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
     ok(run(typedQ, noteQ, `Noted: "${typedQ}"`).length === 0, 'and the other way round');
     ok(run('well, the migration needs the old schema kept until friday!', 'the migration needs the old schema kept until friday', 'Plan: the migration needs the old schema kept until friday').length === 0, 'a comma and a ! around typed words');
     ok(run('if the project is not a competitor you still can find ideas worth really having?', typedQ, `Noted: if the project is not a competitor you still can find ideas worth really having`).length === 1, 'a word the user did not type is still an A04');
+    // A name is one word: the audit of the real stores read "project-memory X.Y.Z (bug fix)" as 7 words once punctuation became blanks.
+    ok(run('project-memory X.Y.Z (bug fix)', 'x', 'Plan: project-memory X.Y.Z (bug fix)').length === 0 && run('Pay run approved/sent/paid', 'x', 'Pay run approved/sent/paid').length === 0, 'a hyphenated, dotted or slashed name is one word: 4 words are not read');
     ok(run('one, two, three, four!', 'x', 'one, two, three, four!').length === 0 && run('a - b - c - d', 'x', 'a - b - c - d').length === 0 && run('a - b - c - d ... e', 'x', 'a - b - c - d ... e').length === 1, 'the 5-word count is on words: 4 words with dashes are not read, 5 words are'); }
   // Step 6 review: only the body is read (the front matter is printed at startup, A03 handles it), and the line is the note's own line.
   const Q = '"go to the park at ten"', say = [E('k1', 'hi', 'go to the park at ten')], FENCE = '`'.repeat(3);
