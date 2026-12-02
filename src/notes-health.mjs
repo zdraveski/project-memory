@@ -1,6 +1,6 @@
 // Coded findings about a store's notes (1.7.0 E6, E1), for `memory doctor` and `memory status` only: structure() gives N01-N11, stale()
 // gives S01-S02, health() the lines both print. Reads the store and runs one git log; saves nothing. Imports store, enforce and
-// lessons' counters reader, never memory (ADR 0003).
+// lessons' counters reader and recall's isHelper, never memory (ADR 0003).
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import { notesOf } from './enforce.mjs';
 import { prose, proseAt, findings } from './note-checks.mjs';
 import { redact } from './secrets.mjs';
 import { readCounters, topOf } from './lessons.mjs';
+import { isHelper } from './recall.mjs';
 
 // The plugin's own files in a store: not notes, and no note's rules apply to them.
 const OWN = ['handoff.md', 'journal.md'], RESERVED = ['MEMORY.md', ARCHIVE, 'handoff.md'];
@@ -170,7 +171,7 @@ const ORDER = 'reads like an instruction to the model. If it came from a page, a
 // does not cut: notes (read), problems (PROBLEM findings), others (the rest), soft (every one but A00). `entries` is for A04 (the journal's entries), which the audit
 // does not read (see A04 below). shortcut: a note is read whole.
 // A04 (step 6): a double-quoted run of 5 or more words (one line, up to 300 characters, outside code) that the journal `entries` hold in some reply and
-// in no request. A helper's request ("subagent-" keys, as recall.mjs's isHelper) is Claude's prompt, so it is not the user's. `entries` undefined: A04 is
+// in no request. A helper's request (isHelper, recall.mjs) is Claude's prompt, so it is not the user's. `entries` undefined: A04 is
 // not run; null: the journal did not load, one A00 says so. At most 500 runs a store, and the 501st is said, not read. The finding never carries the words.
 const squash = (s) => norm(s).toLowerCase().replace(/[‘’ʼ]/g, "'").replace(/[“”]/g, '"').replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim();
 const RUNS = 500;
@@ -189,7 +190,7 @@ export function audit(dir, { entries } = {}) {
   let asked = '', said = [], runs = 0, capped = false;
   if (entries === null) add('A00', 'note', 'A04 (words only Claude wrote) was not checked: the journal could not be read');
   else if (entries) {
-    asked = entries.filter((e) => !e.key.startsWith('subagent-')).map((e) => squash(e.asked)).join('\n');
+    asked = entries.filter((e) => !isHelper(e)).map((e) => squash(e.asked)).join('\n');
     said = entries.map((e) => [squash(e.answered), e.at]);
   }
   let listed; try { listed = readdirSync(dir).sort(); } catch { add('A00', 'note', `${dir} could not be read, so it was not checked`); return done(); }
