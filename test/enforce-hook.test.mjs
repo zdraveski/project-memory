@@ -595,6 +595,8 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   writeFileSync(q.file('e.md'), 'one\npassword: required\n');
   r = run({ session_id: 'abcd1234-aaaa', cwd: q.cwd, hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: q.file('e.md'), old_string: 'password: required', new_string: `password: ${PASS}`, replace_all: false }, tool_use_id: 'toolu_2' }, NO_LESSONS);
   refused(r, 'an Edit with the probed payload shape');
+  // Round 2 of the review of step 7: an opener that is blank to the end of its line holds the value on the next line, and the barrier refuses it (made-up values).
+  for (const t of ['my pin: <private>\n4821', 'my pin: <private>   \n4821', 'Login: <private>\nHunt3r!x9q', '<private>\nHunt3r!x9q']) refused(run(q.write(q.file('bl.md'), `# n\n${t}\n`), NO_LESSONS), `a blank-ended opener, ${JSON.stringify(t)}`);
   // 11. Not a note of a store: nothing.
   const repoNote = join(home, 'repo', 'docs', 'memory', 'n.md'); mkdirSync(join(home, 'repo', 'docs', 'memory'), { recursive: true });
   mkdirSync(join(q.store, 'journal'), { recursive: true });

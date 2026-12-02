@@ -54,7 +54,9 @@ const cutTags = (t) => {
     const end = m.index + m[0].length;
     if (t[m.index - 1] === '`' && t[end] === '`') { cut += t.slice(last, m.index) + blank(m[0]); last = end; continue; }
     while (c < closers.length && closers[c].index < end) c++;
-    const nl = t.indexOf('\n', end), to = c < closers.length ? closers[c].index + closers[c][0].length : nl === -1 ? t.length : nl;
+    // No closer: the span ends at its line's end, unless the rest of that line is blank, then the value is on a later line and the span runs to the text's end (holdsSecret's mention(t.slice(open))).
+    // shortcut: places() compares the opener's line only, so a second value under an opener already in the old note is not new.
+    const nl = t.indexOf('\n', end), to = c < closers.length ? closers[c].index + closers[c][0].length : nl === -1 || /^[ \t]*$/.test(t.slice(end, nl)) ? t.length : nl;
     // Judged from the start of its line: what stands before the tag excuses a mention (secrets.mjs:533-535), as holdsSecret does on the whole note.
     spans.push({ at: m.index, text: t.slice(t.lastIndexOf('\n', m.index - 1) + 1, to) }); cut += t.slice(last, m.index) + blank(t.slice(m.index, to)); last = to;
   }
