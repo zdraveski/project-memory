@@ -307,4 +307,50 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   ok(snap() === before && !readdirSync(many).includes('.enforce.json'), 'the audit changes nothing and writes no .enforce.json');
 }
 
+// Check 23 (1.8.0 step 6): A04, a quoted run of 5+ words that only a reply of Claude's holds. Fixture entries, in-process.
+{
+  const RUN = 'the migration needs the old schema kept until friday';
+  const E = (key, asked, answered, at = '2026-11-20 09:15') => ({ key, at, s: 'c0ffee12', t: '', branch: '', asked, answered, changed: [], ran: [] });
+  const d = store([A], { files: { 'quote.md': `# Q\n\nfirst line\nHe said "${RUN}" and left.\n` } });
+  const a04 = (es) => audit(d, { entries: es }).filter((x) => x.code === 'A04');
+  const f = a04([E('k1', 'please plan the migration', `Plan: *${RUN.toUpperCase()}*,   then ship`)]);
+  ok(f.length === 1 && f[0].level === 'note' && f[0].text === 'quote.md line 4: quotes words only a reply of 2026-11-20 09:15 holds: check who said it', `a reply-only run is a note A04 with the reply's time (got ${JSON.stringify(f)})`);
+  ok(!JSON.stringify(f).includes(RUN), 'the finding never quotes the words');
+  ok(a04([E('k1', `use ${RUN} please`, `ok: **${RUN}**`)]).length === 0, 'a request holds it too: nothing');
+  ok(a04([E('subagent-k1', `use ${RUN} please`, 'done')]).length === 1, "a run only in a helper's request is still Claude's words: A04 (spec check 23)");
+  ok(a04([E('subagent-k1', `use ${RUN} please`, `got ${RUN}`)]).length === 1, "a helper's request is Claude's words, not the user's: still A04");
+  ok(a04([E('k2', 'unrelated', 'unrelated too')]).length === 0, 'a run found nowhere says nothing');
+  { const dc = store([A], { files: { 'curly.md': `# Q\n\nHe said \u201c${RUN}\u201d and left.\n` } });
+    const fc = audit(dc, { entries: [E('k1', 'plan it', `ok: ${RUN}`)] }).filter((x) => x.code === 'A04');
+    ok(fc.length === 1 && fc[0].text.includes('curly.md line 3'), `a run in curly double quotes is read too (got ${JSON.stringify(fc)})`); }
+  ok(audit(d).every((x) => x.code !== 'A04') && a04([]).length === 0, 'no entries: no A04');
+  // Short runs, fenced code and a run over two lines are not read.
+  const odd = ['a "only four words here" b', '```', `"${RUN}"`, '```', `and "${RUN.split(' ').slice(0, 4).join(' ')}`, `${RUN.split(' ').slice(4).join(' ')}" x`, ''].join('\n');
+  // The reply holds every one of them, so only the rule can keep them out (the 4-word run is in the reply too).
+  ok(audit(store([A], { files: { 'odd.md': odd } }), { entries: [E('k1', 'x', `${RUN} only four words here`)] }).every((x) => x.code !== 'A04'), 'fewer than 5 words, a fenced block and a run over two lines are not read');
+  const few = (q, said) => audit(store([A], { files: { 'few.md': `${q}\n` } }), { entries: [E('k1', 'x', said)] }).filter((x) => x.code === 'A04');
+  ok(few('He said "this is fine indeed" once.', 'this is fine indeed ok').length === 0, 'a 4-word quote a reply holds is not an A04');
+  ok(few('He said "this is fine" once.', 'this is fine ok').length === 0, 'a 3-word quote a reply holds is not an A04');
+  ok(few(`He said "the migration needs  the old\tschema kept until friday" once.`, `Plan: ${RUN}`).length === 1, 'a double space and a tab inside the quote still match a reply with single spaces');
+  // A curly apostrophe or double quote in the reply is the straight one in the user's words (1.8.0 review).
+  const typed = 'don\'t ship it before friday';
+  ok(audit(store([A], { files: { 'c.md': 'He said "don’t ship it before friday" once.\n' } }), { entries: [E('k1', typed, 'Noted: don’t ship it before friday')] }).every((x) => x.code !== 'A04'), 'a curly apostrophe in the reply and the note, a straight one typed by the user: not an A04');
+  ok(audit(store([A], { files: { 'c.md': `He said "${typed}" once.\n` } }), { entries: [E('k1', 'I said: “don’t ship it before friday”', `Noted: ${typed}`)] }).every((x) => x.code !== 'A04'), 'curly marks the user typed are the straight ones in the note: not an A04');
+  // Step 6 review: only the body is read (the front matter is printed at startup, A03 handles it), and the line is the note's own line.
+  const Q = '"go to the park at ten"', say = [E('k1', 'hi', 'go to the park at ten')], FENCE = '`'.repeat(3);
+  const lines = (txt) => audit(store([A], { files: { 'q.md': txt } }), { entries: say }).filter((x) => x.code === 'A04').map((x) => / line (\d+):/.exec(x.text)[1]);
+  ok(lines(`---\nname: q\ndescription: ${Q}\n---\n\nbody\n`).length === 0, 'a quote in the front matter is not an A04');
+  ok(lines(`---\nname: q\ndescription: ${Q}\n`).length === 0, 'an unclosed front matter is all front matter');
+  ok(lines(`---\nname: q\n---\n\nHe said ${Q}.\n`).join() === '5', 'a quote in the body keeps its line number after the front matter');
+  ok(lines(`l1\n${FENCE}\n${Q}\n${FENCE}\nl5\n${Q}\n`).join() === '6', 'a copy inside a fence on line 3, the quote on line 6: line 6');
+  ok(lines(`\`${Q}\`\nl2\n${Q}\n`).join() === '3', 'a copy in inline code on line 1, the quote on line 3: line 3');
+  // entries null: the journal did not load.
+  const nul = audit(d, { entries: null }).filter((x) => /A04/.test(x.text));
+  ok(nul.length === 1 && nul[0].code === 'A00' && nul[0].level === 'note', `entries null gives one A00 that says A04 was skipped (got ${JSON.stringify(nul)})`);
+  // 500 runs a store: more are said, not read.
+  const lots = store([A], { files: { 'lots.md': Array.from({ length: 501 }, (_, i) => `"run number ${i} has five words"`).join('\n') + '\n' } });
+  const cap = audit(lots, { entries: [E('k1', 'x', 'run number 500 has five words')] });
+  ok(cap.some((x) => x.code === 'A00' && /500/.test(x.text)) && cap.every((x) => x.code !== 'A04'), 'the 501st run is not read, and an A00 says so');
+}
+
 console.log(`notes-health: ${checks} checks passed`);

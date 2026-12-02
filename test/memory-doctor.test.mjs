@@ -781,6 +781,28 @@ lemur lemur lemur lemur
     r = spawnSync(process.execPath, [join(nj, 'memory.mjs'), 'forget', ...how, '--store', jd], { env, encoding: 'utf8' });
     ok(r.status === 1 && /^could not read journal\.mjs: /m.test(r.stdout) && !r.stderr, `nor can forget: it says so, and fails (${how.join(' ')}: got ${r.stdout}${r.stderr})`);
   }
+  // 1.8.0 step 6, checks 23 and 24 (c): the audit's A04 reads the store's journal; a journal.mjs that will not load costs one A00, not the audit.
+  {
+    const ja = join(root, 'C--ja', 'memory'), RUN = 'the rollback plan keeps the old schema until friday';
+    mkdirSync(join(ja, 'journal'), { recursive: true });
+    writeFileSync(join(ja, 'MEMORY.md'), '- [quote](quote.md) — a note with a quote\n');
+    writeFileSync(join(ja, 'quote.md'), `---\nname: quote\ndescription: a note with a quote\ntype: project\n---\n\nHe said "${RUN}" once.\nAnd "a run only the user typed in a request" too.\n`);
+    const e = (key, at, asked, answered) => ({ key, at, s: 'c0ffee12', t: 'C--ja/c0ffee12-full', branch: '', asked, answered, changed: [], ran: [] });
+    writeFileSync(join(ja, 'journal', '2026-11-20.md'), `# Journal 2026-11-20\n\n${[e('ja1', '2026-11-20 09:15', 'a run only the user typed in a request', `Plan: ${RUN}`)].map(render).join('\n\n')}\n`);
+    r = await run(['audit', '--store', ja]);
+    ok(r.status === 0 && /^note +A04 quote\.md line 7: quotes words only a reply of 2026-11-20 09:15 holds: check who said it$/m.test(r.stdout) && !/A04 quote\.md line 8/.test(r.stdout) && !r.stdout.includes(RUN), `23: the journal's reply-only run is an A04 with its time, a run the user typed is not, and the words are not printed (got ${r.stdout})`);
+    r = spawnSync(process.execPath, [join(nj, 'memory.mjs'), 'audit', '--store', ja], { env, encoding: 'utf8' });
+    const a00 = r.stdout.split('\n').filter((l) => /A00/.test(l) && /A04/.test(l));
+    ok(r.status === 0 && a00.length === 1 && !/ A04 quote/.test(r.stdout) && !r.stderr, `24 c: a journal.mjs that will not load gives one A00 for A04, no A04, and the same exit (got ${r.status} ${r.stdout}${r.stderr})`);
+    // Step 6 review: a part of the journal that will not read (here the forget list is a folder) is said, with its path: A04 read only part of it.
+    const jb = join(root, 'C--jb', 'memory');
+    mkdirSync(join(jb, 'journal', '.forgotten'), { recursive: true });
+    writeFileSync(join(jb, 'MEMORY.md'), '- [clean](clean.md) — a note\n');
+    writeFileSync(join(jb, 'clean.md'), '---\nname: clean\ndescription: a note\ntype: project\n---\n\nnothing quoted here\n');
+    r = await run(['audit', '--store', jb]);
+    const L = r.stdout.split('\n'), at = L.indexOf(jb), part = /^note +A00 A04 read only part of the journal: .*\.forgotten could not be read$/.test(L[at + 1] ?? '');
+    ok(r.status === 0 && part && !/nothing found/.test(r.stdout) && !/other finding/.test(L[at + 1]), `an unreadable forget list gives an A00 under the store, naming it, not "nothing found" (got ${r.status} ${r.stdout}${r.stderr})`);
+  }
   r = await jcli('search', 'deploy', 'error', '--since=2026-10-10', '--until', '2026-10-20');
   const dates = [...r.stdout.matchAll(/^ *\d+  journal   (\d{4}-\d\d-\d\d)/gm)].map((m) => m[1]);
   ok(r.status === 0 && dates.join() === '2026-10-15,2026-10-15' && !/deploy\.md$/m.test(r.stdout), `--since/--until narrow by day, notes by their date too (got ${r.stdout})`);
