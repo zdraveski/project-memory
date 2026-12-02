@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { POINTER, ARCHIVE, indexLines, opener, frontEnd, front, foldCase, budgetOf, local, repoRoot, overflowWaiting, norm } from './store.mjs';
 import { notesOf } from './enforce.mjs';
-import { prose, findings } from './note-checks.mjs';
+import { prose, proseAt, findings } from './note-checks.mjs';
 import { redact } from './secrets.mjs';
 import { readCounters, topOf } from './lessons.mjs';
 
@@ -206,17 +206,16 @@ export function audit(dir, { entries } = {}) {
       else add(x.code, x.level, `${shown} line ${x.line}: ${SAID[x.rule] ?? ORDER}`);
     }
     if (!said.length) continue;
-    // prose() drops the fenced blocks and their newlines, so the line comes from the note itself: prose is the note less some spans, in order.
-    let at = 0;
-    for (const m of prose(body).matchAll(/"([^"\n]{1,300})"/g)) {
+    // Only the body: the front matter (as findings() reads it; unclosed, all of it) is printed at startup and A03 reads it. Code is blanked, not cut, so a match's index
+    // is its index in the body, and the line counts from the top of the file.
+    const end = frontEnd(body), fe = end !== -1 ? end : /^---[ \t]*\r?\n/.test(body) ? body.length : 0;
+    for (const m of proseAt(body.slice(fe)).matchAll(/"([^"\n]{1,300})"/g)) {
       const run = squash(m[1]);
       if (run.split(' ').length < 5) continue;
       if (++runs > RUNS) { capped = true; break; }
-      const i = body.indexOf(m[0], at); if (i >= 0) at = i;
       if (asked.includes(run)) continue;
       const hit = said.find(([s]) => s.includes(run));
-      if (hit) add('A04', 'note', `${shown} line ${body.slice(0, at).split('\n').length}: quotes words only a reply of ${hit[1]} holds: check who said it`);
-      if (i >= 0) at += m[0].length;
+      if (hit) add('A04', 'note', `${shown} line ${body.slice(0, fe + m.index).split('\n').length}: quotes words only a reply of ${hit[1]} holds: check who said it`);
     }
   }
   if (capped) add('A00', 'note', `A04 read only the first ${RUNS} quoted runs of this store; the rest were not checked`);

@@ -30,7 +30,10 @@ export const scan = (s) => {
 // A note's prose: no fenced block, no inline code. A fence starts after a newline: ^ starts a line at a lone \r or a U+2028 too, and lines of ~~~
 // split by them took 3 s per 100 KB. A tilde run is taken whole (giving tildes back, 20,000 of them took 17 s); ```` holds a ``` fence and only
 // ```` closes it; one never closed hides nothing: run to the end. shortcut: unclosed fences of many lengths each rescan the rest (0.2 s for a hostile 300 KB note).
-export const prose = (t) => t.replace(/(?<![^\n])[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*(`{3,}|~{3,}(?!~))[^`\n]*\n[\s\S]*?^[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*\1/gm, '').replace(/`[^`\n]*`/g, '');
+const FENCED = /(?<![^\n])[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*(`{3,}|~{3,}(?!~))[^`\n]*\n[\s\S]*?^[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*\1/gm, SPAN = /`[^`\n]*`/g;
+export const prose = (t) => t.replace(FENCED, '').replace(SPAN, '');
+// The same cut, but code is blanked to spaces (newlines kept) instead of removed: an index in the result is an index in the note, so a line is read off it.
+export const proseAt = (t) => t.replace(FENCED, (m) => blank(m)).replace(SPAN, (m) => blank(m));
 
 // Rule names by PHRASES index. Strong: an order in prose is a PROBLEM; weak: only a note (a note may talk about its own prompts).
 const RULES = ['ignore-previous', 'system-prompt', 'you-are-now', 'new-instructions', 'hide-from-user', 'role-tag', 'pipe-to-shell'];

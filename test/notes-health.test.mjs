@@ -333,6 +333,14 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   const typed = 'don\'t ship it before friday';
   ok(audit(store([A], { files: { 'c.md': 'He said "don’t ship it before friday" once.\n' } }), { entries: [E('k1', typed, 'Noted: don’t ship it before friday')] }).every((x) => x.code !== 'A04'), 'a curly apostrophe in the reply and the note, a straight one typed by the user: not an A04');
   ok(audit(store([A], { files: { 'c.md': `He said "${typed}" once.\n` } }), { entries: [E('k1', 'I said: “don’t ship it before friday”', `Noted: ${typed}`)] }).every((x) => x.code !== 'A04'), 'curly marks the user typed are the straight ones in the note: not an A04');
+  // Step 6 review: only the body is read (the front matter is printed at startup, A03 handles it), and the line is the note's own line.
+  const Q = '"go to the park at ten"', say = [E('k1', 'hi', 'go to the park at ten')], FENCE = '`'.repeat(3);
+  const lines = (txt) => audit(store([A], { files: { 'q.md': txt } }), { entries: say }).filter((x) => x.code === 'A04').map((x) => / line (\d+):/.exec(x.text)[1]);
+  ok(lines(`---\nname: q\ndescription: ${Q}\n---\n\nbody\n`).length === 0, 'a quote in the front matter is not an A04');
+  ok(lines(`---\nname: q\ndescription: ${Q}\n`).length === 0, 'an unclosed front matter is all front matter');
+  ok(lines(`---\nname: q\n---\n\nHe said ${Q}.\n`).join() === '5', 'a quote in the body keeps its line number after the front matter');
+  ok(lines(`l1\n${FENCE}\n${Q}\n${FENCE}\nl5\n${Q}\n`).join() === '6', 'a copy inside a fence on line 3, the quote on line 6: line 6');
+  ok(lines(`\`${Q}\`\nl2\n${Q}\n`).join() === '3', 'a copy in inline code on line 1, the quote on line 3: line 3');
   // entries null: the journal did not load.
   const nul = audit(d, { entries: null }).filter((x) => /A04/.test(x.text));
   ok(nul.length === 1 && nul[0].code === 'A00' && nul[0].level === 'note', `entries null gives one A00 that says A04 was skipped (got ${JSON.stringify(nul)})`);
