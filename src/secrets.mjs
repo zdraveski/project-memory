@@ -554,7 +554,14 @@ const first = (r) => {
 // 1.8.0 step 7: an opener in the middle of a line whose line goes on with only a closing bracket or quote ("(keys by prefix, password=..., <private>)") names the tag: no value follows it.
 // A bare opener (nothing after it) stays a span, as does one that starts its line: the secret may be on the next line.
 // Also: plain words with no digit or symbol, then another tag's name (`<private-session>`) and nothing more: a line that lists tags ("<private> answer withheld, <private-session>").
-const closed = (s) => /^[)\]}'"`]+[.,;:!?]*\s*$/.test(s) || /^[ A-Za-z,.;:'"()-]{0,80}<private[-_][A-Za-z_-]{1,30}>[)\]}'"`.,;:!?\s]*$/.test(s);
+// Review fix: only `<private-session>` is that name (`<private-end>` is a value); a closing bracket counts only when it closes a bracket opened on this line with words between it and the opener
+// (`(keys, <private>)`; `(<private>)`, `Login: <private>)` are spans), and a closing quote only when words come before it and a stop after it (`typed as "<private>".`; a bare `"<private>"` is a span).
+const openBracket = (h) => { const st = []; for (let i = 0; i < h.length; i++) { const c = h[i]; if (c === '(' || c === '[' || c === '{') st.push(i); else if (c === ')' || c === ']' || c === '}') st.pop(); } return st.length ? h.slice(st.at(-1) + 1) : null; };
+const closed = (s, head = '') => {
+  const m = /^(["'`]*)([)\]}]*)([.,;:!?]*)\s*$/.exec(s), h = head.slice(-200);
+  if (m && (m[1] || m[2])) return m[2] ? /[A-Za-z]{2,}/.test(openBracket(h) ?? '') : !!m[3] && /[A-Za-z]{2,}/.test(h);
+  return /^[ A-Za-z,.;:'"()-]{0,80}<private-session>[)\]}'"`.,;:!?\s]*$/.test(s);
+};
 export const holdsSecret = (t) => {
   let open = -1; const ends = [];
   for (const m of t.matchAll(TAG)) {
@@ -565,7 +572,11 @@ export const holdsSecret = (t) => {
   // An unclosed opener: each one from the first on is judged by the rest of its own line, so a line that names the tag does not hide a real one below it.
   // Only text before the opener on its line ("Typing <private> hides the turn") excuses a sentence after it; one that starts its line (after blanks or
   // a list marker) opens a real span, and the secret may be on the next line.
-  if (open >= 0 && !mention(t.slice(open)) && ends.some(([s, e]) => e >= open && !(!/^\s*(?:[-*+>]|\d+[.)])?\s*$/.test(t.slice(t.lastIndexOf('\n', s - 1) + 1, s)) && ((r) => sentence(first(r)) || closed(r))(t.slice(e).split('\n', 1)[0])))) return true;
+  if (open >= 0 && !mention(t.slice(open)) && ends.some(([s, e]) => {
+    if (e < open) return false;
+    const head = t.slice(t.lastIndexOf('\n', s - 1) + 1, s);
+    return /^\s*(?:[-*+>]|\d+[.)])?\s*$/.test(head) || !((r) => sentence(first(r)) || closed(r, head))(t.slice(e).split('\n', 1)[0]);
+  })) return true;
   const n = t.replace(TAG, (_, c, a) => ` ${a.replace(/\/\s*$/, '')} `); return redact(n) !== n;
 };
 

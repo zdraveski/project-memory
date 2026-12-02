@@ -178,5 +178,17 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     ok(holdsSecret(t) && codes(t).join() === 'A01:private-span', `a short tail after the first sentence is the value: ${JSON.stringify(t)}`);
   for (const t of [`Typing ${O} hides the turn from the journal. See src/x.mjs:12 and docs/a.md.`, `Typing ${O} hides the turn from the journal. docs/notes.md`, `Typing ${O} hides the turn from the journal. https://example.com/a`, `Typing ${O} hides the turn from the journal. Then more prose follows it here.`])
     ok(!holdsSecret(t), `a sentence about the tag, then 4 words or a path or a link, is kept: ${JSON.stringify(t)}`); }
+// Fix 5: only `<private-session>` is a tag's name after plain words (not `<private-end>`, `<private_close>`); a closing bracket after the opener names the tag only when words come before the opener
+// inside the same bracket (`, <private>)`), and a closing quote only when the prose goes on with a stop after it (`"<private>".`).
+{ const O = '<' + 'private>';
+  for (const t of [`My login (${O})\n${VAL}`, `"${O}"\n${VAL}`, `Login: ${O})\n${VAL}`, `Login: ${O} swordfish rocks <private-end>`, `Login: ${O} swordfish rocks <private_close>\n${VAL}`, `My login "${O}"\n${VAL}`, `a (${O}) b\n${VAL}`, `x (b) ${O})\n${VAL}`])
+    ok(holdsSecret(t), `an opener that only names no tag holds: ${JSON.stringify(t)}`);
+  // The audit and the barrier judge each span by its own line, so those with the opener's own line in the span are reported there (a bare opener with its value on the next line is held by holdsSecret only, as before).
+  for (const t of [`My login (${O})
+${VAL}`, `Login: ${O})
+${VAL}`, `Login: ${O} swordfish rocks <private-end>`, `Login: ${O} swordfish rocks <private_close>
+${VAL}`]) eq(codes(t), ['A01:private-span'], `reported as a span: ${JSON.stringify(t)}`);
+  for (const t of ['v1.0.5 = 1e37e99: clip() redacts secrets (keys by prefix, password=..., <private>)', 'The tag is typed as "<private>".', 'v1.0.6 = 0a1b2c3: clip() hides turns (a b 100k, c d): <private> answer withheld, <private-session>', 'Use (the tag, <private>).', 'Use [the tag, <private>];', 'Use the tag "<private>".'])
+    ok(!holdsSecret(t), `a mention of the tag stays quiet: ${JSON.stringify(t)}`); }
 
 console.log(`note-checks: ${checks} checks passed`);
