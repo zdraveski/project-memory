@@ -68,7 +68,12 @@ const cutTags = (t) => {
   }
   return { cut: cut + t.slice(last), spans };
 };
-const lineAt = (t, i) => { let n = 1; for (let j = t.indexOf('\n'); j !== -1 && j < i; j = t.indexOf('\n', j + 1)) n++; return n; };
+// The line (from 1) of an index, found by binary search over the line breaks, which are listed once per text: a scan from the start for each place made adds() quadratic (round 4: 20,000 places took 5.6 s).
+const lineFn = (t) => {
+  const nl = []; for (let j = t.indexOf('\n'); j !== -1; j = t.indexOf('\n', j + 1)) nl.push(j);
+  return (i) => { let lo = 0, hi = nl.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (nl[mid] < i) lo = mid + 1; else hi = mid; } return lo + 1; };
+};
+const lineAt = (t, i) => lineFn(t)(i);
 
 // The findings of one note: [{ code, level, line, rule }], at most one per rule, its first line. The text is read with a BOM cut and \r\n or \r as \n.
 // shortcut: the line of a phrase in the body is found by searching the original body for it, so a phrase also written earlier inside a fence reports that earlier line.
@@ -101,9 +106,9 @@ const read = (text) => String(text).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
 // already holds one secret must not hide a second, so adds() counts places, not codes. shortcut: a marker's line is its line in redact()'s output, which is
 // the note's line unless redact() joined lines (secrets.mjs:507); a note that already says "[redacted]" in plain text shifts which marker counts as new.
 const places = (t) => {
-  const { cut, spans } = cutTags(t), rows = t.split('\n'), out = (holdsSecret(t) ? spans.filter((p) => holdsSecret(p.text)) : []).map((p) => ({ line: lineAt(t, p.at), rule: 'private-span' }));
+  const { cut, spans } = cutTags(t), rows = t.split('\n'), inT = lineFn(t), out = (holdsSecret(t) ? spans.filter((p) => holdsSecret(p.text)) : []).map((p) => ({ line: inT(p.at), rule: 'private-span' }));
   if (holdsSecret(cut)) {
-    const red = redact(cut), mark = /\[redacted\]/g, own = cut.split('[redacted]').length - 1, at = [...red.matchAll(mark)].map((m) => lineAt(red, m.index)).slice(own);
+    const red = redact(cut), mark = /\[redacted\]/g, own = cut.split('[redacted]').length - 1, inRed = lineFn(red), at = [...red.matchAll(mark)].map((m) => inRed(m.index)).slice(own);
     if (!at.length) { let i = 0; while (i < cut.length && cut[i] === red[i]) i++; at.push(lineAt(cut, i)); }
     out.push(...at.map((line) => ({ line, rule: 'secret' })));
   }

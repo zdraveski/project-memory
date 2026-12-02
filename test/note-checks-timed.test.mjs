@@ -1,7 +1,7 @@
 // note-checks.mjs's wall-clock limits (check 9), kept out of note-checks.test.mjs: tools/suites.mjs runs a *-timed file alone after the
 // other suites. Same shape as enforce-timed.test.mjs. Run: node test/note-checks-timed.test.mjs
 import assert from 'node:assert';
-import { findings } from '../src/note-checks.mjs';
+import { findings, adds } from '../src/note-checks.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -68,4 +68,8 @@ for (const [what, make] of [['a line of 100,000 dashes then a letter below a men
   ['a line of 100,000 markers and stars below a mention', (i) => `x (a b <private>)\n${'*'.repeat(100000)} a\nrun ${i}\n`], ['2,000 openers on a line, then 100,000 blank lines', (i) => `${'x (a b <private>) '.repeat(2000)}${'\n'.repeat(100000)}z\nrun ${i}\n`],
   ['5,000 mentions, each followed by 2 lines of words', (i) => `${'x (a b <private>)\nthe user\nis kire\n'.repeat(5000)}run ${i}\n`]]) {
   const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
+// Round 4: adds() found each place's line by scanning from the note's start (quadratic): 20,000 lines of "ab <private> x" took 5.6 s, past the hook's 5 s timeout.
+{ const best2 = (make, lim = 1000) => { let m = Infinity; for (let i = 0; i < 5 && m >= lim; i++) { const t = make(i), s = performance.now(); adds('', t, 'n.md'); m = Math.min(m, performance.now() - s); } return m; };
+  for (const [what, make] of [['20,000 lines of "ab <private> x"', (i) => `${'ab <private> x\n'.repeat(20000)}run ${i}\n`], ['20,000 lines of a private span with a value', (i) => `${'my pin: <private>4821</private>\n'.repeat(20000)}run ${i}\n`]]) {
+    const m = best2(make); ok(m < 1000, `adds() on ${what} in under 1 s (${m.toFixed(0)} ms)`); } }
 console.log(`note-checks-timed: ${checks} checks passed`);
