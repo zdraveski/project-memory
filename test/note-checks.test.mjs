@@ -247,4 +247,11 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
   for (const tail of ['Since 1.4.2 it also hides links', 'See v1.4.2 and 2026-12-03 for more', 'x.io is the site for it', 'docs.example.org: the page here'])
     ok(!holdsSecret(`Typing ${O} hides the turn from the journal. ${tail}`), `plain words, a version or a date in the tail are kept: ${JSON.stringify(tail)}`); }
 
+// Fix 3: a mention that closes a bracket is no excuse when the value sits on a line below it: a list marker or `>` is read past, a line is judged by every token in it (`Hunt3r!x9q is it`), and the next 2 non-blank
+// lines are read (`user: kire`, then the value).
+{ const O = '<' + 'private>';
+  for (const t of [`Bank login (see below ${O})\n- ${VAL}`, `Bank login (see below ${O})\n${VAL} is it`, `Bank login (see below ${O})\nuser: kire\n${VAL}`, `Bank login (see below ${O})\n* ${VAL}`, `Bank login (see below ${O})\n1. ${VAL}`, `Bank login (see below ${O})\n> ${VAL}`, `Bank login (see below ${O})\n\n- ${VAL}\n`])
+    ok(holdsSecret(t) && codes(t).join() === 'A01:private-span', `a value below the mention, behind a marker or a word, is a span: ${JSON.stringify(t)}`);
+  for (const t of [`Bank login (see below ${O})\nthe user is kire\nthen go on\n${VAL}`, `Bank login (see below ${O})\n- the user\n- the next item`]) ok(!holdsSecret(t), `plain lines below the mention, the value 3 lines down: ${JSON.stringify(t)}`); }
+
 console.log(`note-checks: ${checks} checks passed`);

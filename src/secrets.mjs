@@ -566,9 +566,20 @@ const first = (r) => {
 // Also: plain words with no digit or symbol, then another tag's name (`<private-session>`) and nothing more: a line that lists tags ("<private> answer withheld, <private-session>").
 // Review fix: only `<private-session>` is that name (`<private-end>` is a value); a closing bracket counts only when it closes a bracket opened on this line with words between it and the opener
 // (`(keys, <private>)`; `(<private>)`, `Login: <private>)` are spans), and a closing quote only when words come before it and a stop after it (`typed as "<private>".`; a bare `"<private>"` is a span).
-// Round 2: none of it excuses an opener when the next non-blank line is one token with a digit or symbol (`Bank login (see below <private>)` then `Hunt3r!x9q`): that token is the value.
-const BELOW = /\n(?:[ \t\r]*\n)*[ \t]*(\S+)[ \t\r]*(?=\n|$)/y;
-const valueBelow = (t, at) => { BELOW.lastIndex = at; const m = BELOW.exec(t); return !!m && /[^A-Za-z.,;:'"()[\]{}-]/.test(m[1]); };
+// Round 2: none of it excuses an opener when a token with a digit or symbol follows on the next non-blank line (`Bank login (see below <private>)` then `Hunt3r!x9q`): that token is the value.
+// Round 4: a list marker or `>` is read past (`- Hunt3r!x9q`), a line is judged by every token in it (`Hunt3r!x9q is it`), and the next 2 non-blank lines are read (`user: kire`, then the value). The last
+// answer is kept by text and place: every opener on one line asks the same question, and 100,000 blank lines must be read once.
+const BELOW = /\n(?:[ \t\r]*\n)*[ \t]*([^\n]*)/y, MARK = /^(?:(?:[-*+]|\d+[.)])[ \t]+|>[ \t]*)+/;
+let vbT = '', vbAt = -1, vbR = false;
+const valueBelow = (t, at) => {
+  if (t === vbT && at === vbAt) return vbR;
+  let r = false;
+  for (let k = 0, pos = at; k < 2 && !r; k++) {
+    BELOW.lastIndex = pos; const m = BELOW.exec(t); if (!m || !m[1]) break;
+    pos = BELOW.lastIndex; r = m[1].replace(MARK, '').split(/\s+/).some((w) => /[^A-Za-z.,;:'"()[\]{}-]/.test(w));
+  }
+  vbT = t; vbAt = at; vbR = r; return r;
+};
 const openBracket = (h) => { const st = []; for (let i = 0; i < h.length; i++) { const c = h[i]; if (c === '(' || c === '[' || c === '{') st.push(i); else if (c === ')' || c === ']' || c === '}') st.pop(); } return st.length ? h.slice(st.at(-1) + 1) : null; };
 const closed = (s, head = '') => {
   const m = /^(["'`]*)([)\]}]*)([.,;:!?]*)\s*$/.exec(s), h = head.slice(-200);

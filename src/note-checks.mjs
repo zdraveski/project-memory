@@ -60,9 +60,11 @@ const cutTags = (t) => {
     const nl = t.indexOf('\n', end), blankRest = nl === -1 || /^[ \t]*$/.test(t.slice(end, nl)), noCloser = c >= closers.length;
     // Judged from the start of its line: what stands before the tag excuses a mention (secrets.mjs:533-535), as holdsSecret does on the whole note.
     // An opener with no closer is also judged with its next non-blank line (a mention that closes a bracket, then a token with a digit: that token is the value, secrets.mjs valueBelow).
+    // valueBelow reads 2 non-blank lines, so the span's text holds 2 (round 4); the cut ends after the first only.
     const below = noCloser && nl !== -1 ? /\n(?:[ \t]*\n)*[^\n]*/y : null; if (below) below.lastIndex = nl;
     const next = below ? nl + (below.exec(t)?.[0].length ?? 0) : nl, to = !noCloser ? closers[c].index + closers[c][0].length : nl === -1 ? t.length : blankRest ? next : nl;
-    spans.push({ at: m.index, text: t.slice(t.lastIndexOf('\n', m.index - 1) + 1, noCloser && nl !== -1 ? next : to) }); cut += t.slice(last, m.index) + blank(t.slice(m.index, to)); last = to;
+    if (below) below.lastIndex = next;
+    spans.push({ at: m.index, text: t.slice(t.lastIndexOf('\n', m.index - 1) + 1, noCloser && nl !== -1 ? next + (below.exec(t)?.[0].length ?? 0) : to) }); cut += t.slice(last, m.index) + blank(t.slice(m.index, to)); last = to;
   }
   return { cut: cut + t.slice(last), spans };
 };
