@@ -323,7 +323,12 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   ok(audit(d).every((x) => x.code !== 'A04') && a04([]).length === 0, 'no entries: no A04');
   // Short runs, fenced code and a run over two lines are not read.
   const odd = ['a "only four words here" b', '```', `"${RUN}"`, '```', `and "${RUN.split(' ').slice(0, 4).join(' ')}`, `${RUN.split(' ').slice(4).join(' ')}" x`, ''].join('\n');
-  ok(audit(store([A], { files: { 'odd.md': odd } }), { entries: [E('k1', 'x', RUN)] }).every((x) => x.code !== 'A04'), 'fewer than 5 words, a fenced block and a run over two lines are not read');
+  // The reply holds every one of them, so only the rule can keep them out (the 4-word run is in the reply too).
+  ok(audit(store([A], { files: { 'odd.md': odd } }), { entries: [E('k1', 'x', `${RUN} only four words here`)] }).every((x) => x.code !== 'A04'), 'fewer than 5 words, a fenced block and a run over two lines are not read');
+  const few = (q, said) => audit(store([A], { files: { 'few.md': `${q}\n` } }), { entries: [E('k1', 'x', said)] }).filter((x) => x.code === 'A04');
+  ok(few('He said "this is fine indeed" once.', 'this is fine indeed ok').length === 0, 'a 4-word quote a reply holds is not an A04');
+  ok(few('He said "this is fine" once.', 'this is fine ok').length === 0, 'a 3-word quote a reply holds is not an A04');
+  ok(few(`He said "the migration needs  the old\tschema kept until friday" once.`, `Plan: ${RUN}`).length === 1, 'a double space and a tab inside the quote still match a reply with single spaces');
   // entries null: the journal did not load.
   const nul = audit(d, { entries: null }).filter((x) => /A04/.test(x.text));
   ok(nul.length === 1 && nul[0].code === 'A00' && nul[0].level === 'note', `entries null gives one A00 that says A04 was skipped (got ${JSON.stringify(nul)})`);

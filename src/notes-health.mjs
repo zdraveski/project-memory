@@ -172,7 +172,7 @@ const ORDER = 'reads like an instruction to the model. If it came from a page, a
 // A04 (step 6): a double-quoted run of 5 or more words (one line, up to 300 characters, outside code) that the journal `entries` hold in some reply and
 // in no request. A helper's request ("subagent-" keys, as recall.mjs's isHelper) is Claude's prompt, so it is not the user's. `entries` undefined: A04 is
 // not run; null: the journal did not load, one A00 says so. At most 500 runs a store, and the 501st is said, not read. The finding never carries the words.
-const squash = (s) => norm(s).toLowerCase().replace(/[*_`~]/g, '').replace(/s+/g, ' ').trim();
+const squash = (s) => norm(s).toLowerCase().replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim();
 const RUNS = 500;
 export function audit(dir, { entries } = {}) {
   const out = [], count = new Map(), tally = { notes: 0, problems: 0, others: 0, soft: 0 };
