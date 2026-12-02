@@ -4,7 +4,7 @@
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { POINTER, ARCHIVE, indexLines, opener, frontEnd, front, foldCase, budgetOf, local, repoRoot, overflowWaiting } from './store.mjs';
+import { POINTER, ARCHIVE, indexLines, opener, frontEnd, front, foldCase, budgetOf, local, repoRoot, overflowWaiting, norm } from './store.mjs';
 import { notesOf } from './enforce.mjs';
 import { prose, findings } from './note-checks.mjs';
 import { redact } from './secrets.mjs';
@@ -168,9 +168,13 @@ const ORDER = 'reads like an instruction to the model. If it came from a page, a
 // rest. Every .md directly in `dir` but handoff.md and journal.md, the two indexes too. Never calls notesOf (it writes .enforce.json). A file that is not
 // UTF-8 gives A00, and a folder that cannot be read one A00 (a store that cannot be read is not a clean one). The array also holds the true totals, which the cap
 // does not cut: notes (read), problems (PROBLEM findings), others (the rest), soft (every one but A00). `entries` is for A04 (the journal's entries), which the audit
-// does not have yet: ignored. shortcut: a note is read whole.
+// does not read (see A04 below). shortcut: a note is read whole.
+// A04 (step 6): a double-quoted run of 5 or more words (one line, up to 300 characters, outside code) that the journal `entries` hold in some reply and
+// in no request. A helper's request ("subagent-" keys, as recall.mjs's isHelper) is Claude's prompt, so it is not the user's. `entries` undefined: A04 is
+// not run; null: the journal did not load, one A00 says so. At most 500 runs a store, and the 501st is said, not read. The finding never carries the words.
+const squash = (s) => norm(s).toLowerCase().replace(/[*_`~]/g, '').replace(/s+/g, ' ').trim();
+const RUNS = 500;
 export function audit(dir, { entries } = {}) {
-  void entries;
   const out = [], count = new Map(), tally = { notes: 0, problems: 0, others: 0, soft: 0 };
   const add = (code, level, t) => {
     const c = count.get(code) ?? { k: 0, problem: false }; count.set(code, c); c.k++; c.problem ||= level === 'PROBLEM';
@@ -182,6 +186,12 @@ export function audit(dir, { entries } = {}) {
     for (const [code, { k, problem }] of count) if (k > PER_CODE) out.push({ code, level: problem ? 'PROBLEM' : 'note', text: `and ${k - PER_CODE} more ${code} findings` });
     return Object.assign(out, tally);
   };
+  let asked = '', said = [], runs = 0, capped = false;
+  if (entries === null) add('A00', 'note', 'A04 (words only Claude wrote) was not checked: the journal could not be read');
+  else if (entries) {
+    asked = entries.filter((e) => !e.key.startsWith('subagent-')).map((e) => squash(e.asked)).join('\n');
+    said = entries.map((e) => [squash(e.answered), e.at]);
+  }
   let listed; try { listed = readdirSync(dir).sort(); } catch { add('A00', 'note', `${dir} could not be read, so it was not checked`); return done(); }
   for (const f of listed) {
     const p = join(dir, f);
@@ -195,7 +205,21 @@ export function audit(dir, { entries } = {}) {
       if (x.rule === 'file-name') add('A01', 'PROBLEM', `${shown}: its file name holds what looks like a key, token or password (secret). Rename it`);
       else add(x.code, x.level, `${shown} line ${x.line}: ${SAID[x.rule] ?? ORDER}`);
     }
+    if (!said.length) continue;
+    // prose() drops the fenced blocks and their newlines, so the line comes from the note itself: prose is the note less some spans, in order.
+    let at = 0;
+    for (const m of prose(body).matchAll(/"([^"\n]{1,300})"/g)) {
+      const run = squash(m[1]);
+      if (run.split(' ').length < 5) continue;
+      if (++runs > RUNS) { capped = true; break; }
+      const i = body.indexOf(m[0], at); if (i >= 0) at = i;
+      if (asked.includes(run)) continue;
+      const hit = said.find(([s]) => s.includes(run));
+      if (hit) add('A04', 'note', `${shown} line ${body.slice(0, at).split('\n').length}: quotes words only a reply of ${hit[1]} holds: check who said it`);
+      if (i >= 0) at += m[0].length;
+    }
   }
+  if (capped) add('A00', 'note', `A04 read only the first ${RUNS} quoted runs of this store; the rest were not checked`);
   return done();
 }
 

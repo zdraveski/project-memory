@@ -1356,7 +1356,7 @@ export function main(given) {
   } else if (cmd === 'history' && file) r = history(scope, file, rest.includes('--all'), n > 0 ? n : undefined, failed);
   else if (cmd === 'restore' && file) r = restore(here, named(here, file), { rev: opt('--rev'), force: rest.includes('--force') });
   else if (cmd === 'promote' && file) r = promote(here, onDisk(here, file), { force: rest.includes('--force') });
-  else if (cmd === 'audit') r = auditCommand(scope, rest.includes('--strict'), store);
+  else if (cmd === 'audit') r = auditCommand(scope, rest.includes('--strict'), store, every);
   else if (cmd === 'doctor') r = doctor(here);
   else if (cmd === 'preview') r = preview(here, opt('--file'), opt('--prompt'), opt('--command'));
   else if (cmd === 'page') r = page(every(), opt('--days') === undefined ? PAGE_DAYS : opt('--days') === 'all' ? 'all' : Math.min(Number(opt('--days')), PAGE_MAX), opt('--project'), failed);
@@ -1396,14 +1396,18 @@ export function main(given) {
 // audit: each store's path, then its findings as doctor prints them; the last line the counts. Read-only, and it never says a secret: the findings carry
 // rules, and main() passes every line through redact. The counts are the audit's totals, not the lines shown. A store that does not exist is left out
 // (the --all walk, the shared store), unless --store named it: then it is said and the exit is 1.
-function auditCommand(stores, strict, named) {
-  const lines = []; let notes = 0, problems = 0, others = 0, soft = 0, missing = false;
+// A04 reads the journal: a store's own entries, or every store's for the shared one (`everyStore`). A journal.mjs that did not load gives `entries: null` to the
+// first store only, so one A00 says A04 was skipped.
+function auditCommand(stores, strict, named, everyStore) {
+  const lines = []; let notes = 0, problems = 0, others = 0, soft = 0, missing = false, said = false, shared;
   for (const d of stores) {
     if (!existsSync(d)) {
       if (named && d === named) { lines.push(`${d} does not exist: nothing was checked`); missing = true; }
       continue;
     }
-    const found = auditNotes(d);
+    const failed = [], es = isShared(d) ? (shared ??= visible(everyStore(), { failed })) : visible([d], { failed });
+    const broken = failed.some((x) => x.path === 'journal.mjs');
+    const found = auditNotes(d, { entries: broken ? (said ? undefined : (said = true, null)) : es });
     notes += found.notes; problems += found.problems; others += found.others; soft += found.soft;
     lines.push(d, ...found.map((f) => `${f.level.padEnd(7)} ${f.code} ${f.text}`));
   }
