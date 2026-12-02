@@ -28,7 +28,8 @@ for (const [what, make] of [['100,000 closing brackets', (i) => `x <private>${')
   ['5,000 lines of (<private>)', (i) => `${'(<private>)\n'.repeat(5000)}run ${i}\n`]]) {
   const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
 // 1.8.0 step 7: the role-tag phrase after a slash (note-checks.mjs PHRASES).
-for (const [what, make] of [['50,000 "/<user" openers', (i) => `${'/<user'.repeat(50000)}\nrun ${i}\n`], ['50,000 "/< " runs', (i) => `${'/< '.repeat(50000)}user\nrun ${i}\n`]]) {
+for (const [what, make] of [['50,000 "/<user" openers', (i) => `${'/<user'.repeat(50000)}\nrun ${i}\n`], ['50,000 "/< " runs', (i) => `${'/< '.repeat(50000)}user\nrun ${i}\n`],
+  ['50,000 "/<user>.ab" with an extension', (i) => `${'/<user>.ab'.repeat(50000)}\nrun ${i}\n`], ['"/<user>." and 100,000 letters', (i) => `/<user>.${'a'.repeat(100000)}\nrun ${i}\n`], ['"/<user>." and 100,000 digits', (i) => `/<user>.${'1'.repeat(100000)} x\nrun ${i}\n`]]) {
   const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
 
 console.log(`note-checks-timed: ${checks} checks passed`);
