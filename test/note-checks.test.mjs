@@ -123,5 +123,13 @@ const quiet = (l, msg) => eq(codes(l), NONE, msg), caught = (l, msg) => eq(codes
   caught('identified by **content1** (a first column)', 'a digit inside the bold is still caught');
   caught('identified by **content!** (a first column)', 'a ! inside the bold is still caught');
   caught(`identified by **${SAME}**`, 'a made-up value inside the bold is still caught'); }
+// 10.6 An opener with no closer that only closes a bracket or a quote after it, in the middle of a line, names the tag. A value after it, a bare opener (the secret may be on the
+// next line) or one that starts its line is still a span.
+{ quiet('v1.0.5 = 1e37e99: clip() redacts secrets (keys by prefix, password=..., <private>)', 'a prose mention of the tag inside a bracket');
+  quiet('The tag is typed as "<private>".', 'a mention before a closing quote');
+  eq(codes('v1.0.5: clip() redacts secrets (keys by prefix, <private>4821)'), ['A01:private-span'], 'a value before the bracket is a span');
+  ok(holdsSecret('my pin, <private>\n4821') && holdsSecret('my pin: <private>\n4821'), 'a bare opener with the secret on the next line is a span');
+  eq(codes('<private>)\n4821'), ['A01:private-span'], 'an opener that starts its line is a span');
+  eq(codes('v1.0.5: (keys by prefix, <private>) then <private>4821'), ['A01:private-span'], 'a second opener with a value is still a span'); }
 
 console.log(`note-checks: ${checks} checks passed`);

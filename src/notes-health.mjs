@@ -159,7 +159,7 @@ export function stale(dir, repo, { run = defaultGit, now = Date.now() } = {}) {
 // What the audit says of each rule: never the matched text, only the rule (1.8.0). A01 and A02 name the fix, A03 asks Claude to cut text it did not write.
 const SAID = {
   secret: 'holds what looks like a key, token or password (secret). Remove it; rescan --apply --yes also clears the copies',
-  'private-span': 'holds a <private> span (secret). Remove it; rescan --apply --yes also clears the copies',
+  'private-span': 'holds a private-tag span (secret). Remove it; rescan --apply --yes also clears the copies',
   control: 'holds a control character (hidden). Remove it', bidi: 'holds a text-direction override (hidden). Remove it', tag: 'holds a Unicode tag character (hidden). Remove it',
   'hidden-run': 'holds a run of characters that show as nothing (hidden). Remove it',
 };

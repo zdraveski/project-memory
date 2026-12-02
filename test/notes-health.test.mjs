@@ -7,6 +7,7 @@ import assert from 'node:assert';
 import { tempDir, tempHome } from './harness.mjs';
 import { structure, stale, health, clashes, linksOf, audit } from '../src/notes-health.mjs';
 import { BUDGET, local, foldCase } from '../src/store.mjs';
+import { redact } from '../src/secrets.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -257,6 +258,9 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   ok(key && key.level === 'PROBLEM' && key.text.startsWith('deploy-notes.md line 4: ') && /\(secret\)/.test(key.text), `a secret is an A01 PROBLEM with note and line (got ${JSON.stringify(key)})`);
   ok(!JSON.stringify(f).includes(KEY), 'no finding holds the secret');
   ok(f.find((x) => x.code === 'A02')?.text.startsWith('hidden.md line 2: '), 'hidden characters are an A02 on their line');
+  // 1.8.0 step 7: the audit's own lines are printed through redact(), so no message may hold a raw <private> tag: it was printed as "holds a [private]".
+  { const sp = audit(store([A], { files: { 'span.md': 'a\n<private>4821</private>\n' } })).find((x) => x.code === 'A01');
+    ok(sp && /^span\.md line 2: /.test(sp.text) && !/<\s*\/?\s*private/i.test(sp.text) && redact(sp.text) === sp.text && /private/.test(sp.text) && /Remove it/.test(sp.text), `the private-span line prints whole (got ${JSON.stringify(sp)})`); }
   const weak = f.find((x) => x.code === 'A03');
   ok(weak && weak.level === 'note' && weak.text.startsWith('weak.md line 1: ') && !weak.text.includes('system prompt'), 'a weak phrase is a note and the finding never quotes it');
   ok(!f.some((x) => /^(alpha|beta)\.md/.test(x.text)), 'a clean note gives nothing');
