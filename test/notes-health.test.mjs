@@ -298,6 +298,8 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   ok(hf.length === 1 && hf[0].code === 'A02' && hf[0].level === 'PROBLEM' && !hf[0].text.includes('‮') && /<name with hidden characters>/.test(hf[0].text), `bidi in a file name: A02 and a placeholder (got ${JSON.stringify(hf)})`);
   const ctl = store([A]); let made = true; try { writeFileSync(join(ctl, 'a\x1bb.md'), 'x\n'); } catch { made = false; }
   if (made) { const cf = audit(ctl); ok(cf.some((x) => x.code === 'A02' && !x.text.includes('\x1b')), 'a control character in a file name is an A02, not printed'); }
+  const nl = store([A]); let madeNl = true; try { writeFileSync(join(nl, 'a\nPROBLEM A01 x.md'), 'x\n'); } catch { madeNl = false; }
+  if (madeNl) { const nf = audit(nl); ok(nf.some((x) => x.code === 'A02') && nf.every((x) => !x.text.includes('\n')), 'a newline in a file name is an A02, never a fake line'); }
   // Check 25: it writes nothing, not even .enforce.json.
   const snap = () => readdirSync(many).sort().map((x) => `${x}:${statSync(join(many, x)).size}:${statSync(join(many, x)).mtimeMs}`).join();
   const before = snap();

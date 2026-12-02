@@ -188,7 +188,7 @@ export function audit(dir, { entries } = {}) {
     if (!/\.md$/i.test(f) || OWN.includes(f.toLowerCase()) || !isFile(p)) continue;
     tally.notes++;
     // The name is printed redacted: a secret in a file name must not come back through the audit. One with hidden characters is not printed at all.
-    const hidden = findings(f.replace(/\r/g, '\x01'), '').some((x) => x.code === 'A02'), shown = hidden ? '<name with hidden characters>' : redact(f);
+    const hidden = findings(f.replace(/[\r\n\t]/g, '\x01'), '').some((x) => x.code === 'A02'), shown = hidden ? '<name with hidden characters>' : redact(f);
     if (hidden) add('A02', 'PROBLEM', `${shown}: its file name holds hidden characters. Rename it`);
     let body; try { body = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(p)); } catch (e) { add('A00', 'note', `${shown} was not checked: ${e instanceof TypeError ? 'it is not UTF-8 text' : 'it could not be read'}`); continue; }
     for (const x of findings(body, f)) {
