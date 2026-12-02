@@ -197,7 +197,7 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     ok(holdsSecret(t) && !redact(t).includes(VAL), `an XML pair is still cut: ${JSON.stringify(t)}`); } }
 
 // 10.10 Round 2 of the review of step 7 (made-up values). Fix 1: an unclosed opener whose own line is blank after the tag holds the rest of the note, as holdsSecret's mention(t.slice(open)) does.
-// shortcut: places() compares the opener's line only, so a note that already has "my pin: <private>" and gets another value after it is not new.
+// shortcut: places() compares the opener's line only, so a note that already has "my pin: <private>" and gets another value on the very next lines is not new (one further below is; round 4).
 { for (const t of ['my pin: <private>\n4821', 'my pin: <private>   \n4821', 'Login: <private>\nHunt3r!x9q', '<private>\nHunt3r!x9q']) {
     ok(findings(`${t}\n`, 'n.md').some((f) => f.rule === 'private-span'), `a blank-ended opener: the value on the next line is a private-span: ${JSON.stringify(t)}`);
     ok(adds('', `${t}\n`, 'n.md').some((f) => f.code === 'A01'), `adds() sees it as a new A01: ${JSON.stringify(t)}`); }
@@ -230,5 +230,12 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
 // Fix 7 (L1): `password=<a> Hunt3r!x9q`: a placeholder with a real value after it, a token of 6 or more characters with a digit or symbol, is cut by redact on its own.
 { for (const t of ['password=<a> Hunt3r!x9q', 'password: <name>   Hunt3r!x9q', 'Password=<their-choice> 4821x7730']) ok(redact(t) !== t && !redact(t).includes('Hunt3r') && !redact(t).includes('4821x'), `a value after the placeholder is redacted: ${JSON.stringify(t)}`);
   for (const t of ['password=<a> is set', 'password=<a> # comment 12345', 'password=<a> abcdefgh', 'password=<a> a1!', 'password=<a>', 'password: <a> see docs/x.md']) ok(redact(t) === t, `a placeholder with prose or a short or plain word after it stays: ${JSON.stringify(t)}`); }
+
+// 10.11 Round 4 of the review of step 7 (made-up values). Fix 1: an opener with no closer and nothing after it on its line must not blank the rest of the note: its span and its blanking end at the end of the next non-blank
+// line, so a NEW secret added below it (under another heading) is still a new A01.
+{ const O = '<' + 'private>', old = `Server notes: ${O}\n4821\n\n## Deploy\nrun the steps\n`;
+  for (const add of ['\n## Db\npassword: Hunt3r!x9q\n', '\nAKIAIOSFODNN7EXAMPLE\n']) ok(adds(old, old + add, 'n.md').some((f) => f.code === 'A01'), `a secret added far below a blank-ended opener is new: ${JSON.stringify(add)}`);
+  eq(adds(old, old, 'n.md').filter((f) => f.code === 'A01'), [], 'an unchanged note gives no new A01');
+  ok(adds('', `my pin: ${O}\n\n\n4821\n`, 'n.md').some((f) => f.code === 'A01'), 'a value after blank lines is still a span'); }
 
 console.log(`note-checks: ${checks} checks passed`);
