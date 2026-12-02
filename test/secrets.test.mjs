@@ -661,6 +661,8 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     'mysql ' + '--password=$(x)a '.repeat(3000),'mysql ' + '-p$(x)a '.repeat(3000), 'mysql ' + '-p$('.repeat(3000), 'mysql ' + '-p"'.repeat(3000), 'mysql ' + '-p`'.repeat(3000), 'mysql ' + '-p"`x`"a '.repeat(3000), '7z ' + '-p$(x)'.repeat(3000), 'mysql ' + '-p$(' + 'x'.repeat(20000),
     'PASSWORD=$'.repeat(3000), 'PASSWORD=${'.repeat(3000), 'https://u:$'.repeat(3000) + '@', 'sk-ab'.repeat(5000), 'sk-' + 'ab-'.repeat(10000), 'secret = ' + 'a.'.repeat(20000), 'auth(password=' + 'a_'.repeat(20000) + 'password)',
     'password=' + 'aB'.repeat(20000) + 'Password', 'password: ' + '*'.repeat(40000), '{"password": "' + 'enter your '.repeat(5000) + 'password"}', 'first_pass = '.repeat(3000), 'over_first_pass='.repeat(3000),
+    // 1.8.0 step 7: the angle-bracket placeholder and the hyphenated pass noun
+    'IN_PASSWORD=<' + 'a b '.repeat(30000), 'password=' + 'a-'.repeat(30000) + '<', 'password=<'.repeat(6000), 'IN_PASSWORD=' + 'ab_'.repeat(20000) + '<x', 'password=' + 'a_'.repeat(30000) + '<', 'audit-speed pass: ' + 'a-'.repeat(30000), 'audit-'.repeat(10000) + 'pass: x',
   ]) {
     const a = Date.now(); redact(s); const ms = Date.now() - a;
     ok(ms < 200, `hostile input is redacted in time: ${ms} ms for ${s.slice(0, 30)}...`);

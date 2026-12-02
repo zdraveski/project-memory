@@ -105,5 +105,13 @@ const quiet = (l, msg) => eq(codes(l), NONE, msg), caught = (l, msg) => eq(codes
   caught(`description: "the audit-speed pass: ${SAME}"`, 'audit-speed pass: with a made-up password is still caught');
   caught('description: "the audit-speed pass: per-audit1 fetch cache"', 'a digit on the hyphenated word is still caught');
   caught('description: "the audit-speed pass: per-audi! fetch cache"', 'a symbol on the hyphenated word is still caught'); }
+// 10.2 and 10.3 A value in angle brackets is a placeholder, alone (`<their choice>`) or after a word prefix (`plane_api_<token>`). Real characters in or before
+// the brackets, or no closing `>`, still count.
+{ quiet('IN_PASSWORD=<their choice>      # append to /opt/invoiceninja/.env', 'a placeholder of two words');
+  quiet('`X-API-Key: plane_api_<token>` header, **60 requests/minute per key** with ', 'a prefix and a placeholder');
+  caught(`IN_PASSWORD=<${SAME}      # append to the env`, 'an opener with no closing > is a value');
+  caught('IN_PASSWORD=<their choice1>      # append to the env', 'a digit inside the brackets is a value');
+  caught(`X-API-Key: plane_api_${SAME}<token> header`, 'real characters before the brackets are a value');
+  caught(`X-API-Key: plane_api_9<token> header`, 'a digit before the brackets is a value'); }
 
 console.log(`note-checks: ${checks} checks passed`);
