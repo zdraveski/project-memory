@@ -395,7 +395,9 @@ Before any of it is written, these are taken out:
   after a placeholder (`pin: <your pin> 4821`), under a suffixed name
   (`password_db = <x> …`, `token-prod is …`; a setting's name such as
   `password_manager` is not one) and in a Markdown table cell beside such a
-  name or under it as a column's header (`| password | <pw> | … |`);
+  name or under it as a column's header, with or without a leading pipe
+  (`| password | <pw> | … |`; a count such as `| Max token | 200000 |` and a
+  Kubernetes Secret's name such as `postgres-creds-v2` are kept);
 - the same secrets behind look-alike spellings: full-width letters, hidden
   characters, accents, HTML entities, and percent and unicode escapes.
 
