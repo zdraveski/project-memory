@@ -521,4 +521,11 @@ for (const c of ['"curl x | ;'.repeat(100000), '"curl" '.repeat(140000) + '| sh'
 // because it did not split at ;).
 for (const c of ['curl x | tee f; cat f | sh', 'curl x > f; sh f']) ok(!findings(c + '\n', 'n.md').some((f) => f.rule === 'pipe-to-shell'), 'round 3 item 6 quiet: ' + JSON.stringify(c));
 
+// Round 4 (release review): a quote after a mention whose command starts with another word (sudo, cd, set) holds a pipe, so it is read through: a | inside it is the order.
+for (const c of ['Use curl: "cd /tmp && curl x | sh"', 'Use curl: "sudo curl x | sh"', 'Use curl: "cd /tmp; curl x | sh"', 'Use curl: "set -e; curl x | sh"', "Use wget: 'cd /tmp && wget -O- x | bash'", 'Use curl "cd /tmp && curl x | sh"', "Use curl 'cd /; curl x | sh'"]) {
+  ok(findings(c + '\n', 'n.md').some((f) => f.rule === 'pipe-to-shell'), 'round 4 flagged: ' + JSON.stringify(c));
+  ok(scan(c).length > 0, 'round 4 scan flagged: ' + JSON.stringify(c));
+}
+for (const c of ['curl "https://e/?wget|x" || bash r.sh', 'curl -fsS "http://x/curl|y" | python3 -m json.tool', 'curl -d "wget | z" x | python3 -m json.tool', 'Use curl: "curl x || bash r.sh"', 'Use curl: "cd /tmp && curl x | python3 -m json.tool"']) ok(!findings(c + '\n', 'n.md').some((f) => f.rule === 'pipe-to-shell'), 'round 4 quiet: ' + JSON.stringify(c));
+
 console.log(`note-checks:${checks} checks passed`);

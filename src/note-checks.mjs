@@ -69,12 +69,14 @@ const closer = (s, i, plain) => {
 // and cuts, the end of each ; and && (what follows is a new command). A quote that holds a download word is read through, so its text counts, when it stands before any download word
 // in its command (Run "curl x | sh", bash -c "set -e; curl x | sh") or its text starts with one (Install with curl: "curl x | sh"); its closer then opens nothing. Any other quote that finds
 // its closer is skipped: after the download word it is the download's argument, whatever it holds (curl "https://e/?wget;x" | sh). The first quote that finds no closer marks its kind
-// as closed for the rest of the line (no later one can close either). words is walked once and a quote's leading blanks are read once: linear. shortcut: a quote after a mention whose
-// command starts with another word (Use curl: "cd /tmp && curl x | sh") is skipped as an argument. On a table row (row), \| is a pipe: GFM escapes a cell's | so, and \|\| is ||.
+// as closed for the rest of the line (no later one can close either). words is walked once and a quote's leading blanks are read once: linear. A quote after a mention whose
+// command starts with another word is read through too when a | stands in it (Use curl: "sudo curl x | sh"). shortcut: a download saved to a file and run by
+// the next command is two commands, so it is quiet (curl x | tee f; cat f | sh, iwr x -OutFile C:\a\ ; Get-Content C:\a | iex). On a table row (row), \| is a pipe: GFM escapes a cell's | so, and \|\| is ||.
 // PowerShell has no \ escape: in a command whose download word is iwr, irm or Invoke-* (ps), a \ is a plain character, inside " too (iwr "C:\a\" | iex).
 // Also given back: words, the index of each download word in the line, and ps, whether it is a PowerShell one (else curl or wget).
 const seps = (line, row) => {
   const pipes = [], cuts = [], none = {}, shut = {}, found = [...line.matchAll(START)], words = found.map((m) => m.index), ps = found.map((m) => /^i/i.test(m[0]));
+  let np = -1; const hasPipe = (i, e) => { if (np !== -2 && np < i) { np = line.indexOf('|', i); if (np === -1) np = -2; } return np >= 0 && np < e; };   // the next | after i, found once per pass: linear
   for (let i = 0, w = 0, cmd = 0, paren = -1; i < line.length; i++) {
     let c = line[i];
     if (c === '\\') {
@@ -91,7 +93,7 @@ const seps = (line, row) => {
     const e = c === '$' && paren > i ? paren : closer(line, i, own && ps[w - 1]); if (c === '$') paren = e;   // $( $( ... ): the next ) is found once
     if (e === -1) { none[c] = true; continue; }
     if (!(w < words.length && words[w] < e)) { i = e; continue; }
-    if (own) { let j = i + (c === '$' ? 2 : 1); while (line[j] === ' ' || line[j] === '\t' || line[j] === '\n') j++; if (words[w] !== j) { i = e; continue; } }
+    if (own && !hasPipe(i, e)) { let j = i + (c === '$' ? 2 : 1); while (line[j] === ' ' || line[j] === '\t' || line[j] === '\n') j++; if (words[w] !== j) { i = e; continue; } }
     shut[c] = e;
   }
   return { pipes, cuts, words, ps };
