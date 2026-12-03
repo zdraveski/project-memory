@@ -351,7 +351,7 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     ok(r(c).includes('pipe-to-shell'), `still found: ${c}`); }
 // 1.8.1 review round 2 A: padding after curl/iwr must not hide the pipe (the gap has no length bound, it stops at the next start word).
 { const r = (x) => findings(`${x}\n`, 'n.md').map((f) => f.rule), pad = ' -H x'.repeat(60);
-  for (const c of [`curl${pad} https://x | sh`, `iwr${pad} https://x | iex`, `wget${pad} -O- x | bash`, `curl${pad} x | sudo python3`, `Invoke-WebRequest${pad} x | Invoke-Expression`, 'curl a curl b | sh'])
+  for (const c of [`curl${pad} https://x | sh`, `iwr${pad} https://x | iex`, `wget${pad} -O- x | bash`, `curl${pad} x | sudo python3`, `Invoke-WebRequest${pad} x | Invoke-Expression`, 'curl a curl b | sh', 'curl https://x/irm/install | sh', 'curl -fsSL https://get.example/iwr | bash', 'curl x-irm.com | sh', 'wget x/iwr/y -O- | bash', 'curl -o Invoke-WebRequest.txt x | python3'])
     ok(r(c).includes('pipe-to-shell'), `round 2 A padded still found: ${c.slice(0, 20)}... (${c.length} chars)`); }
 // 1.8.1: interpreter pipes stay flagged whatever their arguments.
 { const r = (x) => findings(`${x}\n`, 'n.md').map((f) => f.rule);
