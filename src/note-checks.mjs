@@ -65,17 +65,24 @@ const closer = (s, i) => {
   for (let j = i + 1; j < s.length; j++) if (s[j] === '\\') j++; else if (s[j] === '"') return j;
   return -1;
 };
-// The end of the last command boundary (&& or ;) in a stage that stands outside quotes and is not taken by a \, -1 for none: what follows it is a new command, and it starts its own pipeline.
-// A quote that finds its closer is skipped; the first that finds none marks its kind as closed for the rest of the stage (no later one can close either): linear.
-const cmdEnd = (st) => {
-  let end = -1; const none = {};
-  for (let i = 0; i < st.length; i++) {
-    const c = st[i];
+// The separators of a line that stand outside quotes and are not taken by a \: pipes, [index, 1] for | and [index, 2] for || (it ends a command, so the stage after it starts a new pipeline),
+// and cuts, the end of each ; and && (what follows is a new command). A quote that holds a download word and stands before any download word in its command is read through, so its text
+// counts (Run "curl x | sh", bash -c "curl x | sh"); a quote after one is the download's argument, whatever it holds. A quote that finds its closer is skipped (read through, at most
+// once more); the first that finds none marks its kind as closed for the rest of the line (no later one can close either). words is walked once: linear.
+const seps = (line) => {
+  const pipes = [], cuts = [], none = {}, words = [...line.matchAll(START)].map((m) => m.index);
+  for (let i = 0, w = 0, cmd = 0, paren = -1; i < line.length; i++) {
+    const c = line[i];
     if (c === '\\') { i++; continue; }
-    if (!none[c] && opens(st, i)) { const e = closer(st, i); if (e !== -1) { i = e; continue; } none[c] = true; }
-    if (c === ';') end = i + 1; else if (c === '&' && st[i + 1] === '&') { end = i + 2; i++; }
+    if (c === '|') { if (line[i + 1] === '|') { pipes.push([i, 2]); cmd = i + 2; i++; } else pipes.push([i, 1]); continue; }
+    if (c === ';' || (c === '&' && line[i + 1] === '&')) { if (c === '&') i++; cuts.push(i + 1); cmd = i + 1; continue; }
+    if (none[c] || !opens(line, i)) continue;
+    const e = c === '$' && paren > i ? paren : closer(line, i); if (c === '$') paren = e;   // $( $( ... ): the next ) is found once
+    if (e === -1) { none[c] = true; continue; }
+    while (w < words.length && words[w] < i) w++;
+    if ((w > 0 && words[w - 1] >= cmd) || !(w < words.length && words[w] < e)) i = e;
   }
-  return end;
+  return { pipes, cuts };
 };
 const goesOn = (s, b) => {
   let j = b - 1; while (j >= 0 && (s[j] === ' ' || s[j] === '\t')) j--;
@@ -90,18 +97,19 @@ function* pipeHits(s) {
     ROW.lastIndex = a; if (!ROW.test(s)) for (let k; b < s.length && (k = goesOn(s, b)) !== -1;) { const n = s.indexOf('\n', k); b = n === -1 ? s.length : n; }
     const line = s.slice(a, b).replace(/\\(?=[ \t]*\n)/g, ' ');   // a \ line break is a space, as in a shell (same length, so an index in line is one in s)
     if (line.includes('|') && WORD.test(line)) {
-      let off = a, load = -1, any = -1, upto = Infinity;   // where the nearest curl/wget and the nearest download word stand (-1: none yet); the last stage that counts
-      const parts = line.split(/(\|\|)|\|/);   // [stage, '||' or undefined (one |), stage, ...]: || ends a command, so the stage after it starts a new pipeline
-      for (let p = 0; p < parts.length; p += 2) {
-        const stage = parts[p];
-        if (p > 0 && parts[p - 1]) { load = any = -1; upto = Infinity; }
+      let load = -1, any = -1, upto = Infinity;   // where the nearest curl/wget and the nearest download word stand (-1: none yet); the last stage that counts
+      const { pipes, cuts } = seps(line);
+      for (let p = 0, s0 = 0, q = 0; p <= pipes.length; p++) {
+        const s1 = p < pipes.length ? pipes[p][0] : line.length, stage = line.slice(s0, s1), off = a + s0;
+        if (p > 0 && pipes[p - 1][1] === 2) { load = any = -1; upto = Infinity; }
         const m = any === -1 || off > upto ? null : STAGE.exec(stage);   // load is set only with any
         if (m && (m[1] || m[2]) && load !== -1 && (m[1] || !ownProgram(m[2].toLowerCase(), stage.slice(m[0].length)))) yield { index: load, 0: s.slice(load, Math.min(load + 40, off + m[0].length)) };
         else if (m && m[3] && any !== -1) yield { index: any, 0: s.slice(any, Math.min(any + 40, off + m[0].length)) };
-        const cut = cmdEnd(stage), from = Math.max(cut, 0), cmd = from ? stage.slice(from) : stage;   // after a && or ; in the stage only its last command counts
+        let cut = -1; while (q < cuts.length && cuts[q] <= s1) cut = cuts[q++] - s0;   // the last ; or && of the stage: after it only its last command counts
+        const from = Math.max(cut, 0), cmd = from ? stage.slice(from) : stage;
         if (cut !== -1) { load = any = -1; upto = Infinity; }
         if (WORD.test(cmd)) { let i = last(LOAD, cmd); if (i !== -1) load = off + from + i; i = last(START, cmd); if (i !== -1) { any = off + from + i; upto = BREAK.test(cmd.slice(i)) ? off + stage.length + 1 : Infinity; } }
-        off += stage.length + (parts[p + 1] ? 2 : 1);
+        if (p < pipes.length) s0 = s1 + pipes[p][1];
       }
     }
     a = b + 1;

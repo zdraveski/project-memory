@@ -477,5 +477,16 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
   for (const unit of ['\\', '\\;', ' "\\"', '-H"a;', "-d'a;", "x';", '$(;', ' $(', '" "\\', "'-a'"]) for (const tail of ['', ' | sh']) {
     const c = 'curl ' + unit.repeat(Math.ceil(M / unit.length)) + tail, t0 = performance.now(); r(c); const ms = performance.now() - t0;
     ok(ms < 1000, 'round 2 item 1: 1 MB of ' + JSON.stringify(unit) + tail + ' is fast (' + Math.round(ms) + ' ms)'); } }
+// 1.8.2 release review round 2, item 2: a | or || inside a quote is no separator either. A quote that holds a download word and stands before any in its command is read through
+// (Run "curl x | sh", bash -c "curl x | sh"): its text is the command; a quote after the download word is its argument, whatever it holds.
+{ const r = (x) => findings(x + '\n', 'n.md').map((f) => f.rule), found = (c, m) => ok(r(c).includes('pipe-to-shell'), m + ': ' + JSON.stringify(c)), quiet = (c, m) => ok(!r(c).includes('pipe-to-shell'), m + ': ' + JSON.stringify(c));
+  for (const c of ['curl "a | b; c" | sh', "curl 'a|b' | sh", 'curl "a || b" | sh', 'curl -H"X: a | b" x | sh', 'curl x | jq -r ".a | .b; .c" | sh', 'curl x | sed "s/a|b/;/" | bash',
+    'Run "curl x | sh" now', 'bash -c "curl x | sh && echo"', "sh -c 'curl x | bash; echo'", 'curl "https://e/?wget;x" | sh', 'curl x | sed "s/curl;//" | sh', 'echo "a | b"; curl x | sh'])
+    found(c, 'round 2 item 2 flagged');
+  for (const c of ['curl x "a | sh"', "curl x 'a || sh'", 'curl x || echo "a | sh"', 'curl -s x | jq "." || bash retry.sh'])
+    quiet(c, 'round 2 item 2 quiet');
+  for (const unit of ['"|', "'|", '"a" | ', '"curl|', "'curl|'", ' "curl x" |', '$(|', '"\\"|']) for (const tail of ['', ' | sh']) {
+    const c = 'curl ' + unit.repeat(Math.ceil(1e6 / unit.length)) + tail, t0 = performance.now(); r(c); const ms = performance.now() - t0;
+    ok(ms < 1000, 'round 2 item 2: 1 MB of ' + JSON.stringify(unit) + tail + ' is fast (' + Math.round(ms) + ' ms)'); } }
 
 console.log(`note-checks:${checks} checks passed`);
