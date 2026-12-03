@@ -103,12 +103,46 @@ const installed = (id, at, source) => {
   writeFileSync(join(home, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { [id]: [{ installPath: at }] } }));
   writeFileSync(join(home, '.claude', 'plugins', 'known_marketplaces.json'), JSON.stringify({ [id.split('@')[1]]: { source } }));
 };
-installed('project-memory@project-memory', gh, { source: 'github', repo: 'zdraveski/project-memory' });
+// A cached copy holds the plugin's own files (a folder with no hooks.json is a problem since 1.8.1).
+for (const d of ['hooks', 'src']) fs.cpSync(new URL(`../${d}`, import.meta.url), join(gh, d), { recursive: true });
+const ghInstall = () => installed('project-memory@project-memory', gh, { source: 'github', repo: 'zdraveski/project-memory' });
+ghInstall();
 r = await cli('doctor');
-ok(/^ok +the plugin runs version 1\.0\.0 from [^\n]*1\.0\.0$/m.test(r.stdout) && !/PROBLEM[^\n]*plugin/.test(r.stdout), `doctor: a GitHub install runs its cached copy, and that is fine (got ${r.stdout})`);
+ok(/^ok +the plugin runs version 1\.0\.0 from [^\n]*1\.0\.0$/m.test(r.stdout) && !/^PROBLEM (the plugin folder|hooks\/hooks\.json is missing)/m.test(r.stdout), `doctor: a GitHub install runs its cached copy, and that is fine (got ${r.stdout})`);
 // From another marketplace, or a local clone: the same, by whatever name it was added under.
 installed('project-memory@my-plugins', join(home, 'clone'), { source: 'directory', path: join(home, 'clone') });
+mkdirSync(join(home, 'clone', 'hooks'), { recursive: true }); writeFileSync(join(home, 'clone', 'hooks', 'hooks.json'), '{}');
 ok(/^ok +the plugin runs version \(none\) from [^\n]*clone$/m.test((await cli('doctor')).stdout), 'doctor: a plugin from a local clone is found under any marketplace name');
+// 1.8.1 item 13: a plugin folder that is gone, or has lost its hooks.json, is a problem, not "ok ... (none)".
+{
+  const gone = join(home, 'gone-plugin');
+  installed('project-memory@project-memory', gone, { source: 'github', repo: 'zdraveski/project-memory' });
+  let o = (await cli('doctor')).stdout;
+  ok(/^PROBLEM [^\n]*gone-plugin[^\n]*missing[^\n]*claude plugin update/m.test(o) && !/^ok +the plugin runs version/m.test(o), `doctor: a missing plugin folder is a problem (got ${o})`);
+  mkdirSync(join(gone, '.claude-plugin'), { recursive: true });
+  o = (await cli('doctor')).stdout;
+  ok(/^PROBLEM [^\n]*hooks\.json[^\n]*gone-plugin[^\n]*claude plugin update/m.test(o) && !/^ok +the plugin runs version/m.test(o), `doctor: a folder with no hooks.json is a problem (got ${o})`);
+  rmSync(gone, { recursive: true });
+}
+// 1.8.1 item 14: two copies of the plugin installed (two marketplaces) are named, whichever Claude Code runs.
+{
+  writeFileSync(join(home, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'project-memory@project-memory': [{ installPath: gh }], 'project-memory@zdraveski': [{ installPath: join(home, 'clone') }] } }));
+  ok(/^PROBLEM two copies installed: project-memory@project-memory, project-memory@zdraveski/m.test((await cli('doctor')).stdout), 'doctor: two installed copies are named');
+  ghInstall();
+  ok(!/two copies/.test((await cli('doctor')).stdout), 'doctor: one copy says nothing of two');
+}
+// 1.8.1 item 15: a plugin read in place from the live copy is fixed by deploy.mjs, not by an update that re-reads the same folder.
+{
+  const lv = join(home, 'live-only', 'hooks-live');
+  mkdirSync(join(lv, 'hooks'), { recursive: true }); mkdirSync(join(lv, 'src'), { recursive: true });
+  writeFileSync(join(lv, 'hooks', 'hooks.json'), JSON.stringify({ hooks: { Stop: [{}] } }));
+  writeFileSync(join(lv, 'src', 'enforce-hook.mjs'), ''); writeFileSync(join(lv, 'src', 'recall-hook.mjs'), '');
+  installed('project-memory@project-memory', lv, { source: 'directory', path: lv });
+  const l = (await cli('doctor')).stdout.split('\n').find((x) => /no PreToolUse group/.test(x)) ?? '';
+  ok(/^PROBLEM hooks\.json in [^\n]*no PreToolUse group[^\n]*deploy\.mjs/.test(l) && !/plugin update/.test(l), `doctor: a live-copy install is told to run deploy.mjs (got ${l})`);
+  ghInstall();
+  rmSync(join(home, 'live-only'), { recursive: true });
+}
 // An installed plugin read from a cached copy reaches a deploy only by an update.
 const live = join(home, '.claude', 'hooks-live'), cache = join(home, '.claude', 'plugins', 'cache', 'pm', '1.0.1');
 for (const [d, commit] of [[live, 'bbb'], [cache, 'aaa']]) { mkdirSync(d, { recursive: true }); writeFileSync(join(d, '.deployed.json'), JSON.stringify({ commit, files: {} })); }
@@ -185,6 +219,7 @@ r = await cli('doctor');
 ok(/^ok +the plugin runs the last deploy, bbb, from [^\n]*hooks-live$/m.test(r.stdout), `doctor: a plugin read in place from the live copy runs the last deploy, whatever its cache holds (got ${r.stdout.split('\n').find((l) => /plugin runs/.test(l))})`);
 // Added from the repo instead, it runs untested edits: no update fixes that.
 writeFileSync(join(home, '.claude', 'plugins', 'known_marketplaces.json'), JSON.stringify({ 'project-memory': { source: { source: 'directory', path: join(home, 'repo') } } }));
+mkdirSync(join(home, 'repo'), { recursive: true });
 ok(/^PROBLEM the plugin is read from [^\n]*repo, not the live copy\. The user's fix: claude plugin marketplace remove project-memory,/m.test((await cli('doctor')).stdout), 'doctor: a plugin read from anywhere but the live copy is named, with the way back');
 const packDir = join(root, '.git', 'objects', 'pack');
 mkdirSync(packDir, { recursive: true });

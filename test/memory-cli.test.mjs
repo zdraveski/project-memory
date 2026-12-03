@@ -336,6 +336,15 @@ ok(readFileSync(join(shared, 'MEMORY.md'), 'utf8').split('\n').includes(line) &&
 r = await cli('restore', 'release-checklist');
 ok(r.status === 1 && /was promoted: it is in /.test(r.stdout) && !existsSync(join(dir, 'release-checklist.md')), 'a promoted memory is not restored into its old project unasked');
 ok(/^  promoted: it is in /m.test((await cli('history', 'release-checklist')).stdout), 'and its history there says where it went');
+// 1.8.1 item 9: a file name that holds a key is refused too (audit A01 file-name): the shared index line would carry it to every project.
+{
+  const nm = `key-${'sk-ant-' + 'api03-' + 'abcdefghijklmnopqrstuvwxyz0123456789ABCD'}`;
+  writeFileSync(join(dir, `${nm}.md`), '---\nname: k\ndescription: "a lesson"\nmetadata:\n  type: project\n---\n\nclean body\n');
+  r = await cli('promote', nm);
+  ok(r.status === 1 && existsSync(join(dir, `${nm}.md`)) && !existsSync(join(shared, `${nm}.md`)) && !r.stdout.includes(nm) && /name/.test(r.stdout), `promote refuses a file name holding a key, and never prints it (got ${r.stdout})`);
+  ok(!readFileSync(join(shared, 'MEMORY.md'), 'utf8').includes('sk-ant'), 'and the shared index has no such line');
+  rmSync(join(dir, `${nm}.md`));
+}
 // An index saved with a BOM: its first line is a pointer like any other.
 memory(dir, 'bom-first', 'a lesson listed first');
 writeFileSync(join(dir, 'MEMORY.md'), '\uFEFF- [Bom first](bom-first.md) — hand-written\n' + readFileSync(join(dir, 'MEMORY.md'), 'utf8'));

@@ -1166,6 +1166,7 @@ again ${key2}
     writeFileSync(join(pl, 'known_marketplaces.json'), JSON.stringify(market));
   };
   writeFileSync(join(at, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'project-memory', version: '' }));
+  mkdirSync(join(at, 'hooks'), { recursive: true }); writeFileSync(join(at, 'hooks', 'hooks.json'), '{}'); // a folder with no hooks.json is a problem since 1.8.1
   // A marketplace entry with no source: nothing to say of auto-update, and no stack trace.
   install({ pm: {} });
   let r = doctor();
