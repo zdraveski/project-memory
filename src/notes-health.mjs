@@ -1,12 +1,15 @@
 // Coded findings about a store's notes (1.7.0 E6, E1), for `memory doctor` and `memory status` only: structure() gives N01-N11, stale()
 // gives S01-S02, health() the lines both print. Reads the store and runs one git log; saves nothing. Imports store, enforce and
-// lessons' counters reader, never memory (ADR 0003).
+// lessons' counters reader and recall's isHelper, never memory (ADR 0003).
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { POINTER, ARCHIVE, indexLines, opener, frontEnd, front, foldCase, budgetOf, local, repoRoot, overflowWaiting } from './store.mjs';
+import { POINTER, ARCHIVE, indexLines, opener, frontEnd, front, foldCase, budgetOf, local, repoRoot, overflowWaiting, norm } from './store.mjs';
 import { notesOf } from './enforce.mjs';
+import { prose, proseAt, findings } from './note-checks.mjs';
+import { redact } from './secrets.mjs';
 import { readCounters, topOf } from './lessons.mjs';
+import { isHelper } from './recall.mjs';
 
 // The plugin's own files in a store: not notes, and no note's rules apply to them.
 const OWN = ['handoff.md', 'journal.md'], RESERVED = ['MEMORY.md', ARCHIVE, 'handoff.md'];
@@ -20,7 +23,8 @@ const text = (p) => { try { return isFile(p) ? readFileSync(p, 'utf8').replace(/
 // the note. A fence starts after a newline: ^ starts a line at a lone \r or a U+2028 too, and lines of ~~~ split by them took 3 s per
 // 100 KB.
 // shortcut: unclosed fences of many lengths each rescan the rest (0.2 s for a hostile 300 KB note), upgrade to a line scanner if notes get that big.
-export const linksOf = (t) => [...new Set([...t.replace(/(?<![^\n])[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*(`{3,}|~{3,}(?!~))[^`\n]*\n[\s\S]*?^[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*\1/gm, '').replace(/`[^`\n]*`/g, '').matchAll(/\[\[([^\]|#]+)/g)].map((m) => m[1].trim().replace(/\.md$/i, '')))];
+// The two replace() calls that drop code live in note-checks.mjs as prose(), so the audit reads the same prose.
+export const linksOf = (t) => [...new Set([...prose(t).matchAll(/\[\[([^\]|#]+)/g)].map((m) => m[1].trim().replace(/\.md$/i, '')))];
 
 // What names clash: two file names that are one name on Windows or macOS (case, Unicode form), or a note named like a file the plugin keeps.
 export function clashes(names) {
@@ -150,6 +154,77 @@ export function stale(dir, repo, { run = defaultGit, now = Date.now() } = {}) {
     }
   }
   return found;
+}
+
+// What the audit says of each rule: never the matched text, only the rule (1.8.0). A01 and A02 name the fix, A03 asks Claude to cut text it did not write.
+const SAID = {
+  secret: 'holds what looks like a key, token or password (secret). Remove it; rescan --apply --yes also clears the copies',
+  'private-span': 'holds a private-tag span (secret). Remove it; rescan --apply --yes also clears the copies',
+  control: 'holds a control character (hidden). Remove it', bidi: 'holds a text-direction override (hidden). Remove it', tag: 'holds a Unicode tag character (hidden). Remove it',
+  'hidden-run': 'holds a run of characters that show as nothing (hidden). Remove it',
+};
+const ORDER = 'reads like an instruction to the model. If it came from a page, a file or a tool, take it out';
+
+// The findings about every note in a folder, read-only: [{ code, level: 'note' | 'PROBLEM', text }], at most PER_CODE of a code and then one line with the
+// rest. Every .md directly in `dir` but handoff.md and journal.md, the two indexes too. Never calls notesOf (it writes .enforce.json). A file that is not
+// UTF-8 gives A00, and a folder that cannot be read one A00 (a store that cannot be read is not a clean one). The array also holds the true totals, which the cap
+// does not cut: notes (read), problems (PROBLEM findings), others (the rest), soft (every one but A00). `entries` is for A04 (the journal's entries), which the audit
+// does not read (see A04 below). shortcut: a note is read whole.
+// A04 (step 6): a double-quoted run of 5 or more words (one line, up to 300 characters, outside code) that the journal `entries` hold in some reply and
+// in no request. A helper's request (isHelper, recall.mjs) is Claude's prompt, so it is not the user's. `entries` undefined: A04 is
+// not run; null: the journal did not load, one A00 says so. At most 500 runs a store, and the 501st is said, not read. The finding never carries the words.
+// Words only (step 7): an apostrophe is dropped (don't = dont, curly or straight), any other run of characters that are no letter or digit is one blank, so "having ?" and "having?"
+// are the same words, and the 5-word count is a count of words.
+const squash = (s) => norm(s).toLowerCase().replace(/['‘’ʼ]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const RUNS = 500;
+export function audit(dir, { entries } = {}) {
+  const out = [], count = new Map(), tally = { notes: 0, problems: 0, others: 0, soft: 0 };
+  const add = (code, level, t) => {
+    const c = count.get(code) ?? { k: 0, problem: false }; count.set(code, c); c.k++; c.problem ||= level === 'PROBLEM';
+    if (level === 'PROBLEM') tally.problems++; else tally.others++;
+    if (code !== 'A00') tally.soft++;
+    if (c.k <= PER_CODE) out.push({ code, level, text: t });
+  };
+  const done = () => {
+    for (const [code, { k, problem }] of count) if (k > PER_CODE) out.push({ code, level: problem ? 'PROBLEM' : 'note', text: `and ${k - PER_CODE} more ${code} findings` });
+    return Object.assign(out, tally);
+  };
+  let asked = '', said = [], runs = 0, capped = false;
+  if (entries === null) add('A00', 'note', 'A04 (words only Claude wrote) was not checked: the journal could not be read');
+  else if (entries) {
+    asked = entries.filter((e) => !isHelper(e)).map((e) => ` ${squash(e.asked)} `).join('\n');
+    // A helper's request is Claude's prompt to the helper, so it counts as Claude's words too (spec check 23).
+    said = entries.map((e) => [` ${squash(isHelper(e) ? `${e.asked}\n${e.answered}` : e.answered)} `, e.at]);   // padded: a run is matched as whole words
+  }
+  let listed; try { listed = readdirSync(dir).sort(); } catch { add('A00', 'note', `${dir} could not be read, so it was not checked`); return done(); }
+  for (const f of listed) {
+    const p = join(dir, f);
+    if (!/\.md$/i.test(f) || OWN.includes(f.toLowerCase()) || !isFile(p)) continue;
+    tally.notes++;
+    // The name is printed redacted: a secret in a file name must not come back through the audit. One with hidden characters is not printed at all.
+    const hidden = findings(f.replace(/[\r\n\t]/g, '\x01'), '').some((x) => x.code === 'A02'), shown = hidden ? '<name with hidden characters>' : redact(f);
+    if (hidden) add('A02', 'PROBLEM', `${shown}: its file name holds hidden characters. Rename it`);
+    let body; try { body = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(p)); } catch (e) { add('A00', 'note', `${shown} was not checked: ${e instanceof TypeError ? 'it is not UTF-8 text' : 'it could not be read'}`); continue; }
+    for (const x of findings(body, f)) {
+      if (x.rule === 'file-name') add('A01', 'PROBLEM', `${shown}: its file name holds what looks like a key, token or password (secret). Rename it`);
+      else add(x.code, x.level, `${shown} line ${x.line}: ${SAID[x.rule] ?? ORDER}`);
+    }
+    if (!said.length) continue;
+    // Only the body: the front matter (as findings() reads it; unclosed, all of it) is printed at startup and A03 reads it. Code is blanked, not cut, so a match's index
+    // is its index in the body, and the line counts from the top of the file.
+    const end = frontEnd(body), fe = end !== -1 ? end : /^---[ \t]*\r?\n/.test(body) ? body.length : 0;
+    for (const m of proseAt(body.slice(fe)).matchAll(/["“]([^"“”\n]{1,300})["”]/g)) {
+      // Words are the quote's blank-separated pieces that hold a letter or a digit (a name like project-memory or X.Y.Z is one), not the pieces squash() makes.
+      if (m[1].trim().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length < 5) continue;
+      const run = squash(m[1]);
+      if (++runs > RUNS) { capped = true; break; }
+      if (asked.includes(` ${run} `)) continue;
+      const hit = said.find(([s]) => s.includes(` ${run} `));
+      if (hit) add('A04', 'note', `${shown} line ${body.slice(0, fe + m.index).split('\n').length}: quotes words only a reply of ${hit[1]} holds: check who said it`);
+    }
+  }
+  if (capped) add('A00', 'note', `A04 read only the first ${RUNS} quoted runs of this store; the rest were not checked`);
+  return done();
 }
 
 // The lines doctor and status print, as say() pads them. `repo` undefined leaves the stale check out (a shared store's notes name no project's paths).

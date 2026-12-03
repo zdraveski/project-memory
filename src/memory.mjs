@@ -31,10 +31,12 @@ const USAGE = `node memory.mjs <command> [--store <dir> | --shared] [--session <
   help                                    this (--help and -h too)
   status [--all]                          index size, hot/archived, problems, dangling [[links]],
                                           the memories changed in the last 7 days
+  audit [--all] [--strict]                every note checked for a key, hidden characters or an instruction to the model; read-only;
+                                          exit 1 on a PROBLEM, with --strict on any finding but "not checked"
   history <memory> [--all] [--limit N]    the snapshots that changed it, the newest 30
   restore <memory> [--rev <commit>] [--force]   back from the snapshots, with its index line
   promote <memory> [--force]              move it to the shared store, for every project; refused when
-                                          it holds a key, token or password, unless --force
+                                          it holds a secret, hidden characters or a clear order, unless --force
   enforce status                          each rule note: hits in the last 30 days from the live log
   enforce replay <note> [--all]           what the enforce: rule in a note (or in any .md file) would have
                                           caught in the last 30 days of this project's conversations, or
@@ -71,12 +73,13 @@ import { busy, BUSY, packOrphans, gitWhy, git, gitBytes, real, tracked, ever, un
 import { gate, PRIVATE, PRIVATE_SESSION, isOff, switchOff, switchOn, hushed, isHushed, forgotten, FORGOTTEN } from './privacy.mjs';
 import { pageHtml, addDays } from './page.mjs';
 import { ruleOf, hits, commandsOf, tally, familyOf, lessonOf, ruleHash, blockList, BLOCK as ENFORCE_BLOCK } from './enforce.mjs';
-import { health as notesHealth, linksOf, workRoot } from './notes-health.mjs';
+import { health as notesHealth, audit as auditNotes, linksOf, workRoot } from './notes-health.mjs';
 import { read as readTimes, stats, FILE as TIMING } from './timing.mjs';
 import { WINDOW, MODEL_WINDOW, TRIGGER, COMPACTS_AT, compactOff } from './compact-gate.mjs';
 import { clip } from './text.mjs';
 import { sectionOf, parse, stalled, GRACE, tag, unsay, handWritten } from './handoff-log.mjs';
 import { redact, holdsSecret } from './secrets.mjs';
+import { findings as noteFindings } from './note-checks.mjs';
 import { BLOCK, transcripts, lastTurn, chunk as chunkOf } from './transcript.mjs';
 import { tame, STOP, words, count, has, termRe, isHelper, changedFile, inConversation, changers, whoChanged, about } from './recall.mjs';
 import { dropSessions, others, ACTIVE, readSession, sessionsOf } from './sessions.mjs';
@@ -85,6 +88,7 @@ import { nudgeWith } from './lessons.mjs';
 import { readMistakes, recurring, BUILD_DAYS, RECURS } from './mistakes.mjs';
 import * as correctionMod from './correction.mjs';
 import { norm } from './store.mjs';
+import { barrierMode } from './switches.mjs';
 // Loaded apart, as memory-tier loads it: a journal.mjs that will not load (or
 // a copy without it) costs search the journal, said in its output, never doctor
 // or restore. Imported statically, deploy.mjs would not start without it
@@ -685,6 +689,9 @@ export function promote(dir, file, { force = false } = {}) {
     try { utf8Only(src, text); } catch (e) { return e.message; }
     // Every project reads the shared store: a secret copied there is read by all of them and kept in its git history.
     if (!force && holdsSecret(text)) return `${file} holds what looks like a key, token or password, and every project reads the shared store; nothing moved. Remove it, or promote --force to copy it as it is`;
+    // Same for a note that hides characters (A02) or holds an order to the model (A03): the rule is named, never the text.
+    const bad = force ? null : noteFindings(text).find((f) => f.level === 'PROBLEM' && (f.code === 'A02' || f.code === 'A03'));
+    if (bad) return `${file} has ${bad.code} ${bad.rule} on line ${bad.line} (${bad.code === 'A02' ? 'a hidden or control character' : 'a phrase that reads like an order to the model'}), and every project reads the shared store; nothing moved. Remove it, or promote --force to copy it as it is`;
     for (const p of [join(dir, 'MEMORY.md'), join(dir, ARCHIVE)]) {
       const t = raw(p), l = t && take(t, its).line;
       if (l) { home = p; homeText = t; line = l; break; }
@@ -879,7 +886,20 @@ function enforceHook(at) {
       return [false, `the ${name} hook failed an empty call (exit code ${e.status ?? e.code}): ${f}`];
     }
   }
-  const wired = slow || 'the enforce and recall hooks run and are wired (PreToolUse)';
+  // 1.8.0: the write barrier. A Write of a made-up key into a note path must come back as a deny. The barrier never writes (the path need not exist).
+  // The child's env turns auto memory on (the barrier does nothing with it off) and the barrier to its default; a missing sibling file (note-checks.mjs) fails open, which is what this finds.
+  let barrier = '';
+  if (!timedOut.has(file)) {
+    const probe = JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(projectsRoot(), 'doctor-probe-folder', 'memory', 'doctor-probe.md'), content: `token ${'ghp_' + 'aB3dE5gH7jK9'.repeat(3)}\n` } });
+    const env = { ...process.env, PROJECT_MEMORY_TIMING: '0', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '0' }; delete env.PROJECT_MEMORY_BARRIER;
+    let out = '';
+    try { out = execFileSync(process.execPath, [file], { input: probe, encoding: 'utf8', timeout: 15000, stdio: ['pipe', 'pipe', 'ignore'], env }); } catch (e) { if (e.code === 'ETIMEDOUT') { timedOut.add(file); slow ||= 'the enforce hook did not answer in time (15 s): the PC may be slow; run doctor again'; } }
+    let deny = false; try { deny = JSON.parse(out)?.hookSpecificOutput?.permissionDecision === 'deny'; } catch {}
+    if (!timedOut.has(file) && !deny) return [false, `the write barrier does not answer: a note write holding a key was not refused by ${file}, so notes can take secrets. Its files may be missing (note-checks.mjs). The user's fix: claude plugin update ${PLUGIN}`];
+    const mine = String(process.env.PROJECT_MEMORY_BARRIER ?? '').trim();
+    if (!timedOut.has(file)) barrier = `; the write barrier answers${barrierMode() === 'deny' ? '' : `; note: PROJECT_MEMORY_BARRIER=${mine} is set here, so the barrier ${barrierMode() === 'watch' ? 'only says what it would refuse' : 'is off'} in the user's own sessions`}`;
+  }
+  const wired = (slow || 'the enforce and recall hooks run and are wired (PreToolUse)') + barrier;
   // What is missing for a lesson trigger is a problem once that trigger is on, a note while it is off; every gap is judged, a problem wins.
   const groups = readJson(join(at, 'hooks', 'hooks.json'))?.hooks?.PreToolUse ?? [];
   const bashOf = (gs) => gs.find((g) => /\bBash\b/.test(g?.matcher))?.hooks ?? [];
@@ -1130,11 +1150,11 @@ function page(stores, days, want, failed) {
 // the unknown-option refusal and where a value ends all read this one list: an option valued in one list and a flag
 // in another was how audit 5 and C-7 came about. USAGE names each one (memory-cli checks it).
 export const OPTIONS = { '--store': true, '--rev': true, '--limit': true, '--session': true, '--since': true, '--until': true, '--conversation': true, '--key': true, '--file': true, '--command': true, '--days': true, '--project': true, '--except': true, '--prompt': true,
-  '--all': false, '--shared': false, '--yes': false, '--force': false, '--same': false, '--purge': false, '--apply': false, '--help': false, '--asked': false, '--words': false, '--show': false };
+  '--all': false, '--shared': false, '--yes': false, '--force': false, '--same': false, '--purge': false, '--apply': false, '--help': false, '--asked': false, '--words': false, '--show': false, '--strict': false };
 const valued = new Set(Object.keys(OPTIONS).filter((o) => OPTIONS[o]));
 // Each command takes some options; --store, --shared and --session are for all. One it does not take was ignored:
 // `search x --rev R` listed every revision's hits (audit 5). A command not listed gets its own refusal in main().
-const TAKES = { search: ['--since', '--until', '--all', '--limit', '--file', '--asked', '--conversation', '--words'], show: ['--same', '--all'], forget: ['--key', '--same', '--since', '--until', '--conversation', '--yes', '--purge', '--all'], rescan: ['--apply', '--yes'], status: ['--all'], history: ['--all', '--limit'], restore: ['--rev', '--force'], promote: ['--force'], enforce: ['--all', '--yes'], incognito: [], off: [], on: [], doctor: [], preview: ['--file', '--prompt', '--command'], page: ['--days', '--project'], lessons: ['--days', '--all', '--show', '--except'] };
+const TAKES = { search: ['--since', '--until', '--all', '--limit', '--file', '--asked', '--conversation', '--words'], show: ['--same', '--all'], forget: ['--key', '--same', '--since', '--until', '--conversation', '--yes', '--purge', '--all'], rescan: ['--apply', '--yes'], status: ['--all'], audit: ['--all', '--strict'], history: ['--all', '--limit'], restore: ['--rev', '--force'], promote: ['--force'], enforce: ['--all', '--yes'], incognito: [], off: [], on: [], doctor: [], preview: ['--file', '--prompt', '--command'], page: ['--days', '--project'], lessons: ['--days', '--all', '--show', '--except'] };
 
 // The command line's words, read before any store is touched: { cmd, rest, args, opt } or the refusal to print.
 // rest is every word but the command, in order (--key repeats, and the first of an option wins in opt()); args
@@ -1336,6 +1356,7 @@ export function main(given) {
   } else if (cmd === 'history' && file) r = history(scope, file, rest.includes('--all'), n > 0 ? n : undefined, failed);
   else if (cmd === 'restore' && file) r = restore(here, named(here, file), { rev: opt('--rev'), force: rest.includes('--force') });
   else if (cmd === 'promote' && file) r = promote(here, onDisk(here, file), { force: rest.includes('--force') });
+  else if (cmd === 'audit') r = auditCommand(scope, rest.includes('--strict'), store, every);
   else if (cmd === 'doctor') r = doctor(here);
   else if (cmd === 'preview') r = preview(here, opt('--file'), opt('--prompt'), opt('--command'));
   else if (cmd === 'page') r = page(every(), opt('--days') === undefined ? PAGE_DAYS : opt('--days') === 'all' ? 'all' : Math.min(Number(opt('--days')), PAGE_MAX), opt('--project'), failed);
@@ -1370,6 +1391,33 @@ export function main(given) {
   console.log(r.lines.map(redact).join('\n'));
   // A forget that failed anywhere fails: exit 0 read as all gone.
   return r.ok && !((cmd === 'forget' || cmd === 'page') && failed.length) ? 0 : 1;
+}
+
+// audit: each store's path, then its findings as doctor prints them; the last line the counts. Read-only, and it never says a secret: the findings carry
+// rules, and main() passes every line through redact. The counts are the audit's totals, not the lines shown. A store that does not exist is left out
+// (the --all walk, the shared store), unless --store named it: then it is said and the exit is 1.
+// A04 reads the journal: a store's own entries, or every store's for the shared one (`everyStore`). A journal.mjs that did not load gives `entries: null` to the
+// first store only, so one A00 says A04 was skipped.
+function auditCommand(stores, strict, named, everyStore) {
+  const lines = []; let notes = 0, problems = 0, others = 0, soft = 0, missing = false, said = false, shared;
+  for (const d of stores) {
+    if (!existsSync(d)) {
+      if (named && d === named) { lines.push(`${d} does not exist: nothing was checked`); missing = true; }
+      continue;
+    }
+    const failed = [], es = isShared(d) ? (shared ??= visible(everyStore(), { failed })) : visible([d], { failed });
+    const broken = failed.some((x) => x.path === 'journal.mjs');
+    const found = auditNotes(d, { entries: broken ? (said ? undefined : (said = true, null)) : es });
+    notes += found.notes; problems += found.problems; others += found.others; soft += found.soft;
+    lines.push(d, ...found.map((f) => `${f.level.padEnd(7)} ${f.code} ${f.text}`));
+    // Any other part of the journal that would not read (the forget list, a day, the private list) leaves A04 short, and a clean audit would hide that.
+    // The path is printed raw here and redacted with every line in main().
+    const part = failed.filter((x) => x.path !== 'journal.mjs');
+    if (!broken && part.length) { others++; lines.push(`${'note'.padEnd(7)} A00 A04 read only part of the journal: ${part[0].path} could not be read${part.length > 1 ? ` (and ${part.length - 1} more)` : ''}`); }
+  }
+  const all = problems + others;
+  lines.push(all ? `${problems} problem${problems === 1 ? '' : 's'}, ${others} other finding${others === 1 ? '' : 's'} in ${notes} notes` : `nothing found in ${notes} notes`);
+  return { ok: !missing && (strict ? soft === 0 : problems === 0), lines };
 }
 
 // forget: the look, or under --yes the removal, of the exchanges in the store `here` that words, keys (--key, --same), `conversation` or
