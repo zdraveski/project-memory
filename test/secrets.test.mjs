@@ -734,4 +734,14 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   ok(!redact(long).endsWith('Summerxyz**'), 'a pin whose only symbol is ** is redacted when the bold opened out of the 300-character window');
 }
 
+// 1.8.2 L1: a 4 to 8 digit PIN after a placeholder is the value (the placeholder rule of 1.8.1 wanted 6 characters).
+{
+  for (const t of ['pin: <your pin> 4821', 'PIN is <x> 4821', 'pin = <pin> 0937', 'the pin was <x> 4821', 'pin=<x> 4821', 'PIN: <your pin> 48211234', 'pin: <x> 4821.', '**PIN:** <pin> 4821', 'pin: <your pin> 2024 rollout', 'pin: <your pin>\n4821']) {
+    ok(!/\b(?:4821|0937|48211234)/.test(redact(t)) && /\[redacted\]/.test(redact(t)), `a pin placeholder then a 4-8 digit value is redacted: ${JSON.stringify(t)}`);
+    ok(holdsSecret(t), `a pin placeholder then a 4-8 digit value is a secret: ${JSON.stringify(t)}`);
+  }
+  // neighbours that stay: prose, a version, an IP, a date, a long number, a note, a path.
+  for (const t of ['pin: <your pin> see the vault', 'pin: <x> v1.2.3', 'pin: <x> 10.0.0.1', 'pin: <x> 2024-05-01', 'pin: <x> 2024.5.1', 'pin: <four digits> long', 'the pin is <four digits> long', 'pin: <x> 4821x', 'pin: <x>\n4821 is the code', 'pin: <x>\n**Note:** 4821', 'pin: <x> /etc/4821']) ok(redact(t) === t && !holdsSecret(t), `pin placeholder neighbour stays: ${JSON.stringify(t)}`);
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
