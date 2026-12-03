@@ -710,7 +710,7 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   // 1.8.1 review S7: spellings that still leaked: bold labels, a quoted placeholder, wide blanks, compound and short labels, `:=`, a value on the next line, a table cell.
   {
     const V = 'Hunt3r!x9q';
-    for (const t of [`***Password:*** ${V}`, `**Password:** <pw> ${V}`, `**API key:** <key> ${V}`, '**PIN** is 4921', 'the **pin** is 4921', '__PIN__ is 4921', '_pin_ is 4921', `_password_: <pw> ${V}`, `password: <pw>\r\n${V}`, `"password": "<pw>" ${V}`, `secret      = <x> ${V}`, `secret${' '.repeat(20)}= <x> ${V}`,
+    for (const t of [`***Password:*** ${V}`, `**Password:** <pw> ${V}`, `**API key:** <key> ${V}`, '**PIN** is 4921', 'the **pin** is 4921', '__PIN__ is 4921', '_pin_ is 4921', `_password_: <pw> ${V}`, `password: <pw>\r\n${V}`, `password: <pw>\n1.2.3${V}`, `"password": "<pw>" ${V}`, `secret      = <x> ${V}`, `secret${' '.repeat(20)}= <x> ${V}`,
       `db_password: <pw> ${V}`, `DB_PASSWORD=<pw> ${V}`, `user_token: <t> ${V}`, `password := <pw> ${V}`, `password: <pw>\n${V}`, `pwd: <pw> ${V}`, `pass: <pw> ${V}`, `| password | <pw> ${V} |`]) {
       ok(!/Hunt3r!x9q|4921/.test(redact(t)), `still-leaking spelling is redacted: ${JSON.stringify(t)}`);
       ok(holdsSecret(t), `still-leaking spelling is a secret: ${JSON.stringify(t)}`);
@@ -719,7 +719,9 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
       // round 2: a next line that is no value (a note, a heading word, an email, a version, a link) stays
       'api key: <your key>\n**Note:** keep it out of git', 'Set the token: <t>\n**Warning:** rotate it', 'password: <pw>\n**Important:** change it after login', 'token: <t>\n*Note:* rotate weekly', 'token: <your token>\nuser@example.com is the owner', 'password: <pw>\nStep2: run it', 'pass: <x>\nTest2: done', 'token: <t>\nHTTP/1.1 200 OK', 'secret: <name>\n(step2)', 'token: <t>\nv2.0.1-beta', 'token: <t>\n[link](http://x/1)', 'token: <t>\nuser@example.com']) ok(redact(t) === t && !holdsSecret(t), `prose next to the widened rules stays: ${JSON.stringify(t)}`);
     // Linear: each changed rule on a 200k-character hostile line, and 4x the length takes under 8x the time (median of 3, floor 5 ms).
-    const timeOf = (h) => { const r = []; for (let i = 0; i < 3; i++) { const t0 = performance.now(); redact(h); holdsSecret(h); r.push(performance.now() - t0); } return Math.max(5, r.sort((x, y) => x - y)[1]); };
+    // A fresh string on every call (a unique tail): redact() caches results of 64+ characters, so the same text would be read once and then served from the cache.
+    let uniq = 0;
+    const timeOf = (h) => { const r = []; for (let i = 0; i < 3; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, r.sort((x, y) => x - y)[1]); };
     for (const unit of ['password: <p> ', 'secret' + ' '.repeat(20) + '= <x> ', '**Password:** <', '|password|<a> ', 'db_password:<' + 'a'.repeat(40) + '>', 'pin is **', 'pass ', '"password": "<', 'password: <p>\n', 'token: <t>\n\n  ', '__pin__ ', '_password_: <']) {
       const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
       ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
