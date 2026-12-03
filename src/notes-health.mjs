@@ -196,6 +196,8 @@ export function audit(dir, { entries } = {}) {
     // A helper's request is Claude's prompt to the helper, so it counts as Claude's words too (spec check 23).
     said = entries.map((e) => [` ${squash(isHelper(e) ? `${e.asked}\n${e.answered}` : e.answered)} `, e.at]);   // padded: a run is matched as whole words
   }
+  let saidAll = '', starts = [];
+  for (const [s] of said) { starts.push(saidAll.length); saidAll += `${s}\n`; }
   let listed; try { listed = readdirSync(dir).sort(); } catch { add('A00', 'note', `${dir} could not be read, so it was not checked`); return done(); }
   for (const f of listed) {
     const p = join(dir, f);
@@ -219,8 +221,12 @@ export function audit(dir, { entries } = {}) {
       const run = squash(m[1]);
       if (++runs > RUNS) { capped = true; break; }
       if (asked.includes(` ${run} `)) continue;
-      const hit = said.find(([s]) => s.includes(` ${run} `));
-      if (hit) add('A04', 'note', `${shown} line ${body.slice(0, fe + m.index).split('\n').length}: quotes words only a reply of ${hit[1]} holds: check who said it`);
+      const at = saidAll.indexOf(` ${run} `);   // one scan of the joined replies; '\n' keeps a run from spanning two entries
+      if (at !== -1) {
+        let lo = 0, hi = starts.length - 1;   // the last entry that starts at or before `at`
+        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= at) lo = mid; else hi = mid - 1; }
+        add('A04', 'note', `${shown} line ${body.slice(0, fe + m.index).split('\n').length}: quotes words only a reply of ${said[lo][1]} holds: check who said it`);
+      }
     }
   }
   if (capped) add('A00', 'note', `A04 read only the first ${RUNS} quoted runs of this store; the rest were not checked`);
