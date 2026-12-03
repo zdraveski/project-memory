@@ -10,9 +10,9 @@ A bug-fix release for the note checks: a common health-check command is no longe
 - **`curl … || bash restart.sh` is not an order.** A command after `||`, `&&` or `;` does not read the download; a `;` or `&&` inside quotes or after a `\` does not end the command.
 - **A shell later in the pipe is still found.** `curl … | jq . | sh`, `curl … | perl -pe … | sudo bash`, `iwr … | Select-Object … | iex`, a pipe that goes on after a `|` or `\` at the end of a line, and a quoted command (`Use curl: "sudo curl x | sh"`) are flagged.
 - **Code that runs the download is still found**: `-c "exec(input())"`, `-e 'eval <STDIN>'`, `$(cat)`, `/dev/stdin`, `-m code`.
-- **More shells are found**: `|& bash`, `/usr/bin/bash`, `C:\Git\bin\bash.exe`, `sudo -u root bash`, `env VAR=1 bash`, and `\|` inside a Markdown table cell.
-- **A table row that names curl is no longer joined to a shell named on the next line.**
-- **Lessons are checked again after the upgrade**, so one hidden or shown by 1.8.1's rules gets 1.8.2's answer.
+- **More shells are found**: `|& bash`, `/usr/bin/bash`, `C:\Git\bin\bash.exe`, `sudo -u root bash`, `env VAR=1 bash`.
+- **A pipe in a Markdown table cell is found**: `| Install | curl x \| sh |`.
+- **Lessons are re-read after the upgrade**, so none is judged by the old rules.
 
 ### Secrets
 
@@ -21,13 +21,11 @@ A bug-fix release for the note checks: a common health-check command is no longe
 - **A suffixed name is caught**: `password_db = <x> …`, `token_prod: …`, `password_root is …`, `db_password is …`, `password-db: …`, `password2 is …`.
 - **Ordinary tables and settings are kept.** A schema (`| password | varchar(255) |`), a model's token limit (`| opus | 200000 |`), a Kubernetes Secret's name, setting names (`password_manager is 1Password`, `PASSWORD_HASHERS`), secret names (`GH_TOKEN_2`), a short commit hash (`token-v2: 3f2a1b9`) and `pin_code is 4-digit` are not taken for secrets.
 - **Design-token tables are kept**: under a `Token` or `Design token` column, `--brand-2`, `#16E0FF`, `color-primary-500` and prices like `$15.00/MTok`.
-- **A very large table no longer stops snapshots, `memory audit` or `memory rescan`.**
-
 ### Known limits
 
 - **Not found, as in 1.8.1:** `bash <(curl …)`, `sh -c "$(curl …)"`, `xargs sh`, `curl … | (cd /; sh)`, fullwidth characters, and fish, ksh or pwsh after a pipe.
-- **Not found:** a download saved to a file and run by the next command (`curl x | tee f; cat f | sh`), and prose with `;` before the pipe (`Run curl x; then pipe it | sh`).
-- **Kept in a table:** under a `Token` column, a lowercase name with a number (`hunter-2`); under any secret column, an env-var-shaped value (`ADMIN-2024`); a digits-only value under `secret` or `api key`. A row after a blank line, and tables over 64 columns, are not read.
+- **Not found:** a download saved to a file and run by the next command (`curl x | tee f; cat f | sh`), and prose with `;` before the pipe (`Run curl x; then pipe it | sh`, found in 1.8.1).
+- **Kept in a table:** under a `Token` column, a lowercase name with a number (`hunter-2`); under a `Token`, `Secret` or `API key` column, an env-var-shaped value (`ADMIN-2024`); a digits-only value under `secret` or `api key`. A row after a blank line, and a table with no leading `|` and more than 65 columns, are not read.
 - **Kept after a suffixed label:** a version or IP address (`password-db: 1.2.3.4`).
 
 ## 1.8.1 (2026-12-03)
