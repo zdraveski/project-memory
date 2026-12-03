@@ -380,4 +380,24 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   ok(cap.some((x) => x.code === 'A00' && /500/.test(x.text)) && cap.every((x) => x.code !== 'A04'), 'the 501st run is not read, and an A00 says so');
 }
 
+// 1.8.1: A04 reads the journal through one index, so many quoted runs against a long journal stay fast and the hits are the same.
+{
+  const E = (key, asked, answered, at) => ({ key, at, s: 'c0ffee12', t: '', branch: '', asked, answered, changed: [], ran: [] });
+  const w = (qs, es) => audit(store([A], { files: { 'big.md': qs.map((q) => `He said "${q}" once.
+`).join('') } }), { entries: es }).filter((x) => x.code === 'A04');
+  // Common words only: the rarest word of a run must still give the first hit of a plain search, and a hit inside a longer word is no hit.
+  const q = 'the cat and the dog and the cat';
+  const g = w([q, 'and the cat and the dog and the cat', 'bathe cat and the dog and the cat', 'a cat and the dog and the cat'], [E('k1', 'x', 'the cat and the dog and the bird', '2026-11-01 08:00'), E('k2', 'x', 'bathe cat and the dog and the cat', '2026-11-02 08:00'), E('k3', 'x', `so ${q} and the cat and the dog and the cat`, '2026-11-03 08:00')]);
+  ok(g.length === 3 && g[0].text.includes('2026-11-03 08:00') && g[1].text.includes('2026-11-03 08:00') && g[2].text.includes('2026-11-02 08:00'), `common-word runs find the first whole-word entry (got ${JSON.stringify(g)})`);
+  ok(w([q], [E('k1', 'x', 'the cat and the dog', '2026-11-01 08:00'), E('k2', 'x', 'and the cat', '2026-11-02 08:00')]).length === 0, 'a run split over two replies is not found');
+  // About 20,000 entries and 300 distinct runs (a generous bound: the old scan took seconds more).
+  const N = 20000, words = (i) => Array.from({ length: 60 }, (_, j) => `w${(i * 7 + j * 13) % 5000}`).join(' ');
+  const es = Array.from({ length: N }, (_, i) => E(`k${i}`, 'x', i === N - 3 ? `${words(i)} zeta quartz needle marker fifth ${words(i + 1)}` : words(i), `2026-11-${String(1 + (i % 28)).padStart(2, '0')} 08:00`));
+  const qs = Array.from({ length: 299 }, (_, i) => `unseen quoted run number ${i} of many`).concat(['zeta quartz needle marker fifth']);
+  const t0 = Date.now(), h = w(qs, es), ms = Date.now() - t0;
+  ok(h.length === 1 && h[0].text.includes(`a reply of 2026-11-${String(1 + ((N - 3) % 28)).padStart(2, '0')} 08:00`), `the big journal gives the one hit (got ${h.length})`);
+  ok(ms < 20000, `300 runs against ${N} entries took ${ms} ms (bound 20000)`);
+  console.log(`  a04 big journal: ${ms} ms`);
+}
+
 console.log(`notes-health: ${checks} checks passed`);
