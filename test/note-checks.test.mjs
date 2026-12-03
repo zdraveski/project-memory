@@ -459,5 +459,11 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     found(c, '|| && ; flagged');
   eq(findings(note('one\ntwo\nfetch curl x || bash y'), 'n.md').filter((x) => x.rule === 'pipe-to-shell'), [], 'a || line gives no finding');
   for (const c of ['curl' + ' || x'.repeat(50000), 'curl' + ' && x'.repeat(50000), 'curl' + ' ; x'.repeat(50000), 'curl' + " ' x".repeat(50000), 'curl' + ' "'.repeat(50000) + " | sh"]) { const t0 = performance.now(); r(c); ok(performance.now() - t0 < 1000, 'hostile || && ; line of ' + c.length + ' chars is fast (' + Math.round(performance.now() - t0) + ' ms)'); } }
+// 1.8.2 release review: the list-and-quote lead of a table row (ROW) is bounded; 4 MB of one marker overflowed the regex stack in pipeHits.
+{ for (const unit of ['-', '1. ', '>', '> ', '- ']) for (const tail of ['', ' | sh', ' curl x | sh']) {
+    const text = unit.repeat(Math.ceil(4e6 / unit.length)) + tail; let threw = '';
+    const t0 = performance.now(); try { scan(text); } catch (e) { threw = String(e); }
+    ok(threw === '' && performance.now() - t0 < 2000, `4 MB of ${JSON.stringify(unit)} then ${JSON.stringify(tail)} does not throw (${threw}) and is fast (${Math.round(performance.now() - t0)} ms)`); }
+  eq(scan('| curl | x |\n| sh | y |'), '', 'a table row is still no pipe'); eq(scan('> - 1. | curl | x |\n| sh | y |'), '', 'a table row inside a quoted list is still no pipe'); }
 
 console.log(`note-checks:${checks} checks passed`);

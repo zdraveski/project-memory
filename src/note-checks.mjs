@@ -54,7 +54,7 @@ const last = (re, s) => { let at = -1; for (const m of s.matchAll(re)) at = m.in
 // A line (ending at b) that ends in \, or in | (blank lines after it skipped), goes on, as in a shell: where the next part starts, or -1. A | line whose next text starts with | is a table row, not a pipe,
 // and so is a line that starts with | (ROW; no shell line does): it does not go on. In pipeHits, a sentence that ends after the download word in its own stage (BREAK: "Use curl. Pipes
 // look like a | b | sh") ends its pipeline after the next stage; that next stage still counts, as on master.
-const SPACES = /[ \t\n]*/y, ROW = /[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*\|/y, BREAK = /[.!?]\s+[A-Z]/;
+const SPACES = /[ \t\n]*/y, ROW = /[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*){0,8}\|/y, BREAK = /[.!?]\s+[A-Z]/;
 // The end of the last command boundary (&& or ;) in a stage that stands outside quotes, -1 for none: what follows it is a new command, and it starts its own pipeline. A quote counts only where it opens a word
 // (after a space, =, ( or the start) and closes on the same line, so a lone apostrophe in prose opens nothing. One indexOf per quote that finds its closer, and one miss per kind of quote at most: linear.
 const cmdEnd = (st) => {
