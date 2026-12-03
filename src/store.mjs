@@ -98,9 +98,7 @@ export const keyed = (text, n) => {
 // A transcript where Claude Code keeps them, `<projects>/<folder>/<id>.jsonl`.
 // Resolved: `<projects>/../history.jsonl` passed, and was read as a session's.
 export const inProjects = (t) => same(dirname(dirname(resolve(t))), projectsRoot());
-export const same = (a, b) => (process.platform === 'win32'
-  ? resolve(a).toLowerCase() === resolve(b).toLowerCase()
-  : resolve(a) === resolve(b));
+export const same = (a, b) => foldCase(resolve(a)) === foldCase(resolve(b)); // win32 and darwin fold case, as foldCase does
 // Auto memory turned off: the hooks do nothing. Claude Code reads it from CLAUDE_CODE_DISABLE_AUTO_MEMORY (1 off, 0 on, over any
 // file) and else from the first autoMemoryEnabled in managed, project-local, project, then user settings. Only a boolean counts;
 // a file that is not valid JSON is skipped. Not seen: --settings, --bare, safe mode, the registry, a plist, server-managed settings.
