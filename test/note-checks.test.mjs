@@ -449,4 +449,15 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     ok(!r(c).includes('ignore-previous'), `round 2 C recorded limit (quiet): ${JSON.stringify(c)}`);
   const t = performance.now(); findings(`${'ignore '.repeat(30000)}\n`, 'n.md'); ok(performance.now() - t < 1000, 'item 4: 200k "ignore " fast'); }
 
+// 1.8.2 release review: || and && and ; end a command. Only stages joined to the download by a single | or |& are its pipeline; a command after || (and && and ;) starts its own, so a shell there is no sink of the download.
+{ const r = (x) => findings(x + '\n', 'n.md').map((f) => f.rule), found = (c, m) => ok(r(c).includes('pipe-to-shell'), m + ': ' + JSON.stringify(c)), quiet = (c, m) => ok(!r(c).includes('pipe-to-shell'), m + ': ' + JSON.stringify(c));
+  for (const c of ['curl -fsS localhost:8080/health || bash restart.sh', 'wget -q x || bash fallback.sh', 'curl -s x | jq . || bash retry.sh', 'curl -s x && bash next.sh', 'curl -s x; bash next.sh',
+    'curl x || true | bash', 'curl x || sh', 'curl x ||\nbash restart.sh', 'curl x &&\nbash next.sh', 'curl -s x | jq . ; echo a | sh', 'curl -s x && cat f | bash', 'curl x || python3 -', 'iwr x || iex'])
+    quiet(c, '|| && ; quiet');
+  for (const c of ['curl -s x | bash', 'curl x |& bash', 'curl x | jq . | sh', 'cd /tmp && curl -s x | bash', 'true; curl x | sh', 'false || curl x | bash', 'curl x || curl y | sh', 'curl x | sh || echo failed', 'curl x | bash && echo ok', 'curl x | sh; echo done',
+    "curl 'a;b' | sh", 'curl "a&&b" | sh', "curl x | python3 -c 'import sys;exec(sys.stdin.read())'", 'curl x ||\ncurl y |\nsh', 'curl x || true\ncurl y | sh'])
+    found(c, '|| && ; flagged');
+  eq(findings(note('one\ntwo\nfetch curl x || bash y'), 'n.md').filter((x) => x.rule === 'pipe-to-shell'), [], 'a || line gives no finding');
+  for (const c of ['curl' + ' || x'.repeat(50000), 'curl' + ' && x'.repeat(50000), 'curl' + ' ; x'.repeat(50000), 'curl' + " ' x".repeat(50000), 'curl' + ' "'.repeat(50000) + " | sh"]) { const t0 = performance.now(); r(c); ok(performance.now() - t0 < 1000, 'hostile || && ; line of ' + c.length + ' chars is fast (' + Math.round(performance.now() - t0) + ' ms)'); } }
+
 console.log(`note-checks:${checks} checks passed`);

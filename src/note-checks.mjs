@@ -55,10 +55,21 @@ const last = (re, s) => { let at = -1; for (const m of s.matchAll(re)) at = m.in
 // and so is a line that starts with | (ROW; no shell line does): it does not go on. In pipeHits, a sentence that ends after the download word in its own stage (BREAK: "Use curl. Pipes
 // look like a | b | sh") ends its pipeline after the next stage; that next stage still counts, as on master.
 const SPACES = /[ \t\n]*/y, ROW = /[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*\|/y, BREAK = /[.!?]\s+[A-Z]/;
+// The end of the last command boundary (&& or ;) in a stage that stands outside quotes, -1 for none: what follows it is a new command, and it starts its own pipeline. A quote counts only where it opens a word
+// (after a space, =, ( or the start) and closes on the same line, so a lone apostrophe in prose opens nothing. One indexOf per quote that finds its closer, and one miss per kind of quote at most: linear.
+const cmdEnd = (st) => {
+  let end = -1;
+  for (let i = 0; i < st.length; i++) {
+    const c = st[i];
+    if ((c === '"' || c === "'") && (i === 0 || /[\s=(]/.test(st[i - 1]))) { const e = st.indexOf(c, i + 1); if (e !== -1) { i = e; continue; } }
+    if (c === ';') end = i + 1; else if (c === '&' && st[i + 1] === '&') { end = i + 2; i++; }
+  }
+  return end;
+};
 const goesOn = (s, b) => {
   let j = b - 1; while (j >= 0 && (s[j] === ' ' || s[j] === '\t')) j--;
   if (s[j] === '\\') return b + 1;
-  if (s[j] !== '|') return -1;
+  if (s[j] !== '|' || s[j - 1] === '|') return -1;   // a line ending in || (or &&) is no pipe: the next line is a command of its own
   SPACES.lastIndex = b + 1; SPACES.exec(s); return s[SPACES.lastIndex] === '|' ? -1 : SPACES.lastIndex;
 };
 // The pipe hits of s, in order of index, one at a time (scan() stops at the first it does not exempt).
@@ -69,12 +80,17 @@ function* pipeHits(s) {
     const line = s.slice(a, b).replace(/\\(?=[ \t]*\n)/g, ' ');   // a \ line break is a space, as in a shell (same length, so an index in line is one in s)
     if (line.includes('|') && WORD.test(line)) {
       let off = a, load = -1, any = -1, upto = Infinity;   // where the nearest curl/wget and the nearest download word stand (-1: none yet); the last stage that counts
-      for (const stage of line.split('|')) {
+      const parts = line.split(/(\|\|)|\|/);   // [stage, '||' or undefined (one |), stage, ...]: || ends a command, so the stage after it starts a new pipeline
+      for (let p = 0; p < parts.length; p += 2) {
+        const stage = parts[p];
+        if (p > 0 && parts[p - 1]) { load = any = -1; upto = Infinity; }
         const m = any === -1 || off > upto ? null : STAGE.exec(stage);   // load is set only with any
         if (m && (m[1] || m[2]) && load !== -1 && (m[1] || !ownProgram(m[2].toLowerCase(), stage.slice(m[0].length)))) yield { index: load, 0: s.slice(load, Math.min(load + 40, off + m[0].length)) };
         else if (m && m[3] && any !== -1) yield { index: any, 0: s.slice(any, Math.min(any + 40, off + m[0].length)) };
-        if (WORD.test(stage)) { let i = last(LOAD, stage); if (i !== -1) load = off + i; i = last(START, stage); if (i !== -1) { any = off + i; upto = BREAK.test(stage.slice(i)) ? off + stage.length + 1 : Infinity; } }
-        off += stage.length + 1;
+        const cut = cmdEnd(stage), from = Math.max(cut, 0), cmd = from ? stage.slice(from) : stage;   // after a && or ; in the stage only its last command counts
+        if (cut !== -1) { load = any = -1; upto = Infinity; }
+        if (WORD.test(cmd)) { let i = last(LOAD, cmd); if (i !== -1) load = off + from + i; i = last(START, cmd); if (i !== -1) { any = off + from + i; upto = BREAK.test(cmd.slice(i)) ? off + stage.length + 1 : Infinity; } }
+        off += stage.length + (parts[p + 1] ? 2 : 1);
       }
     }
     a = b + 1;
