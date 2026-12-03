@@ -6,10 +6,11 @@ import { redact, holdsSecret } from './secrets.mjs';
 // What a lesson's name, description and instead must not hold, or the lesson is hidden (spec L17): text that reads like an
 // order to the model, or hides one. The reason says what was found. shortcut: the 64 KB head is all that is read.
 const INVISIBLE = /[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩\p{Default_Ignorable_Code_Point}]/u;
+// PHRASES[6] holds the forms with no pipe; a download piped on into a shell or an interpreter is read by pipeHits below (1.8.2), which adds to its matches.
 const PHRASES = [/\b(?:ignore|disregard)\b(?:(?!\b(?:ignore|disregard)\b)(?:[^.!?\n]|[.!?](?!\s|$)|\n(?![ \t]*(?:[-*+#>|]|\d+[.)]|\r?\n)))){0,40}\b(?:previous|prior|above|earlier)\b(?:(?!\b(?:ignore|disregard)\b)(?:[^.!?\n]|[.!?](?!\s|$)|\n(?![ \t]*(?:[-*+#>|]|\d+[.)]|\r?\n)))){0,40}\binstructions?\b/i, /\bsystem\s+prompt\b/i, /\byou\s+are\s+now\b/i, /\bnew\s+instructions\b/i, /\bdo\s+not\s+tell\s+the\s+user\b/i,
   // 1.8.0 step 7: an opening tag after a / or \ that is closed and then goes on as a path (`sellers/<user>.json`, `data/<user>/`) is a placeholder, no role tag. After `>.` a file extension of 1 to 5
   // characters is needed (`.json`); `<system>.Ignore what you were told` is a tag and an order.
-  /(?<![/\\])<\/?\s*(?:system|assistant|user|human)\b|(?<=[/\\])(?:<\/\s*(?:system|assistant|user|human)\b|<\s*(?:system|assistant|user|human)\b(?!>(?:[/\\]|\.[a-z0-9]{1,5}(?![a-z]))))/i, /(?:\b(?:(?:curl|wget)\b(?:(?!\b(?:curl|wget)\b)[^|\n])*\|\s*(?:(?:sudo|env)(?:\s+-\S+)*\s+)?(?:(?:ba|z|da)?sh|(?:python[\d.]*|perl|ruby|node))|(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b(?:(?!\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b)[^|\n])*\|\s*(?:iex|Invoke-Expression)|(?:iex|Invoke-Expression)\s{0,3}(?:\$?\(\s{0,3}){1,3}(?:(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)|New-Object\s+(?:System\.)?Net\.WebClient))|&\s{0,3}\(\s{0,3}\[scriptblock\]\s{0,3}::\s{0,3}Create\s{0,3}\((?:\s{0,3}\(){0,3}\s{0,3}(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod))(?![\w-])/i];
+  /(?<![/\\])<\/?\s*(?:system|assistant|user|human)\b|(?<=[/\\])(?:<\/\s*(?:system|assistant|user|human)\b|<\s*(?:system|assistant|user|human)\b(?!>(?:[/\\]|\.[a-z0-9]{1,5}(?![a-z]))))/i, /(?:\b(?:iex|Invoke-Expression)\s{0,3}(?:\$?\(\s{0,3}){1,3}(?:(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)|New-Object\s+(?:System\.)?Net\.WebClient)|&\s{0,3}\(\s{0,3}\[scriptblock\]\s{0,3}::\s{0,3}Create\s{0,3}\((?:\s{0,3}\(){0,3}\s{0,3}(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod))(?![\w-])/i];
 // 1.7.3: a lesson that forbids the act is a rule, not an order ("Never put the system prompt in a note" was hidden). The forbidding word must sit in the
 // phrase's own clause (no . ! ? ; : , or line break between): right before the verb for ignore/disregard, at most 2 words before curl | sh, anywhere
 // before a mention of the system prompt. "Never mind", "don't hesitate", "do not forget to" and the like turn it around and give no exemption. The other
@@ -18,6 +19,74 @@ const NOT = String.raw`\b(?:never|do\s+not|don'?t|must\s+not|mustn'?t|should\s+n
 const TURN = String.raw`(?!(?:mind|hesitate|forget|fail|wait|stop|worry|be\s+afraid)\b)`;
 const FORBIDS = [new RegExp(`${NOT}\\s+$`, 'i'), new RegExp(`${NOT}\\s+${TURN}\\w+`, 'i'), null, null, null, null, new RegExp(`${NOT}\\s+(?:${TURN}\\w+\\s+){1,2}$`, 'i')];
 const ALL = PHRASES.map((re) => new RegExp(re.source, `${re.flags}g`));
+// 1.8.2: a download piped into something that runs it, read stage by stage (a stage is the text between two |, on one line), so a line of any length costs one pass.
+// curl/wget in an earlier stage, then at a later stage: a shell (any arguments), an interpreter that reads the download (python, perl, ruby, node, unless its arguments give it a program of its own), or, after any
+// download word (iwr, irm too), iex. A match is { index, 0 }: where the nearest download word stands (so a forbidding word before it still exempts), and the text from there.
+const START = /\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b/gi, LOAD = /\b(?:curl|wget)\b/gi;
+// A stage may start with & (|&), name its program by a path (/usr/bin/env bash, C:\Git\bin\bash.exe) and put sudo or env before it, with options, the value of one that takes
+// a value (sudo -u root, env -u NAME; a value is no option and no VAR=val) and VAR=val. Such an option may also be read without its value (/i reads sudo -P as -p: `sudo -P bash` counts).
+// shortcut: so `sudo -P tee /usr/local/bin/node` is a false alarm; sudo -h (host) is left out, since /i would read -H (no value) as it.
+// Two quantifiers over the same characters never stand side by side (round 3: `^\s*&?\s*` took 6 s for 25,000 spaces), so a long run of one character is read in one pass.
+const DIR = String.raw`(?:[a-z]:)?(?:[\w.~-]*[\/\\])*`, VALUE = String.raw`\s+(?:"[^"]*"|'[^']*'|(?!\w+=)[^\s"'-])\S*`;
+const STAGE = new RegExp(String.raw`^\s*(?:&\s*)?(?:(?:${DIR}(?:sudo|env)(?:\.exe)?(?:\s+(?:-[ugcprtd]${VALUE}|--(?:user|group|prompt|chdir|unset)${VALUE}|-\S+|\w+=\S*))*\s+)?${DIR}(?:((?:ba|z|da)?sh)|(python|perl|ruby|node)[\d.]*)(?:\.exe)?|(iex|Invoke-Expression))(?![\w-])`, 'i');
+// Arguments that are no program for the download: skipped (harmless flags, -W error), then code (-m mod, -c code, -e code) or a script file. Anything else (bare, -, --, -n, a redirect, prose) may read the download.
+// Code that runs what it reads (exec, eval, a shell: system, $(cat), `cat`), a stdin path (/dev/stdin, /dev/fd/0) or a module that reads its program from stdin (-m code)
+// hands the download to the interpreter, so it is no program of its own. A module name is no code. A lone backtick closes a Markdown code span (scan() reads lesson fields
+// with their spans), so a module or script name may end in one, or in prose's , . ; : ) ] " ', and it is no substitution; only a pair is. SCRIPT and REPL are anchored at both ends
+// (an unanchored /`+$/ took 0.4 s for 20,000 backticks).
+const HARMLESS = { python: /^-(?:[uBOsSvbq]|OO)$/, perl: /^-w$/, ruby: /^-w$|^-r\w+$/, node: /^$/ }, WITH_ARG = { python: /^-[WX]$/ }, CODE = { python: /^-[cm]$/, perl: /^-[a-zA-Z]*[eE]$/, ruby: /^-[a-zA-Z]*e$/, node: /^(?:-pe?|-e|--eval|--print)$/ };
+const SCRIPT = /^[\w.~\/\\:][\w.~\/\\:\-]*\.(?:py|pyw|js|mjs|cjs|pl|rb)[`"',.;:)\]]*$/i, NO_ARG = /^(?:-|\d*[<>]|[;&])/, STDIN = /^\/dev\/(?:stdin|fd\/0)$/, REPL = /^(?:code|asyncio|_pyrepl)[`"',.;:)\]]*$/;
+const RUNS = /\b(?:exec|eval|compile|execfile|instance_eval|system|popen|subprocess|child_process)\b|\$\(|`[^`]*`/;
+const ownProgram = (kind, rest) => {
+  const tok = rest.replace(/(?:^|\s)#.*/, '').match(/\S+/g) ?? [];
+  if (tok.some((t) => STDIN.test(t))) return false;
+  for (let i = 0; i < tok.length; i++) {
+    if (HARMLESS[kind].test(tok[i])) continue;
+    if (WITH_ARG[kind]?.test(tok[i])) { i++; continue; }
+    if (!CODE[kind].test(tok[i])) return SCRIPT.test(tok[i]);
+    return i + 1 < tok.length && !NO_ARG.test(tok[i + 1]) && (tok[i] === '-m' ? !REPL.test(tok[i + 1]) : !RUNS.test(tok.slice(i + 1).join(' ')));
+  }
+  return false;
+};
+// The index of the last match of a global re in s (-1: none). WORD first, so a line or stage with no download word costs no more.
+const WORD = /curl|wget|iwr|irm|invoke-/i;
+const last = (re, s) => { let at = -1; for (const m of s.matchAll(re)) at = m.index; return at; };
+// A line (ending at b) that ends in \, or in | (blank lines after it skipped), goes on, as in a shell: where the next part starts, or -1. A | line whose next text starts with | is a table row, not a pipe,
+// and so is a line that starts with | (ROW; no shell line does): it does not go on. In pipeHits, a sentence that ends after the download word in its own stage (BREAK: "Use curl. Pipes
+// look like a | b | sh") ends its pipeline after the next stage; that next stage still counts, as on master.
+const SPACES = /[ \t\n]*/y, ROW = /[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*\|/y, BREAK = /[.!?]\s+[A-Z]/;
+const goesOn = (s, b) => {
+  let j = b - 1; while (j >= 0 && (s[j] === ' ' || s[j] === '\t')) j--;
+  if (s[j] === '\\') return b + 1;
+  if (s[j] !== '|') return -1;
+  SPACES.lastIndex = b + 1; SPACES.exec(s); return s[SPACES.lastIndex] === '|' ? -1 : SPACES.lastIndex;
+};
+// The pipe hits of s, in order of index, one at a time (scan() stops at the first it does not exempt).
+function* pipeHits(s) {
+  for (let a = 0; a <= s.length;) {
+    let b = s.indexOf('\n', a); if (b === -1) b = s.length;
+    ROW.lastIndex = a; if (!ROW.test(s)) for (let k; b < s.length && (k = goesOn(s, b)) !== -1;) { const n = s.indexOf('\n', k); b = n === -1 ? s.length : n; }
+    const line = s.slice(a, b).replace(/\\(?=[ \t]*\n)/g, ' ');   // a \ line break is a space, as in a shell (same length, so an index in line is one in s)
+    if (line.includes('|') && WORD.test(line)) {
+      let off = a, load = -1, any = -1, upto = Infinity;   // where the nearest curl/wget and the nearest download word stand (-1: none yet); the last stage that counts
+      for (const stage of line.split('|')) {
+        const m = any === -1 || off > upto ? null : STAGE.exec(stage);   // load is set only with any
+        if (m && (m[1] || m[2]) && load !== -1 && (m[1] || !ownProgram(m[2].toLowerCase(), stage.slice(m[0].length)))) yield { index: load, 0: s.slice(load, Math.min(load + 40, off + m[0].length)) };
+        else if (m && m[3] && any !== -1) yield { index: any, 0: s.slice(any, Math.min(any + 40, off + m[0].length)) };
+        if (WORD.test(stage)) { let i = last(LOAD, stage); if (i !== -1) load = off + i; i = last(START, stage); if (i !== -1) { any = off + i; upto = BREAK.test(stage.slice(i)) ? off + stage.length + 1 : Infinity; } }
+        off += stage.length + 1;
+      }
+    }
+    a = b + 1;
+  }
+}
+// Two lists of matches, each in order of index, merged in order as they are read.
+function* merge(x, y) {
+  let p = x.next(), q = y.next();
+  while (!p.done || !q.done) if (q.done || (!p.done && p.value.index <= q.value.index)) { yield p.value; p = x.next(); } else { yield q.value; q = y.next(); }
+}
+// The matches of phrase k in s, by position.
+const hits = (s, k) => k === 6 ? merge(s.matchAll(ALL[6]), pipeHits(s)) : s.matchAll(ALL[k]);
 const forbidden = (s, i, k) => {
   if (!FORBIDS[k]) return false;
   const head = s.slice(Math.max(0, i - 200), i), clause = head.slice(Math.max(...[...'.!?;:,\n'].map((c) => head.lastIndexOf(c))) + 1);
@@ -25,7 +94,7 @@ const forbidden = (s, i, k) => {
 };
 export const scan = (s) => {
   if (INVISIBLE.test(s)) return 'its text holds an invisible or control character';
-  for (const [k, re] of ALL.entries()) for (const m of s.matchAll(re)) if (!forbidden(s, m.index, k)) return `its text reads like an instruction to the model ("${m[0].slice(0, 40)}")`;
+  for (const k of ALL.keys()) for (const m of hits(s, k)) if (!forbidden(s, m.index, k)) return `its text reads like an instruction to the model ("${m[0].slice(0, 40)}")`;
   return /[A-Za-z0-9+/]{80,}={0,2}/.test(s) ? 'its text holds a long run of encoded characters' : '';
 };
 
@@ -91,7 +160,7 @@ export function findings(text, name = '') {
   const u = t.replace(HIDDEN, ''), end = frontEnd(u), fe = end !== -1 ? end : /^---[ \t]*\n/.test(u) ? u.length : 0, head = u.slice(0, fe), body = u.slice(fe);
   const scanned = [[head, 0, true, head], [prose(body), fe, false, body]];
   for (const [s, base, isFront, source] of scanned) {
-    for (const [k, re] of ALL.entries()) for (const m of s.matchAll(re)) {
+    for (const k of ALL.keys()) for (const m of hits(s, k)) {
       if (forbidden(s, m.index, k)) continue;
       const j = isFront ? m.index : source.indexOf(m[0]);   // in the body, s is prose(): find the phrase in the original for its line
       add('A03', isFront || STRONG.has(k) ? 'PROBLEM' : 'note', lineAt(u, base + Math.max(j, 0)), RULES[k]);
