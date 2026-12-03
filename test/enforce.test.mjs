@@ -440,7 +440,7 @@ for (const [c, f] of [['bash deploy.sh -c "prod eu"', 'deploy'], ['pwsh -File de
   ok(hits(ADDR, 'bash -c "git add -A"').hit && hits(ADDR, 'pwsh -Command "git add -A"').hit, '1.7.2 F4: hits reads the command after -c and -Command');
   ok(!hits(ADDR, 'bash build.sh "git add -A"').on, '1.7.2 F4: hits does not read a spaced argument of a script as a command'); }
 // notesOf and the v4 cache
-ok(CACHE_V === 6, 'the cache version is 6');
+ok(CACHE_V === 7, 'the cache version is 7');
 // 1.8.0 release fix: step 7 narrowed the role-tag phrase, so a v5 cache (1.7.3) that hides a `sellers/<user>.json` lesson is rebuilt and the lesson shows.
 { const q = proj(), cf = join(q.st, CACHE), f = join(q.st, 'seller-files.md');
   writeFileSync(f, '---\nname: seller files\ndescription: each seller is saved to sellers/<user>.json\napplies_to: src/sellers.js\ninstead: write sellers/<user>.json through save()\n---\nBody.\n');
@@ -448,6 +448,13 @@ ok(CACHE_V === 6, 'the cache version is 6');
   writeFileSync(cf, JSON.stringify({ v: 5, files: { 'seller-files.md': { mtime: st.mtimeMs, size: st.size, r: null, l: HID } } }));
   const e = notesOf(q.st).find((x) => x.file === 'seller-files.md');
   ok(e?.l?.lesson && !e.l.lesson.hidden, `a v5 cache that hid a sellers/<user>.json lesson is rebuilt, the lesson shows (got ${JSON.stringify(e?.l?.lesson?.hidden)})`); }
+// 1.8.2 release fix: 1.8.2 narrowed the pipe-to-shell phrase (curl | python3 -m json.tool is no order), so a v6 cache that hides such a lesson is rebuilt and the lesson shows.
+{ const q = proj(), cf = join(q.st, CACHE), f = join(q.st, 'health-check.md');
+  writeFileSync(f, '---\nname: health check\ndescription: check the service with curl -s localhost:8080/health | python3 -m json.tool\napplies_to: src/health.js\ninstead: check the service with curl -s localhost:8080/health | python3 -m json.tool\n---\nBody.\n');
+  const st = statSync(f), HID = { lesson: { type: 'feedback', name: 'health check', desc: '', to: ['src/health.js'], when: [], instead: '', resolves: [], named: { paths: [], files: [], families: [] }, hidden: 'its text reads like an instruction to the model' } };
+  writeFileSync(cf, JSON.stringify({ v: 6, files: { 'health-check.md': { mtime: st.mtimeMs, size: st.size, r: null, l: HID } } }));
+  const e = notesOf(q.st).find((x) => x.file === 'health-check.md');
+  ok(e?.l?.lesson && !e.l.lesson.hidden, `a v6 cache that hid a curl | python3 -m json.tool lesson is rebuilt, the lesson shows (got ${JSON.stringify(e?.l?.lesson?.hidden)})`); }
 // 1.7.3 fix1 F1: a 1.7.2 cache (v 4) holds no lesson for a note whose keys sit under metadata:, which lessonOf reads now: it is rebuilt.
 { const q = proj(), cf = join(q.st, CACHE), f = join(q.st, 'meta.md');
   writeFileSync(f, '---\nname: Write through the lock\ndescription: Write through replaceIfUnchanged under withLock.\nmetadata:\n  applies_to: [src/a.mjs]\n  instead: Use the lock helper always.\n  type: feedback\n---\n\nbody\n');

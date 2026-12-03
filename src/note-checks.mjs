@@ -22,7 +22,7 @@ const ALL = PHRASES.map((re) => new RegExp(re.source, `${re.flags}g`));
 // 1.8.2: a download piped into something that runs it, read stage by stage (a stage is the text between two |, on one line), so a line of any length costs one pass.
 // curl/wget in an earlier stage, then at a later stage: a shell (any arguments), an interpreter that reads the download (python, perl, ruby, node, unless its arguments give it a program of its own), or, after any
 // download word (iwr, irm too), iex. A match is { index, 0 }: where the nearest download word stands (so a forbidding word before it still exempts), and the text from there.
-const START = /\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b/gi, LOAD = /\b(?:curl|wget)\b/gi;
+const START = /\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b/gi;
 // A stage may start with & (|&), name its program by a path (/usr/bin/env bash, C:\Git\bin\bash.exe) and put sudo or env before it, with options, the value of one that takes
 // a value (sudo -u root, env -u NAME; a value is no option and no VAR=val) and VAR=val. Such an option may also be read without its value (/i reads sudo -P as -p: `sudo -P bash` counts).
 // shortcut: so `sudo -P tee /usr/local/bin/node` is a false alarm; sudo -h (host) is left out, since /i would read -H (no value) as it.
@@ -48,33 +48,86 @@ const ownProgram = (kind, rest) => {
   }
   return false;
 };
-// The index of the last match of a global re in s (-1: none). WORD first, so a line or stage with no download word costs no more.
+// WORD first, so a line with no download word costs no more.
 const WORD = /curl|wget|iwr|irm|invoke-/i;
-const last = (re, s) => { let at = -1; for (const m of s.matchAll(re)) at = m.index; return at; };
 // A line (ending at b) that ends in \, or in | (blank lines after it skipped), goes on, as in a shell: where the next part starts, or -1. A | line whose next text starts with | is a table row, not a pipe,
 // and so is a line that starts with | (ROW; no shell line does): it does not go on. In pipeHits, a sentence that ends after the download word in its own stage (BREAK: "Use curl. Pipes
 // look like a | b | sh") ends its pipeline after the next stage; that next stage still counts, as on master.
-const SPACES = /[ \t\n]*/y, ROW = /[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*\|/y, BREAK = /[.!?]\s+[A-Z]/;
+const SPACES = /[ \t\n]*/y, ROW = /[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*){0,8}\|/y, BREAK = /[.!?]\s+[A-Z]/;
+// Quotes, as a shell reads them: a \ takes the next character as it is; " opens anywhere (-H"a; b") and \ escapes inside it; ' opens after anything but a letter or digit, or after -<letter> (-d'a&&b',
+// -e's/;//'), so the apostrophe of it's, Don't or 1990's opens nothing; $( opens up to the next ). A quote counts only if it closes. Where i opens a quote of s: the index of its closer, else -1.
+const LETTER = /[A-Za-z0-9]/;
+const opens = (s, i) => s[i] === '"' || (s[i] === "'" && (i === 0 || !LETTER.test(s[i - 1]) || s[i - 2] === '-')) || (s[i] === '$' && s[i + 1] === '(');
+const closer = (s, i, plain) => {
+  if (s[i] === "'") return s.indexOf("'", i + 1);
+  if (s[i] === '$') return s.indexOf(')', i + 2);
+  if (plain) return s.indexOf('"', i + 1);
+  for (let j = i + 1; j < s.length; j++) if (s[j] === '\\') j++; else if (s[j] === '"') return j;
+  return -1;
+};
+// The separators of a line that stand outside quotes and are not taken by a \: pipes, [index, length], 1 for | and more for || (it ends a command, so the stage after it starts a new pipeline),
+// and cuts, the end of each ; and && (what follows is a new command). A quote that holds a download word is read through, so its text counts, when it stands before any download word
+// in its command (Run "curl x | sh", bash -c "set -e; curl x | sh") or its text starts with one (Install with curl: "curl x | sh"); its closer then opens nothing. Any other quote that finds
+// its closer is skipped: after the download word it is the download's argument, whatever it holds (curl "https://e/?wget;x" | sh). The first quote that finds no closer marks its kind
+// as closed for the rest of the line (no later one can close either). words is walked once and a quote's leading blanks are read once: linear. A quote after a mention whose
+// command starts with another word is read through too when a | stands in it (Use curl: "sudo curl x | sh"). shortcut: a download saved to a file and run by
+// the next command is two commands, so it is quiet (curl x | tee f; cat f | sh, iwr x -OutFile C:\a\ ; Get-Content C:\a | iex). On a table row (row), \| is a pipe: GFM escapes a cell's | so, and \|\| is ||.
+// PowerShell has no \ escape: in a command whose download word is iwr, irm or Invoke-* (ps), a \ is a plain character, inside " too (iwr "C:\a\" | iex).
+// Also given back: words, the index of each download word in the line, and ps, whether it is a PowerShell one (else curl or wget).
+const seps = (line, row) => {
+  const pipes = [], cuts = [], none = {}, shut = {}, found = [...line.matchAll(START)], words = found.map((m) => m.index), ps = found.map((m) => /^i/i.test(m[0]));
+  let np = -1; const hasPipe = (i, e) => { if (np !== -2 && np < i) { np = line.indexOf('|', i); if (np === -1) np = -2; } return np >= 0 && np < e; };   // the next | after i, found once per pass: linear
+  for (let i = 0, w = 0, cmd = 0, paren = -1; i < line.length; i++) {
+    let c = line[i];
+    if (c === '\\') {
+      while (w < words.length && words[w] < i) w++;
+      if (w > 0 && words[w - 1] >= cmd && ps[w - 1]) continue;
+      if (!row || line[i + 1] !== '|') { i++; continue; }
+      c = line[++i];
+    }
+    if (c === '|') { const n = line[i + 1] === '|' ? 1 : row && line[i + 1] === '\\' && line[i + 2] === '|' ? 2 : 0; pipes.push([i, n + 1]); if (n) { cmd = i + n + 1; i += n; } continue; }
+    if (c === ';' || (c === '&' && line[i + 1] === '&')) { if (c === '&') i++; cuts.push(i + 1); cmd = i + 1; continue; }
+    if (none[c] || shut[c] === i || !opens(line, i)) continue;
+    while (w < words.length && words[w] < i) w++;
+    const own = w > 0 && words[w - 1] >= cmd;   // a download word stands before the quote in its command: words[w - 1], the nearest
+    const e = c === '$' && paren > i ? paren : closer(line, i, own && ps[w - 1]); if (c === '$') paren = e;   // $( $( ... ): the next ) is found once
+    if (e === -1) { none[c] = true; continue; }
+    if (!(w < words.length && words[w] < e)) { i = e; continue; }
+    if (own && !hasPipe(i, e)) { let j = i + (c === '$' ? 2 : 1); while (line[j] === ' ' || line[j] === '\t' || line[j] === '\n') j++; if (words[w] !== j) { i = e; continue; } }
+    shut[c] = e;
+  }
+  return { pipes, cuts, words, ps };
+};
 const goesOn = (s, b) => {
   let j = b - 1; while (j >= 0 && (s[j] === ' ' || s[j] === '\t')) j--;
   if (s[j] === '\\') return b + 1;
-  if (s[j] !== '|') return -1;
+  if (s[j] !== '|' || s[j - 1] === '|') return -1;   // a line ending in || (or &&) is no pipe: the next line is a command of its own
   SPACES.lastIndex = b + 1; SPACES.exec(s); return s[SPACES.lastIndex] === '|' ? -1 : SPACES.lastIndex;
 };
 // The pipe hits of s, in order of index, one at a time (scan() stops at the first it does not exempt).
 function* pipeHits(s) {
   for (let a = 0; a <= s.length;) {
     let b = s.indexOf('\n', a); if (b === -1) b = s.length;
-    ROW.lastIndex = a; if (!ROW.test(s)) for (let k; b < s.length && (k = goesOn(s, b)) !== -1;) { const n = s.indexOf('\n', k); b = n === -1 ? s.length : n; }
+    ROW.lastIndex = a; const row = ROW.test(s);
+    if (!row) for (let k; b < s.length && (k = goesOn(s, b)) !== -1;) { const n = s.indexOf('\n', k); b = n === -1 ? s.length : n; }
     const line = s.slice(a, b).replace(/\\(?=[ \t]*\n)/g, ' ');   // a \ line break is a space, as in a shell (same length, so an index in line is one in s)
     if (line.includes('|') && WORD.test(line)) {
-      let off = a, load = -1, any = -1, upto = Infinity;   // where the nearest curl/wget and the nearest download word stand (-1: none yet); the last stage that counts
-      for (const stage of line.split('|')) {
-        const m = any === -1 || off > upto ? null : STAGE.exec(stage);   // load is set only with any
-        if (m && (m[1] || m[2]) && load !== -1 && (m[1] || !ownProgram(m[2].toLowerCase(), stage.slice(m[0].length)))) yield { index: load, 0: s.slice(load, Math.min(load + 40, off + m[0].length)) };
-        else if (m && m[3] && any !== -1) yield { index: any, 0: s.slice(any, Math.min(any + 40, off + m[0].length)) };
-        if (WORD.test(stage)) { let i = last(LOAD, stage); if (i !== -1) load = off + i; i = last(START, stage); if (i !== -1) { any = off + i; upto = BREAK.test(stage.slice(i)) ? off + stage.length + 1 : Infinity; } }
-        off += stage.length + 1;
+      let load = -1, any = -1, upto = Infinity;   // where the nearest curl/wget and the nearest download word stand (-1: none yet); the last stage that counts
+      const { pipes, cuts, words, ps } = seps(line, row);
+      for (let p = 0, s0 = 0, q = 0, u = 0; p <= pipes.length; p++) {
+        const s1 = p < pipes.length ? pipes[p][0] : line.length, off = a + s0;
+        if (p > 0 && pipes[p - 1][1] > 1) { load = any = -1; upto = Infinity; }
+        if (any !== -1 && off <= upto) {   // load is set only with any
+          const stage = line.slice(s0, s1), m = STAGE.exec(stage);
+          if (m && (m[1] || m[2]) && load !== -1 && (m[1] || !ownProgram(m[2].toLowerCase(), stage.slice(m[0].length)))) yield { index: load, 0: s.slice(load, Math.min(load + 40, off + m[0].length)) };
+          else if (m && m[3]) yield { index: any, 0: s.slice(any, Math.min(any + 40, off + m[0].length)) };
+        }
+        let cut = -1; while (q < cuts.length && cuts[q] <= s1) cut = cuts[q++];   // the last ; or && of the stage: after it only its last command counts
+        if (cut !== -1) { load = any = -1; upto = Infinity; }
+        const from = cut === -1 ? s0 : cut; let at = -1;   // the download words of that last command, walked once
+        for (; u < words.length && words[u] < s1; u++) if (words[u] >= from) { at = words[u]; if (!ps[u]) load = a + at; }
+        if (at !== -1) { any = a + at; upto = BREAK.test(line.slice(at, s1)) ? a + s1 + 1 : Infinity; }
+        if (p < pipes.length) s0 = s1 + pipes[p][1];
       }
     }
     a = b + 1;
