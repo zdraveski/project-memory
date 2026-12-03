@@ -832,7 +832,8 @@ const V2 = 'Hunt3r!x9q';
 // Item 5: a suffixed `token_x:`, a digit suffix, a placeholder in backticks or before a colon.
 {
   for (const [t, v] of [['token_prod: ghp1234567890abcd', 'ghp1234567890abcd'], [`password2 is ${V2}`, V2], [`token2 is ${V2}`, V2], [`secret1 is ${V2}`, V2], ['pin: `<pin>` 4821', '4821'], ['pin is <your pin>: 4821', '4821'], [`password: \`<pw>\` ${V2}`, V2]]) cut2(t, v, 'a suffixed or placeholder value');
-  for (const t of ['tokenizer: gpt-4o-mini', 'token_type: bearer-v2', 'tokens: restore', 'token_budget: 200k']) stays2(t, 'a token setting');
+  // A suffixed name whose value has no digit or symbol names something (`tokenSecretRef: github-token-secret`, a k8s secret: handoff-log 1.4.1 I).
+  for (const t of ['tokenizer: gpt-4o-mini', 'token_type: bearer-v2', 'tokens: restore', 'token_budget: 200k', 'tokenRef: github-token-secret', 'token_ref: abcdef', 'tokenSecret: my-app-token', 'token_prod: github-token-secret']) stays2(t, 'a token setting');
 }
 
 // Round 2: the row and header scans stay linear (list-prefixed rows, a 20000-row header table, a 200k-character hostile line).
