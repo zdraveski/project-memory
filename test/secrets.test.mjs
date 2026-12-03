@@ -755,7 +755,36 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   // neighbours that stay: a header, a separator, ordinary words, a placeholder with no value, a policy table, a version, a date, an IP, a path, a link, a variable.
   for (const t of ['| password | notes |', '| Password | Notes | Owner |', '|---|---|', '| password | <pw> | — |', '| password | <pw> |', '| password | rotated monthly | yes |', '| password | min 12 chars | 90 days |', '| password | required | yes |', '| password | n/a | 2024-05-01 |',
     '| password | v1.2.3 | ok |', '| password | 10.0.0.1 | host |', '| password | /etc/shadow | file |', '| password | https://example.com/reset-1 | url |', '| password | <pw> | v1.2.3 |', '| password | <pw> | in the vault |', '| passwords | policy | 90 |',
-    '| password policy | 12 chars | strict-1 |', '| password | ${DB_PASS} | env |', '| password | **required** | yes |', '| password | <pw> | `$DB_PASS` |', '| pin | 2 | digits |', '| password | 90 | days |']) ok(redact(t) === t && !holdsSecret(t), `table neighbour stays: ${JSON.stringify(t)}`);
+    '| password policy | 12 chars | strict-1 |', '| password | ${DB_PASS} | env |', '| password | **required** | yes |', '| password | <pw> | `$DB_PASS` |', '| pin | 2 | digits |', '| password | 90 | days |', '| PIN | 4-digit |', '| Secret | k8s-secret |', '| Password | ******** |', '| Token | 15m-rolling |', '| Token | 24h-expiry | rotated |']) ok(redact(t) === t && !holdsSecret(t), `table neighbour stays: ${JSON.stringify(t)}`);
+}
+
+// 1.8.2 L3: a label with a suffix (`password_db`, `token-prod`, `passwordDb`) after a placeholder, or with `is`/`was`: the same rules as the bare label.
+{
+  const V = 'Hunt3r!x9q';
+  for (const [t, v] of [[`password_db = <x> ${V}`, V], [`token_prod: <t> ghx9Q2abcd`, 'ghx9Q2abcd'], [`password_root is ${V}`, V], [`password_root was ${V}`, V], [`passwordDb = <x> ${V}`, V], [`passwordRoot is ${V}`, V], [`password-db: <x> ${V}`, V], [`password-root is ${V}`, V],
+    [`token-prod is <t> ghx9Q2abcd`, 'ghx9Q2abcd'], [`token_prod is ghx9Q2abcd`, 'ghx9Q2abcd'], [`api_key_prod = <k> Ab12!cd34ef`, 'Ab12!cd34ef'], [`PASSWORD_DB: <x> ${V}`, V], [`secret_prod is <x> ${V}`, V], [`pin_home: <x> 4821`, '4821'], [`pw_root is <x> ${V}`, V],
+    [`password_db_prod: <x> ${V}`, V], [`passwordDbProd is ${V}`, V], [`| password_db | <x> | ${V} |`, V]]) {
+    ok(!redact(t).includes(v), `a suffixed label does not leak: ${t}`);
+    ok(holdsSecret(t), `a suffixed label is a secret: ${t}`);
+  }
+  // neighbours that stay: prose, a setting's name (URL, TTL, policy, count), a URL, a version, a date, an IP, a number under a token's name, a word that only starts with the label.
+  for (const t of ['password_db = <x> later on', 'token_prod: <t> is set', 'password_root is wrong', 'password_root is set up', 'password_reset_url is https://example.com/a-b_c', 'password_reset_url = <x> https://example.com/a-b', 'password_policy is strict-v2', 'password_policy: <x> strict-v2',
+    'token_usage is 12345', 'token_ttl = <x> 3600s', 'password_len = <x> 12345678', 'token_prod: <t> v20.11.0', 'token_prod = <t> 2024-05-01', 'secret_host = <x> 10.0.0.1', 'passwordless is great', 'tokenizer is gpt-4o', 'password_db: <x> /etc/db.pw',
+    'password_reset_url: https://example.com/reset-1', 'password_expiry_days = <x> 90-day', 'token_budget is 50000']) ok(redact(t) === t && !holdsSecret(t), `suffixed-label neighbour stays: ${t}`);
+}
+
+// 1.8.2: the new rules stay linear on a 200k-character hostile line, and a 4x longer one takes under 8x the time (median of 3, floor 5 ms). A fresh string each call: redact() caches results of 64+ characters.
+{
+  let uniq = 0;
+  const timeOf = (h) => { const r = []; for (let i = 0; i < 3; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, r.sort((x, y) => x - y)[1]); };
+  for (const unit of ['| password | <pw> ', '| password | <pw> |', '|password|<a>|', '| password | `<pw>` | ', '| password |' + ' <a> |'.repeat(7) + ' ', '| password | Hunt3r!x9 ', '| DB password_a_b_c ', '| a b c password | ',
+    'pin <x> ', 'pin is <x> ', 'pin: <x> 4821 ', 'pin: <x> ' + '1'.repeat(9) + ' ', 'pin_a_b_c: <x> ', 'pin' + 'a'.repeat(31) + ' is <x> ', 'password_', 'password_a_b_c_d ', 'token-a-b-c is ', 'passwordDbProdRoot is ', 'passwordDb', 'api_key_a_b_c = <k> ', 'secret_a_b_c_d_e_f_g_h_i_j ', 'password_db is\n', 'password_db: <x>\n']) {
+    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
+  }
+  // Many rows (a long table) read in time too: one line each, 20000 rows.
+  const rows = '| password | <pw> | x |\n'.repeat(20000), a = performance.now(); redact(rows + 'zq'); holdsSecret(rows + 'zq'); const ms = performance.now() - a;
+  ok(ms < 1000, `a 20000-row table is read in time: ${ms.toFixed(0)} ms`);
 }
 
 console.log(`secrets.test.mjs:${checks} checks passed`);
