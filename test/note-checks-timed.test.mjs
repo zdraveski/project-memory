@@ -82,6 +82,6 @@ for (const [what, make] of [['a line below a mention of 100,000 hyphenated lette
     const m = best(make); ok(m < 1000, `${what} below a mention in under 1 s (${m.toFixed(0)} ms)`); const n = best2(make); ok(n < 1000, `adds() on ${what} below a mention in under 1 s (${n.toFixed(0)} ms)`); } }
 // 1.8.1 review: the open gap after curl/iwr in the pipe-to-shell rule was quadratic on one long line (200k "iwr " took 9 s in adds()).
 { const best2 = (make, lim = 1000) => { let m = Infinity; for (let i = 0; i < 5 && m >= lim; i++) { const t = make(i), s = performance.now(); adds('', t, 'n.md'); m = Math.min(m, performance.now() - s); } return m; };
-  for (const w of ['iwr ', 'curl ', 'wget ', 'Invoke-WebRequest ', 'curl -H a ']) { const make = (i) => `${w.repeat(Math.floor(200000 / w.length))}\nrun ${i}\n`;
+  for (const w of ['iwr ', 'curl ', 'wget ', 'Invoke-WebRequest ', 'curl -H a ', 'curl | python3 ', 'curl x | python3 -e ', '| python3 ', ' -e ', 'curl x | node -p a ']) { const make = (i) => `${w.repeat(Math.floor(200000 / w.length))}\nrun ${i}\n`;
     const m = best(make), n = best2(make); ok(m < 1000 && n < 1000, `200k of "${w}" in under 1 s (findings ${m.toFixed(0)} ms, adds ${n.toFixed(0)} ms)`); } }
 console.log(`note-checks-timed:${checks} checks passed`);
