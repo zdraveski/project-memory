@@ -685,6 +685,11 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     ok(holdsSecret(t), `a placeholder then a real value is a secret: ${t}`);
   }
   ok(redact('password: <your password> is set') === 'password: <your password> is set', 'a placeholder then prose stays');
+  for (const t of ['password is <my pass> Hunt3r!x9q', 'the password is <their choice> Hunt3r!x9q', 'the password was <your password> Hunt3r!x9q']) {
+    ok(!/Hunt3r!x9q/.test(redact(t)), `no-colon form: a placeholder then a real value does not leak: ${t}`);
+    ok(holdsSecret(t), `no-colon form: a placeholder then a real value is a secret: ${t}`);
+  }
+  for (const t of ['password is <set by user> later in setup', 'the password is <your password> and it is set']) ok(redact(t) === t && !holdsSecret(t), `no-colon form: a placeholder then prose stays: ${t}`);
   const H = 'My bank login (see below <private>)\n';
   for (const t of [H + '```\nHunt3r!x9q\n```\n', H + '# Creds\nHunt3r!x9q', H + '---\nHunt3r!x9q']) ok(holdsSecret(t), `an unclosed opener with a block line then a value holds a secret: ${JSON.stringify(t.slice(H.length))}`);
   ok(!holdsSecret(H + '```\nplain words here\n```\n'), 'an unclosed opener then a fence of plain words holds none');
