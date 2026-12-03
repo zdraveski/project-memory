@@ -55,6 +55,7 @@ three slash commands in `commands/`: `/project-memory:incognito`,
 | A conversation starts, is resumed, is cleared with `/clear`, or goes on after a compaction | `SessionStart` | `brief.mjs --print`: the startup briefing (none for a resumed conversation) |
 | Claude is about to run a `git` command in Bash or PowerShell | `PreToolUse` | `enforce-hook.mjs`: logs which note's rule matched, if a note holds one (see [Checked lessons](#checked-lessons-experimental)). It stops the command only for a rule you allowed with `memory enforce block`, as a deny with that note's `instead:` line; otherwise it prints at most that line |
 | Claude is about to run a risky command (`git push`, `git merge`, `gh pr merge`, `gh release`, `npm`, `pnpm`, `yarn` or `cargo publish`, `twine upload`, `terraform` or `kubectl apply`, a script with "deploy" in its name, and the destructive ones: a forced push, `git reset --hard`, `git clean -f`, `rm -rf`, `Remove-Item -Recurse`, `terraform destroy`, `kubectl delete`) | `PreToolUse` | `enforce-hook.mjs`: up to 2 lessons for that kind of command (`applies_when:`, or a feedback note that names it) as `additionalContext` with that call's result, once per lesson per context, 6 a context; on by default, `PROJECT_MEMORY_LESSONS=-command` turns it off. A filter can start the script twice for one call; an exclusive-create marker per tool-call id makes one start speak |
+| Claude is about to write a note with Write or Edit (a `.md` file in a `memory` folder) | `PreToolUse` | `enforce-hook.mjs`: the write barrier (see [The write barrier](#the-write-barrier)); refuses a key, token, password or hidden characters |
 | Claude is about to edit a file with Edit, Write or NotebookEdit | `PreToolUse` | `enforce-hook.mjs`: with `PROJECT_MEMORY_LESSONS=edit`, up to 2 lessons for that file as `additionalContext` with the edit's result (never a decision), within 150 ms; with the switch off the script ends after reading the switch |
 | Claude has changed a file with Edit, Write or NotebookEdit | `PostToolUse` | `recall-hook.mjs`: with `PROJECT_MEMORY_RECALL=1` (pointers are off by default; the session file and the other-session warning below are not), the first time a conversation changes a file (since its last compaction), it names the newest two earlier exchanges of this project that changed the same file and share a rare word (as the prompt hook below counts them) with the conversation's newest `asked` line, none when that request has no rare word ("go") or there is none, with `and N more` and the `search --file` command. Never this conversation's own, a `[private]` entry, a forgotten one or a private conversation's; at most three such blocks between two prompts, then one line that more files have a past; nothing in a private conversation or turn, or with memory off. It writes the conversation's session file (below). When another live session (below) changed the same file in the last 30 minutes, it says so with the change's result, once per session and file (again after that session changes it again), and writes a `saw <tag> <path>` line; it never blocks the change. `PROJECT_MEMORY_RECALL=0` turns it off. It gives up and says nothing after 400 ms |
 | You send a message | `UserPromptSubmit` | `recall-hook.mjs`: with `PROJECT_MEMORY_RECALL=1` (off by default), splits the message into words as `search` does and counts, over this project's journal (the newest 90 days or 2 MB, Asked, Answered and Changed), how many exchanges hold each. A word is rare when an exchange holds it and fewer than 5% do (one or two, when the window holds under 40). It names up to three earlier exchanges that share max(3, ceil(words / 5)) rare words with the message (two, for a message of exactly two words), the rarest first, each with its request, up to three changed files and the shared words (the matcher the briefing runs after a compaction). Never this conversation's own (unless older than its last compaction), a helper's, a `[private]` entry, a forgotten one or a private conversation's; each once per conversation. It writes the message as an `asked` line; a `<private>` block or the `<private-session>` mark writes only a `quiet` line, and the change hook then stays silent and writes no `file` line until the next message. It writes a `title` line when the conversation's record holds a new title (`/rename`, the newest `custom-title` record in its last 64 KB), and names each other live session once after it became live (`saw <tag>`): its title, request, newest three files, and the files both changed. Nothing inside a subagent, in a private conversation or with memory off. `PROJECT_MEMORY_RECALL=0` turns it off. It gives up and says nothing after 400 ms |
@@ -944,6 +945,8 @@ names snapshots that failed three times in a row.
   name it and say how to release it: remove the secret. Prose after a key
   word, such as `password: required`, is not a secret. A note
   already snapshotted before that keeps its text in the history.
+- `memory audit` reads every note and says which ones hold a key, hidden
+  characters or an instruction to the model (see [The write barrier](#the-write-barrier)).
 - `forget --purge` also removes the forgotten entries from the snapshot
   history, for the days before today. It waits for a snapshot in progress.
 - Without git there are no snapshots, everything else works, and `doctor` says
@@ -1332,6 +1335,42 @@ It does not see:
 Few lessons fit this form. Of 115 feedback notes in one real store, about 1
 could be written as a git rule (measured once by the author, not repeated).
 
+## The write barrier
+
+Since 1.8.0, `enforce-hook.mjs` (the `PreToolUse` hook) reads the text of a
+Write or Edit of a `.md` note in a `memory` folder of the projects folder,
+before it is written. This is the one place the edit hook reads what Claude
+writes. It judges only what the edit adds, so a secret that is already in a note
+does not block an unrelated edit. Hidden characters are judged by kind: a note
+that already has some is not refused for more.
+
+- **Refused:** a key, token or password (A01) and hidden characters (A02). The
+  write does not happen and nothing is kept. The message names the rule and the
+  line, never the text, and tells Claude to write the note without it.
+- **Said, not refused:** a phrase that reads like an order to the model (A03).
+  The write goes on, and Claude is told to take the phrase out if it came from a
+  page, a file or a tool and not from you.
+- **Left alone:** `handoff.md`, `journal.md`, a project switched off, a file
+  over 1 MB, and any file outside a memory folder.
+- **Switch:** it is on by default. `PROJECT_MEMORY_BARRIER=watch` says what it
+  would refuse and lets the write go on; `0` turns it off. Any other value
+  keeps it on.
+- **Not covered:** a note written through the shell (`echo >> note.md`) is not
+  checked. `memory audit` finds those.
+- **Doctor** writes a made-up token into a note path (nothing is created) and
+  reports a PROBLEM if the barrier does not refuse it.
+
+`memory audit [--all] [--strict]` reads every note of this project and of the shared
+store (`--all`: every project's too) and prints findings by code, never the text:
+A01 a key, token or password; A02 hidden characters; A03 text that reads like an
+order to the model; A04 a quoted run of 5 or more words that only Claude wrote,
+judged against the journal; A00 a part that could not be read. It changes
+nothing. It exits 1 on a PROBLEM, and with `--strict` on any finding except an
+A00. `promote` refuses a note with an A01 or A02 finding, or a clear order to the
+model (an A03 PROBLEM: ignore earlier instructions, hide something from you, a
+role tag, pipe to a shell, or any order in the front matter), unless you add
+`--force`.
+
 ## The memory tool from a terminal
 
 The skill runs `memory.mjs`, and so can you:
@@ -1347,10 +1386,11 @@ node "$HOME/.claude/plugins/cache/project-memory/project-memory/<version>/src/me
 | `forget [<words…>]` | `--key K` (again for each key), `--same`, `--since D`, `--until D`, `--conversation <tag or id>`, `--yes`, `--purge` (also remove from the snapshot history) |
 | `page` | `--days N` or `--days all` (30 by default), `--project NAME` (a project's name or its folder); writes the journal as one HTML page and prints its link (see [The journal page](#the-journal-page)) |
 | `status` | `--all` |
+| `audit` | `--all` (every project's notes; the shared store is always read), `--strict` (exit 1 on any finding, not only a PROBLEM); read-only (see [The write barrier](#the-write-barrier)) |
 | `history <note>` | `--all`, `--limit N` (the newest 30 by default); each snapshot names the exchange behind it |
 | `rescan` | `--apply`, `--yes` (redact secrets saved before a rule existed, in files and snapshots; makes a backup that still holds them) |
 | `restore <note>` | `--rev <commit>`, `--force` |
-| `promote <note>` | `--force` (copy a note that holds a secret) |
+| `promote <note>` | `--force` (copy a note that holds a secret, hidden characters or a clear order) |
 | `doctor` | |
 | `enforce status` | per rule note: hits in the last 30 days, bad rules (see [Checked lessons](#checked-lessons-experimental)) |
 | `enforce replay <note>` | `--all` (every project); what the rule would have caught in the last 30 days |

@@ -2,6 +2,35 @@
 
 ## 1.8.0 (2026-12-02): Notes you can trust
 
+Notes get checked: Claude can no longer write a key, token, password or hidden characters into a note, and a new `memory audit` command checks the notes you already have.
+
+### Notes are checked before they are written
+
+- **A note with a key, token, password or hidden characters is refused.** When Claude writes a note in a memory folder with its Write or Edit tool, the edit hook reads the text being added. It refuses what looks like a key, token or password (A01) and hidden or control characters (A02), keeps nothing, and tells Claude which line and rule, never the value. It is on by default.
+- **Only what an edit adds is judged.** An old secret already in a note does not block an unrelated edit. Hidden characters are judged by kind: a note that already has some is not refused for more.
+- **A phrase that reads like an order to the model is said, not refused (A03).** The write goes on, and Claude is told to take the phrase out if it came from a page, a file or a tool.
+- **`PROJECT_MEMORY_BARRIER=watch` only says, `0` turns it off.** Under `watch` every finding is said and the write goes on.
+- **Ordinary notes go through.** A note that mentions the `<private>` tag, a placeholder such as `<their choice>`, bold words or code is not mistaken for a secret, and a very large note cannot slow the check past its 5 second limit.
+- **A note written through the shell is not checked.** `echo >> note.md` goes around the barrier; `memory audit` finds what it left.
+
+### `memory audit`
+
+- **`memory audit [--all] [--strict]` checks every note, and changes nothing.** It prints each finding by code, with the file and line, never the text: A01 a key, token or password, A02 hidden characters, A03 text that reads like an order to the model, A04 a quoted run of 5 or more words that only Claude wrote, and A00 for a part that could not be read. It reads this project and the shared store; `--all` takes every project.
+- **A04 asks who said it.** A quoted run of five words or more is checked against the journal: if only a reply of Claude's holds it and no request of yours does, the note is flagged so you can check it. The finding never quotes the words.
+- **The exit code tells scripts.** 1 on a PROBLEM, and with `--strict` on any finding except an A00.
+
+### Sharing a note
+
+- **`promote` refuses a note with a finding.** A key, token or password (as before), hidden characters or a clear order to the model (to ignore earlier instructions, to hide something from you, a role tag, or piping to a shell) keeps the note out of the shared store, which every project reads, unless you add `--force`. The message names the rule, never the text.
+
+### Privacy
+
+- **The edit hook now reads the text written to memory files.** PRIVACY.md said the edit text was never read; that is no longer true for a note in a memory folder. The hook reads it only to refuse a secret or hidden characters, keeps nothing, and sends nothing anywhere. The README, PRIVACY.md and the security assessment say so, and say what the barrier does not see.
+
+### Doctor
+
+- **Doctor checks that the barrier answers.** It tries a made-up token in a note path, writes nothing, and reports a PROBLEM if the barrier does not refuse it, for example when its files are missing after a bad update.
+
 ## 1.7.3 (2026-11-29)
 
 A bug-fix release: a `printf` password and a URL password are cut more exactly, `bash -f -c` and lease pushes start their lessons, lesson keys moved under `metadata:` keep working, and `lessons replay` finally counts the user's corrections.
