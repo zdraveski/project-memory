@@ -459,6 +459,8 @@ ok(sh().failures === 0 && sh().lastOk, 'and a good one resets the count');
     // Item 44: while that child runs (its marker is there), another Stop starts none.
     r = await swap('node:child_process', 'spawn', fake, () => stopAs('Stop'));
     ok(r.status === 0 && spawned.length === 1, `a second Stop while a tidy child runs starts no second one (got ${spawned.length})`);
+    // 1.8.1: the marker carries the child's id, which the child gets in its environment.
+    ok(spawned[0][2].env?.PROJECT_MEMORY_TIDY_ID && readFileSync(join(mem, '.tidy-running'), 'utf8') === spawned[0][2].env.PROJECT_MEMORY_TIDY_ID, 'the marker holds the id the tidy child is given');
     // A child may run two snapshots, longer than one git timeout: a marker 40 s old (31 s loaded-PC case) still counts.
     { const old = new Date(Date.now() - 40_000); utimesSync(join(mem, '.tidy-running'), old, old); }
     r = await swap('node:child_process', 'spawn', fake, () => stopAs('Stop'));
@@ -467,6 +469,21 @@ ok(sh().failures === 0 && sh().lastOk, 'and a good one resets the count');
     ok(!existsSync(join(mem, '.tidy-running')), 'the child removes its marker when it ends');
     ok(r.status === 0 && commits() === n + 1 && tracked().includes('proj-one/memory/bg-one.md') && readFileSync(join(mem, 'MEMORY.md'), 'utf8').includes('bg-one.md') &&
       stampOf() !== stamped, `--tidy tiers, snapshots and stamps what the Stop left (got ${r.stdout.trim()})`);
+    // 1.8.1: a child removes only its own marker, so one that ends first leaves the marker of the child still running.
+    writeFileSync(join(mem, '.tidy-running'), 'another-child');
+    process.env.PROJECT_MEMORY_TIDY_ID = 'this-child';
+    try { await call(['--tidy', mem]); } finally { delete process.env.PROJECT_MEMORY_TIDY_ID; }
+    ok(existsSync(join(mem, '.tidy-running')) && readFileSync(join(mem, '.tidy-running'), 'utf8') === 'another-child', 'a tidy child leaves the marker of another child alone');
+    process.env.PROJECT_MEMORY_TIDY_ID = 'another-child';
+    try { await call(['--tidy', mem]); } finally { delete process.env.PROJECT_MEMORY_TIDY_ID; }
+    ok(!existsSync(join(mem, '.tidy-running')), 'and removes its own');
+    // 1.8.1: two Stops at the same moment: the one whose marker write loses starts no child.
+    note('proj-one', 'bg-race'); spawned.length = 0;
+    r = await swap('node:fs', 'statSync', (real) => (p, ...a) => { try { return real(p, ...a); } catch (e) { if (String(p).endsWith('.tidy-running')) writeFileSync(p, 'other-stop'); throw e; } }, () =>
+      swap('node:child_process', 'spawn', fake, () => stopAs('Stop')));
+    ok(r.status === 0 && !spawned.length, `a Stop that loses the race for the marker starts no second child (got ${spawned.length})`);
+    ok(readFileSync(join(mem, '.tidy-running'), 'utf8') === 'other-stop', 'and leaves the marker of the winner in place');
+    rmSync(join(mem, '.tidy-running')); await call(['--tidy', mem]);
     ok((await call(['--tidy'])).status === 1, '--tidy with no path is refused');
     spawned.length = 0;
     r = await swap('node:child_process', 'spawn', fake, () => stopAs('Stop'));
@@ -2686,6 +2703,13 @@ ${b}
   installed('99.0.3'); writeFileSync(join(plug, 'installed_plugins.json'), JSON.stringify({ plugins: { 'other@x': [{ version: '999.0.0' }], 'project-memory@some-market': [{ installPath: at }, { installPath: old }] } }));
   ok(said('reload8') === '0 project-memory 99.0.3 is installed, run /reload-plugins to use it', 'the first entry of the plugin is the one read, not a later entry or another plugin');
   rmSync(old, { recursive: true, force: true });
+  // 1.8.1: a manual /compact's stdout becomes the compaction's instructions: no notice there, and no mark spent on it, so the next Stop says it.
+  {
+    const run = (e) => spawnSync(process.execPath, [TOOL, '--stop'], { env, encoding: 'utf8', input: JSON.stringify({ hook_event_name: e, cwd: 'C:\nowhere', transcript_path: join(root, 'proj-two', 'session.jsonl'), session_id: 'reload11' }) });
+    const pre = run('PreCompact');
+    ok(pre.status === 0 && pre.stdout === '', `PreCompact prints nothing, not the reload notice (got ${pre.stdout.trim()})`);
+    ok(run('Stop').stdout.includes('reload-plugins'), 'and the Stop after it still says it');
+  }
   // A mark that cannot be written is no notice at all: said at every Stop otherwise.
   installed('99.0.4'); rmSync(join(root, '.nudge'), { recursive: true, force: true }); writeFileSync(join(root, '.nudge'), 'a file where the folder goes');
   ok(said('reload9') === '0 ' && said('reload9') === '0 ', 'a mark that cannot be written leaves the notice unsaid, every Stop');
@@ -2695,4 +2719,18 @@ ${b}
 }
 
 rmSync(home, { recursive: true, force: true });
+// 1.8.1: the stamp takes the index and archive as the pass left them, inside the lock. Another session's pointer line, written
+// after the lock is let go (its Edit tool takes no lock), must not be stamped as already seen: the next Stop tidies it.
+{
+  const mem = store('proj-race'), idx = join(mem, 'MEMORY.md');
+  writeFileSync(join(mem, 'MEMORY-archive.md'), '# Archive\n');
+  note('proj-race', 'c');
+  for (const f of ['a.md', 'MEMORY.md', 'MEMORY-archive.md']) utimesSync(join(mem, f), tenMin, tenMin);
+  let wrote = false;
+  const after = (real) => (p, ...a) => { const v = real(p, ...a); if (!wrote && String(p).endsWith('.lock') && String(p).includes('proj-race')) { wrote = true; writeFileSync(idx, readFileSync(idx, 'utf8') + '- [A again](a.md) — added by another session in the gap\n'); } return v; };
+  r = await swap('node:fs', 'rmdirSync', after, () => call(['--tidy', mem]));
+  ok(wrote && r.status === 0 && /pointers recovered: c\.md/.test(r.stdout), `fixture: the pass recovered c.md and another session wrote after the lock (got ${r.stdout.trim()})`);
+  r = await call(['--tidy', mem]);
+  ok(/duplicate pointers dropped: a\.md/.test(r.stdout), `a pointer written in the gap after the lock is tidied by the next pass (got ${r.stdout.trim()})`);
+}
 console.log(`memory-tier: ${checks} checks passed`);

@@ -447,7 +447,8 @@ async function save(input, dry) {
     // once so memory is written first (compact-gate.mjs). Printed alone --
     // a Stop hook's output is JSON on stdout, and the tiering lines below would
     // break it; tiering waits for the next turn, which redoes it anyway.
-    let notice = null; try { notice = payload && reloadNotice(payload); } catch {}
+    // Not a PreCompact's: its stdout becomes the compaction's instructions, and the mark would be spent unseen.
+    let notice = null; try { notice = payload && payload.hook_event_name !== 'PreCompact' && reloadNotice(payload); } catch {}
     const nudge = payload && (await import(new URL('./compact-gate.mjs', import.meta.url))).nudge(payload);
     T.mark('notice');
     // The lessons of the turn judged (L13, L4); a failure here costs only that. Its words, if any, are the Stop's feedback when nothing else is.
@@ -481,10 +482,11 @@ function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap
   const seen = new Map();
   // The stamp: what the pass saw, with the index and archive as it left them. A note written while it ran is not in it, and
   // the next turn takes it up. An archive it made is a new name: the folder listed again, in its own order.
-  const stampAfter = (d) => {
+  // `idx`: the two as the pass left them, taken inside its lock; a stat after the lock is let go took in another session's edit.
+  const stampAfter = (d, idx) => {
     const s = new Map(seen.get(d));
     if (!s.has('MEMORY.md') || !s.has(ARCHIVE)) return fingerprint(scan(d));
-    for (const f of ['MEMORY.md', ARCHIVE]) s.set(f, statSync(join(d, f)));
+    for (const f of ['MEMORY.md', ARCHIVE]) s.set(f, idx?.[f] ?? statSync(join(d, f)));
     return fingerprint(s);
   };
   const todo = gated ? dirs.filter((d) => { try { seen.set(d, scan(d)); return readFileSync(stampOf(d), 'utf8') !== fingerprint(seen.get(d)); } catch { return true; } }) : dirs;
@@ -499,10 +501,13 @@ function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap
     // One child at a time: the stamp lands only after git, so every Stop meanwhile saw work owed and spawned another. The marker
     // is the child's, removed when it ends; one older than two snapshots (twice git's timeout, and a margin for lock waits) is a killed child's.
     const running = join(handTo, '.tidy-running');
-    try { if (Date.now() - statSync(running).mtimeMs < 2 * gitWait + 10_000) return 0; } catch {}
+    // Created with `wx`, so of two Stops at the same moment one wins; a stale one is removed first. The child gets the marker's
+    // id and removes only a marker that holds it: one that ended first left the marker of the child still running.
+    try { if (Date.now() - statSync(running).mtimeMs < 2 * gitWait + 10_000) return 0; else unlinkSync(running); } catch {}
+    const id = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
+    try { writeFileSync(running, id, { flag: 'wx' }); } catch (e) { if (e.code === 'EEXIST') return 0; }
     try {
-      writeFileSync(running, String(process.pid));
-      spawn(process.execPath, [fileURLToPath(import.meta.url), '--tidy', handTo], { detached: true, stdio: 'ignore', windowsHide: true })
+      spawn(process.execPath, [fileURLToPath(import.meta.url), '--tidy', handTo], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, PROJECT_MEMORY_TIDY_ID: id } })
         .on('error', () => {}).unref();
       T.mark('spawn');
       return 0;
@@ -519,7 +524,13 @@ function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap
     // One unreadable store must not stop the others. This runs as a Stop hook,
     // where a thrown error is a stack trace nobody reads.
     let r;
-    try { r = withLock(dir, () => tier(dir, now, seen.get(dir), { dry, pause })); }
+    try {
+      r = withLock(dir, () => {
+        const t = tier(dir, now, seen.get(dir), { dry, pause });
+        const idx = {}; if (gated && t) for (const f of ['MEMORY.md', ARCHIVE]) try { idx[f] = statSync(join(dir, f)); } catch {}
+        return t && { ...t, idx };
+      });
+    }
     catch (e) { say(`${dir}: skipped — ${reason(e)}`); if (!dry) try { health(dir, [`a pass failed: ${reason(e)}`]); } catch {} continue; }
     if (r === null) { say(`${dir}: busy — another hook holds this store; the next turn redoes it`); continue; }
     if (r.conflict) { say(`${dir}: changed during the pass — the edit wins; the next turn redoes it`); continue; }
@@ -537,7 +548,7 @@ function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap
     // takes it up. Taken after the snapshot, it skipped that memory for a day.
     // A waiting store drops its old stamp: a young note deleted before the grace ran out leaves the folder matching it again,
     // and the gate skipped the deletion's snapshot.
-    if (gated) try { if (r.waiting) unlinkSync(stampOf(dir)); else clean.push([dir, stampAfter(dir)]); } catch {}
+    if (gated) try { if (r.waiting) unlinkSync(stampOf(dir)); else clean.push([dir, stampAfter(dir, r.idx)]); } catch {}
     if (!dry && !r.wrote && !r.recovered.length && !r.dupes.length && !r.missing.length) continue;
     const saved = Math.round((r.before - r.after) / 4);
     say(`${dry ? '[dry] ' : ''}${r.dir}: ${r.hot} hot / ${r.cold} archived, ` +
@@ -623,7 +634,12 @@ export async function main(argv, input) {
     if (m && tidyAt !== -1 && !dry) await m.buildMistakes(own, now);
     return code;
   }
-  finally { if (tidyAt !== -1) try { unlinkSync(join(argv[tidyAt + 1], '.tidy-running')); } catch {} }
+  finally {
+    if (tidyAt !== -1) try {
+      const mark = join(argv[tidyAt + 1], '.tidy-running'), id = process.env.PROJECT_MEMORY_TIDY_ID;
+      if (!id || readFileSync(mark, 'utf8') === id) unlinkSync(mark);
+    } catch {}
+  }
 }
 
 // Node names the script by its real path: compared with the path it was
