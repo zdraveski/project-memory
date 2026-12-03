@@ -710,14 +710,14 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   // 1.8.1 review S7: spellings that still leaked: bold labels, a quoted placeholder, wide blanks, compound and short labels, `:=`, a value on the next line, a table cell.
   {
     const V = 'Hunt3r!x9q';
-    for (const t of [`***Password:*** ${V}`, `**Password:** <pw> ${V}`, `**API key:** <key> ${V}`, '**PIN** is 4921', 'the **pin** is 4921', '__PIN__ is 4921', '_pin_ is 4921', `_password_: <pw> ${V}`, `password: <pw>\r\n${V}`, `password: <pw>\n1.2.3${V}`, `"password": "<pw>" ${V}`, `secret      = <x> ${V}`, `secret${' '.repeat(20)}= <x> ${V}`,
+    for (const t of [`***Password:*** ${V}`, `**Password:** <pw> ${V}`, `**API key:** <key> ${V}`, '**PIN** is 4921', 'the **pin** is 4921', '__PIN__ is 4921', '_pin_ is 4921', `_password_: <pw> ${V}`, `password: <pw>\r\n${V}`, `password: <pw>\n1.2.3${V}`, 'password: <pw>\n1.2.3_final', 'password: <pw>\n2.0.0-beta-2!', `"password": "<pw>" ${V}`, `secret      = <x> ${V}`, `secret${' '.repeat(20)}= <x> ${V}`,
       `db_password: <pw> ${V}`, `DB_PASSWORD=<pw> ${V}`, `user_token: <t> ${V}`, `password := <pw> ${V}`, `password: <pw>\n${V}`, `pwd: <pw> ${V}`, `pass: <pw> ${V}`, `| password | <pw> ${V} |`]) {
       ok(!/Hunt3r!x9q|4921/.test(redact(t)), `still-leaking spelling is redacted: ${JSON.stringify(t)}`);
       ok(holdsSecret(t), `still-leaking spelling is a secret: ${JSON.stringify(t)}`);
     }
     for (const t of ['pass: <x> later', 'the pass is <x> valid', 'pwd: <x> later', 'the **pin** is <four digits> long', 'db_password: <pw> later on', 'The token was <rotated> 2024-05-01 by ops.', 'password: <pw>\n2024-05-01', '**API key:** <key> v20.11.0',
       // round 2: a next line that is no value (a note, a heading word, an email, a version, a link) stays
-      'api key: <your key>\n**Note:** keep it out of git', 'Set the token: <t>\n**Warning:** rotate it', 'password: <pw>\n**Important:** change it after login', 'token: <t>\n*Note:* rotate weekly', 'token: <your token>\nuser@example.com is the owner', 'password: <pw>\nStep2: run it', 'pass: <x>\nTest2: done', 'token: <t>\nHTTP/1.1 200 OK', 'secret: <name>\n(step2)', 'token: <t>\nv2.0.1-beta', 'token: <t>\n[link](http://x/1)', 'token: <t>\nuser@example.com']) ok(redact(t) === t && !holdsSecret(t), `prose next to the widened rules stays: ${JSON.stringify(t)}`);
+      'api key: <your key>\n**Note:** keep it out of git', 'Set the token: <t>\n**Warning:** rotate it', 'password: <pw>\n**Important:** change it after login', 'token: <t>\n*Note:* rotate weekly', 'token: <your token>\nuser@example.com is the owner', 'password: <pw>\nStep2: run it', 'pass: <x>\nTest2: done', 'token: <t>\nHTTP/1.1 200 OK', 'secret: <name>\n(step2)', 'token: <t>\nv2.0.1-beta', 'token: <t>\nv1.0.0+build5', 'password: <pw>\n1.2.3+exp.sha.5114f85','token: <t>\n[link](http://x/1)', 'token: <t>\nuser@example.com']) ok(redact(t) === t && !holdsSecret(t), `prose next to the widened rules stays: ${JSON.stringify(t)}`);
     // Linear: each changed rule on a 200k-character hostile line, and 4x the length takes under 8x the time (median of 3, floor 5 ms).
     // A fresh string on every call (a unique tail): redact() caches results of 64+ characters, so the same text would be read once and then served from the cache.
     let uniq = 0;
