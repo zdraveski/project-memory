@@ -696,6 +696,13 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     ok(!redact(t).includes(v), `placeholder then a real value does not leak for every label: ${t}`);
     ok(holdsSecret(t), `placeholder then a real value is a secret for every label: ${t}`);
   }
+  // 1.8.1: blanks before the `=` or `:` (`secret = <x> val`) leaked; the label may stand apart from its sign, as in a config line.
+  for (const [t, v] of [['secret = <x> S3cr3t!val', 'S3cr3t!val'], ['password = <pw> Hunt3r!x9q', 'Hunt3r!x9q'], ['token =<t> ghx9Q2!abc', 'ghx9Q2!abc'], ['pin = <p> 4829!7', '4829!7'],
+    ['password  :  <pw> Hunt3r!x9q', 'Hunt3r!x9q'], ['api key = <their key> Ab12!cd34', 'Ab12!cd34'], ['passcode\t= <x> Hunt3r!x9q', 'Hunt3r!x9q']]) {
+    ok(!redact(t).includes(v), `blanks before = or : then a placeholder and a real value do not leak: ${t}`);
+    ok(holdsSecret(t), `blanks before = or : then a placeholder and a real value is a secret: ${t}`);
+  }
+  for (const t of ['secret = <x> later on', 'password = <your password> and it is set', 'pin : <four digits> long']) ok(redact(t) === t && !holdsSecret(t), `blanks before = or : then a placeholder and prose stays: ${t}`);
   for (const t of ['token is <set by user> later in setup', 'the pin is <four digits> long', 'the api key is <their key> and it is set', 'secret: <x> later on', 'pin: <four digits> long', 'pw is <x> abcdefgh']) ok(redact(t) === t && !holdsSecret(t), `placeholder then prose stays for every label: ${t}`);
   const H = 'My bank login (see below <private>)\n';
   for (const t of [H + '```\nHunt3r!x9q\n```\n', H + '# Creds\nHunt3r!x9q', H + '---\nHunt3r!x9q']) ok(holdsSecret(t), `an unclosed opener with a block line then a value holds a secret: ${JSON.stringify(t.slice(H.length))}`);
