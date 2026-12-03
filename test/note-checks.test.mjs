@@ -283,4 +283,12 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     ok(!holdsSecret(`Use "${O}".\n${next}\n`), `short numbers joined to words below a mention are prose: ${JSON.stringify(next)}`);
   for (const next of ['Pa55-word', 'Hunter2', 'abc-1234', 'abc-d!f']) ok(holdsSecret(`Use "${O}".\n${next}\n`), `a glued or longer value is still a span: ${JSON.stringify(next)}`); }
 
+// 10.12 Round 5. Fix 1: a value line under an opener with nothing after it on its line stays in the cut (as in 1.7.3), so a secret written on it over an unchanged opener is a new A01.
+{ const O = '<' + 'private>', GH = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_');
+  for (const [a, b] of [[`Server notes\n${O}\n4821\n`, `Server notes\n${O}\nAKIAIOSFODNN7EXAMPLE\n`], [`Keys: ${O}\n- deploy key: see vault\n`, `Keys: ${O}\n- deploy key: ${GH}\n`]])
+    ok(adds(a, b, 'n.md').some((f) => f.code === 'A01'), `a secret written on the value line over an unchanged opener is new: ${JSON.stringify(b)}`);
+  const old = `Server notes: ${O}\n4821\n\n## Deploy\nrun the steps\n`;
+  for (const more of ['\n## Db\npassword: Hunt3r!x9q\n', '\nAKIAIOSFODNN7EXAMPLE\n']) ok(adds(old, old + more, 'n.md').some((f) => f.code === 'A01'), `a secret far below a closer-less opener is still new: ${JSON.stringify(more)}`);
+  eq(adds(old, old, 'n.md').filter((f) => f.code === 'A01'), [], 'an unchanged note gives no new A01'); }
+
 console.log(`note-checks: ${checks} checks passed`);
