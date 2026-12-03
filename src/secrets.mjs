@@ -159,7 +159,9 @@ const cellLabel = (c, later) => {
 // 1.8.2 release review A: under a token's, a secret's or an API key's name a value shaped like a NAME is no secret (a design-token table: `| Token | Dark | Light |` / `--brand-2` / `#16E0FF`): a CSS custom property,
 // a hex colour, lowercase words joined by `-` or `.` with a number (`color-primary-500`, `navy-950`), an env-var name (`GH_TOKEN_2`, `JWT-HS256`), a price (`$15.00/MTok`). Every shape is letters, digits and its own
 // separators only (no `!@%^&*`), and a mixed-case or random value is none of them. Not under a password's or a PIN's name: a password of such a shape (`HUNT3R_X9Q`, `#16E0FF`) is still cut.
-const NAMEISH = /^(?:--[a-z][a-z0-9]*(?:-[a-z0-9]+){0,8}|#(?:[0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})|[a-z]{1,15}(?:[-.](?:[a-z]{1,15}|\d{1,4})){1,6}|[A-Z][A-Z0-9]{0,15}(?:[_-][A-Z0-9]{1,15}){1,6}|\$\d[\d,]{0,9}(?:\.\d{1,4})?(?:\/[A-Za-z]{1,12})?)$/;
+// Round 2: an env name's groups are letters only, and only the last may be a number, V + a number or letters + digits (`GH_TOKEN_2`, `DB_PASSWORD_V2`, `JWT-HS256`): a random key of capitals
+// and digits in groups (`ABCD1234-EFGH5678`, `VK7JG-NPHTM-C97JM-9MPGT-3V66T`, `HUNT3R_X9Q`) is none. shortcut: an all-letters name with a year (`ADMIN-2024`) is still kept.
+const NAMEISH = /^(?:--[a-z][a-z0-9]*(?:-[a-z0-9]+){0,8}|#(?:[0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})|[a-z]{1,15}(?:[-.](?:[a-z]{1,15}|\d{1,4})){1,6}|[A-Z]{2,15}(?:[_-][A-Z]{2,15}){0,5}[_-](?:[A-Z]{2,15}|V?\d{1,4}|[A-Z]{2,5}\d{1,4})|\$\d[\d,]{0,9}(?:\.\d{1,4})?(?:\/[A-Za-z]{1,12})?)$/;
 const cellVal = (label, w) => {
   if (w.length > 200 || /^\*{6,}$/.test(w)) return false;
   if (!/^(?:password|passwd|passphrase|passcode|pwd|pw|pin|pass)/i.test(label) && NAMEISH.test(w.replace(/^[(*_~]+/, '').replace(/[*_~.,;:)]+$/, ''))) return false;

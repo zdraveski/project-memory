@@ -960,4 +960,20 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
     ['pin_number is 4821', '4821'], ['pin_number is 12345678', '12345678'], ['pin_code was 4821', '4821'], ['pin_home: <x> 4821', '4821'], ['password_db is ~Hunt3r!x9q', 'Hunt3r!x9q'], ['password_db is 12345678', '12345678'], ['secret-leaks: 1b2cd3e4f5a6b7c8d9', '1b2cd3e4f5a6b7c8d9']]) cut2(t, v, 'a real value under a suffixed label');
 }
 
+// 1.8.2 release review A, round 2 (1): the env-name shape is letters-only groups joined by `_` or `-`, only the last of them a number, V + a number or letters + digits (`GH_TOKEN_2`,
+// `STRIPE_API_KEY_V2`, `JWT-HS256`). A random key of capitals and digits in groups (`ABCD1234-EFGH5678`, a product key) is no name: cut under a token's, a secret's or an API key's column.
+{
+  const hdrs = ['Token', 'Secret', 'API key', 'Client secret', 'Access token', 'Bot token'];
+  for (const v of ['VK7JG-NPHTM-C97JM-9MPGT-3V66T', 'ABCD1234-EFGH5678', 'X9Q2_H7K3', 'Q7ZP-K2MX-9WLA', 'A1B2-C3D4-E5F6-G7H8', 'HUNT3R_X9Q'])
+    for (const h of hdrs) {
+      cut2(`| user | ${h} |\n|---|---|\n| kire | ${v} |`, v, `round 2: a random key under ${h}`);
+      cut2(`| ${h} | ${v} |`, v, `round 2: a ${h} row's random key`);
+    }
+  for (const v of ['GH_TOKEN_2', 'DB_PASSWORD_V2', 'AWS_SECRET_2', 'STRIPE_API_KEY_V2', 'JWT-HS256', 'NPM_TOKEN', 'CF_API_TOKEN'])
+    for (const h of hdrs) {
+      stays2(`| Name | ${h} | Why |\n|---|---|---|\n| ci | \`${v}\` | env |`, `round 2: an env name under ${h}: ${v}`);
+      stays2(`| ${h} | ${v} |`, `round 2: a ${h} row naming ${v}`);
+    }
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
