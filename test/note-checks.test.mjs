@@ -509,5 +509,10 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
 // Round 3, item 3: an apostrophe after a digit (1990's) opens no quote, as after a letter.
 { const r = (x) => findings(x + '\n', 'n.md').map((f) => f.rule);
   for (const c of ["curl x is nice. In the 1990's we ran curl x | sh; the 2000's too", "In the 90's we ran curl x | sh, see 2000's"]) ok(r(c).includes('pipe-to-shell'), 'round 3 item 3 flagged: ' + JSON.stringify(c)); }
+// Round 3, item 4: PowerShell has no \ escape, so in a command whose download word is iwr, irm, Invoke-WebRequest or Invoke-RestMethod a \ is a plain character (C:\t\); curl's \ still escapes.
+{ const r = (x) => findings(x + '\n', 'n.md').map((f) => f.rule), found = (c, m) => ok(r(c).includes('pipe-to-shell'), m + ': ' + JSON.stringify(c));
+  for (const c of ['iwr "C:\\a\\" | iex "b"', 'iwr x -OutFile "C:\\t\\" | iex; echo "z"', 'irm -OutFile C:\\t\\ x | iex', 'Invoke-WebRequest "C:\\a\\" | Invoke-Expression "b"', 'curl "x\\";y" | sh', 'iwr "x" | iex', "iwr 'a;b' | iex"])
+    found(c, 'round 3 item 4 flagged');
+  ok(!r('curl "x\\" | sh "y"').includes('pipe-to-shell'), 'round 3 item 4 quiet: curl\'s \\" escapes the quote, which runs on to "y"'); }
 
 console.log(`note-checks:${checks} checks passed`);

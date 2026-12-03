@@ -59,9 +59,10 @@ const SPACES = /[ \t\n]*/y, ROW = /[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*){0,8}\|/y,
 // -e's/;//'), so the apostrophe of it's, Don't or 1990's opens nothing; $( opens up to the next ). A quote counts only if it closes. Where i opens a quote of s: the index of its closer, else -1.
 const LETTER = /[A-Za-z0-9]/;
 const opens = (s, i) => s[i] === '"' || (s[i] === "'" && (i === 0 || !LETTER.test(s[i - 1]) || s[i - 2] === '-')) || (s[i] === '$' && s[i + 1] === '(');
-const closer = (s, i) => {
+const closer = (s, i, plain) => {
   if (s[i] === "'") return s.indexOf("'", i + 1);
   if (s[i] === '$') return s.indexOf(')', i + 2);
+  if (plain) return s.indexOf('"', i + 1);
   for (let j = i + 1; j < s.length; j++) if (s[j] === '\\') j++; else if (s[j] === '"') return j;
   return -1;
 };
@@ -71,20 +72,27 @@ const closer = (s, i) => {
 // its closer is skipped: after the download word it is the download's argument, whatever it holds (curl "https://e/?wget;x" | sh). The first quote that finds no closer marks its kind
 // as closed for the rest of the line (no later one can close either). words is walked once and a quote's leading blanks are read once: linear. shortcut: a quote after a mention whose
 // command starts with another word (Use curl: "cd /tmp && curl x | sh") is skipped as an argument. On a table row (row), \| is a pipe: GFM escapes a cell's | so, and \|\| is ||.
+// PowerShell has no \ escape: in a command whose download word is iwr, irm or Invoke-* (ps), a \ is a plain character, inside " too (iwr "C:\a\" | iex).
 const LEAD = /\s*/y;
 const seps = (line, row) => {
-  const pipes = [], cuts = [], none = {}, shut = {}, words = [...line.matchAll(START)].map((m) => m.index);
+  const pipes = [], cuts = [], none = {}, shut = {}, found = [...line.matchAll(START)], words = found.map((m) => m.index), ps = found.map((m) => /^i/i.test(m[0]));
   for (let i = 0, w = 0, cmd = 0, paren = -1; i < line.length; i++) {
     let c = line[i];
-    if (c === '\\') { if (!row || line[i + 1] !== '|') { i++; continue; } c = line[++i]; }
+    if (c === '\\') {
+      while (w < words.length && words[w] < i) w++;
+      if (w > 0 && words[w - 1] >= cmd && ps[w - 1]) continue;
+      if (!row || line[i + 1] !== '|') { i++; continue; }
+      c = line[++i];
+    }
     if (c === '|') { const n = line[i + 1] === '|' ? 1 : row && line[i + 1] === '\\' && line[i + 2] === '|' ? 2 : 0; pipes.push([i, n + 1]); if (n) { cmd = i + n + 1; i += n; } continue; }
     if (c === ';' || (c === '&' && line[i + 1] === '&')) { if (c === '&') i++; cuts.push(i + 1); cmd = i + 1; continue; }
     if (none[c] || shut[c] === i || !opens(line, i)) continue;
-    const e = c === '$' && paren > i ? paren : closer(line, i); if (c === '$') paren = e;   // $( $( ... ): the next ) is found once
-    if (e === -1) { none[c] = true; continue; }
     while (w < words.length && words[w] < i) w++;
+    const own = w > 0 && words[w - 1] >= cmd;   // a download word stands before the quote in its command: words[w - 1], the nearest
+    const e = c === '$' && paren > i ? paren : closer(line, i, own && ps[w - 1]); if (c === '$') paren = e;   // $( $( ... ): the next ) is found once
+    if (e === -1) { none[c] = true; continue; }
     if (!(w < words.length && words[w] < e)) { i = e; continue; }
-    if (w > 0 && words[w - 1] >= cmd) { LEAD.lastIndex = i + (c === '$' ? 2 : 1); LEAD.exec(line); if (words[w] !== LEAD.lastIndex) { i = e; continue; } }
+    if (own) { LEAD.lastIndex = i + (c === '$' ? 2 : 1); LEAD.exec(line); if (words[w] !== LEAD.lastIndex) { i = e; continue; } }
     shut[c] = e;
   }
   return { pipes, cuts };
