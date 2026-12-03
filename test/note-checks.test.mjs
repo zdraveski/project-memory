@@ -514,5 +514,8 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
   for (const c of ['iwr "C:\\a\\" | iex "b"', 'iwr x -OutFile "C:\\t\\" | iex; echo "z"', 'irm -OutFile C:\\t\\ x | iex', 'Invoke-WebRequest "C:\\a\\" | Invoke-Expression "b"', 'curl "x\\";y" | sh', 'iwr "x" | iex', "iwr 'a;b' | iex"])
     found(c, 'round 3 item 4 flagged');
   ok(!r('curl "x\\" | sh "y"').includes('pipe-to-shell'), 'round 3 item 4 quiet: curl\'s \\" escapes the quote, which runs on to "y"'); }
+// Round 3, item 5: scan() stays fast on 1 MB lines of quotes read through (each starts with curl and holds a | and a ;), of \| on a table row and of \ in a PowerShell download.
+for (const c of ['"curl x | ;'.repeat(100000), '"curl" '.repeat(140000) + '| sh', '$(curl '.repeat(150000) + ')'.repeat(10) + '| sh', '| a | curl x ' + '\\| '.repeat(330000) + 'sh |', 'iwr ' + '\\"'.repeat(5e5) + ' | iex']) {
+  const t0 = performance.now(); scan(c); const ms = performance.now() - t0; ok(ms < 1000, 'round 3 item 5: ' + c.length + ' chars of ' + JSON.stringify(c.slice(0, 12)) + ' are fast (' + Math.round(ms) + ' ms)'); }
 
 console.log(`note-checks:${checks} checks passed`);
