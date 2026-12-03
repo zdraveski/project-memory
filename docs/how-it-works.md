@@ -1341,8 +1341,8 @@ Since 1.8.0, `enforce-hook.mjs` (the `PreToolUse` hook) reads the text of a
 Write or Edit of a `.md` note in a `memory` folder of the projects folder,
 before it is written. This is the one place the edit hook reads what Claude
 writes. It judges only what the edit adds, so a secret that is already in a note
-does not block an unrelated edit. A note is not refused for more hidden characters of a kind it
-already has; a new kind is still refused.
+does not block an unrelated edit. A note is not refused for hidden characters it already had; more of them, or a
+new kind, is refused.
 
 - **Refused:** a key, token or password (A01) and hidden characters (A02). The
   write does not happen and nothing is kept. The message names the rule and the

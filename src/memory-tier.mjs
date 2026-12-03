@@ -478,15 +478,14 @@ function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap
   // One that cannot be stat'ed (a dangling link) is left out, or the store was never stamped and re-tiered on every turn.
   const scan = (d) => new Map(readdirSync(d).filter((f) => f.endsWith('.md') && f !== 'handoff.md')
     .flatMap((f) => { try { return [[f, statSync(join(d, f))]]; } catch { return []; } }));
-  const fingerprint = (s) => new Date().toDateString() + JSON.stringify([...s].map(([f, st]) => [f, st.size, st.mtimeMs]));
+  const fingerprint = (s) => new Date().toDateString() + JSON.stringify([...s].map(([f, st]) => [f, st.size, st.mtimeMs]).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
   const seen = new Map();
   // The stamp: what the pass saw, with the index and archive as it left them. A note written while it ran is not in it, and
   // the next turn takes it up. An archive it made is a new name: the folder listed again, in its own order.
   // `idx`: the two as the pass left them, taken inside its lock; a stat after the lock is let go took in another session's edit.
   const stampAfter = (d, idx) => {
     const s = new Map(seen.get(d));
-    if (!s.has('MEMORY.md') || !s.has(ARCHIVE)) return fingerprint(scan(d));
-    for (const f of ['MEMORY.md', ARCHIVE]) s.set(f, idx?.[f] ?? statSync(join(d, f)));
+    for (const f of ['MEMORY.md', ARCHIVE]) idx?.[f] ? s.set(f, idx[f]) : s.delete(f);
     return fingerprint(s);
   };
   const todo = gated ? dirs.filter((d) => { try { seen.set(d, scan(d)); return readFileSync(stampOf(d), 'utf8') !== fingerprint(seen.get(d)); } catch { return true; } }) : dirs;

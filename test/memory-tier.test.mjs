@@ -2733,4 +2733,16 @@ rmSync(home, { recursive: true, force: true });
   r = await call(['--tidy', mem]);
   ok(/duplicate pointers dropped: a\.md/.test(r.stdout), `a pointer written in the gap after the lock is tidied by the next pass (got ${r.stdout.trim()})`);
 }
+// The same with no archive when the pass starts: the stamp must not list the folder after the lock either.
+{
+  const mem = store('proj-race2'), idx = join(mem, 'MEMORY.md');
+  note('proj-race2', 'c');
+  for (const f of ['a.md', 'MEMORY.md']) utimesSync(join(mem, f), tenMin, tenMin);
+  let wrote = false;
+  const after = (real) => (p, ...a) => { const v = real(p, ...a); if (!wrote && String(p).endsWith('.lock') && String(p).includes('proj-race2')) { wrote = true; writeFileSync(idx, readFileSync(idx, 'utf8') + '- [A again](a.md) — added by another session in the gap\n'); } return v; };
+  r = await swap('node:fs', 'rmdirSync', after, () => call(['--tidy', mem]));
+  ok(wrote && r.status === 0 && /pointers recovered: c\.md/.test(r.stdout), `fixture (no archive): the pass recovered c.md and another session wrote after the lock (got ${r.stdout.trim()})`);
+  r = await call(['--tidy', mem]);
+  ok(/duplicate pointers dropped: a\.md/.test(r.stdout), `no archive at the start: a pointer written in the gap is tidied by the next pass (got ${r.stdout.trim()})`);
+}
 console.log(`memory-tier: ${checks} checks passed`);
