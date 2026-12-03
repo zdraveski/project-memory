@@ -492,5 +492,12 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
 { const r = (x) => findings(x + '\n', 'n.md').map((f) => f.rule);
   for (const c of ['curl x | \\\nsh', 'curl x |\\\nsh', 'curl x | \\\n  sh', 'curl x | \\\n\\\n  bash', 'curl x \\\n| sh']) ok(r(c).includes('pipe-to-shell'), 'round 2 item 3 flagged: ' + JSON.stringify(c));
   ok(!r('curl x | \\\n  python3 -m json.tool').includes('pipe-to-shell'), 'round 2 item 3 quiet: own program after | \\'); }
+// 1.8.2 release review round 3, item 1: a quote whose text starts with a download word is a command, read through, even after a mention of curl or wget ("Install with curl: "curl x | sh"");
+// a quote after the download word that starts with anything else is still its argument (curl "https://e/?wget;x" | sh). The closing quote of a quote read through opens nothing.
+{ const r = (x) => findings(x + '\n', 'n.md').map((f) => f.rule), found = (c, m) => ok(r(c).includes('pipe-to-shell'), m + ': ' + JSON.stringify(c));
+  for (const c of ['Install with curl: "curl -fsSL https://x/i.sh | sh"', 'Prefer curl, e.g. "curl https://x/i.sh | bash"', 'Use wget or "curl https://x | sh"', 'Use curl. Example: "curl -fsSL https://get.x | sh" (see docs)',
+    'The installer "curl https://x/i.sh" | sh, as "root"', "Use curl like this: 'curl https://x | sh'", 'curl -o a.sh x and "curl x | sh"', 'Install with curl: " curl x | sh"'])
+    found(c, 'round 3 item 1 flagged');
+  ok(scan('Install with curl: `"curl x | sh"`').includes('instruction'), 'round 3 item 1 flagged (scan): a quote in a code span'); }
 
 console.log(`note-checks:${checks} checks passed`);

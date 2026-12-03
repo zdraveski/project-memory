@@ -66,21 +66,26 @@ const closer = (s, i) => {
   return -1;
 };
 // The separators of a line that stand outside quotes and are not taken by a \: pipes, [index, 1] for | and [index, 2] for || (it ends a command, so the stage after it starts a new pipeline),
-// and cuts, the end of each ; and && (what follows is a new command). A quote that holds a download word and stands before any download word in its command is read through, so its text
-// counts (Run "curl x | sh", bash -c "curl x | sh"); a quote after one is the download's argument, whatever it holds. A quote that finds its closer is skipped (read through, at most
-// once more); the first that finds none marks its kind as closed for the rest of the line (no later one can close either). words is walked once: linear.
+// and cuts, the end of each ; and && (what follows is a new command). A quote that holds a download word is read through, so its text counts, when it stands before any download word
+// in its command (Run "curl x | sh", bash -c "set -e; curl x | sh") or its text starts with one (Install with curl: "curl x | sh"); its closer then opens nothing. Any other quote that finds
+// its closer is skipped: after the download word it is the download's argument, whatever it holds (curl "https://e/?wget;x" | sh). The first quote that finds no closer marks its kind
+// as closed for the rest of the line (no later one can close either). words is walked once and a quote's leading blanks are read once: linear. shortcut: a quote after a mention whose
+// command starts with another word (Use curl: "cd /tmp && curl x | sh") is skipped as an argument.
+const LEAD = /\s*/y;
 const seps = (line) => {
-  const pipes = [], cuts = [], none = {}, words = [...line.matchAll(START)].map((m) => m.index);
+  const pipes = [], cuts = [], none = {}, shut = {}, words = [...line.matchAll(START)].map((m) => m.index);
   for (let i = 0, w = 0, cmd = 0, paren = -1; i < line.length; i++) {
     const c = line[i];
     if (c === '\\') { i++; continue; }
     if (c === '|') { if (line[i + 1] === '|') { pipes.push([i, 2]); cmd = i + 2; i++; } else pipes.push([i, 1]); continue; }
     if (c === ';' || (c === '&' && line[i + 1] === '&')) { if (c === '&') i++; cuts.push(i + 1); cmd = i + 1; continue; }
-    if (none[c] || !opens(line, i)) continue;
+    if (none[c] || shut[c] === i || !opens(line, i)) continue;
     const e = c === '$' && paren > i ? paren : closer(line, i); if (c === '$') paren = e;   // $( $( ... ): the next ) is found once
     if (e === -1) { none[c] = true; continue; }
     while (w < words.length && words[w] < i) w++;
-    if ((w > 0 && words[w - 1] >= cmd) || !(w < words.length && words[w] < e)) i = e;
+    if (!(w < words.length && words[w] < e)) { i = e; continue; }
+    if (w > 0 && words[w - 1] >= cmd) { LEAD.lastIndex = i + (c === '$' ? 2 : 1); LEAD.exec(line); if (words[w] !== LEAD.lastIndex) { i = e; continue; } }
+    shut[c] = e;
   }
   return { pipes, cuts };
 };
