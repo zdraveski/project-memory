@@ -126,15 +126,33 @@ const LABEL_SFX_RE = new RegExp(String.raw`^(${PLACEHOLDER_LABEL})(${LABEL_SFX})
 // 1.8.2 round 2: a digit suffix (`password2`, `secret1`) is a secret's too. The setting words are sfxOk's own (SETTING's and a tool's, a policy's or a counter's: `password_manager`, `secret_rotation`,
 // `token_budget`, `pin_retries`): SETTING itself also reads env names, where `PASSWORD_HASH=…` stays a secret. Round 3: a pattern's, a hasher's, a validator's or a rule's too (`PASSWORD_PATTERN`, Django's `PASSWORD_HASHERS`).
 const SFX_SETTING = new RegExp(String.raw`^(?:${SETTING.source.slice(4, -2)}|MANAGER|STORE|STORAGE|SOURCE|STATUS|METHOD|SCANNING|ROTATION|RESET|CHANGE|HASH|HASHING|BUDGET|WINDOW|BUCKET|REFRESH|RING|COST|USAGE|ATTEMPTS|RETRIES|MIN|MAX|MINLENGTH|MAXLENGTH|PATTERN|REGEX|HASHER|HASHERS|VALIDATOR|VALIDATORS|RULE|RULES)$`);
+// 1.8.2 release review C: under a suffixed or hyphenated label (`token-v2: 3f2a1b9`, `secret-leaks: 1b2cd3e`, `pin_code is 1.4.2`) four shapes are prose, not a secret: a commit's short sha (7 to 12 lowercase hex with
+// a letter in it, so a digit-only PIN is none), a version (`1.4.2`), an `N-word` (`4-digit`) and an absolute path of plain segments (`/reset/v2`). A bare label keeps its own rules; a symbol, a capital or a long value is a secret's.
+// Round 2: each shape had kept real passwords (`password-db: deadbeef42`, `secret-prod = 9-letmein`, `password_db is /Hunt3r/x9q`), so each is narrow now. The sha is git's short one, EXACTLY 7, and
+// never under a password's name (a PIN's is no sha either: digits). The `N-word` counts something (`4-digit`, `5-star`, `3-steps`), lowercase, and is no password's (a PIN's `4-digit` is kept: the
+// PIN rules want 4 to 8 digits). The path is read only when the label's last part names a place (`password_reset_link`, `token_ref`, `secret-dir`). The version is any label's.
+// `label` is the secret's word (`password`, `token`, `kennwort`), `sfx` the suffix after it (`_reset_link`, `-v2`, `Db`).
+const PW_WORD = /(?:pass(?:word|wd|phrase|code)?|pwd|psw|pw|passwort|kennwort|mot[ _]de[ _]passe|contrase[nñ]a|wachtwoord|senha|has[lł]o|heslo|salasana|jelsz[oó]|[sş]ifre|пароль|l[öo]senord|adgangskode|kodeord|パスワード|密码|密碼|비밀번호)$/i;
+const sfxProse = (v, label, sfx) => {
+  const pw = PW_WORD.test(label), pin = /pin$/i.test(label);
+  if (/^v?\d{1,4}(?:\.\d{1,4}){1,3}$/.test(v)) return true;
+  if (!pw && !pin && /^(?=\d*[a-f])[0-9a-f]{7}$/.test(v)) return true;
+  if (!pw && /^\d{1,3}-(?:digits?|chars?|characters?|letters?|words?|stars?|steps?|bytes?|bits?)$/.test(v)) return true;
+  return /^(?:LINK|URL|PATH|ROUTE|DIR|FILE|REF)$/.test(sfx.replace(/([a-z\d])([A-Z])/g, '$1_$2').toUpperCase().split(/[_-]/).filter(Boolean).at(-1) ?? '')
+    && /^\/[\w.-]{1,30}(?:\/[\w.-]{1,30}){1,6}\/?$/.test(v);
+};
 const sfxOk = (pre, v) => {
   const m = LABEL_SFX_RE.exec(pre), sfx = m?.[2];
   if (!sfx || /^\d{1,3}$/.test(sfx)) return true;
+  if (sfxProse(v, m[1], sfx)) return false;
   if (!/^[_-]/.test(sfx) && !(/^[A-Z]/.test(sfx) && /[a-z0-9]$/.test(m[1]))) return false;
   if (/^\d+$/.test(v) && !/^(?:password|passwd|passphrase|passcode|pwd|pw|pin|pass)$/i.test(m[1])) return false;
   return !SFX_SETTING.test((m[1] + sfx).replace(/ /g, '_').replace(/([a-z\d])([A-Z])/g, '$1_$2').toUpperCase().split(/[_-]/).filter(Boolean).at(-1));
 };
 // Round 2 (3b): a named secret's hyphenated suffix (`password-db: X`, new in 1.8.2) is a setting's when its last part is one (`secret-name`, `password-reset`), or when the value has no digit or symbol (`password-less: enabled`).
-const hyphened = (sx, v) => sx.includes('-') && (SFX_SETTING.test(sx.toUpperCase().split(/[_-]/).filter(Boolean).at(-1) ?? '') || !/[\d!@#$%^&*]/.test(v));
+// Round 2: `pre` (the label and what follows it) gives sfxProse the secret's word: the text before the suffix.
+const hyphened = (sx, v, pre) => sx.includes('-') && (SFX_SETTING.test(sx.toUpperCase().split(/[_-]/).filter(Boolean).at(-1) ?? '') || !/[\d!@#$%^&*]/.test(v)
+  || sfxProse(v, pre.slice(0, pre.toLowerCase().indexOf(sx.toLowerCase())), sx));
 // Round 2: a Markdown table read cell by cell (tableRow, tableHead in SECRETS). A label cell is a secret's word (a suffix read by sfxOk), after up to 4 words that are no function word (`Admin DB root password`,
 // not `Reset the password`), bold, in backticks or with a colon. A cell is split at a `|` that is not `\|` (a pipe inside a value). A value cell's FIRST token is judged by cellVal; when it is a value, every
 // token of that cell that is one is cut (`X (prod)`, `X<br>old: Y`). Skipped as no value: a schema type (`varchar(255)`), a grouped number, a hash or algorithm's name, a lowercase `a/b` (`k8s/db-creds`,
@@ -145,30 +163,47 @@ const TTYPE = /^[A-Za-z]+\(\d+(?:,\s?\d+)?\)$/;
 const TSKIP = /^(?:\d{1,3}(?:,\d{3})+|[a-z0-9.-]+\/[a-z0-9.-]+|[A-Z0-9]{2,10}(?:\+[A-Z0-9]{2,10})+|\d+(?:\.\d+)?(?:ms|[smhd])(?:\d+(?:ms|[smhd]))*|\d{1,3}[A-Za-z]{0,3}-\p{L}+|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:secret|credentials?|token|key)s?)$/u;
 const THASH = /^(?:md5|sha-?\d{1,3}|sha3-\d{3}|bcrypt|scrypt|argon2(?:id|i|d)?|pbkdf2(?:-sha\d{1,3})?|blake2[bs]?|crc32|hmac-sha\d{1,3}|[hre]s\d{3}|ed25519|x25519)$/i;
 // The label in a cell (marks and a closing colon off), or null. At the first cell any label; in a later one (a row's label after a name: `| user | password | X |`) not `pass` or `pw`, a CI table's words.
+const cellText = (c) => c.trim().replace(/^[*_`]{1,3}|[*_`]{1,3}$/g, '').replace(/:$/, '').replace(/[*_`]{1,3}$/, '');
 const cellLabel = (c, later) => {
   if (c.length > 100) return null;
-  const k = LABEL_CELL.exec(c.trim().replace(/^[*_`]{1,3}|[*_`]{1,3}$/g, '').replace(/:$/, '').replace(/[*_`]{1,3}$/, ''));
+  const k = LABEL_CELL.exec(cellText(c));
   if (!k || k[1].split(/[ _-]/).some((w) => FUNC.has(w.toLowerCase())) || !sfxOk(k[2], '') || (later && /^(?:pass|pw)$/i.test(k[2]))) return null;
   return k[2];
 };
+// Round 2 (3): what a label cell's column may hold besides a secret. A bare `Token` or `Design token` column is a design-token table's ('design': cellVal's NAME_DESIGN shapes are names); an
+// `Input token`/`Output token` column counts tokens ('count': a price, `$15.00/MTok`, is no secret). Any other label (Secret, API key, Access token, Bot token) is a secret's: only an env name is kept.
+// A bare `Secret` column is 'secret': a k8s Secret's name there is kept (cellVal); under `Client secret` it is a value.
+const cellKind = (c) => { const t = cellText(c); return /^(?:design[ _-])?token$/i.test(t) ? 'design' : /^(?:input|output|prompt|completion|cached?)[ _-]tokens?$/i.test(t) ? 'count' : /^(?:(?:k8s|kubernetes)[ _-])?secret$/i.test(t) ? 'secret' : ''; };
 // Round 3: digits only under a token's, a secret's or an API key's name are a count (`| Max token | 200000 |`), as `token: 200000` is in text and sfxOk has it for a suffixed name; under a password's or a PIN's they are one.
-const cellVal = (label, w) => {
+// 1.8.2 release review A: under a token's, a secret's or an API key's name a value shaped like a NAME is no secret (a design-token table: `| Token | Dark | Light |` / `--brand-2` / `#16E0FF`): a CSS custom property,
+// a hex colour, lowercase words joined by `-` or `.` with a number (`color-primary-500`, `navy-950`), an env-var name (`GH_TOKEN_2`, `JWT-HS256`), a price (`$15.00/MTok`). Every shape is letters, digits and its own
+// separators only (no `!@%^&*`), and a mixed-case or random value is none of them. Not under a password's or a PIN's name: a password of such a shape (`HUNT3R_X9Q`, `#16E0FF`) is still cut.
+// Round 2: an env name's groups are letters only, and only the last may be a number, V + a number or letters + digits (`GH_TOKEN_2`, `DB_PASSWORD_V2`, `JWT-HS256`): a random key of capitals
+// and digits in groups (`ABCD1234-EFGH5678`, `VK7JG-NPHTM-C97JM-9MPGT-3V66T`, `HUNT3R_X9Q`) is none. shortcut: an all-letters name with a year (`ADMIN-2024`) is still kept.
+// Round 2 (3): the env name under any of those labels; the design shapes (a CSS property, a hex colour, lowercase words with a number part) and a price only in a column cellKind calls 'design',
+// a price in a 'count' one too. Under `API key` a `--brand-2` or a `hunter-2` is a value. shortcut: under a bare Token a password shaped like a design name (`hunter-2`, `summer-2024`) is still kept.
+const NAME_ENV = /^[A-Z]{2,15}(?:[_-][A-Z]{2,15}){0,5}[_-](?:[A-Z]{2,15}|V?\d{1,4}|[A-Z]{2,5}\d{1,4})$/;
+const NAME_DESIGN = /^(?:--[a-z][a-z0-9]*(?:-[a-z0-9]+){0,8}|#(?:[0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})|(?=[a-z.-]{0,100}\d)[a-z]{1,15}(?:[-.](?:[a-z]{1,15}|\d{1,4})){1,6})$/;
+const NAME_PRICE = /^\$\d[\d,]{0,9}(?:\.\d{1,4})?(?:\/[A-Za-z]{1,12})?$/;
+const nameish = (n, kind) => NAME_ENV.test(n) || (kind === 'design' && NAME_DESIGN.test(n)) || (/^(?:design|count)$/.test(kind) && NAME_PRICE.test(n));
+const cellVal = (label, w, kind = '') => {
   if (w.length > 200 || /^\*{6,}$/.test(w)) return false;
+  if (!/^(?:password|passwd|passphrase|passcode|pwd|pw|pin|pass)/i.test(label) && nameish(w.replace(/^[(*_~]+/, '').replace(/[*_~.,;:)]+$/, ''), kind)) return false;
   const v = w.replace(/^[(*_~]+/, '').replace(/[*_~.,;:!?)]+$/, ''), bang = w.replace(/^[(*_~]+/, '').replace(/[*_~.,;:)]+$/, '');
   if (/^\d+$/.test(v) && !/^(?:password|passwd|passphrase|passcode|pwd|pw|pin|pass)/i.test(label)) return false;
   // `bang` keeps a closing `!` or `?`: it is a password's, so `p4ss/w0rd!` is no `a/b` shape and `hunt3r-x9q!` no k8s name (a closing stop, comma or bracket is still prose's).
   // Under a bare `secret` (a k8s Secret's column) a lowercase DNS name of hyphenated parts, one of them a word of 2 letters or more, is the Secret's name (`postgres-creds-v2`, `redis-2`; not a code
-  // or a key's piece, `1234-5678`, `4f9a-8b2c`). shortcut: `hunter-22` there is kept.
-  if (/^secret$/i.test(label) && /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(bang) && /(?:^|-)[a-z]{2,}(?=-|$)/.test(bang)) return false;
+  // or a key's piece, `1234-5678`, `4f9a-8b2c`). shortcut: `hunter-22` there is kept. Round 2 (3): the cell's column is a bare `Secret` (cellKind), not `Client secret`.
+  if (kind === 'secret' && /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(bang) && /(?:^|-)[a-z]{2,}(?=-|$)/.test(bang)) return false;
   return (v.length >= 6 || (/^pin(?:[_-]|\d|$)/i.test(label) && /^\d{4,8}$/.test(v))) && /[\d!@#$%^&*]/.test(v) && sfxOk(label, v) && !arg(v) && !code(v) && !LONENO.test(v) && !plain(v)
     && !TTYPE.test(v) && !TSKIP.test(bang) && !THASH.test(v) && !prose(v, '');
 };
 // A cell with its value tokens cut, or null when its first token is no value (a type over the whole cell, `decimal(10, 2)`, too).
-const cutCell = (label, c) => {
+const cutCell = (label, c, kind = '') => {
   const first = /[^\s`]+/.exec(c.split(/<br\s*\/?>/i)[0]);
-  if (TTYPE.test(c.trim()) || !first || !cellVal(label, first[0])) return null;
+  if (TTYPE.test(c.trim()) || !first || !cellVal(label, first[0], kind)) return null;
   return c.split(/(<br\s*\/?>)/i).map((seg, i) => (i % 2 ? seg : seg.replace(/[^\s`]+/g, (w) => {
-    if (!cellVal(label, w)) return w;
+    if (!cellVal(label, w, kind)) return w;
     const a = /^[(*_~]*/.exec(w)[0], z = /[*_~.,;:)]*$/.exec(w.slice(a.length))[0];   // round 3: a closing `!` or `?` is the value's, cut with it
     return `${a}[redacted]${z}`;
   }))).join('');
@@ -182,7 +217,7 @@ const tableRow = (m, lead, row) => {
   for (let j = i; j < Math.min(cells.length, i + 8); j++) {
     const t = cells[j].trim();
     if (!t || PH_CELL.test(t) || /^[A-Za-z]+(?: [A-Za-z]+){0,2}$/.test(t)) continue;
-    const out = cutCell(label, cells[j]);
+    const out = cutCell(label, cells[j], cellKind(cells[i - 1]));
     if (out === null) return m;
     cells[j] = out; return lead + cells.join('|');
   }
@@ -192,26 +227,44 @@ const tableRow = (m, lead, row) => {
 // (`| Column | Type |`) names none.
 // Round 3: every column (a row is read to its own last cell), and a GFM table with no leading pipe too (`user | password` / `---|---` / `kire | X`): its own rule reads the separator strictly, and wants as many
 // cells in it as in the header. A column is counted from each line's first cell, after a leading pipe or none; a row with no leading pipe is read for its own label too, as tableRow reads one (the row rule
-// wants the pipe). A piped header's rows are piped lines; a pipe-less header's are lines with a `|` (TROWS).
+// wants the pipe). A piped header's rows are piped lines; a pipe-less header's are lines with a `|` (FREE_ROW).
 const TLEAD = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8}/, QLEAD = /^[ \t]*(?:>[ \t]*){0,8}/;
-// A pipe-less table's rows: each a line with a `|`, up to one that starts a list item, a heading or a fence (a new block, its cells counted from the marker). The marker test is a lookahead, so the line is scanned once.
-const TROWS = String.raw`((?:(?![ \t]*(?:>[ \t]*){0,8}(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)|\`{3}|~{3}))[^\n|]*\|[^\n]*(?:\r?\n|$))+)`;
+// A pipe-less table's row: a line with a `|`, but not one that starts a list item, a heading or a fence (a new block, its cells counted from the marker). The marker test is a lookahead, so the line is scanned once.
+const FREE_ROW = /^(?![ \t]*(?:>[ \t]*){0,8}(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)|`{3}|~{3}))[^|]*\|/my;   // sticky: tested at a line's start, lastIndex reset in tableScan; `m`: `$` ends the line as it did in the one regex
+const PIPED_ROW = /^[ \t]*(?:>[ \t]*){0,8}\|/;
 const lineCells = (line, lead) => { const l = lead.exec(line)[0], b = line.slice(l.length); return [l, b, b.startsWith('|') ? 1 : 0]; };
 const ncells = (b) => b.trimEnd().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).length;
-const tableHead = (m, head, rows) => {
+const tableHead = (head, rows) => {
   const [h, sep] = head.split(/\r?\n/), [, hb, ho] = lineCells(h, TLEAD), hc = hb.split(/(?<!\\)\|/), cols = [];
-  if (!ho && ncells(hb) !== ncells(lineCells(sep, QLEAD)[1])) return m;
-  for (let k = ho; k < hc.length; k++) { const l = cellLabel(hc[k], true); if (l) cols.push([k - ho, l]); }
-  if (!cols.length && ho) return m;   // a piped table's rows the row rule has read
+  if (!ho && ncells(hb) !== ncells(lineCells(sep, QLEAD)[1])) return head + rows;
+  for (let k = ho; k < hc.length; k++) { const l = cellLabel(hc[k], true); if (l) cols.push([k - ho, l, cellKind(hc[k])]); }
+  if (!cols.length && ho) return head + rows;   // a piped table's rows the row rule has read
   return head + rows.replace(/[^\n]+/g, (line) => {
     let [l, b, o] = lineCells(line, QLEAD);
     if (!o) { const r = tableRow(null, '', `|${b}`); if (r !== null) b = r.slice(1); }
     if (!cols.length) return l + b;
     const cells = b.split(/(?<!\\)\|/);
-    for (const [k, lb] of cols) { if (k + o >= cells.length) break; if (!PH_CELL.test(cells[k + o].trim())) cells[k + o] = cutCell(lb, cells[k + o]) ?? cells[k + o]; }   // a row is read to its own last cell: linear
+    for (const [k, lb, kd] of cols) { if (k + o >= cells.length) break; if (!PH_CELL.test(cells[k + o].trim())) cells[k + o] = cutCell(lb, cells[k + o], kd) ?? cells[k + o]; }   // a row is read to its own last cell: linear
     return l + cells.join('|');
   });
 };
+// 1.8.2 release review B: the table's rows were a regex group repeated once per row (`(?:row)+`), so a 4 MB table of short rows overflowed the regex stack and redact() / holdsSecret() threw RangeError.
+// The header and separator stay one regex; the rows are walked line by line here (a line is read once: linear, any length, no row left unread). The object stands in a SECRETS entry's regex (String.replace calls its Symbol.replace).
+const tableScan = (headRe, rowRe) => ({
+  [Symbol.replace](s) {
+    let out = '', pos = 0;
+    headRe.lastIndex = 0;
+    for (let m; (m = headRe.exec(s));) {
+      const from = m.index + m[0].length;
+      let end = from;
+      while (end < s.length) { const nl = s.indexOf('\n', end), stop = nl < 0 ? s.length : nl; rowRe.lastIndex = 0; if (!rowRe.test(s.slice(end, stop))) break; end = nl < 0 ? s.length : nl + 1; }
+      if (end === from) { headRe.lastIndex = m.index + 1; continue; }   // no row: no table here (the next line may head one)
+      out += s.slice(pos, m.index) + tableHead(m[1], s.slice(from, end));
+      pos = headRe.lastIndex = end;
+    }
+    return pos ? out + s.slice(pos) : s;
+  },
+});
 // A placeholder `<pw>` and what may follow it: blanks, or a line break (the value on the next line).
 // Round 2 (item 5): in backticks too (`` pin: `<pin>` 4821 ``), and a colon may close it (`pin is <your pin>: 4821`).
 const PLACEHOLDER_TAIL = String.raw`["'\`]?<(?:[\w-]{1,40}|[A-Za-z][A-Za-z _-]{0,40})>["'\`]?:?(?:[ \t]+|[ \t]*\r?\n[ \t]*)`;
@@ -558,11 +611,11 @@ const SECRETS = [
   [/^([ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8})(\|[^\n]*)/gm, tableRow],
   // Round 3: every row to the table's end, a long one too: one pass, each line read at most twice (as a header, then as a separator). The header may open a list item (`- | user | password |`, the row
   // rule's lead), the lines under it indented or quoted. Its rows are piped: a line under it with no leading pipe is prose (shortcut: a piped table's pipe-less row, valid GFM, is not read).
-  [/^([ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8}\|[^\n]*\r?\n[ \t]*(?:>[ \t]*){0,8}(?:\|[ \t]*)?:?-[-:| \t]*\r?\n)((?:[ \t]*(?:>[ \t]*){0,8}\|[^\n]*(?:\r?\n|$))+)/gm, tableHead],
+  [tableScan(/^([ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8}\|[^\n]*\r?\n[ \t]*(?:>[ \t]*){0,8}(?:\|[ \t]*)?:?-[-:| \t]*\r?\n)/gm, PIPED_ROW)],
   // Round 3: a header with no leading pipe (`user | password`), under a real separator only: a run of `-` in each cell, a `|` between cells (`---` alone is a heading's underline).
-  [new RegExp(String.raw`^((?![ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8}\|)[^\n|]*\|[^\n]*\r?\n[ \t]*(?:>[ \t]*){0,8}(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*){1,64}(?:\|[ \t]*)?\r?\n)${TROWS}`, 'gm'), tableHead],
+  [tableScan(/^((?![ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8}\|)[^\n|]*\|[^\n]*\r?\n[ \t]*(?:>[ \t]*){0,8}(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*){1,64}(?:\|[ \t]*)?\r?\n)/gm, FREE_ROW)],
   // Named secrets (1.6.5): signing_key / signingKey, githubToken, dbPass, GITHUB_PAT. A named list, not every `*_key` (`sort_key`, `cache_key`).
-  [/((?:password|passwd|passphrase|passcode|secret|(?:signing|encryption|decryption|hmac|jwt|master|deploy|license|webhook|cipher)[ _-]?key|(?:github|gitlab|npm|slack|discord|bot|oauth|bearer|jwt|csrf|xsrf|deploy)[_-]?token|(?:github|gitlab|gh)[_-]?pat(?![a-z])|(?:db|database|admin|root|user|mysql|redis|smtp|mail|ftp|ssh|app|sql|pg)[_-]?pass(?![a-z])|(?:access|auth|refresh|api|session)[_-]?token|(?<!origin)(?:j|php|asp\.net_)?sess(?:ion)?[_-]?id|connect\.sid|(?:api|account|private|secret|preshared)[ _-]?key|identitytoken|registrytoken|access[ _-]key|(?:access|auth|subscription)key(?!name)|(?:auth|subscription)[ _-]key|sharedaccesskey(?!name)|key-data|(?<![A-Za-z0-9])pwd|(?<![A-Za-z0-9])(?:psw|salt)(?![a-z])|pw(?![a-z])|passwort|kennwort|mot[ _]de[ _]passe|contrase[nñ]a|wachtwoord|senha|has[lł]o|heslo|salasana|jelsz[oó]|[sş]ifre|пароль|токен|ключ|l[öo]senord|adgangskode|kodeord|パスワード|密码|密碼|비밀번호|(?<![A-Za-z0-9])(?<!(?:first|second|third|last|final|next|prev|previous|single|multi|one|two|each|every|proxy|by|over)_)pass(?![a-z]))([A-Za-z0-9_-]{0,40})(?:\[[\w.-]{0,40}\])*\\*["']?\]?(?:\*{1,3}|__)?\s{0,20}(?::=|[:=\uFF1A])(?:(?:\*{1,3}|__)(?=\s))?\s{0,20}(?:[|>][+-]?[ \t]*\r?\n[ \t]*|&\w{1,40}[ \t]+|\[[ \t]*(?=["']))?(?:(?:\\*["']){1,2}|\$'|\{)?)((?<=\\")(?:(?!\\")[^\n]){6,2000}(?=\\")|(?<=")(?![\r\n])(?:[^"\\]|\\.){6,2000}(?:"[ \t]*\+[ \t]*"(?:[^"\\]|\\.){0,2000})*(?=")|(?<=')[^'\n]{6,2000}(?=')|(?<=\{)[^}\n"':{]{6,500}(?=\})|`(?![\s`])[^`\n]{6,2000}`|(?![\w.-]{1,40}:(?:[ \t]+\S|[ \t]*\r?\n[ \t]+[\w.-]))(?:[^\s"',;]|[,;](?=[^\s"',;])){6,})/gi, (m, pre, sx, v, at, all) => (hyphened(sx, v) || pointer(v,/["'`{]$/.test(pre), all.slice(Math.max(0, at - 200), at), all.slice(at + m.length, at + m.length + 8)) || placeholder(v) || code(v, /["']\s*:\s*["']$/.test(pre) || /\b(?:self|this)\.$/.test(all.slice(Math.max(0, at - 5), at))) || cmdsub(v, all.slice(at + m.length)) || prose(v, all.slice(at + m.length)) || passNoun(all.slice(Math.max(0, at - 40), at + pre.length), v) || angled(v, all.slice(at + m.length, at + m.length + 200)) || (/(?<![\w-])pwd["']?\s*[:=]\s*$/i.test(pre) && /^(?:\/|~\/|[A-Za-z]:[\\/])(?:[A-Za-z_.-]+\d{0,3}|\d{1,6})(?:[\\/](?:[A-Za-z_.-]+\d{0,3}|\d{1,6}))+$/.test(v)) || ((/:\s*["']*$/.test(pre) || /(?:name|ref)["']?\]?\s*[:=]/i.test(pre)) && /^[a-z]+(?:-[a-z]+)*-(?:secret|credentials?|token|key)s?$/.test(v)) || (/токен|ключ/i.test(pre) && (/[а-яё]/i.test(v) || /^v?\d+(?:[./-]\d+)+$/.test(v))) ? m : `${pre}[redacted]`)],
+  [/((?:password|passwd|passphrase|passcode|secret|(?:signing|encryption|decryption|hmac|jwt|master|deploy|license|webhook|cipher)[ _-]?key|(?:github|gitlab|npm|slack|discord|bot|oauth|bearer|jwt|csrf|xsrf|deploy)[_-]?token|(?:github|gitlab|gh)[_-]?pat(?![a-z])|(?:db|database|admin|root|user|mysql|redis|smtp|mail|ftp|ssh|app|sql|pg)[_-]?pass(?![a-z])|(?:access|auth|refresh|api|session)[_-]?token|(?<!origin)(?:j|php|asp\.net_)?sess(?:ion)?[_-]?id|connect\.sid|(?:api|account|private|secret|preshared)[ _-]?key|identitytoken|registrytoken|access[ _-]key|(?:access|auth|subscription)key(?!name)|(?:auth|subscription)[ _-]key|sharedaccesskey(?!name)|key-data|(?<![A-Za-z0-9])pwd|(?<![A-Za-z0-9])(?:psw|salt)(?![a-z])|pw(?![a-z])|passwort|kennwort|mot[ _]de[ _]passe|contrase[nñ]a|wachtwoord|senha|has[lł]o|heslo|salasana|jelsz[oó]|[sş]ifre|пароль|токен|ключ|l[öo]senord|adgangskode|kodeord|パスワード|密码|密碼|비밀번호|(?<![A-Za-z0-9])(?<!(?:first|second|third|last|final|next|prev|previous|single|multi|one|two|each|every|proxy|by|over)_)pass(?![a-z]))([A-Za-z0-9_-]{0,40})(?:\[[\w.-]{0,40}\])*\\*["']?\]?(?:\*{1,3}|__)?\s{0,20}(?::=|[:=\uFF1A])(?:(?:\*{1,3}|__)(?=\s))?\s{0,20}(?:[|>][+-]?[ \t]*\r?\n[ \t]*|&\w{1,40}[ \t]+|\[[ \t]*(?=["']))?(?:(?:\\*["']){1,2}|\$'|\{)?)((?<=\\")(?:(?!\\")[^\n]){6,2000}(?=\\")|(?<=")(?![\r\n])(?:[^"\\]|\\.){6,2000}(?:"[ \t]*\+[ \t]*"(?:[^"\\]|\\.){0,2000})*(?=")|(?<=')[^'\n]{6,2000}(?=')|(?<=\{)[^}\n"':{]{6,500}(?=\})|`(?![\s`])[^`\n]{6,2000}`|(?![\w.-]{1,40}:(?:[ \t]+\S|[ \t]*\r?\n[ \t]+[\w.-]))(?:[^\s"',;]|[,;](?=[^\s"',;])){6,})/gi, (m, pre, sx, v, at, all) => (hyphened(sx, v, pre) || pointer(v,/["'`{]$/.test(pre), all.slice(Math.max(0, at - 200), at), all.slice(at + m.length, at + m.length + 8)) || placeholder(v) || code(v, /["']\s*:\s*["']$/.test(pre) || /\b(?:self|this)\.$/.test(all.slice(Math.max(0, at - 5), at))) || cmdsub(v, all.slice(at + m.length)) || prose(v, all.slice(at + m.length)) || passNoun(all.slice(Math.max(0, at - 40), at + pre.length), v) || angled(v, all.slice(at + m.length, at + m.length + 200)) || (/(?<![\w-])pwd["']?\s*[:=]\s*$/i.test(pre) && /^(?:\/|~\/|[A-Za-z]:[\\/])(?:[A-Za-z_.-]+\d{0,3}|\d{1,6})(?:[\\/](?:[A-Za-z_.-]+\d{0,3}|\d{1,6}))+$/.test(v)) || ((/:\s*["']*$/.test(pre) || /(?:name|ref)["']?\]?\s*[:=]/i.test(pre)) && /^[a-z]+(?:-[a-z]+)*-(?:secret|credentials?|token|key)s?$/.test(v)) || (/токен|ключ/i.test(pre) && (/[а-яё]/i.test(v) || /^v?\d+(?:[./-]\d+)+$/.test(v))) ? m : `${pre}[redacted]`)],
   // A passphrase of plain words after `password:` or `password =` (item 31): the whole run of words after the label, first word included, unless a function word makes it a sentence.
   [/(\b(?:pass(?:word|phrase|code)|passwd)\w{0,40}[ \t]{0,20}[:=][ \t]{0,20})((?:\[redacted\]|[A-Za-z]{2,})(?:[ \t,]+[A-Za-z0-9]+){1,11})(?=\.?[ \t]*(?:\r?\n|$))/gi, (m, pre, run) => (run.split(/[\s,]+/).some((w) => FUNC.has(w.toLowerCase()) || /^pass(?:word|wd|phrase|code)$/i.test(w)) ? m : `${pre}[redacted]`)],
   // A bare `token=` or `token:` whose value has a letter: a key, not a count.

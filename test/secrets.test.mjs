@@ -920,4 +920,83 @@ for (const [name, t] of [['dashes', '-'.repeat(4 << 20)], ['stars', '*'.repeat(4
 ok(redact('> - | user | password |\n  |---|---|\n  | a | Hunt3r!x9q |') === '> - | user | password |\n  |---|---|\n  | a | [redacted] |', 'round 3 review: quoted list header table still cut');
 ok(redact(`user | ${'c | '.repeat(30)}password\n${'---|'.repeat(31)}---\nkire | ${'x | '.repeat(30)}Hunt3r!x9q`).endsWith('[redacted]'), 'round 3 review: 32-column pipe-less table still cut');
 
+// 1.8.2 release review A: a design-token or name table is no secret's. A column named Token/Secret/API key holding a CSS custom property, a hex colour, a lowercase dotted or
+// hyphenated name with a number, an env-var name or a price is a name, kept; a real value of another shape in the same column is still cut.
+{
+  // Round 2 (3): the design shapes (a CSS property, a hex colour, a lowercase name with a number, a price) are kept only under a bare Token or Design token column, a price under an
+  // Input/Output token one too; under a secret's, an API key's or an access token's column only an env name is. The env names (and a price) are kept under every one of them.
+  const cases = [[['Token', 'Design token'], ['--brand-2', '#16E0FF', '#0AF', '#16E0FF80', 'color-primary-500', 'color.primary.500', '--space-4', 'navy-950', 'bg-900', 'step-1', '$15.00/MTok']],
+    [['Input token', 'Output token'], ['$15.00/MTok', '$0.30/MTok']],
+    [['Token', 'Design token', 'Input token', 'Secret', 'API key', 'Client secret', 'Access token', 'Bot token'], ['JWT-HS256', 'GH_TOKEN_2', 'DB_PASSWORD_V2', 'AWS_SECRET_2', 'STRIPE_API_KEY_V2']]];
+  for (const [hdrs, vals] of cases) for (const v of vals)
+    for (const h of hdrs) {
+      stays2(`| ${h} | Dark (neon) | Light | Why |\n|---|---|---|---|\n| \`${v}\` | \`${/_(?:TOKEN|SECRET|PASSWORD|KEY)/.test(v) ? 'x' : '#16E0FF'}\` | \`#0A7EA4\` | accent |`, `a name table's ${h} column: ${v}`);   // a name with TOKEN, SECRET, PASSWORD or KEY in it labels its row: a hex value beside it is that secret's (round 2: under any column, design or not)
+      stays2(`| Name | ${h} | Why |\n|---|---|---|\n| brand | \`${v}\` | accent |`, `a name table's second ${h} column: ${v}`);
+      stays2(`| ${h} | ${v} |`, `a ${h} row naming ${v}`);
+    }
+  stays2('| Token | Dark (neon) | Light | Why |\n|---|---|---|---|\n| `--brand-2` | `#16E0FF` | `#0A7EA4` | accent |\n| `--ink-1` | `#0B1020` | `#101828` | text |', 'the design-token table of a note');
+  // Real values in the same columns are still cut.
+  for (const [t, v] of [[`| Token | Value |\n|---|---|\n| ${GH} | x |`, GH], ['| API key | Note |\n|---|---|\n| sk-aB3dE5fG7hJ9kL1mN3pQ | x |', 'sk-aB3dE5fG7hJ9kL1mN3pQ'], ['| Secret | Note |\n|---|---|\n| aB3dE5fG7hJ9 | x |', 'aB3dE5fG7hJ9'],
+    ['| user | password |\n|---|---|\n| kire | HUNT3R_X9Q |', 'HUNT3R_X9Q'], ['| user | password |\n|---|---|\n| kire | #16E0FF |', '#16E0FF'], ['| Token | Why |\n|---|---|\n| Hunt3r!x9q | x |', 'Hunt3r!x9q']]) cut2(t, v, 'a real value in a token column');
+  // Round 2 (3): a design shape under a secret's column is its value. Under a bare Secret a lowercase hyphenated name is a k8s Secret's name (kept, cellVal's older rule), so those are tried elsewhere.
+  for (const [hdrs, vals] of [[['Secret', 'API key', 'Client secret', 'Access token', 'Bot token', 'Input token'], ['--brand-2', '#16E0FF', '#16E0FF80', 'color.primary.500', '--space-4']],
+    [['API key', 'Client secret', 'Access token', 'Bot token', 'Input token'], ['qwerty-1', 'letmein-99', 'hunter-2', 'summer-2024', 'correct-horse-battery-9', 'navy-950', 'step-1']],
+    [['Secret', 'API key', 'Access token'], ['$15.00/MTok']]])
+    for (const v of vals) for (const h of hdrs) {
+      cut2(`| user | ${h} |\n|---|---|\n| kire | ${v} |`, v, `round 2: a design shape under ${h}`);
+      cut2(`| ${h} | ${v} |`, v, `round 2: a ${h} row's design shape`);
+    }
+}
+
+// 1.8.2 release review B: the header-table rules read their rows as one regex group repeated per row, so a 4 MB table of short rows (`|` lines) threw RangeError from redact() and holdsSecret(). Rows are
+// walked line by line now: no throw, the same answer from both, in time, and a real row after millions of empty ones is still cut (no row left unread).
+for (const [name, head, row, tailRow] of [['piped', '| a | password |\n|---|---|\n', '|\n', '| kire | Hunt3r!x9q |\n'], ['quoted', '> | a | password |\n> |---|---|\n', '>|\n', '> | kire | Hunt3r!x9q |\n'], ['pipe-less', 'a | password\n---|---\n', '|\n', 'kire | Hunt3r!x9q\n'], ['pipe-less short rows', 'a | password\n---|---\n', 'x|\n', 'kire | Hunt3r!x9q\n']]) {
+  const body = row.repeat((4 << 20) / row.length);
+  for (const [what, t, secret] of [['empty rows', head + body, false], ['empty rows, then a real one', head + body + tailRow, true]]) {
+    let r, h, err = '';
+    const t0 = performance.now();
+    try { r = redact(t); h = holdsSecret(t); } catch (e) { err = String(e); }
+    const ms = performance.now() - t0;
+    ok(!err && h === (r !== t) && h === secret && (!secret || (r.endsWith('[redacted] |\n') || r.endsWith('[redacted]\n')) && !r.includes('Hunt3r')) && ms < 6000, `release review B: a 4 MB ${name} table of ${what} returns and agrees with holdsSecret (${err || `${ms.toFixed(0)} ms, held ${h}`})`);
+  }
+}
+// The row walk keeps the table's end: a block after the table is not a row, and a second table after the first is read.
+ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | token |\n|---|---|\n| y | Hunt3r!x8q |') === '| a | password |\n|---|---|\n| x | [redacted] |\n\ntext\n\n| b | token |\n|---|---|\n| y | [redacted] |', 'release review B: two tables in one text are both read');
+
+// 1.8.2 release review C: a suffixed or hyphenated label (`token-v2`, `secret-leaks`, `pin_code`) read a commit's short sha, a version, an `N-word` or a path as its value and refused a note.
+// Those four shapes are kept under a suffixed label (a bare label is unchanged); a real value of any other shape, a PIN and a long random one stay cut.
+{
+  for (const t of ['branch 1.8.2/secret-leaks: 1b2cd3e', 'token-v2: 3f2a1b9', 'pin_code is 4-digit', 'pin_code is 1.4.2', 'password_reset_link is /reset/v2', 'secret-leaks: 1b2cd3e', 'token_v2: 3f2a1b9', 'password-db: 1.4.2',
+    'secret_name is 5-star', 'token_ref is /etc/db.pw', 'pin_number is 2.0.1', 'api_key_prod: <k> 1b2cd3e', '| secret_name | 1b2cd3e |', '| user | secret-leaks |\n|---|---|\n| a | 1b2cd3e |']) stays2(t, 'a sha, version, N-word or path under a suffixed label');
+  for (const [t, v] of [['token_prod: ghx9Q2abcd', 'ghx9Q2abcd'], ['password_db is ghx9Q2abcd', 'ghx9Q2abcd'], ['token-prod: ghp1234567890abcd', 'ghp1234567890abcd'], ['password-db: 3F2A1B9C4D', '3F2A1B9C4D'], ['password_db is Hunt3r!x9q', 'Hunt3r!x9q'], ['secret-leaks: Hunt3r!x9q', 'Hunt3r!x9q'],
+    ['pin_number is 4821', '4821'], ['pin_number is 12345678', '12345678'], ['pin_code was 4821', '4821'], ['pin_home: <x> 4821', '4821'], ['password_db is ~Hunt3r!x9q', 'Hunt3r!x9q'], ['password_db is 12345678', '12345678'], ['secret-leaks: 1b2cd3e4f5a6b7c8d9', '1b2cd3e4f5a6b7c8d9']]) cut2(t, v, 'a real value under a suffixed label');
+}
+// Round 2 (2): the four shapes kept real passwords. A sha is exactly 7 lowercase hex with a letter, and none under a password's name; an `N-word` is a counting word
+// (`4-digit`, `5-star`), none under a password's name (a PIN's `4-digit` is still kept); a path only under a label whose last part names a place (`_link`, `_ref`, `_path`).
+{
+  for (const [t, v] of [['password-db: abc12345', 'abc12345'], ['password-db: deadbeef42', 'deadbeef42'], ['token_prod: 5f4dcc3b5a', '5f4dcc3b5a'], ['secret_key is a1b2c3d4e5', 'a1b2c3d4e5'],
+    ['password-db: 2-Hunter', '2-Hunter'], ['secret-prod = 9-letmein', '9-letmein'], ['password_db is /Hunt3r/x9q', '/Hunt3r/x9q'], ['token-v2: /S3cr3t.Pw/2024', '/S3cr3t.Pw/2024'],
+    ['token-v2 is 3f2a1b9c4d5e', '3f2a1b9c4d5e'], ['password_db = <x> 3f2a1b9', '3f2a1b9'], ['password-db: 1b2cd3e', '1b2cd3e'], ['token_prod: ghx9Q2abcd', 'ghx9Q2abcd']])
+    cut2(t, v, 'round 2: a password under a suffixed label');
+  for (const t of ['branch 1.8.2/secret-leaks: 1b2cd3e', 'token-v2: 3f2a1b9', 'pin_code is 4-digit', 'pin_code is 1.4.2', 'password_reset_link is /reset/v2', 'token_ref is /etc/db.pw', 'secret_name is 5-star',
+    'token_path is /var/run/x', 'secret-dir: /etc/ssl/private'])
+    stays2(t, 'round 2: a sha, version, counting word or path under a suffixed label');
+}
+
+// 1.8.2 release review A, round 2 (1): the env-name shape is letters-only groups joined by `_` or `-`, only the last of them a number, V + a number or letters + digits (`GH_TOKEN_2`,
+// `STRIPE_API_KEY_V2`, `JWT-HS256`). A random key of capitals and digits in groups (`ABCD1234-EFGH5678`, a product key) is no name: cut under a token's, a secret's or an API key's column.
+{
+  const hdrs = ['Token', 'Secret', 'API key', 'Client secret', 'Access token', 'Bot token'];
+  for (const v of ['VK7JG-NPHTM-C97JM-9MPGT-3V66T', 'ABCD1234-EFGH5678', 'X9Q2_H7K3', 'Q7ZP-K2MX-9WLA', 'A1B2-C3D4-E5F6-G7H8', 'HUNT3R_X9Q'])
+    for (const h of hdrs) {
+      cut2(`| user | ${h} |\n|---|---|\n| kire | ${v} |`, v, `round 2: a random key under ${h}`);
+      cut2(`| ${h} | ${v} |`, v, `round 2: a ${h} row's random key`);
+    }
+  for (const v of ['GH_TOKEN_2', 'DB_PASSWORD_V2', 'AWS_SECRET_2', 'STRIPE_API_KEY_V2', 'JWT-HS256', 'NPM_TOKEN', 'CF_API_TOKEN'])
+    for (const h of hdrs) {
+      stays2(`| Name | ${h} | Why |\n|---|---|---|\n| ci | \`${v}\` | env |`, `round 2: an env name under ${h}: ${v}`);
+      stays2(`| ${h} | ${v} |`, `round 2: a ${h} row naming ${v}`);
+    }
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
