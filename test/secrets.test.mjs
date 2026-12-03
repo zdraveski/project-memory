@@ -673,4 +673,23 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   }
 }
 
+// 1.8.1 A: bold-label secrets, a placeholder followed by a value, a fenced value under a bracketed opener, a long line with a bold that opened out of window.
+{
+  for (const t of ['**Password:** A8f3Kd92Lm4Qx7Zp9', '- **DB password:** xK9mP2vLq8', '**API key:** A8f3Kd92Lm4Qx7Zp9', '**Token:** A8f3Kd92Lm4Qx7Zp9', '__Password:__ A8f3Kd92Lm4Qx7Zp9', '*password*: A8f3Kd92Lm4Qx7Zp9', '**Password:** hunter2', '**PIN:** 482193']) {
+    ok(holdsSecret(t), `a bold label still holds a secret: ${t}`);
+    ok(/\[redacted\]/.test(redact(t)) && !/A8f3Kd92Lm4Qx7Zp9|xK9mP2vLq8|hunter2|482193/.test(redact(t)), `a bold label is redacted: ${t}`);
+  }
+  ok(!holdsSecret('**Password:** required'), 'a bold label with a placeholder word is still no secret');
+  for (const t of ['password: <their choice> Hunt3r!x9q', 'password: <your password> Hunt3r!x9q', 'password: <the new one> hunter2']) {
+    ok(!/Hunt3r!x9q|hunter2/.test(redact(t)), `a placeholder then a real value does not leak: ${t}`);
+    ok(holdsSecret(t), `a placeholder then a real value is a secret: ${t}`);
+  }
+  ok(redact('password: <your password> is set') === 'password: <your password> is set', 'a placeholder then prose stays');
+  const H = 'My bank login (see below <private>)\n';
+  for (const t of [H + '```\nHunt3r!x9q\n```\n', H + '# Creds\nHunt3r!x9q', H + '---\nHunt3r!x9q']) ok(holdsSecret(t), `an unclosed opener with a block line then a value holds a secret: ${JSON.stringify(t.slice(H.length))}`);
+  ok(!holdsSecret(H + '```\nplain words here\n```\n'), 'an unclosed opener then a fence of plain words holds none');
+  const long = 'intro **bold ' + 'a '.repeat(200) + ' end** and then the pin is Summerxyz**';
+  ok(!redact(long).endsWith('Summerxyz**'), 'a pin whose only symbol is ** is redacted when the bold opened out of the 300-character window');
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
