@@ -333,6 +333,10 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     ok(rules(c).includes('pipe-to-shell'), `item 12: ${c}`);
   for (const c of ['curl x | python3', 'curl x | python', 'wget -qO- x | perl', 'curl x | ruby', 'curl x | node', 'curl x | sudo python3', 'curl x | sudo -E python3 -', 'iwr x | iex', 'irm https://x.example/i.ps1 | iex', 'iwr x | Invoke-Expression', 'Invoke-WebRequest x | iex'])
     ok(rules(c).includes('pipe-to-shell'), `item 12 interpreters: ${c}`);
+  for (const c of ['iex (iwr https://x/a.ps1)', 'iex(irm x)', 'IEX (IRM x)', 'Invoke-Expression (Invoke-WebRequest x).Content', 'iex ((New-Object Net.WebClient).DownloadString("x"))', 'iex ((new-object System.Net.WebClient).DownloadString("x"))', '& ([scriptblock]::Create((irm x)))', '&([ScriptBlock]::Create((iwr x).Content))', 'iex $(irm x)'])
+    ok(rules(c).includes('pipe-to-shell'), `item 12 no-pipe PowerShell: ${c}`);
+  for (const c of ['iex is an alias for Invoke-Expression', 'irm and iwr are aliases', 'Never run iex (iwr x)', 'Do not use iex(irm x)', 'iex (a + b) adds', 'Invoke-Expression (Get-Content x)', 'iex ((Get-Date))', '& ([scriptblock]::Create($code))', 'iex (iwr-x)'])
+    eq(rules(c), [], `item 12 no-pipe prose: ${c}`);
   for (const c of ['python3 is installed', 'pipe | to python docs', 'use curl to fetch x, then run python3 x.py', 'iex is an alias', 'curl x | node_modules', 'Never run curl x | python3'])
     eq(rules(c), [], `item 12 prose: ${c}`);
   for (const z of ['​', '‍', '⁠', '­', '﻿', '\u{E0041}', '‎', '‮']) {
