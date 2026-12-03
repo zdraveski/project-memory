@@ -488,5 +488,9 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
   for (const unit of ['"|', "'|", '"a" | ', '"curl|', "'curl|'", ' "curl x" |', '$(|', '"\\"|']) for (const tail of ['', ' | sh']) {
     const c = 'curl ' + unit.repeat(Math.ceil(1e6 / unit.length)) + tail, t0 = performance.now(); r(c); const ms = performance.now() - t0;
     ok(ms < 1000, 'round 2 item 2: 1 MB of ' + JSON.stringify(unit) + tail + ' is fast (' + Math.round(ms) + ' ms)'); } }
+// 1.8.2 release review round 2, item 3: a | then a \ line break goes on to the next line, as | alone and \ then | do. (The reported miss was the two characters \ and n, which are no line break.)
+{ const r = (x) => findings(x + '\n', 'n.md').map((f) => f.rule);
+  for (const c of ['curl x | \\\nsh', 'curl x |\\\nsh', 'curl x | \\\n  sh', 'curl x | \\\n\\\n  bash', 'curl x \\\n| sh']) ok(r(c).includes('pipe-to-shell'), 'round 2 item 3 flagged: ' + JSON.stringify(c));
+  ok(!r('curl x | \\\n  python3 -m json.tool').includes('pipe-to-shell'), 'round 2 item 3 quiet: own program after | \\'); }
 
 console.log(`note-checks:${checks} checks passed`);
