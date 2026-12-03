@@ -572,7 +572,7 @@ const first = (r) => {
 const BELOW = /\n(?:[ \t\r]*\n)*[ \t]*([^\n]*)/y, MARK = /^(?:(?:[-*+]|\d+[.)])[ \t]+|>[ \t]*)+/;
 // A line below that starts a block of its own (a fence, a heading, a rule, a table rule) ends the read: no value is there. Round 4: an image or a link, a code span with code in it, and a token that is a version, a date, an issue
 // number, a tag, a link or a path to a file or folder are ordinary markdown, no value; so is a table row's `|`; and so is a token under 4 characters (`- step 2`, a lone `1.`; a PIN has 4), and letters with short numbers joined by `-`, `_` or `.` (`7-day`, `gpt-4`), and a slash word of letters (`Edit/Write`). shortcut: `Pa55/word.x`, a path-shaped value with an extension, passes, and so does a value of under 4 characters.
-const BLOCK = /^(?:`{3,}|~{3,}|#{1,6}[ \t]|(?:[-*_=][ \t]*){3,}$)/, TABLERULE = /^[|:\t -]+$/, LINK = /!?\[[^\]\n]*\]\([^)\n]*\)/g, SPAN4 = /`([^`\n]*)`/g;
+const BLOCK = /^(?:`{3,}|~{3,}|#{1,6}[ \t]|(?:[-*_=][ \t]*){3,}$)/, TABLERULE = /^[|:\t -]+$/, LINK = /!?\[[^\][\n]*\]\([^)\n]*\)/g, SPAN4 = /`([^`\n]*)`/g;
 // Round 5: a line that is ONE token or ONE code span (after its marker) is judged by the plain rule of round 2, as in 1.7.3: 4 or more characters with any character but letters and punctuation is a value (`Spring-24`, `admin_123`, `pw/Hunt3r.cfg`,
 // `Sup3r.Secret!`). Only a lone version, date, issue number, tag or URL is still no value (a lone link or image is cut out before). The markdown and prose exclusions above are for a line of more words only.
 const edge = (w) => w.replace(/^[*_~]+|[*_~.,;:!?)]+$/g, ''), LONENO = /^(?:v?\d+(?:\.\d+)+|\d{4}-\d{2}-\d{2}|#\d+|<\/?[A-Za-z][\w-]*\/?>|[A-Za-z][\w+.-]{1,10}:\/\/\S+)$/;
@@ -587,9 +587,10 @@ const valueBelow = (t, at) => {
   let r = false;
   for (let k = 0, pos = at; k < 2 && !r; k++) {
     BELOW.lastIndex = pos; const m = BELOW.exec(t); if (!m || !m[1]) break;
-    pos = BELOW.lastIndex; const line = m[1].trim(); if (BLOCK.test(line) || (TABLERULE.test(line) && line.includes('-'))) break;
-    const body = line.replace(MARK, ''), span = /^`([^`\n]*)`[.,;:!?)]*$/.exec(body), toks = span ? null : body.replace(LINK, ' ').split(/[\s|]+/).filter(Boolean);
-    r = span ? loneTok(span[1]) : toks.length === 1 ? loneTok(edge(toks[0])) : body.replace(LINK, ' ').replace(SPAN4, (x, v) => (/[\s(/.=]/.test(v) ? ' ' : v)).split(/[\s|]+/).some(valueTok);
+    // Round 5: only the first 300 characters of a line are read, before any pattern: a link pattern and a trim over a line of 70 KB of "[" took 17 s (a hook that times out is let through). shortcut: a value after the 300th character of its line is not seen.
+    pos = BELOW.lastIndex; const line = m[1].trim().slice(0, 300); if (BLOCK.test(line) || (TABLERULE.test(line) && line.includes('-'))) break;
+    const body = line.replace(MARK, ''), span = /^`([^`\n]*)`[.,;:!?)]*$/.exec(body), nolink = span ? '' : body.replace(LINK, ' '), toks = span ? null : nolink.split(/[\s|]+/).filter(Boolean);
+    r = span ? loneTok(span[1]) : toks.length === 1 ? loneTok(edge(toks[0])) : nolink.replace(SPAN4, (x, v) => (/[\s(/.=]/.test(v) ? ' ' : v)).split(/[\s|]+/).some(valueTok);
   }
   vbT = t; vbAt = at; vbR = r; return r;
 };

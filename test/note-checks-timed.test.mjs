@@ -75,4 +75,9 @@ for (const [what, make] of [['a line of 100,000 dashes then a letter below a men
 for (const [what, make] of [['a line below a mention of 100,000 hyphenated letters', (i) => `x (a b <private>)\n${'a-'.repeat(50000)}b c\nrun ${i}\n`], ['a line below a mention of 20,000 "a-1" words', (i) => `x (a b <private>)\n${'a-1 '.repeat(20000)}\nrun ${i}\n`],
   ['a line below a mention of 100,000 letters then a symbol', (i) => `x (a b <private>)\n${'a'.repeat(100000)}!\nrun ${i}\n`]]) {
   const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
-console.log(`note-checks-timed: ${checks} checks passed`);
+// Round 5: the line under a mention was scanned by a link pattern and a trim that went quadratic (70 KB of "[" took 17.4 s in the hook). 300 KB of each shape under a mention, in findings() and in adds().
+{ const best2 = (make, lim = 1000) => { let m = Infinity; for (let i = 0; i < 5 && m >= lim; i++) { const t = make(i), s = performance.now(); adds('', t, 'n.md'); m = Math.min(m, performance.now() - s); } return m; };
+  for (const [what, make] of [['300 KB of "["', (i) => `Bank login (see below <private>)\n${'['.repeat(300000)}\nrun ${i}\n`], ['300 KB of "[a]("', (i) => `Bank login (see below <private>)\n${'[a]('.repeat(75000)}\nrun ${i}\n`],
+    ['300 KB of dots and a letter', (i) => `Bank login (see below <private>)\n${'.'.repeat(300000)}a\nrun ${i}\n`], ['300 KB of "[a]("', (i) => `Bank login (see below <private>)\n- ${'[a]('.repeat(75000)}\nrun ${i}\n`], ['300 KB of "![" ', (i) => `Bank login (see below <private>)\n${'!['.repeat(150000)}\nrun ${i}\n`]]) {
+    const m = best(make); ok(m < 1000, `${what} below a mention in under 1 s (${m.toFixed(0)} ms)`); const n = best2(make); ok(n < 1000, `adds() on ${what} below a mention in under 1 s (${n.toFixed(0)} ms)`); } }
+console.log(`note-checks-timed:${checks} checks passed`);
