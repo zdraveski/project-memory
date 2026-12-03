@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.8.2 (2026-12-03)
+
 ## 1.8.1 (2026-12-03)
 
 A bug-fix release for 1.8.0: more ways of writing a password or token are caught, the write barrier has fewer gaps, doctor spots more broken installs, and `memory audit` is much faster on a long journal.
