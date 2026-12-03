@@ -744,4 +744,18 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   for (const t of ['pin: <your pin> see the vault', 'pin: <x> v1.2.3', 'pin: <x> 10.0.0.1', 'pin: <x> 2024-05-01', 'pin: <x> 2024.5.1', 'pin: <four digits> long', 'the pin is <four digits> long', 'pin: <x> 4821x', 'pin: <x>\n4821 is the code', 'pin: <x>\n**Note:** 4821', 'pin: <x> /etc/4821']) ok(redact(t) === t && !holdsSecret(t), `pin placeholder neighbour stays: ${JSON.stringify(t)}`);
 }
 
+// 1.8.2 L2: a Markdown table row whose first cell is a secret's label and a later cell holds the value (placeholder cells in between are skipped).
+{
+  const V = 'Hunt3r!x9q';
+  for (const t of [`| password | <pw> | ${V} |`, `| Password | \`<pw>\` | ${V} |`, `| password | ${V} | V |`, `| password | ${V} |`, `|password|${V}|`, `| **Password** | ${V} | prod |`, `| \`password\` | \`${V}\` |`, `| API key | <k> | <k2> | Ab12!cd34ef |`,
+    `| token | ghx9Q2abcd1234 | prod |`, `  | PIN | 4821 | home |`, `| pin | <p> | 4821 |`, `| passphrase | ${V}`, `| Passcode | <pw> | 482193 | owner |`, `- x\n| password | <pw> | ${V} |\n- y`, `| password | **${V}** | yes |`]) {
+    ok(!/Hunt3r!x9q|ghx9Q2abcd1234|Ab12!cd34ef|\b4821|482193/.test(redact(t)), `a table row's value cell is redacted: ${JSON.stringify(t)}`);
+    ok(holdsSecret(t), `a table row's value cell is a secret: ${JSON.stringify(t)}`);
+  }
+  // neighbours that stay: a header, a separator, ordinary words, a placeholder with no value, a policy table, a version, a date, an IP, a path, a link, a variable.
+  for (const t of ['| password | notes |', '| Password | Notes | Owner |', '|---|---|', '| password | <pw> | — |', '| password | <pw> |', '| password | rotated monthly | yes |', '| password | min 12 chars | 90 days |', '| password | required | yes |', '| password | n/a | 2024-05-01 |',
+    '| password | v1.2.3 | ok |', '| password | 10.0.0.1 | host |', '| password | /etc/shadow | file |', '| password | https://example.com/reset-1 | url |', '| password | <pw> | v1.2.3 |', '| password | <pw> | in the vault |', '| passwords | policy | 90 |',
+    '| password policy | 12 chars | strict-1 |', '| password | ${DB_PASS} | env |', '| password | **required** | yes |', '| password | <pw> | `$DB_PASS` |', '| pin | 2 | digits |', '| password | 90 | days |']) ok(redact(t) === t && !holdsSecret(t), `table neighbour stays: ${JSON.stringify(t)}`);
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
