@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.8.0 (2026-12-02): Notes you can trust
+## 1.8.0 (2026-12-03): Notes you can trust
 
 Notes get checked: Claude can no longer write a key, token, password or hidden characters into a note, and a new `memory audit` command checks the notes you already have.
 
@@ -21,11 +21,12 @@ Notes get checked: Claude can no longer write a key, token, password or hidden c
 
 ### Sharing a note
 
-- **`promote` refuses a note with a finding.** A key, token or password (as before), hidden characters or a clear order to the model (to ignore earlier instructions, to hide something from you, a role tag, or piping to a shell) keeps the note out of the shared store, which every project reads, unless you add `--force`. The message names the rule, never the text.
+- **`promote` refuses a note with a finding.** A key, token or password (as before), hidden characters or a clear order to the model (to ignore earlier instructions, to hide something from you, a role tag, or piping to a shell), in the note or in its name or description, keeps the note out of the shared store, which every project reads, unless you add `--force`. The message names the rule, never the text.
 
 ### Privacy
 
 - **The edit hook now reads the text written to memory files.** PRIVACY.md said the edit text was never read; that is no longer true for a note in a memory folder. The hook reads it only to refuse a secret or hidden characters, keeps nothing, and sends nothing anywhere. The README, PRIVACY.md and the security assessment say so, and say what the barrier does not see.
+- **What the journal and handoff blank out follows the same fixes.** The changes that let ordinary notes through also apply here: a few harmless phrases are no longer blanked, and a password written after a placeholder now is.
 
 ### Doctor
 
