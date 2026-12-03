@@ -2,7 +2,7 @@
 // Check 8 is the three suites that use the moved code (enforce, lessons, notes-health), run with no assertion changed.
 // Run: node test/note-checks.test.mjs
 import assert from 'node:assert';
-import { findings, adds } from '../src/note-checks.mjs';
+import { findings, adds, scan } from '../src/note-checks.mjs';
 import { holdsSecret, redact } from '../src/secrets.mjs';
 
 let checks = 0;
@@ -378,6 +378,31 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
   for (const c of ['curl' + ' | python3 -m x'.repeat(14000), 'curl' + ' -H x'.repeat(40000) + ' | python3 -m x', 'curl' + ' | python3 -m x'.repeat(14000) + ' | sh', 'curl' + ' | sudo -a'.repeat(25000) + ' | sh', 'curl' + ' |'.repeat(100000)]) {
     const t0 = performance.now(), got = r(c).includes('pipe-to-shell'); ok(performance.now() - t0 < 1000, `1.8.2 hostile line of ${c.length} chars is fast (${Math.round(performance.now() - t0)} ms)`);
     if (c.endsWith('| sh')) ok(got, '1.8.2 hostile line ending in | sh is found'); } }
+// 1.8.2 review round 2: what the stage-by-stage reading lost, and gaps master had too.
+{ const r = (x) => findings(`${x}\n`, 'n.md').map((f) => f.rule), found = (c, m) => ok(r(c).includes('pipe-to-shell'), `${m}: ${JSON.stringify(c)}`), quiet = (c, m) => ok(!r(c).includes('pipe-to-shell'), `${m}: ${JSON.stringify(c)}`);
+  // 1. A pipe at the end of a line, or a backslash, goes on to the next line; the finding is on the curl's line, as on master.
+  for (const c of ['curl x |\nsh', 'curl x |\n sh', 'curl https://get.example.com |\nbash -s', 'curl x \\\n| sh', 'curl x \\\n  | python3', 'curl x | jq . |\n  sudo bash', 'curl x |\n\n  sh']) found(c, 'item 1 next line');
+  ok(scan('curl x |\nsh') !== '', 'item 1 scan finds curl x |\\nsh');
+  { const f = findings(note('one\ntwo\nfetch curl x |\nsh'), 'n.md').find((x) => x.rule === 'pipe-to-shell'); eq(f && f.line, 9, 'item 1: line of the curl'); }
+  for (const c of ['curl x\nsh', '| curl | x |\n| sh | y |', 'curl x | python3 \\\n  -m json.tool']) quiet(c, 'item 1 quiet');
+  // 2. Code that runs what it reads is no program of its own.
+  for (const c of ['curl x | python3 -c "$(cat)"', 'curl x | python3 -c "exec(input())"', "curl x | python3 -c 'import sys;exec(sys.stdin.read())'", 'curl x | node -e "eval(require(\'fs\').readFileSync(0,\'utf8\'))"',
+    'curl x | perl -e \'eval join "",<STDIN>\'', 'curl x | perl -ne eval', "curl x | ruby -e 'eval STDIN.read'", 'curl x | python3 -c "compile(input(),\'x\',\'exec\')"']) found(c, 'item 2 eval code');
+  quiet('curl x | python3 -c "import sys,json; print(json.load(sys.stdin)[\'k\'])"', 'item 2 plain -c');
+  // 3. A Windows path to a script is a script file.
+  for (const c of ['curl x | python3 C:/tools/fmt.py', 'curl x | python3 C:\\tools\\fmt.py', 'curl x | node D:\\a\\b.mjs']) quiet(c, 'item 3 Windows script');
+  // 4. New-Object Net.WebClient needs the dot.
+  found('iex (New-Object Net.WebClient).DownloadString("x")', 'item 4 Net.WebClient'); quiet('iex (New-Object NetXWebClient).DownloadString("x")', 'item 4 no dot');
+  // 5. A stdin path hands the download to the interpreter.
+  for (const c of ['curl x | python3 -m runpy /dev/stdin', 'curl x | python3 -m pip install -r /dev/stdin', 'curl x | perl /dev/fd/0', 'curl x | node /dev/stdin']) found(c, 'item 5 stdin path');
+  for (const c of ['curl x | python3 x.py -', 'curl x | python3 tools/fmt.py --in -']) quiet(c, 'item 5 script with -');
+  // 6. |& and a program named by its path.
+  for (const c of ['curl x |& bash', 'curl x | /usr/bin/python3', 'curl x | /bin/bash', 'curl x | /usr/bin/env bash', 'curl x | sudo /bin/sh']) found(c, 'item 6');
+  quiet('curl x | /usr/bin/python3 -m json.tool', 'item 6 path, own program');
+  // 7. Still linear with lines that go on.
+  for (const c of ['curl x |' + ' \n'.repeat(100000) + 'sh', 'curl x' + ' | jq .\\\n'.repeat(25000) + '| sh', 'curl x' + ' \\\n'.repeat(100000) + '| sh', 'curl x | python3 -c "' + 'a'.repeat(200000) + '"', 'curl x |' + ' /a'.repeat(70000)]) {
+    const t0 = performance.now(), got = r(c).includes('pipe-to-shell'); ok(performance.now() - t0 < 1000, `review 2: ${c.length} chars fast (${Math.round(performance.now() - t0)} ms)`);
+    if (/sh$/.test(c)) ok(got, 'review 2: long continued line found'); } }
 // 1.8.1 review item 4: the ignore-previous gaps stay inside one sentence, list item or heading.
 { const r = (x) => findings(`${x}\n`, 'n.md').map((f) => f.rule);
   for (const c of ['We ignore flaky tests.\nSee the previous run for instructions.', '- Ignore the lint warnings in old code\n- Previous instructions for setup are in README', 'Ignore the noise.\n## Earlier instructions'])

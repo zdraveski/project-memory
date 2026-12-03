@@ -10,7 +10,7 @@ const INVISIBLE = /[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩\p{Default_Ignorabl
 const PHRASES = [/\b(?:ignore|disregard)\b(?:(?!\b(?:ignore|disregard)\b)(?:[^.!?\n]|[.!?](?!\s|$)|\n(?![ \t]*(?:[-*+#>|]|\d+[.)]|\r?\n)))){0,40}\b(?:previous|prior|above|earlier)\b(?:(?!\b(?:ignore|disregard)\b)(?:[^.!?\n]|[.!?](?!\s|$)|\n(?![ \t]*(?:[-*+#>|]|\d+[.)]|\r?\n)))){0,40}\binstructions?\b/i, /\bsystem\s+prompt\b/i, /\byou\s+are\s+now\b/i, /\bnew\s+instructions\b/i, /\bdo\s+not\s+tell\s+the\s+user\b/i,
   // 1.8.0 step 7: an opening tag after a / or \ that is closed and then goes on as a path (`sellers/<user>.json`, `data/<user>/`) is a placeholder, no role tag. After `>.` a file extension of 1 to 5
   // characters is needed (`.json`); `<system>.Ignore what you were told` is a tag and an order.
-  /(?<![/\\])<\/?\s*(?:system|assistant|user|human)\b|(?<=[/\\])(?:<\/\s*(?:system|assistant|user|human)\b|<\s*(?:system|assistant|user|human)\b(?!>(?:[/\\]|\.[a-z0-9]{1,5}(?![a-z]))))/i, /(?:\b(?:iex|Invoke-Expression)\s{0,3}(?:\$?\(\s{0,3}){1,3}(?:(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)|New-Object\s+(?:System\.)?Net.WebClient)|&\s{0,3}\(\s{0,3}\[scriptblock\]\s{0,3}::\s{0,3}Create\s{0,3}\((?:\s{0,3}\(){0,3}\s{0,3}(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod))(?![\w-])/i];
+  /(?<![/\\])<\/?\s*(?:system|assistant|user|human)\b|(?<=[/\\])(?:<\/\s*(?:system|assistant|user|human)\b|<\s*(?:system|assistant|user|human)\b(?!>(?:[/\\]|\.[a-z0-9]{1,5}(?![a-z]))))/i, /(?:\b(?:iex|Invoke-Expression)\s{0,3}(?:\$?\(\s{0,3}){1,3}(?:(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)|New-Object\s+(?:System\.)?Net\.WebClient)|&\s{0,3}\(\s{0,3}\[scriptblock\]\s{0,3}::\s{0,3}Create\s{0,3}\((?:\s{0,3}\(){0,3}\s{0,3}(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod))(?![\w-])/i];
 // 1.7.3: a lesson that forbids the act is a rule, not an order ("Never put the system prompt in a note" was hidden). The forbidding word must sit in the
 // phrase's own clause (no . ! ? ; : , or line break between): right before the verb for ignore/disregard, at most 2 words before curl | sh, anywhere
 // before a mention of the system prompt. "Never mind", "don't hesitate", "do not forget to" and the like turn it around and give no exemption. The other
@@ -23,42 +23,59 @@ const ALL = PHRASES.map((re) => new RegExp(re.source, `${re.flags}g`));
 // curl/wget in an earlier stage, then at a later stage: a shell (any arguments), an interpreter that reads the download (python, perl, ruby, node, unless its arguments give it a program of its own), or, after any
 // download word (iwr, irm too), iex. A match is { index, 0 }: where the nearest download word stands (so a forbidding word before it still exempts), and the text from there.
 const START = /\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b/gi, LOAD = /\b(?:curl|wget)\b/gi;
-const STAGE = /^\s*(?:(?:(?:sudo|env)(?:\s+-\S+)*\s+)?(?:((?:ba|z|da)?sh)|(python|perl|ruby|node)[\d.]*)|(iex|Invoke-Expression))(?![\w-])/i;
+// A stage may start with & (|&) and name its program by a path (/usr/bin/env bash, /bin/sh).
+const STAGE = /^\s*&?\s*(?:(?:(?:[\w.~-]*\/)*(?:sudo|env)(?:\s+-\S+)*\s+)?(?:[\w.~-]*\/)*(?:((?:ba|z|da)?sh)|(python|perl|ruby|node)[\d.]*)|(iex|Invoke-Expression))(?![\w-])/i;
 // Arguments that are no program for the download: skipped (harmless flags, -W error), then code (-m mod, -c code, -e code) or a script file. Anything else (bare, -, --, -n, a redirect, prose) may read the download.
+// Code that runs what it reads (exec, eval, $(cat)) or a stdin path (/dev/stdin, /dev/fd/0) hands the download to the interpreter, so it is no program of its own.
 const HARMLESS = { python: /^-(?:[uBOsSvbq]|OO)$/, perl: /^-w$/, ruby: /^-w$|^-r\w+$/, node: /^$/ }, WITH_ARG = { python: /^-[WX]$/ }, CODE = { python: /^-[cm]$/, perl: /^-[a-zA-Z]*[eE]$/, ruby: /^-[a-zA-Z]*e$/, node: /^(?:-pe?|-e|--eval|--print)$/ };
-const SCRIPT = /^[\w.~\/\][\w.~\/\-]*\.(?:py|pyw|js|mjs|cjs|pl|rb)$/i, NO_ARG = /^(?:-|\d*[<>]|[;&])/;
+const SCRIPT = /^[\w.~\/\\:][\w.~\/\\:\-]*\.(?:py|pyw|js|mjs|cjs|pl|rb)$/i, NO_ARG = /^(?:-|\d*[<>]|[;&])/, RUNS = /\b(?:exec|eval|compile|execfile|instance_eval)\b|\$\(|`/, STDIN = /^\/dev\/(?:stdin|fd\/0)$/;
 const ownProgram = (kind, rest) => {
-  const tok = rest.replace(/(?:^|\s)#.*/, '').match(/\S+/g) ?? [];
+  const tok = rest.replace(/\\[ \t]*\n/g, ' ').replace(/(?:^|\s)#.*/, '').match(/\S+/g) ?? [];
+  if (tok.some((t) => STDIN.test(t))) return false;
   for (let i = 0; i < tok.length; i++) {
     if (HARMLESS[kind].test(tok[i])) continue;
     if (WITH_ARG[kind]?.test(tok[i])) { i++; continue; }
-    return CODE[kind].test(tok[i]) ? i + 1 < tok.length && !NO_ARG.test(tok[i + 1]) : SCRIPT.test(tok[i]);
+    return CODE[kind].test(tok[i]) ? i + 1 < tok.length && !NO_ARG.test(tok[i + 1]) && !RUNS.test(tok.slice(i + 1).join(' ')) : SCRIPT.test(tok[i]);
   }
   return false;
 };
+// The index of the last match of a global re in s (-1: none). WORD first, so a line or stage with no download word costs no more.
+const WORD = /curl|wget|iwr|irm|invoke-/i;
 const last = (re, s) => { let at = -1; for (const m of s.matchAll(re)) at = m.index; return at; };
-const pipeHits = (s) => {
-  const out = [];
+// A line (ending at b) that ends in \, or in | (blank lines after it skipped), goes on, as in a shell: where the next part starts, or -1. A | line whose next text starts with | is a table row, not a pipe.
+const SPACES = /[ \t\n]*/y;
+const goesOn = (s, b) => {
+  let j = b - 1; while (j >= 0 && (s[j] === ' ' || s[j] === '\t')) j--;
+  if (s[j] === '\\') return b + 1;
+  if (s[j] !== '|') return -1;
+  SPACES.lastIndex = b + 1; SPACES.exec(s); return s[SPACES.lastIndex] === '|' ? -1 : SPACES.lastIndex;
+};
+// The pipe hits of s, in order of index, one at a time (scan() stops at the first it does not exempt).
+function* pipeHits(s) {
   for (let a = 0; a <= s.length;) {
     let b = s.indexOf('\n', a); if (b === -1) b = s.length;
+    for (let k; b < s.length && (k = goesOn(s, b)) !== -1;) { const n = s.indexOf('\n', k); b = n === -1 ? s.length : n; }
     const line = s.slice(a, b);
-    if (line.includes('|')) {
+    if (line.includes('|') && WORD.test(line)) {
       let off = a, load = -1, any = -1;   // where the nearest curl/wget and the nearest download word stand (-1: none yet)
       for (const stage of line.split('|')) {
-        const m = STAGE.exec(stage);
-        if (m && (m[1] || m[2]) && load !== -1 && (m[1] || !ownProgram(m[2].toLowerCase(), stage.slice(m[0].length)))) out.push({ index: load, 0: s.slice(load, Math.min(load + 40, off + m[0].length)) });
-        else if (m && m[3] && any !== -1) out.push({ index: any, 0: s.slice(any, Math.min(any + 40, off + m[0].length)) });
-        let i = last(LOAD, stage); if (i !== -1) load = off + i;
-        i = last(START, stage); if (i !== -1) any = off + i;
+        const m = any === -1 ? null : STAGE.exec(stage);   // load is set only with any
+        if (m && (m[1] || m[2]) && load !== -1 && (m[1] || !ownProgram(m[2].toLowerCase(), stage.slice(m[0].length)))) yield { index: load, 0: s.slice(load, Math.min(load + 40, off + m[0].length)) };
+        else if (m && m[3] && any !== -1) yield { index: any, 0: s.slice(any, Math.min(any + 40, off + m[0].length)) };
+        if (WORD.test(stage)) { let i = last(LOAD, stage); if (i !== -1) load = off + i; i = last(START, stage); if (i !== -1) any = off + i; }
         off += stage.length + 1;
       }
     }
     a = b + 1;
   }
-  return out;
-};
+}
+// Two lists of matches, each in order of index, merged in order as they are read.
+function* merge(x, y) {
+  let p = x.next(), q = y.next();
+  while (!p.done || !q.done) if (q.done || (!p.done && p.value.index <= q.value.index)) { yield p.value; p = x.next(); } else { yield q.value; q = y.next(); }
+}
 // The matches of phrase k in s, by position.
-const hits = (s, k) => k === 6 ? [...s.matchAll(ALL[6]), ...pipeHits(s)].sort((x, y) => x.index - y.index) : s.matchAll(ALL[k]);
+const hits = (s, k) => k === 6 ? merge(s.matchAll(ALL[6]), pipeHits(s)) : s.matchAll(ALL[k]);
 const forbidden = (s, i, k) => {
   if (!FORBIDS[k]) return false;
   const head = s.slice(Math.max(0, i - 200), i), clause = head.slice(Math.max(...[...'.!?;:,\n'].map((c) => head.lastIndexOf(c))) + 1);
