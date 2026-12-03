@@ -670,6 +670,9 @@ ok(gitWhy({ code: 'ENOENT', syscall: 'unlink', message: "ENOENT: no such file or
   const was = process.platform, setPlatform = (v) => Object.defineProperty(process, 'platform', { value: v, configurable: true });
   setPlatform('linux');
   try { ok(same(join(home, 'Aa'), join(home, 'Aa')) && !same(join(home, 'Aa'), join(home, 'aA')), 'two paths in another case are two folders off Windows'); } finally { setPlatform(was); }
+  // 1.8.1: macOS folds case like Windows (foldCase), so two paths in another case are one folder there.
+  setPlatform('darwin');
+  try { ok(same(join(home, 'Aa'), join(home, 'aA')), 'macOS: two paths in another case are one folder'); } finally { setPlatform(was); }
 
   // sleep() waits.
   { const t0 = Date.now(); sleep(80); ok(Date.now() - t0 >= 60, `sleep(80) sleeps (${Date.now() - t0} ms)`); }

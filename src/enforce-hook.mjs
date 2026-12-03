@@ -54,7 +54,7 @@ async function barrier(input) {
     const { projectsRoot, same, memoryOff } = await import('./store.mjs'), { isOff } = await import('./privacy.mjs');
     const { dirname, basename } = await import('node:path'), fs = await import('node:fs');
     const name = basename(typed.replace(/\\/g, '/')), parent = dirname(resolve(typed)), fold = (s) => process.platform === 'linux' ? s : s.toLowerCase();
-    if (/^(?:handoff|journal)\.md$/i.test(name)) return null;
+    if (/^(?:handoff|journal)\.md$/.test(fold(name))) return null; // case-exact on Linux: Handoff.md there is an ordinary note
     // A store is `<projects>/<folder>/memory`. As typed first; else by real path (a link, or a case the typed path got wrong on a case-blind disk).
     let store = fold(basename(parent)) === 'memory' && same(dirname(dirname(parent)), projectsRoot()) ? parent : null;
     if (!store) try { const real = fs.realpathSync.native(parent); if (fold(basename(real)) === 'memory' && fold(dirname(dirname(real))) === fold(fs.realpathSync.native(projectsRoot()))) store = real; } catch {}
@@ -92,11 +92,15 @@ try {
     if (bar?.say) await emit({ additionalContext: bar.say });
   } else if (edit) {
     T.name('lesson');
-    const { onEdit, EDIT_MS } = await import('./lessons.mjs'); // inside the try: a missing sibling file fails open
-    T.mark('load');
-    const { say, shown } = onEdit(input, { deadline: t0 + EDIT_MS });
-    T.mark('look');
-    T.shown(shown.length);
+    let say = '';
+    try { // a lessons.mjs that is missing or throws loses the lessons, not the barrier's warning
+      const { onEdit, EDIT_MS } = await import('./lessons.mjs');
+      T.mark('load');
+      const r = onEdit(input, { deadline: t0 + EDIT_MS });
+      say = r.say;
+      T.mark('look');
+      T.shown(r.shown.length);
+    } catch {}
     T.tag('PreToolUse');
     const both = [bar?.say, say].filter(Boolean).join('\n');
     if (both) await emit({ additionalContext: both });
