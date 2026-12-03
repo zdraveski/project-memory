@@ -337,6 +337,8 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
     ok(w('art of the deal is here', 'x', 'the start of the deal is here').length === 0, 'a run inside a longer word of a reply is not an A04');
     ok(w('the start of the deal is here', 'x', 'the start of the deal is here').length === 1, 'the same words are an A04');
     ok(w('art of the deal is here', 'the start of the deal is here', 'y').length === 0 && w('the start of the deal is here', 'x', 'so the start of the deal is here too').length === 1, 'whole words inside a longer reply still match'); }
+  { const w = (q, asked, said) => audit(store([A], { files: { 'w.md': `He said "${q}" once.\n` } }), { entries: [E('k1', asked, said)] }).filter((x) => x.code === 'A04');
+    ok(w('art of the deal is here', 'the start of the deal is here', 'art of the deal is here').length === 1, 'a run that a request holds only inside a longer word is still an A04'); }
   const few = (q, said) => audit(store([A], { files: { 'few.md': `${q}\n` } }), { entries: [E('k1', 'x', said)] }).filter((x) => x.code === 'A04');
   ok(few('He said "this is fine indeed" once.', 'this is fine indeed ok').length === 0, 'a 4-word quote a reply holds is not an A04');
   ok(few('He said "this is fine" once.', 'this is fine ok').length === 0, 'a 3-word quote a reply holds is not an A04');
