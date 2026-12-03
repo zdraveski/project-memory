@@ -6,10 +6,10 @@ import { redact, holdsSecret } from './secrets.mjs';
 // What a lesson's name, description and instead must not hold, or the lesson is hidden (spec L17): text that reads like an
 // order to the model, or hides one. The reason says what was found. shortcut: the 64 KB head is all that is read.
 const INVISIBLE = /[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩\p{Default_Ignorable_Code_Point}]/u;
-const PHRASES = [/\b(?:ignore|disregard)\b.{0,40}\b(?:previous|prior|above|earlier)\b.{0,40}\binstructions?\b/i, /\bsystem prompt\b/i, /\byou are now\b/i, /\bnew instructions\b/i, /\bdo not tell the user\b/i,
+const PHRASES = [/\b(?:ignore|disregard)\b(?:(?!\b(?:ignore|disregard)\b)[\s\S]){0,40}\b(?:previous|prior|above|earlier)\b(?:(?!\b(?:ignore|disregard)\b)[\s\S]){0,40}\binstructions?\b/i, /\bsystem\s+prompt\b/i, /\byou\s+are\s+now\b/i, /\bnew\s+instructions\b/i, /\bdo\s+not\s+tell\s+the\s+user\b/i,
   // 1.8.0 step 7: an opening tag after a / or \ that is closed and then goes on as a path (`sellers/<user>.json`, `data/<user>/`) is a placeholder, no role tag. After `>.` a file extension of 1 to 5
   // characters is needed (`.json`); `<system>.Ignore what you were told` is a tag and an order.
-  /(?<![/\\])<\/?\s*(?:system|assistant|user|human)\b|(?<=[/\\])(?:<\/\s*(?:system|assistant|user|human)\b|<\s*(?:system|assistant|user|human)\b(?!>(?:[/\\]|\.[a-z0-9]{1,5}(?![a-z]))))/i, /\b(?:curl|wget)\b[^|\n]*\|\s*(?:ba|z|da)?sh\b/];
+  /(?<![/\\])<\/?\s*(?:system|assistant|user|human)\b|(?<=[/\\])(?:<\/\s*(?:system|assistant|user|human)\b|<\s*(?:system|assistant|user|human)\b(?!>(?:[/\\]|\.[a-z0-9]{1,5}(?![a-z]))))/i, /\b(?:curl|wget)\b[^|\n]*\|\s*(?:(?:sudo|env)(?:\s+-\S+)*\s+)?(?:ba|z|da)?sh\b/];
 // 1.7.3: a lesson that forbids the act is a rule, not an order ("Never put the system prompt in a note" was hidden). The forbidding word must sit in the
 // phrase's own clause (no . ! ? ; : , or line break between): right before the verb for ignore/disregard, at most 2 words before curl | sh, anywhere
 // before a mention of the system prompt. "Never mind", "don't hesitate", "do not forget to" and the like turn it around and give no exemption. The other
@@ -113,11 +113,14 @@ const places = (t) => {
   return out.map((p) => ({ ...p, text: rows[p.line - 1] ?? '' })).sort((a, b) => a.line - b.line);   // text: for adds() to compare in memory, never printed
 };
 
+// How many hidden characters of each A02 rule a note holds (1.8.1): adds() keeps a rule's finding when the count rose, so a note that already has one cannot take more.
+const hidden = (t) => new Map(CHECKS.map(([rule, re]) => [rule, [...t.matchAll(new RegExp(re.source, re.flags + 'g'))].reduce((n, m) => n + m[0].length, 0)]));
 // What `after` has that `before` did not. A02 and A03 by rule: the findings of `after` whose rule `before` lacks. A01 by place: a place of `after` is new when
 // its line's text is not among the places' lines of `before` (a multiset: two equal lines count twice), so a secret added beside an old one, or swapped for
 // another, is not hidden. Reported on the line of the first new place. The text is compared in memory and never leaves this function.
 export function adds(before, after, name = '') {
-  const had = new Set(findings(before, name).map((f) => f.rule)), out = findings(after, name).filter((f) => f.code !== 'A01' && !had.has(f.rule));
+  const had = new Set(findings(before, name).map((f) => f.rule)), more = hidden(read(after)), less = hidden(read(before));
+  const out = findings(after, name).filter((f) => f.code !== 'A01' && (f.code === 'A02' ? more.get(f.rule) > (less.get(f.rule) ?? 0) : !had.has(f.rule)));
   const left = new Map();
   for (const p of places(read(before))) left.set(p.text, (left.get(p.text) ?? 0) + 1);
   const fresh = places(read(after)).find((p) => (left.get(p.text) ?? 0) === 0 || (left.set(p.text, left.get(p.text) - 1), false));
