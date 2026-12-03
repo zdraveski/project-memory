@@ -2,6 +2,50 @@
 
 ## 1.8.1 (2026-12-03)
 
+A bug-fix release for 1.8.0's note checks: more ways of writing a password or token are caught, the write barrier has fewer gaps, doctor spots more broken installs, and `memory audit` is much faster on a long journal.
+
+### Secrets
+
+- **A password or token under a bold label is a secret.** `**Password:** Hunt3r!x9q` was let through as Markdown; it is now refused in a note and blanked in the journal.
+- **A real value after a placeholder is caught for every label.** `password: <your password> Hunt3r!x9q`, `token is <my token> ghx9Q2!abc` and `secret = <x> S3cr3t!val` blanked only the first word, or nothing; now the value goes. This holds for password, passphrase, passcode, pw, pwd, pass, pin, api key, token and secret, also inside a longer name (`db_password`, `user_token`), in bold, with a quoted placeholder, in a table cell, with `:`, `=`, `:=` (blanks before it too) or `is`/`was`, and when the value stands on the next line. A placeholder followed by ordinary words, a date, a version or an IP address still stays.
+- **A secret after an unclosed `<private>` is found** when a code fence, heading, rule or table follows the tag.
+- **A symbol-only password ending in `**` is no longer taken for bold text.**
+- **`promote` refuses a note whose file name holds a key or token**, as it already did for the note's text.
+
+### The write barrier
+
+- **A note with one very long line is checked in time.** A line of 160,000 characters made one check slow enough to pass the barrier's 5 second limit, so a key in that note was written. It now takes well under a second.
+- **A note over 1 MiB is refused, not let through.** Before, a write that ended over 1 MiB skipped the check. Under `PROJECT_MEMORY_BARRIER=watch` it is only said. An edit that shrinks a big note is judged on its new text alone.
+- **More hidden characters are refused in a note that already has some.** Each new hidden character counts, not only a new kind. PRIVACY.md and the how-it-works guide now say so.
+- **`Handoff.md` and `Journal.md` are checked on Linux.** Only the exact names `handoff.md` and `journal.md` are left to their own rules.
+- **A first note in a new memory folder is checked on macOS** when the path's letter case differs from the folder's.
+- **A barrier warning is kept even if the lessons code fails.**
+
+### Phrases that read like an order (A03)
+
+- **A hidden character or a double space no longer hides a phrase.**
+- **A real order after a negated one is found.** A "do not …" earlier in the text no longer hides an order that comes after it.
+- **More pipe-to-shell forms are found**: `curl … | sudo bash`, `curl … | python3` and the like, and PowerShell's `iex (iwr …)` with no pipe. A long header or URL before the `|` no longer hides one.
+- **Two unrelated lines no longer make an order.** "Ignore", "previous" and "instructions" must stand in one sentence, list item or heading.
+
+### Doctor
+
+- **Doctor reports a PROBLEM when the barrier is not wired** (no hook matcher names Write and Edit).
+- **A plugin folder missing on disk is a PROBLEM**, not ok.
+- **Two installed copies of project-memory are found**, not just the first.
+- **No `claude plugin update` advice when the plugin runs from a live copy.**
+
+### Parallel sessions
+
+- **Two sessions ending at once start one tidy, not two.**
+- **An edit another session makes to `MEMORY.md` during a tidy is no longer missed**, also in a store with no archive yet. The first tidy after the update may run once more than needed.
+- **A manual `/compact` no longer prints the reload notice as raw JSON.**
+
+### `memory audit`
+
+- **A04 is much faster on a long journal**: it builds one word index instead of rescanning the journal for every quote (5.8 s to 2.5 s on a 20,000-line journal).
+- **The help now says `--strict` ignores A00**, which it always did.
+
 ## 1.8.0 (2026-12-03): Notes you can trust
 
 Notes get checked: Claude can no longer write a key, token, password or hidden characters into a note, and a new `memory audit` command checks the notes you already have.
