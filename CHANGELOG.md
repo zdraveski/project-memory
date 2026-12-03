@@ -29,7 +29,7 @@ Notes get checked: Claude can no longer write a key, token, password or hidden c
 
 ### Doctor
 
-- **Doctor checks that the barrier answers (check 27).** It tries a made-up token in a note path, writes nothing, and reports a PROBLEM if the barrier does not refuse it, for example when its files are missing after a bad update.
+- **Doctor checks that the barrier answers.** It tries a made-up token in a note path, writes nothing, and reports a PROBLEM if the barrier does not refuse it, for example when its files are missing after a bad update.
 
 ## 1.7.3 (2026-11-29)
 

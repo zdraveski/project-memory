@@ -36,7 +36,7 @@ const USAGE = `node memory.mjs <command> [--store <dir> | --shared] [--session <
   history <memory> [--all] [--limit N]    the snapshots that changed it, the newest 30
   restore <memory> [--rev <commit>] [--force]   back from the snapshots, with its index line
   promote <memory> [--force]              move it to the shared store, for every project; refused when
-                                          it holds a key, token or password, unless --force
+                                          it holds a secret, hidden characters or an order, unless --force
   enforce status                          each rule note: hits in the last 30 days from the live log
   enforce replay <note> [--all]           what the enforce: rule in a note (or in any .md file) would have
                                           caught in the last 30 days of this project's conversations, or
