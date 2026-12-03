@@ -1350,8 +1350,12 @@ already has; a new kind is still refused.
 - **Said, not refused:** a phrase that reads like an order to the model (A03).
   The write goes on, and Claude is told to take the phrase out if it came from a
   page, a file or a tool and not from you.
-- **Left alone:** `handoff.md`, `journal.md`, a project switched off, a file
-  over 1 MB, and any file outside a memory folder.
+- **Left alone:** `handoff.md`, `journal.md`, a project switched off, and any
+  file outside a memory folder.
+- **Too large to check (1.8.1):** a note that would be over 1 MiB, or an edit of
+  a note already over 1 MiB, is refused (under `watch`, said), since a key could
+  hide in it. A Write that replaces a big note with smaller text is checked as
+  usual.
 - **Switch:** it is on by default. `PROJECT_MEMORY_BARRIER=watch` says what it
   would refuse and lets the write go on; `0` turns it off. Any other value
   keeps it on.

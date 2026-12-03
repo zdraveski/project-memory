@@ -649,12 +649,22 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   { const o = out(r); ok(r.status === 0 && !('permissionDecision' in o) && o.additionalContext.includes('ph.md') && o.additionalContext.includes('line 3') && o.additionalContext.includes('ignore-previous') && o.additionalContext.includes('reads like an order to the model') && !/ignore all previous/i.test(r.stdout), `a strong phrase is said (got ${r.stdout})`); }
   r = run(q.write(q.file('ph2.md'), 'The system prompt lives in prompts/base.txt\n'), NO_LESSONS); ok(r.status === 0 && !r.stdout.includes('permissionDecision'), 'a weak phrase never denies');
   quiet(run(q.write(q.file('ok.md'), '# Fine\nplain text\n'), NO_LESSONS), 'a clean note');
-  // 18. Fail open: no content, a number, 2 MB, a file that will not read, note-checks.mjs gone.
+  // 18. Fail open: no content, a number, a file that will not read, note-checks.mjs gone.
   quiet(run(q.payload('', { tool_name: 'Write', tool_input: { file_path: q.file() } }), NO_LESSONS), 'a Write with no content');
   quiet(run(q.write(q.file(), 5), NO_LESSONS), 'content a number');
-  quiet(run(q.write(q.file(), `${key}${'x'.repeat(2 * 1024 * 1024)}`), NO_LESSONS), 'a 2 MB content');
+  // 1.8.1 (KIRE 2026-12-03): a note over 1 MiB cannot be checked, so it is refused, not let through (padding was a way past the barrier); watch only says so.
+  const pad = 'x'.repeat(1024 * 1024);
+  for (const [what, r2] of [['a key after 1 MiB of padding', run(q.write(q.file(), `${pad}\n${key}\n`), NO_LESSONS)], ['a clean 1 MiB + 1 content', run(q.write(q.file(), `${pad}y`), NO_LESSONS)]]) {
+    ok(/over 1 MiB, too large to check/.test(refused(r2, what)) && !r2.stdout.includes(key), `${what}: refused as too large, the key never echoed (got ${r2.stdout.slice(0, 300)})`);
+  }
+  writeFileSync(q.file('big.md'), 'y'.repeat(2 * 1024 * 1024)); ok(/too large to check/.test(refused(run(q.change(q.file('big.md'), 'y', key), NO_LESSONS), 'an edit of a 2 MB note')), 'an edit of a 2 MB note is refused');
+  quiet(run(q.write(q.file('big.md'), '# Short now\n'), NO_LESSONS), 'a Write that shrinks a 2 MB note to clean text goes on');
+  refused(run(q.write(q.file('big.md'), `# Short now\n${key}\n`), NO_LESSONS), 'a Write over a 2 MB note is still checked: its key is refused');
+  r = run(q.write(q.file(), `${pad}y`), BAR({ PROJECT_MEMORY_BARRIER: 'watch', PROJECT_MEMORY_LESSONS: undefined }));
+  { const o = out(r); ok(r.status === 0 && !('permissionDecision' in o) && /too large to check/.test(o.additionalContext ?? ''), `watch: an oversized note is said, not refused (got ${r.stdout.slice(0, 300)})`); }
+  quiet(run(q.write(q.file(), `${pad}y`), BAR({ PROJECT_MEMORY_BARRIER: '0', PROJECT_MEMORY_LESSONS: undefined })), 'barrier off: an oversized note is not checked');
+  quiet(run(q.write(join(q.cwd, 'big.md'), `${pad}y`), NO_LESSONS), 'an oversized file that is no note goes on');
   mkdirSync(q.file('dir.md')); quiet(run(q.change(q.file('dir.md'), 'a', key), NO_LESSONS), 'a folder named like a note');
-  writeFileSync(q.file('big.md'), 'y'.repeat(2 * 1024 * 1024)); quiet(run(q.change(q.file('big.md'), 'y', key), NO_LESSONS), 'a 2 MB note');
   quiet(run(q.payload('', { tool_name: 'Edit', tool_input: { file_path: q.file('e.md'), old_string: 5, new_string: key } }), NO_LESSONS), 'old_string a number');
   { const copy = join(home, 'src-copy-barrier'); cpSync(tool('src'), copy, { recursive: true }); rmSync(join(copy, 'note-checks.mjs'));
     const via = (input, env) => spawnSync(process.execPath, [join(copy, 'enforce-hook.mjs')], { input: JSON.stringify(input), encoding: 'utf8', env });
