@@ -369,9 +369,11 @@ tier();
   writeFileSync(hj, JSON.stringify({ hooks: { Stop: [] } }));
   ok(/^PROBLEM [^\n]*no PreToolUse group/m.test(await doc()), 'doctor: hooks.json without the PreToolUse group is a problem');
   writeFileSync(hj, JSON.stringify({ hooks: { Stop: [], SubagentStop: [{}], PostToolUseFailure: [{}], PreToolUse: [{ matcher: 'Bash|PowerShell' }] } }));
+  ok(/^PROBLEM [^\n]*the write barrier is not wired/m.test(await doc()), 'doctor: no edit group is a problem while the barrier is on');
+  process.env.PROJECT_MEMORY_BARRIER = '0'; // below: the lesson trigger alone decides
   ok(/^ok +[^\n]*note: [^\n]*no edit group in PreToolUse/m.test(await doc()), `doctor: hooks.json without the edit group of PreToolUse is a note while lessons before an edit are off (got ${(await doc()).split('\n').filter((l) => /enforce hook|hooks\.json in/.test(l)).join(' / ')})`);
   process.env.PROJECT_MEMORY_LESSONS = 'edit';
-  try { ok(/^PROBLEM [^\n]*no edit group in PreToolUse/m.test(await doc()), 'doctor: hooks.json without the edit group of PreToolUse is a problem once they are on'); } finally { delete process.env.PROJECT_MEMORY_LESSONS; }
+  try { ok(/^PROBLEM [^\n]*no edit group in PreToolUse/m.test(await doc()), 'doctor: hooks.json without the edit group of PreToolUse is a problem once they are on'); } finally { delete process.env.PROJECT_MEMORY_LESSONS; delete process.env.PROJECT_MEMORY_BARRIER; }
   writeFileSync(hj, JSON.stringify({ hooks: { Stop: [], PreToolUse: [{ matcher: 'Edit|Write' }] } }));
   ok(/^PROBLEM [^\n]*no SubagentStop group/m.test(await doc()), 'doctor: hooks.json without the SubagentStop group is a problem');
   writeFileSync(hj, JSON.stringify({ hooks: { Stop: [], PreToolUse: [{}], SubagentStop: [{}] } }));
@@ -1188,12 +1190,13 @@ again ${key2}
   writeFileSync(hooks, '{"hooks":{"PreToolUse":[{"matcher":"Edit|Write"}],"SubagentStop":[1],"PostToolUseFailure":[1]}}');
   ok(/^PROBLEM .*recall-hook\.mjs is missing/m.test(doctor().stdout), 'no recall-hook.mjs is said');
   writeFileSync(join(at, 'recall-hook.mjs'), '');
-  // The edit group: missing is a note while lessons before an edit are off (the default), a problem once they are on.
+  // The edit group: missing is a note while lessons before an edit are off (the default), a problem once they are on. The barrier is off here: it needs the group whatever the lessons (1.8.1, below).
+  const noBar = (env) => enf({ PROJECT_MEMORY_BARRIER: '0', ...env });
   for (const json of ['{"hooks":{"PreToolUse":[1],"SubagentStop":[1],"PostToolUseFailure":[1]}}', '{"hooks":{"PreToolUse":[{"matcher":"Bash|PowerShell"}],"SubagentStop":[1],"PostToolUseFailure":[1]}}']) {
     writeFileSync(hooks, json);
-    ok(enf().startsWith('ok') && enf().includes('has no edit group in PreToolUse') && enf().includes('PROJECT_MEMORY_LESSONS=edit turns them on'), `no edit group, lessons off: a note (got ${enf()})`);
-    ok(enf({ PROJECT_MEMORY_LESSONS: 'edit' }).startsWith('PROBLEM') && enf({ PROJECT_MEMORY_LESSONS: 'edit' }).includes('has no edit group in PreToolUse'), `no edit group, lessons on: a problem (got ${enf({ PROJECT_MEMORY_LESSONS: 'edit' })})`);
-    ok(enf({ PROJECT_MEMORY_LESSONS: '1' }).startsWith('PROBLEM') && enf({ PROJECT_MEMORY_LESSONS: '0' }).startsWith('ok'), 'the switch is read as lessonsOn reads it (1 on, 0 off)');
+    ok(noBar().startsWith('ok') && noBar().includes('has no edit group in PreToolUse') && noBar().includes('PROJECT_MEMORY_LESSONS=edit turns them on'), `no edit group, lessons off: a note (got ${noBar()})`);
+    ok(noBar({ PROJECT_MEMORY_LESSONS: 'edit' }).startsWith('PROBLEM') && noBar({ PROJECT_MEMORY_LESSONS: 'edit' }).includes('has no edit group in PreToolUse'), `no edit group, lessons on: a problem (got ${noBar({ PROJECT_MEMORY_LESSONS: 'edit' })})`);
+    ok(noBar({ PROJECT_MEMORY_LESSONS: '1' }).startsWith('PROBLEM') && noBar({ PROJECT_MEMORY_LESSONS: '0' }).startsWith('ok'), 'the switch is read as lessonsOn reads it (1 on, 0 off)');
   }
   writeFileSync(hooks, '{"hooks":{"PreToolUse":[{"matcher":"Edit|Write"}],"SubagentStop":[1],"PostToolUseFailure":[1]}}');
   ok(/^ok +the enforce and recall hooks run and are wired \(PreToolUse\); the write barrier answers$/m.test(doctor().stdout), 'a hook that prints nothing on empty calls and refuses the probe is fine');
@@ -1202,7 +1205,7 @@ again ${key2}
   ok(enf().startsWith('PROBLEM') && enf().includes('is missing') && enf({ PROJECT_MEMORY_LESSONS: '-command' }).startsWith('ok') && enf({ PROJECT_MEMORY_LESSONS: '-command' }).includes('PROJECT_MEMORY_LESSONS=command turns them on'), `git filters only: a problem, a note with -command (got ${enf()})`);
   // A real 1.6.x copy: the git filters and no edit group. The edit note (edit is off by default) must not hide the command problem.
   writeFileSync(hooks, '{"hooks":{"PreToolUse":[{"matcher":"Bash|PowerShell","hooks":[{"if":"Bash(git *)"},{"if":"PowerShell(git *)"}]}],"SubagentStop":[1],"PostToolUseFailure":[1]}}');
-  ok(enf().startsWith('PROBLEM') && enf().includes('lessons before a risky command are not wired') && enf({ PROJECT_MEMORY_LESSONS: '-command' }).startsWith('ok') && enf({ PROJECT_MEMORY_LESSONS: '-command' }).includes('has no edit group'), `1.6.x shape: the command problem wins over the edit note (got ${enf()})`);
+  ok(enf().startsWith('PROBLEM') && enf().includes('lessons before a risky command are not wired') && enf().includes('the write barrier is not wired') && noBar({ PROJECT_MEMORY_LESSONS: '-command' }).startsWith('ok') && noBar({ PROJECT_MEMORY_LESSONS: '-command' }).includes('has no edit group'), `1.6.x shape: the command and barrier problems both show, over the edit note (got ${enf()})`);
   // The shipped file less one filter (*publish*, one shell): that filter is named, whatever else is there.
   const shipped = JSON.parse(readFileSync(new URL('../hooks/hooks.json', import.meta.url), 'utf8'));
   shipped.hooks.PreToolUse[0].hooks = shipped.hooks.PreToolUse[0].hooks.filter((h) => h.if !== 'PowerShell(*publish*)');
@@ -1210,6 +1213,13 @@ again ${key2}
   ok(enf().startsWith('PROBLEM') && enf().includes('PowerShell(*publish*)') && !enf().includes('Bash(*publish*)'), `one shipped filter missing is named (got ${enf()})`);
   writeFileSync(hooks, readFileSync(new URL('../hooks/hooks.json', import.meta.url), 'utf8'));
   ok(/^ok +the enforce and recall hooks run and are wired \(PreToolUse\); the write barrier answers$/m.test(doctor().stdout), 'the real hooks.json is wired');
+  // 1.8.1: the probe starts the hook itself; Claude Code starts it for a note write only when a matcher names Write and Edit. A barrier the user turned off needs neither.
+  for (const [matcher, miss] of [['Edit', 'Write'], ['Write', 'Edit'], ['Bash|PowerShell', 'Write and Edit']]) {
+    writeFileSync(hooks, JSON.stringify({ hooks: { PreToolUse: [{ matcher }], SubagentStop: [1], PostToolUseFailure: [1] } }));
+    ok(enf().startsWith(`PROBLEM hooks.json in ${at} does not start the enforce hook for ${miss}: the write barrier is not wired`), `matcher ${matcher}: the barrier is not wired (got ${enf()})`);
+    const off = doctor({ PROJECT_MEMORY_BARRIER: '0' }).stdout;
+    ok(enf({ PROJECT_MEMORY_BARRIER: 'watch' }).startsWith('PROBLEM') && /^ok +the enforce and recall hooks run/m.test(off) && !/not wired, so notes/.test(off), `matcher ${matcher}: a problem in watch mode, fine with the barrier off (got ${off})`);
+  }
   writeFileSync(hooks, '{"hooks":{"PreToolUse":[{"matcher":"Edit|Write"}],"SubagentStop":[1],"PostToolUseFailure":[1]}}');
   writeFileSync(hook, 'console.log("noise");');
   ok(/^PROBLEM the enforce hook printed output for an empty call \(noise\): it must print nothing$/m.test(doctor().stdout), 'a hook that prints for an empty call is a problem');
