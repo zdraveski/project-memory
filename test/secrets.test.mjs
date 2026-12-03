@@ -704,6 +704,9 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   }
   for (const t of ['secret = <x> later on', 'password = <your password> and it is set', 'pin : <four digits> long']) ok(redact(t) === t && !holdsSecret(t), `blanks before = or : then a placeholder and prose stays: ${t}`);
   for (const t of ['token is <set by user> later in setup', 'the pin is <four digits> long', 'the api key is <their key> and it is set', 'secret: <x> later on', 'pin: <four digits> long', 'pw is <x> abcdefgh']) ok(redact(t) === t && !holdsSecret(t), `placeholder then prose stays for every label: ${t}`);
+  // 1.8.1 review S2: a date, a version or an IP after a placeholder is no value (the lone-value list), a real value still is.
+  for (const t of ['The token was <rotated> 2024-05-01 by ops.', 'Node: token: <t> v20.11.0 works', 'The secret = <x> 10.0.0.1 is the vault host']) ok(redact(t) === t && !holdsSecret(t), `a placeholder then a date, version or IP stays: ${t}`);
+  for (const [t, v] of [['password: <pw> S3cr3t!val9', 'S3cr3t!val9'], ['password is <my pass> Hunt3r!x9q', 'Hunt3r!x9q'], ['api key = <k> 12345678', '12345678']]) ok(!redact(t).includes(v) && holdsSecret(t), `a placeholder then a real value still redacts: ${t}`);
   const H = 'My bank login (see below <private>)\n';
   for (const t of [H + '```\nHunt3r!x9q\n```\n', H + '# Creds\nHunt3r!x9q', H + '---\nHunt3r!x9q']) ok(holdsSecret(t), `an unclosed opener with a block line then a value holds a secret: ${JSON.stringify(t.slice(H.length))}`);
   ok(!holdsSecret(H + '```\nplain words here\n```\n'), 'an unclosed opener then a fence of plain words holds none');
