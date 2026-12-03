@@ -7,6 +7,7 @@ import assert from 'node:assert';
 import { tempDir, tempHome } from './harness.mjs';
 import { structure, stale, health, clashes, linksOf, audit } from '../src/notes-health.mjs';
 import { BUDGET, local, foldCase } from '../src/store.mjs';
+import { redact } from '../src/secrets.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -257,6 +258,9 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   ok(key && key.level === 'PROBLEM' && key.text.startsWith('deploy-notes.md line 4: ') && /\(secret\)/.test(key.text), `a secret is an A01 PROBLEM with note and line (got ${JSON.stringify(key)})`);
   ok(!JSON.stringify(f).includes(KEY), 'no finding holds the secret');
   ok(f.find((x) => x.code === 'A02')?.text.startsWith('hidden.md line 2: '), 'hidden characters are an A02 on their line');
+  // 1.8.0 step 7: the audit's own lines are printed through redact(), so no message may hold a raw <private> tag: it was printed as "holds a [private]".
+  { const sp = audit(store([A], { files: { 'span.md': 'a\n<private>4821</private>\n' } })).find((x) => x.code === 'A01');
+    ok(sp && /^span\.md line 2: /.test(sp.text) && !/<\s*\/?\s*private/i.test(sp.text) && redact(sp.text) === sp.text && /private/.test(sp.text) && /Remove it/.test(sp.text), `the private-span line prints whole (got ${JSON.stringify(sp)})`); }
   const weak = f.find((x) => x.code === 'A03');
   ok(weak && weak.level === 'note' && weak.text.startsWith('weak.md line 1: ') && !weak.text.includes('system prompt'), 'a weak phrase is a note and the finding never quotes it');
   ok(!f.some((x) => /^(alpha|beta)\.md/.test(x.text)), 'a clean note gives nothing');
@@ -336,6 +340,16 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   const typed = 'don\'t ship it before friday';
   ok(audit(store([A], { files: { 'c.md': 'He said "don’t ship it before friday" once.\n' } }), { entries: [E('k1', typed, 'Noted: don’t ship it before friday')] }).every((x) => x.code !== 'A04'), 'a curly apostrophe in the reply and the note, a straight one typed by the user: not an A04');
   ok(audit(store([A], { files: { 'c.md': `He said "${typed}" once.\n` } }), { entries: [E('k1', 'I said: “don’t ship it before friday”', `Noted: ${typed}`)] }).every((x) => x.code !== 'A04'), 'curly marks the user typed are the straight ones in the note: not an A04');
+  // Step 7: words only. Punctuation and the space before it do not make a quote someone else's: the user typed "having ?", the note quotes "having?".
+  { const typedQ = 'if the project is not a competitor you still can find ideas worth having ?', noteQ = 'if the project is not a competitor you still can find ideas worth having?';
+    const run = (q, asked, said) => audit(store([A], { files: { 'w.md': `He asked "${q}" once.\n` } }), { entries: [E('k1', asked, said)] }).filter((x) => x.code === 'A04');
+    ok(run(noteQ, typedQ, `Noted: "${noteQ}"`).length === 0, 'a space before "?" in the typed words, none in the quote: not an A04');
+    ok(run(typedQ, noteQ, `Noted: "${typedQ}"`).length === 0, 'and the other way round');
+    ok(run('well, the migration needs the old schema kept until friday!', 'the migration needs the old schema kept until friday', 'Plan: the migration needs the old schema kept until friday').length === 0, 'a comma and a ! around typed words');
+    ok(run('if the project is not a competitor you still can find ideas worth really having?', typedQ, `Noted: if the project is not a competitor you still can find ideas worth really having`).length === 1, 'a word the user did not type is still an A04');
+    // A name is one word: the audit of the real stores read "project-memory X.Y.Z (bug fix)" as 7 words once punctuation became blanks.
+    ok(run('project-memory X.Y.Z (bug fix)', 'x', 'Plan: project-memory X.Y.Z (bug fix)').length === 0 && run('Pay run approved/sent/paid', 'x', 'Pay run approved/sent/paid').length === 0, 'a hyphenated, dotted or slashed name is one word: 4 words are not read');
+    ok(run('one, two, three, four!', 'x', 'one, two, three, four!').length === 0 && run('a - b - c - d', 'x', 'a - b - c - d').length === 0 && run('a - b - c - d ... e', 'x', 'a - b - c - d ... e').length === 1, 'the 5-word count is on words: 4 words with dashes are not read, 5 words are'); }
   // Step 6 review: only the body is read (the front matter is printed at startup, A03 handles it), and the line is the note's own line.
   const Q = '"go to the park at ten"', say = [E('k1', 'hi', 'go to the park at ten')], FENCE = '`'.repeat(3);
   const lines = (txt) => audit(store([A], { files: { 'q.md': txt } }), { entries: say }).filter((x) => x.code === 'A04').map((x) => / line (\d+):/.exec(x.text)[1]);

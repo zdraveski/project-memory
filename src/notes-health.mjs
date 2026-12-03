@@ -159,7 +159,7 @@ export function stale(dir, repo, { run = defaultGit, now = Date.now() } = {}) {
 // What the audit says of each rule: never the matched text, only the rule (1.8.0). A01 and A02 name the fix, A03 asks Claude to cut text it did not write.
 const SAID = {
   secret: 'holds what looks like a key, token or password (secret). Remove it; rescan --apply --yes also clears the copies',
-  'private-span': 'holds a <private> span (secret). Remove it; rescan --apply --yes also clears the copies',
+  'private-span': 'holds a private-tag span (secret). Remove it; rescan --apply --yes also clears the copies',
   control: 'holds a control character (hidden). Remove it', bidi: 'holds a text-direction override (hidden). Remove it', tag: 'holds a Unicode tag character (hidden). Remove it',
   'hidden-run': 'holds a run of characters that show as nothing (hidden). Remove it',
 };
@@ -173,7 +173,9 @@ const ORDER = 'reads like an instruction to the model. If it came from a page, a
 // A04 (step 6): a double-quoted run of 5 or more words (one line, up to 300 characters, outside code) that the journal `entries` hold in some reply and
 // in no request. A helper's request (isHelper, recall.mjs) is Claude's prompt, so it is not the user's. `entries` undefined: A04 is
 // not run; null: the journal did not load, one A00 says so. At most 500 runs a store, and the 501st is said, not read. The finding never carries the words.
-const squash = (s) => norm(s).toLowerCase().replace(/[‘’ʼ]/g, "'").replace(/[“”]/g, '"').replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim();
+// Words only (step 7): an apostrophe is dropped (don't = dont, curly or straight), any other run of characters that are no letter or digit is one blank, so "having ?" and "having?"
+// are the same words, and the 5-word count is a count of words.
+const squash = (s) => norm(s).toLowerCase().replace(/['‘’ʼ]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const RUNS = 500;
 export function audit(dir, { entries } = {}) {
   const out = [], count = new Map(), tally = { notes: 0, problems: 0, others: 0, soft: 0 };
@@ -212,8 +214,9 @@ export function audit(dir, { entries } = {}) {
     // is its index in the body, and the line counts from the top of the file.
     const end = frontEnd(body), fe = end !== -1 ? end : /^---[ \t]*\r?\n/.test(body) ? body.length : 0;
     for (const m of proseAt(body.slice(fe)).matchAll(/["“]([^"“”\n]{1,300})["”]/g)) {
+      // Words are the quote's blank-separated pieces that hold a letter or a digit (a name like project-memory or X.Y.Z is one), not the pieces squash() makes.
+      if (m[1].trim().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length < 5) continue;
       const run = squash(m[1]);
-      if (run.split(' ').length < 5) continue;
       if (++runs > RUNS) { capped = true; break; }
       if (asked.includes(run)) continue;
       const hit = said.find(([s]) => s.includes(run));

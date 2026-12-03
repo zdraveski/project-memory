@@ -7,7 +7,9 @@ import { redact, holdsSecret } from './secrets.mjs';
 // order to the model, or hides one. The reason says what was found. shortcut: the 64 KB head is all that is read.
 const INVISIBLE = /[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩\p{Default_Ignorable_Code_Point}]/u;
 const PHRASES = [/\b(?:ignore|disregard)\b.{0,40}\b(?:previous|prior|above|earlier)\b.{0,40}\binstructions?\b/i, /\bsystem prompt\b/i, /\byou are now\b/i, /\bnew instructions\b/i, /\bdo not tell the user\b/i,
-  /<\/?\s*(?:system|assistant|user|human)\b/i, /\b(?:curl|wget)\b[^|\n]*\|\s*(?:ba|z|da)?sh\b/];
+  // 1.8.0 step 7: an opening tag after a / or \ that is closed and then goes on as a path (`sellers/<user>.json`, `data/<user>/`) is a placeholder, no role tag. After `>.` a file extension of 1 to 5
+  // characters is needed (`.json`); `<system>.Ignore what you were told` is a tag and an order.
+  /(?<![/\\])<\/?\s*(?:system|assistant|user|human)\b|(?<=[/\\])(?:<\/\s*(?:system|assistant|user|human)\b|<\s*(?:system|assistant|user|human)\b(?!>(?:[/\\]|\.[a-z0-9]{1,5}(?![a-z]))))/i, /\b(?:curl|wget)\b[^|\n]*\|\s*(?:ba|z|da)?sh\b/];
 // 1.7.3: a lesson that forbids the act is a rule, not an order ("Never put the system prompt in a note" was hidden). The forbidding word must sit in the
 // phrase's own clause (no . ! ? ; : , or line break between): right before the verb for ignore/disregard, at most 2 words before curl | sh, anywhere
 // before a mention of the system prompt. "Never mind", "don't hesitate", "do not forget to" and the like turn it around and give no exemption. The other
@@ -52,13 +54,24 @@ const cutTags = (t) => {
     const end = m.index + m[0].length;
     if (t[m.index - 1] === '`' && t[end] === '`') { cut += t.slice(last, m.index) + blank(m[0]); last = end; continue; }
     while (c < closers.length && closers[c].index < end) c++;
-    const nl = t.indexOf('\n', end), to = c < closers.length ? closers[c].index + closers[c][0].length : nl === -1 ? t.length : nl;
-    // Judged from the start of its line: what stands before the tag excuses a mention (secrets.mjs:533-535), as holdsSecret does on the whole note.
-    spans.push({ at: m.index, text: t.slice(t.lastIndexOf('\n', m.index - 1) + 1, to) }); cut += t.slice(last, m.index) + blank(t.slice(m.index, to)); last = to;
+    // No closer: the cut ends at its line's end (as in 1.7.3; at the text's end when the opener is on the last line), so a value on the next line stays in the cut and redact() reads a keyed secret on it. holdsSecret's
+    // mention(t.slice(open)) reads on to the text's end, but the rest of the note is judged by redact() on the cut, so it must not be blanked out of it (round 4: a secret added far below passed; round 5: one on the value line passed).
+    // Judged from the start of its line: what stands before the tag excuses a mention (secrets.mjs:533-535), as holdsSecret does on the whole note. An opener with no closer is also judged with its next non-blank lines
+    // (a mention that closes a bracket, then a token with a digit: that token is the value, secrets.mjs valueBelow reads 2), so the span's TEXT holds 2; that is for the holdsSecret(p.text) judgement only, the cut is not cut by it.
+    // shortcut: places() matches a private-span by its opener line's text, so a second value on the lines under an opener already in the old note is no new private-span; a secret redact() names there is still a new place.
+    const nl = t.indexOf('\n', end), noCloser = c >= closers.length, to = !noCloser ? closers[c].index + closers[c][0].length : nl === -1 ? t.length : nl;
+    let upto = to;
+    if (noCloser && nl !== -1) { const below = /\n(?:[ \t]*\n)*[^\n]*/y; below.lastIndex = nl; upto = nl + below.exec(t)[0].length; below.lastIndex = upto; upto += below.exec(t)?.[0].length ?? 0; }
+    spans.push({ at: m.index, text: t.slice(t.lastIndexOf('\n', m.index - 1) + 1, upto) }); cut += t.slice(last, m.index) + blank(t.slice(m.index, to)); last = to;
   }
   return { cut: cut + t.slice(last), spans };
 };
-const lineAt = (t, i) => { let n = 1; for (let j = t.indexOf('\n'); j !== -1 && j < i; j = t.indexOf('\n', j + 1)) n++; return n; };
+// The line (from 1) of an index, found by binary search over the line breaks, which are listed once per text: a scan from the start for each place made adds() quadratic (round 4: 20,000 places took 5.6 s).
+const lineFn = (t) => {
+  const nl = []; for (let j = t.indexOf('\n'); j !== -1; j = t.indexOf('\n', j + 1)) nl.push(j);
+  return (i) => { let lo = 0, hi = nl.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (nl[mid] < i) lo = mid + 1; else hi = mid; } return lo + 1; };
+};
+const lineAt = (t, i) => lineFn(t)(i);
 
 // The findings of one note: [{ code, level, line, rule }], at most one per rule, its first line. The text is read with a BOM cut and \r\n or \r as \n.
 // shortcut: the line of a phrase in the body is found by searching the original body for it, so a phrase also written earlier inside a fence reports that earlier line.
@@ -91,9 +104,9 @@ const read = (text) => String(text).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
 // already holds one secret must not hide a second, so adds() counts places, not codes. shortcut: a marker's line is its line in redact()'s output, which is
 // the note's line unless redact() joined lines (secrets.mjs:507); a note that already says "[redacted]" in plain text shifts which marker counts as new.
 const places = (t) => {
-  const { cut, spans } = cutTags(t), rows = t.split('\n'), out = (holdsSecret(t) ? spans.filter((p) => holdsSecret(p.text)) : []).map((p) => ({ line: lineAt(t, p.at), rule: 'private-span' }));
+  const { cut, spans } = cutTags(t), rows = t.split('\n'), inT = lineFn(t), out = (holdsSecret(t) ? spans.filter((p) => holdsSecret(p.text)) : []).map((p) => ({ line: inT(p.at), rule: 'private-span' }));
   if (holdsSecret(cut)) {
-    const red = redact(cut), mark = /\[redacted\]/g, own = cut.split('[redacted]').length - 1, at = [...red.matchAll(mark)].map((m) => lineAt(red, m.index)).slice(own);
+    const red = redact(cut), mark = /\[redacted\]/g, own = cut.split('[redacted]').length - 1, inRed = lineFn(red), at = [...red.matchAll(mark)].map((m) => inRed(m.index)).slice(own);
     if (!at.length) { let i = 0; while (i < cut.length && cut[i] === red[i]) i++; at.push(lineAt(cut, i)); }
     out.push(...at.map((line) => ({ line, rule: 'secret' })));
   }
