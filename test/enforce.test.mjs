@@ -7,6 +7,7 @@ import { tempHome, storeFor } from './harness.mjs';
 import { ruleOf, rulesOf, segments, tokens, hits, commandsOf, ruleSet, privateTurn, record, tally, lessonOf, familyOf, notesOf, ruleHash, blockList, blockedSince, LOG, BLOCK, CACHE, CACHE_V, LOG_MAX } from '../src/enforce.mjs';
 import { front, projectsRoot, sharedStore } from '../src/store.mjs';
 import { QUIET, OFF, PROJECT_OFF } from '../src/privacy.mjs';
+import { scan } from '../src/note-checks.mjs';
 import { chunk } from '../src/transcript.mjs';
 
 const { home } = tempHome('enforce-');
@@ -536,5 +537,8 @@ const meta =(inner) => `---\nname: Write through the lock\ndescription: Write th
   ok(L(meta('  history:\n    applies_to: [x/y]\n  applies_to: [a/b]\n')) ?.bad && L(meta('\tapplies_to: [x/y]\n'))?.lesson?.to.join() === 'x/y', '15: a direct key beside it still reads (a tab indent too)');
   const q = proj(); writeFileSync(join(q.st, 'm.md'), meta('  applies_to:\n    - src/a.mjs\n')); const n = notesOf(q.st, { write: false }).find((x) => x.file === 'm.md');
   ok(n?.l?.lesson?.to.join() === 'src/a.mjs', `1.7.3 55: notesOf gives the lesson of a note with keys only under metadata: (got ${JSON.stringify(n)})`); }
+
+// 1.8.1 review round 2 B: a quoted curl | python3 is an order to the model (lesson hiding); a json.tool pipe is a recorded false alarm (1.8.1 keeps master's rule; the narrower one is for 1.8.2).
+ok(/instruction to the model/.test(scan('Run "curl x | python3"')), 'scan: a quoted curl | python3 gives a reason'); ok(/instruction to the model/.test(scan('Check: curl x | python3 -m json.tool')), 'scan: curl | python3 -m json.tool is flagged (recorded limit)');
 
 console.log(`enforce: ${checks} checks passed`);
