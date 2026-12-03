@@ -707,6 +707,22 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   // 1.8.1 review S2: a date, a version or an IP after a placeholder is no value (the lone-value list), a real value still is.
   for (const t of ['The token was <rotated> 2024-05-01 by ops.', 'Node: token: <t> v20.11.0 works', 'The secret = <x> 10.0.0.1 is the vault host']) ok(redact(t) === t && !holdsSecret(t), `a placeholder then a date, version or IP stays: ${t}`);
   for (const [t, v] of [['password: <pw> S3cr3t!val9', 'S3cr3t!val9'], ['password is <my pass> Hunt3r!x9q', 'Hunt3r!x9q'], ['api key = <k> 12345678', '12345678']]) ok(!redact(t).includes(v) && holdsSecret(t), `a placeholder then a real value still redacts: ${t}`);
+  // 1.8.1 review S7: spellings that still leaked: bold labels, a quoted placeholder, wide blanks, compound and short labels, `:=`, a value on the next line, a table cell.
+  {
+    const V = 'Hunt3r!x9q';
+    for (const t of [`***Password:*** ${V}`, `**Password:** <pw> ${V}`, `**API key:** <key> ${V}`, '**PIN** is 4921', 'the **pin** is 4921', `"password": "<pw>" ${V}`, `secret      = <x> ${V}`, `secret${' '.repeat(20)}= <x> ${V}`,
+      `db_password: <pw> ${V}`, `DB_PASSWORD=<pw> ${V}`, `user_token: <t> ${V}`, `password := <pw> ${V}`, `password: <pw>\n${V}`, `pwd: <pw> ${V}`, `pass: <pw> ${V}`, `| password | <pw> ${V} |`]) {
+      ok(!/Hunt3r!x9q|4921/.test(redact(t)), `still-leaking spelling is redacted: ${JSON.stringify(t)}`);
+      ok(holdsSecret(t), `still-leaking spelling is a secret: ${JSON.stringify(t)}`);
+    }
+    for (const t of ['pass: <x> later', 'the pass is <x> valid', 'pwd: <x> later', 'the **pin** is <four digits> long', 'db_password: <pw> later on', 'The token was <rotated> 2024-05-01 by ops.', 'password: <pw>\n2024-05-01', '**API key:** <key> v20.11.0']) ok(redact(t) === t && !holdsSecret(t), `prose next to the widened rules stays: ${JSON.stringify(t)}`);
+    // Linear: each changed rule on a 200k-character hostile line.
+    for (const unit of ['password: <p> ', 'secret' + ' '.repeat(20) + '= <x> ', '**Password:** <', '|password|<a> ', 'db_password:<' + 'a'.repeat(40) + '>', 'pin is **', 'pass ', '"password": "<']) {
+      const hostile = unit.repeat(Math.ceil(200000 / unit.length));
+      const t0 = Date.now(); redact(hostile); holdsSecret(hostile); const ms = Date.now() - t0;
+      ok(ms < 2000, `a 200k-character hostile line of ${JSON.stringify(unit)} is read in linear time (${ms} ms)`);
+    }
+  }
   const H = 'My bank login (see below <private>)\n';
   for (const t of [H + '```\nHunt3r!x9q\n```\n', H + '# Creds\nHunt3r!x9q', H + '---\nHunt3r!x9q']) ok(holdsSecret(t), `an unclosed opener with a block line then a value holds a secret: ${JSON.stringify(t.slice(H.length))}`);
   ok(!holdsSecret(H + '```\nplain words here\n```\n'), 'an unclosed opener then a fence of plain words holds none');
