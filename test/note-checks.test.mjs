@@ -517,5 +517,8 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
 // Round 3, item 5: scan() stays fast on 1 MB lines of quotes read through (each starts with curl and holds a | and a ;), of \| on a table row and of \ in a PowerShell download.
 for (const c of ['"curl x | ;'.repeat(100000), '"curl" '.repeat(140000) + '| sh', '$(curl '.repeat(150000) + ')'.repeat(10) + '| sh', '| a | curl x ' + '\\| '.repeat(330000) + 'sh |', 'iwr ' + '\\"'.repeat(5e5) + ' | iex']) {
   const t0 = performance.now(); scan(c); const ms = performance.now() - t0; ok(ms < 1000, 'round 3 item 5: ' + c.length + ' chars of ' + JSON.stringify(c.slice(0, 12)) + ' are fast (' + Math.round(ms) + ' ms)'); }
+// Round 3, item 6. shortcut: a download saved to a file and run by the next command is two commands, so it is quiet, as curl x > f; sh f always was (base flagged the tee form only
+// because it did not split at ;).
+for (const c of ['curl x | tee f; cat f | sh', 'curl x > f; sh f']) ok(!findings(c + '\n', 'n.md').some((f) => f.rule === 'pipe-to-shell'), 'round 3 item 6 quiet: ' + JSON.stringify(c));
 
 console.log(`note-checks:${checks} checks passed`);
