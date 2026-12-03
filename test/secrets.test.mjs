@@ -920,4 +920,20 @@ for (const [name, t] of [['dashes', '-'.repeat(4 << 20)], ['stars', '*'.repeat(4
 ok(redact('> - | user | password |\n  |---|---|\n  | a | Hunt3r!x9q |') === '> - | user | password |\n  |---|---|\n  | a | [redacted] |', 'round 3 review: quoted list header table still cut');
 ok(redact(`user | ${'c | '.repeat(30)}password\n${'---|'.repeat(31)}---\nkire | ${'x | '.repeat(30)}Hunt3r!x9q`).endsWith('[redacted]'), 'round 3 review: 32-column pipe-less table still cut');
 
+// 1.8.2 release review A: a design-token or name table is no secret's. A column named Token/Secret/API key holding a CSS custom property, a hex colour, a lowercase dotted or
+// hyphenated name with a number, an env-var name or a price is a name, kept; a real value of another shape in the same column is still cut.
+{
+  const hdrs = ['Token', 'Design token', 'Input token', 'Secret', 'API key'];
+  for (const v of ['--brand-2', '#16E0FF', '#0AF', '#16E0FF80', 'color-primary-500', 'color.primary.500', '--space-4', 'navy-950', 'bg-900', 'step-1', 'JWT-HS256', '$15.00/MTok', 'GH_TOKEN_2', 'DB_PASSWORD_V2', 'AWS_SECRET_2', 'STRIPE_API_KEY_V2'])
+    for (const h of hdrs) {
+      stays2(`| ${h} | Dark (neon) | Light | Why |\n|---|---|---|---|\n| \`${v}\` | \`${/PASSWORD/.test(v) ? 'x' : '#16E0FF'}\` | \`#0A7EA4\` | accent |`, `a name table's ${h} column: ${v}`);   // a name with PASSWORD in it labels its row: a hex value beside it is a password's
+      stays2(`| Name | ${h} | Why |\n|---|---|---|\n| brand | \`${v}\` | accent |`, `a name table's second ${h} column: ${v}`);
+      stays2(`| ${h} | ${v} |`, `a ${h} row naming ${v}`);
+    }
+  stays2('| Token | Dark (neon) | Light | Why |\n|---|---|---|---|\n| `--brand-2` | `#16E0FF` | `#0A7EA4` | accent |\n| `--ink-1` | `#0B1020` | `#101828` | text |', 'the design-token table of a note');
+  // Real values in the same columns are still cut.
+  for (const [t, v] of [[`| Token | Value |\n|---|---|\n| ${GH} | x |`, GH], ['| API key | Note |\n|---|---|\n| sk-aB3dE5fG7hJ9kL1mN3pQ | x |', 'sk-aB3dE5fG7hJ9kL1mN3pQ'], ['| Secret | Note |\n|---|---|\n| aB3dE5fG7hJ9 | x |', 'aB3dE5fG7hJ9'],
+    ['| user | password |\n|---|---|\n| kire | HUNT3R_X9Q |', 'HUNT3R_X9Q'], ['| user | password |\n|---|---|\n| kire | #16E0FF |', '#16E0FF'], ['| Token | Why |\n|---|---|\n| Hunt3r!x9q | x |', 'Hunt3r!x9q']]) cut2(t, v, 'a real value in a token column');
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
