@@ -936,4 +936,19 @@ ok(redact(`user | ${'c | '.repeat(30)}password\n${'---|'.repeat(31)}---\nkire | 
     ['| user | password |\n|---|---|\n| kire | HUNT3R_X9Q |', 'HUNT3R_X9Q'], ['| user | password |\n|---|---|\n| kire | #16E0FF |', '#16E0FF'], ['| Token | Why |\n|---|---|\n| Hunt3r!x9q | x |', 'Hunt3r!x9q']]) cut2(t, v, 'a real value in a token column');
 }
 
+// 1.8.2 release review B: the header-table rules read their rows as one regex group repeated per row, so a 4 MB table of short rows (`|` lines) threw RangeError from redact() and holdsSecret(). Rows are
+// walked line by line now: no throw, the same answer from both, in time, and a real row after millions of empty ones is still cut (no row left unread).
+for (const [name, head, row, tailRow] of [['piped', '| a | password |\n|---|---|\n', '|\n', '| kire | Hunt3r!x9q |\n'], ['quoted', '> | a | password |\n> |---|---|\n', '>|\n', '> | kire | Hunt3r!x9q |\n'], ['pipe-less', 'a | password\n---|---\n', '|\n', 'kire | Hunt3r!x9q\n'], ['pipe-less short rows', 'a | password\n---|---\n', 'x|\n', 'kire | Hunt3r!x9q\n']]) {
+  const body = row.repeat((4 << 20) / row.length);
+  for (const [what, t, secret] of [['empty rows', head + body, false], ['empty rows, then a real one', head + body + tailRow, true]]) {
+    let r, h, err = '';
+    const t0 = performance.now();
+    try { r = redact(t); h = holdsSecret(t); } catch (e) { err = String(e); }
+    const ms = performance.now() - t0;
+    ok(!err && h === (r !== t) && h === secret && (!secret || (r.endsWith('[redacted] |\n') || r.endsWith('[redacted]\n')) && !r.includes('Hunt3r')) && ms < 6000, `release review B: a 4 MB ${name} table of ${what} returns and agrees with holdsSecret (${err || `${ms.toFixed(0)} ms, held ${h}`})`);
+  }
+}
+// The row walk keeps the table's end: a block after the table is not a row, and a second table after the first is read.
+ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | token |\n|---|---|\n| y | Hunt3r!x8q |') === '| a | password |\n|---|---|\n| x | [redacted] |\n\ntext\n\n| b | token |\n|---|---|\n| y | [redacted] |', 'release review B: two tables in one text are both read');
+
 console.log(`secrets.test.mjs:${checks} checks passed`);

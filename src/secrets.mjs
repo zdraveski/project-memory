@@ -197,17 +197,18 @@ const tableRow = (m, lead, row) => {
 // (`| Column | Type |`) names none.
 // Round 3: every column (a row is read to its own last cell), and a GFM table with no leading pipe too (`user | password` / `---|---` / `kire | X`): its own rule reads the separator strictly, and wants as many
 // cells in it as in the header. A column is counted from each line's first cell, after a leading pipe or none; a row with no leading pipe is read for its own label too, as tableRow reads one (the row rule
-// wants the pipe). A piped header's rows are piped lines; a pipe-less header's are lines with a `|` (TROWS).
+// wants the pipe). A piped header's rows are piped lines; a pipe-less header's are lines with a `|` (FREE_ROW).
 const TLEAD = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8}/, QLEAD = /^[ \t]*(?:>[ \t]*){0,8}/;
-// A pipe-less table's rows: each a line with a `|`, up to one that starts a list item, a heading or a fence (a new block, its cells counted from the marker). The marker test is a lookahead, so the line is scanned once.
-const TROWS = String.raw`((?:(?![ \t]*(?:>[ \t]*){0,8}(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)|\`{3}|~{3}))[^\n|]*\|[^\n]*(?:\r?\n|$))+)`;
+// A pipe-less table's row: a line with a `|`, but not one that starts a list item, a heading or a fence (a new block, its cells counted from the marker). The marker test is a lookahead, so the line is scanned once.
+const FREE_ROW = /^(?![ \t]*(?:>[ \t]*){0,8}(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)|`{3}|~{3}))[^|]*\|/my;   // sticky: tested at a line's start, lastIndex reset in tableScan; `m`: `$` ends the line as it did in the one regex
+const PIPED_ROW = /^[ \t]*(?:>[ \t]*){0,8}\|/;
 const lineCells = (line, lead) => { const l = lead.exec(line)[0], b = line.slice(l.length); return [l, b, b.startsWith('|') ? 1 : 0]; };
 const ncells = (b) => b.trimEnd().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).length;
-const tableHead = (m, head, rows) => {
+const tableHead = (head, rows) => {
   const [h, sep] = head.split(/\r?\n/), [, hb, ho] = lineCells(h, TLEAD), hc = hb.split(/(?<!\\)\|/), cols = [];
-  if (!ho && ncells(hb) !== ncells(lineCells(sep, QLEAD)[1])) return m;
+  if (!ho && ncells(hb) !== ncells(lineCells(sep, QLEAD)[1])) return head + rows;
   for (let k = ho; k < hc.length; k++) { const l = cellLabel(hc[k], true); if (l) cols.push([k - ho, l]); }
-  if (!cols.length && ho) return m;   // a piped table's rows the row rule has read
+  if (!cols.length && ho) return head + rows;   // a piped table's rows the row rule has read
   return head + rows.replace(/[^\n]+/g, (line) => {
     let [l, b, o] = lineCells(line, QLEAD);
     if (!o) { const r = tableRow(null, '', `|${b}`); if (r !== null) b = r.slice(1); }
@@ -217,6 +218,23 @@ const tableHead = (m, head, rows) => {
     return l + cells.join('|');
   });
 };
+// 1.8.2 release review B: the table's rows were a regex group repeated once per row (`(?:row)+`), so a 4 MB table of short rows overflowed the regex stack and redact() / holdsSecret() threw RangeError.
+// The header and separator stay one regex; the rows are walked line by line here (a line is read once: linear, any length, no row left unread). The object stands in a SECRETS entry's regex (String.replace calls its Symbol.replace).
+const tableScan = (headRe, rowRe) => ({
+  [Symbol.replace](s) {
+    let out = '', pos = 0;
+    headRe.lastIndex = 0;
+    for (let m; (m = headRe.exec(s));) {
+      const from = m.index + m[0].length;
+      let end = from;
+      while (end < s.length) { const nl = s.indexOf('\n', end), stop = nl < 0 ? s.length : nl; rowRe.lastIndex = 0; if (!rowRe.test(s.slice(end, stop))) break; end = nl < 0 ? s.length : nl + 1; }
+      if (end === from) { headRe.lastIndex = m.index + 1; continue; }   // no row: no table here (the next line may head one)
+      out += s.slice(pos, m.index) + tableHead(m[1], s.slice(from, end));
+      pos = headRe.lastIndex = end;
+    }
+    return pos ? out + s.slice(pos) : s;
+  },
+});
 // A placeholder `<pw>` and what may follow it: blanks, or a line break (the value on the next line).
 // Round 2 (item 5): in backticks too (`` pin: `<pin>` 4821 ``), and a colon may close it (`pin is <your pin>: 4821`).
 const PLACEHOLDER_TAIL = String.raw`["'\`]?<(?:[\w-]{1,40}|[A-Za-z][A-Za-z _-]{0,40})>["'\`]?:?(?:[ \t]+|[ \t]*\r?\n[ \t]*)`;
@@ -563,9 +581,9 @@ const SECRETS = [
   [/^([ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8})(\|[^\n]*)/gm, tableRow],
   // Round 3: every row to the table's end, a long one too: one pass, each line read at most twice (as a header, then as a separator). The header may open a list item (`- | user | password |`, the row
   // rule's lead), the lines under it indented or quoted. Its rows are piped: a line under it with no leading pipe is prose (shortcut: a piped table's pipe-less row, valid GFM, is not read).
-  [/^([ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8}\|[^\n]*\r?\n[ \t]*(?:>[ \t]*){0,8}(?:\|[ \t]*)?:?-[-:| \t]*\r?\n)((?:[ \t]*(?:>[ \t]*){0,8}\|[^\n]*(?:\r?\n|$))+)/gm, tableHead],
+  [tableScan(/^([ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8}\|[^\n]*\r?\n[ \t]*(?:>[ \t]*){0,8}(?:\|[ \t]*)?:?-[-:| \t]*\r?\n)/gm, PIPED_ROW)],
   // Round 3: a header with no leading pipe (`user | password`), under a real separator only: a run of `-` in each cell, a `|` between cells (`---` alone is a heading's underline).
-  [new RegExp(String.raw`^((?![ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8}\|)[^\n|]*\|[^\n]*\r?\n[ \t]*(?:>[ \t]*){0,8}(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*){1,64}(?:\|[ \t]*)?\r?\n)${TROWS}`, 'gm'), tableHead],
+  [tableScan(/^((?![ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8}\|)[^\n|]*\|[^\n]*\r?\n[ \t]*(?:>[ \t]*){0,8}(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*){1,64}(?:\|[ \t]*)?\r?\n)/gm, FREE_ROW)],
   // Named secrets (1.6.5): signing_key / signingKey, githubToken, dbPass, GITHUB_PAT. A named list, not every `*_key` (`sort_key`, `cache_key`).
   [/((?:password|passwd|passphrase|passcode|secret|(?:signing|encryption|decryption|hmac|jwt|master|deploy|license|webhook|cipher)[ _-]?key|(?:github|gitlab|npm|slack|discord|bot|oauth|bearer|jwt|csrf|xsrf|deploy)[_-]?token|(?:github|gitlab|gh)[_-]?pat(?![a-z])|(?:db|database|admin|root|user|mysql|redis|smtp|mail|ftp|ssh|app|sql|pg)[_-]?pass(?![a-z])|(?:access|auth|refresh|api|session)[_-]?token|(?<!origin)(?:j|php|asp\.net_)?sess(?:ion)?[_-]?id|connect\.sid|(?:api|account|private|secret|preshared)[ _-]?key|identitytoken|registrytoken|access[ _-]key|(?:access|auth|subscription)key(?!name)|(?:auth|subscription)[ _-]key|sharedaccesskey(?!name)|key-data|(?<![A-Za-z0-9])pwd|(?<![A-Za-z0-9])(?:psw|salt)(?![a-z])|pw(?![a-z])|passwort|kennwort|mot[ _]de[ _]passe|contrase[nñ]a|wachtwoord|senha|has[lł]o|heslo|salasana|jelsz[oó]|[sş]ifre|пароль|токен|ключ|l[öo]senord|adgangskode|kodeord|パスワード|密码|密碼|비밀번호|(?<![A-Za-z0-9])(?<!(?:first|second|third|last|final|next|prev|previous|single|multi|one|two|each|every|proxy|by|over)_)pass(?![a-z]))([A-Za-z0-9_-]{0,40})(?:\[[\w.-]{0,40}\])*\\*["']?\]?(?:\*{1,3}|__)?\s{0,20}(?::=|[:=\uFF1A])(?:(?:\*{1,3}|__)(?=\s))?\s{0,20}(?:[|>][+-]?[ \t]*\r?\n[ \t]*|&\w{1,40}[ \t]+|\[[ \t]*(?=["']))?(?:(?:\\*["']){1,2}|\$'|\{)?)((?<=\\")(?:(?!\\")[^\n]){6,2000}(?=\\")|(?<=")(?![\r\n])(?:[^"\\]|\\.){6,2000}(?:"[ \t]*\+[ \t]*"(?:[^"\\]|\\.){0,2000})*(?=")|(?<=')[^'\n]{6,2000}(?=')|(?<=\{)[^}\n"':{]{6,500}(?=\})|`(?![\s`])[^`\n]{6,2000}`|(?![\w.-]{1,40}:(?:[ \t]+\S|[ \t]*\r?\n[ \t]+[\w.-]))(?:[^\s"',;]|[,;](?=[^\s"',;])){6,})/gi, (m, pre, sx, v, at, all) => (hyphened(sx, v) || pointer(v,/["'`{]$/.test(pre), all.slice(Math.max(0, at - 200), at), all.slice(at + m.length, at + m.length + 8)) || placeholder(v) || code(v, /["']\s*:\s*["']$/.test(pre) || /\b(?:self|this)\.$/.test(all.slice(Math.max(0, at - 5), at))) || cmdsub(v, all.slice(at + m.length)) || prose(v, all.slice(at + m.length)) || passNoun(all.slice(Math.max(0, at - 40), at + pre.length), v) || angled(v, all.slice(at + m.length, at + m.length + 200)) || (/(?<![\w-])pwd["']?\s*[:=]\s*$/i.test(pre) && /^(?:\/|~\/|[A-Za-z]:[\\/])(?:[A-Za-z_.-]+\d{0,3}|\d{1,6})(?:[\\/](?:[A-Za-z_.-]+\d{0,3}|\d{1,6}))+$/.test(v)) || ((/:\s*["']*$/.test(pre) || /(?:name|ref)["']?\]?\s*[:=]/i.test(pre)) && /^[a-z]+(?:-[a-z]+)*-(?:secret|credentials?|token|key)s?$/.test(v)) || (/токен|ключ/i.test(pre) && (/[а-яё]/i.test(v) || /^v?\d+(?:[./-]\d+)+$/.test(v))) ? m : `${pre}[redacted]`)],
   // A passphrase of plain words after `password:` or `password =` (item 31): the whole run of words after the label, first word included, unless a function word makes it a sentence.
