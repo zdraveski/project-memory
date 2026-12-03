@@ -690,6 +690,13 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     ok(holdsSecret(t), `no-colon form: a placeholder then a real value is a secret: ${t}`);
   }
   for (const t of ['password is <set by user> later in setup', 'the password is <your password> and it is set']) ok(redact(t) === t && !holdsSecret(t), `no-colon form: a placeholder then prose stays: ${t}`);
+  // 1.8.1 J: the same placeholder rule for the other labels (token, secret, api key, pin, pw, passcode), with and without a colon.
+  for (const [t, v] of [['token is <my token> ghx9Q2!abc', 'ghx9Q2!abc'], ['secret is <x> S3cr3t!val', 'S3cr3t!val'], ['the api key is <their key> Ab12!cd34', 'Ab12!cd34'], ['pin was <x> 4829!7', '4829!7'], ['pw is <x> Hunt3r!x9q', 'Hunt3r!x9q'], ['passcode is <x> Hunt3r!x9q', 'Hunt3r!x9q'],
+    ['token: <my token> ghx9Q2!abc', 'ghx9Q2!abc'], ['api key: <their key> Ab12!cd34', 'Ab12!cd34'], ['pin=<x> 4829!7', '4829!7'], ['secret=<x> S3cr3t!val', 'S3cr3t!val']]) {
+    ok(!redact(t).includes(v), `placeholder then a real value does not leak for every label: ${t}`);
+    ok(holdsSecret(t), `placeholder then a real value is a secret for every label: ${t}`);
+  }
+  for (const t of ['token is <set by user> later in setup', 'the pin is <four digits> long', 'the api key is <their key> and it is set', 'secret: <x> later on', 'pin: <four digits> long', 'pw is <x> abcdefgh']) ok(redact(t) === t && !holdsSecret(t), `placeholder then prose stays for every label: ${t}`);
   const H = 'My bank login (see below <private>)\n';
   for (const t of [H + '```\nHunt3r!x9q\n```\n', H + '# Creds\nHunt3r!x9q', H + '---\nHunt3r!x9q']) ok(holdsSecret(t), `an unclosed opener with a block line then a value holds a secret: ${JSON.stringify(t.slice(H.length))}`);
   ok(!holdsSecret(H + '```\nplain words here\n```\n'), 'an unclosed opener then a fence of plain words holds none');
