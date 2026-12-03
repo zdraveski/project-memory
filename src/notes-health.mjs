@@ -192,9 +192,9 @@ export function audit(dir, { entries } = {}) {
   let asked = '', said = [], runs = 0, capped = false;
   if (entries === null) add('A00', 'note', 'A04 (words only Claude wrote) was not checked: the journal could not be read');
   else if (entries) {
-    asked = entries.filter((e) => !isHelper(e)).map((e) => squash(e.asked)).join('\n');
+    asked = entries.filter((e) => !isHelper(e)).map((e) => ` ${squash(e.asked)} `).join('\n');
     // A helper's request is Claude's prompt to the helper, so it counts as Claude's words too (spec check 23).
-    said = entries.map((e) => [squash(isHelper(e) ? `${e.asked}\n${e.answered}` : e.answered), e.at]);
+    said = entries.map((e) => [` ${squash(isHelper(e) ? `${e.asked}\n${e.answered}` : e.answered)} `, e.at]);   // padded: a run is matched as whole words
   }
   let listed; try { listed = readdirSync(dir).sort(); } catch { add('A00', 'note', `${dir} could not be read, so it was not checked`); return done(); }
   for (const f of listed) {
@@ -218,8 +218,8 @@ export function audit(dir, { entries } = {}) {
       if (m[1].trim().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length < 5) continue;
       const run = squash(m[1]);
       if (++runs > RUNS) { capped = true; break; }
-      if (asked.includes(run)) continue;
-      const hit = said.find(([s]) => s.includes(run));
+      if (asked.includes(` ${run} `)) continue;
+      const hit = said.find(([s]) => s.includes(` ${run} `));
       if (hit) add('A04', 'note', `${shown} line ${body.slice(0, fe + m.index).split('\n').length}: quotes words only a reply of ${hit[1]} holds: check who said it`);
     }
   }

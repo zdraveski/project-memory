@@ -7,6 +7,7 @@
 // with them), and lessons.mjs only for a family with its trigger on. An edit asks switches.mjs (no imports) first and, with the trigger off, ends there: lessons.mjs is not loaded and no timing
 // line is written. Each starts fast.
 import * as T from './timing.mjs';
+import { resolve } from 'node:path';
 T.begin('enforce');
 // L11. What a hit of `rule` (in the note `file`, which says `instead`) does: 'blocked', 'said' (its instead line; the command runs) or
 // 'watched'. A rule blocks only when it has an instead, is on the block list with its current hash, PROJECT_MEMORY_ENFORCE is not
@@ -46,12 +47,12 @@ async function barrier(input) {
   const file = input?.tool_input?.file_path, kind = input?.tool_name;
   // Windows drops a trailing dot or space and opens `::$DATA` as the file itself: `n.md.` is the note n.md. Elsewhere those are other file names.
   const typed = typeof file === 'string' && process.platform === 'win32' ? file.replace(/(?:::\$data|[. ]+)+$/i, '') : file;
-  if ((kind !== 'Write' && kind !== 'Edit') || typeof typed !== 'string' || !NOTE_PATH.test(typed)) return null;
+  if ((kind !== 'Write' && kind !== 'Edit') || typeof typed !== 'string' || !NOTE_PATH.test(resolve(typed))) return null;   // resolved: a doubled or trailing separator, a `.` or `..` segment is the same note
   try {
     const mode = (await import('./switches.mjs')).barrierMode();
     if (mode === 'off') return null;
     const { projectsRoot, same, memoryOff } = await import('./store.mjs'), { isOff } = await import('./privacy.mjs');
-    const { resolve, dirname, basename } = await import('node:path'), fs = await import('node:fs');
+    const { dirname, basename } = await import('node:path'), fs = await import('node:fs');
     const name = basename(typed.replace(/\\/g, '/')), parent = dirname(resolve(typed)), fold = (s) => process.platform === 'linux' ? s : s.toLowerCase();
     if (/^(?:handoff|journal)\.md$/i.test(name)) return null;
     // A store is `<projects>/<folder>/memory`. As typed first; else by real path (a link, or a case the typed path got wrong on a case-blind disk).

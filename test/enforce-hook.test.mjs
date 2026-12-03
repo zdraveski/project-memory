@@ -588,9 +588,15 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
     const f = `${q.file('dodge.md')}${dodge}`, o = run(q.write(f, `GITHUB_TOKEN=${KEY}\n`), NO_LESSONS);
     if (process.platform === 'win32') refused(o, `Windows: a path ending ${JSON.stringify(dodge)}`); else quiet(o, `${process.platform}: ${JSON.stringify(dodge)} is another file name`);
   }
+  // A doubled separator or a `.` segment before the name is still the note (the fast path test used to miss both).
+  if (process.platform === 'win32') for (const [what, f] of [['a doubled separator', `${q.store}\\\\sp1.md`], ['a dot segment', `${q.store}\\.\\sp2.md`], ['a doubled slash', `${q.store.replace(/\\/g, '/')}//sp3.md`], ['a `..` segment', `${q.store}\\zz\\..\\sp4.md`], ['a trailing `\\.`', `${q.store}\\sp5.md\\.`], ['a forward `..` segment', `${q.store.replace(/\\/g, '/')}/zz/../sp6.md`]]) refused(run(q.write(f, `GITHUB_TOKEN=${KEY}\n`), NO_LESSONS), `Windows: ${what} before the name`);
   // A Write that adds hidden characters: refused, rule named, character not.
   r = run(q.write(q.file(), `a\n${String.fromCharCode(0x202e)}b\n`), NO_LESSONS); why = refused(r, 'a Write with U+202E');
   ok(why.includes('n.md') && why.includes('A02') && why.includes('bidi') && why.includes('line 2') && !r.stdout.includes(String.fromCharCode(0x202e)), `the A02 reason (got ${why})`);
+  // A note that already holds one kind of hidden character is still refused for another kind.
+  writeFileSync(q.file('esc.md'), 'a\x1b b\n');
+  r = run(q.write(q.file('esc.md'), `a\x1b b\n${String.fromCodePoint(0xE0041, 0xE0042)}\n`), NO_LESSONS); why = refused(r, 'an ESC before, tag characters added');
+  ok(why.includes('A02') && why.includes('tag'), `the new kind is named (got ${why})`);
   // The payload shapes as probed 2026-12-02, exactly: Write {file_path, content}; Edit {file_path, old_string, new_string, replace_all}.
   writeFileSync(q.file('e.md'), 'one\npassword: required\n');
   r = run({ session_id: 'abcd1234-aaaa', cwd: q.cwd, hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: q.file('e.md'), old_string: 'password: required', new_string: `password: ${PASS}`, replace_all: false }, tool_use_id: 'toolu_2' }, NO_LESSONS);

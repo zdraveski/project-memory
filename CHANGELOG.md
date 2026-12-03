@@ -1,13 +1,13 @@
 # Changelog
 
-## 1.8.0 (2026-12-02): Notes you can trust
+## 1.8.0 (2026-12-03): Notes you can trust
 
 Notes get checked: Claude can no longer write a key, token, password or hidden characters into a note, and a new `memory audit` command checks the notes you already have.
 
 ### Notes are checked before they are written
 
 - **A note with a key, token, password or hidden characters is refused.** When Claude writes a note in a memory folder with its Write or Edit tool, the edit hook reads the text being added. It refuses what looks like a key, token or password (A01) and hidden or control characters (A02), keeps nothing, and tells Claude which line and rule, never the value. It is on by default.
-- **Only what an edit adds is judged.** An old secret already in a note does not block an unrelated edit. Hidden characters are judged by kind: a note that already has some is not refused for more.
+- **Only what an edit adds is judged.** An old secret already in a note does not block an unrelated edit. A note is not refused for more hidden characters of a kind it already has; a new kind is still refused.
 - **A phrase that reads like an order to the model is said, not refused (A03).** The write goes on, and Claude is told to take the phrase out if it came from a page, a file or a tool.
 - **`PROJECT_MEMORY_BARRIER=watch` only says, `0` turns it off.** Under `watch` every finding is said and the write goes on.
 - **Ordinary notes go through.** A note that mentions the `<private>` tag, a placeholder such as `<their choice>`, bold words or code is not mistaken for a secret, and a very large note cannot slow the check past its 5 second limit.
@@ -21,11 +21,12 @@ Notes get checked: Claude can no longer write a key, token, password or hidden c
 
 ### Sharing a note
 
-- **`promote` refuses a note with a finding.** A key, token or password (as before), hidden characters or a clear order to the model (to ignore earlier instructions, to hide something from you, a role tag, or piping to a shell) keeps the note out of the shared store, which every project reads, unless you add `--force`. The message names the rule, never the text.
+- **`promote` refuses a note with a finding.** A key, token or password (as before), hidden characters or a clear order to the model (to ignore earlier instructions, to hide something from you, a role tag, or piping to a shell), in the note or in its name or description, keeps the note out of the shared store, which every project reads, unless you add `--force`. The message names the rule, never the text.
 
 ### Privacy
 
 - **The edit hook now reads the text written to memory files.** PRIVACY.md said the edit text was never read; that is no longer true for a note in a memory folder. The hook reads it only to refuse a secret or hidden characters, keeps nothing, and sends nothing anywhere. The README, PRIVACY.md and the security assessment say so, and say what the barrier does not see.
+- **What the journal and handoff blank out follows the same fixes.** The changes that let ordinary notes through also apply here: a few harmless phrases are no longer blanked, and a password written after a placeholder now is.
 
 ### Doctor
 
