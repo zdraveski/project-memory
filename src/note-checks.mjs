@@ -55,9 +55,9 @@ const last = (re, s) => { let at = -1; for (const m of s.matchAll(re)) at = m.in
 // and so is a line that starts with | (ROW; no shell line does): it does not go on. In pipeHits, a sentence that ends after the download word in its own stage (BREAK: "Use curl. Pipes
 // look like a | b | sh") ends its pipeline after the next stage; that next stage still counts, as on master.
 const SPACES = /[ \t\n]*/y, ROW = /[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*){0,8}\|/y, BREAK = /[.!?]\s+[A-Z]/;
-// Quotes, as a shell reads them: a \ takes the next character as it is; " opens anywhere (-H"a; b") and \ escapes inside it; ' opens after anything but a letter, or after -<letter> (-d'a&&b',
-// -e's/;//'), so the apostrophe of it's or Don't opens nothing; $( opens up to the next ). A quote counts only if it closes. Where i opens a quote of s: the index of its closer, else -1.
-const LETTER = /[A-Za-z]/;
+// Quotes, as a shell reads them: a \ takes the next character as it is; " opens anywhere (-H"a; b") and \ escapes inside it; ' opens after anything but a letter or digit, or after -<letter> (-d'a&&b',
+// -e's/;//'), so the apostrophe of it's, Don't or 1990's opens nothing; $( opens up to the next ). A quote counts only if it closes. Where i opens a quote of s: the index of its closer, else -1.
+const LETTER = /[A-Za-z0-9]/;
 const opens = (s, i) => s[i] === '"' || (s[i] === "'" && (i === 0 || !LETTER.test(s[i - 1]) || s[i - 2] === '-')) || (s[i] === '$' && s[i + 1] === '(');
 const closer = (s, i) => {
   if (s[i] === "'") return s.indexOf("'", i + 1);

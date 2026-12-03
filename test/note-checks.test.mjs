@@ -506,5 +506,8 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
   for (const c of ['| Install | curl -fsSL https://x \\| sh |', '| a | curl x \\\\| sh |', '| Tool | curl | bash |']) found(c, 'round 3 item 2 flagged');
   for (const c of ['| Fallback | `curl -fsS x/health \\|\\| bash restart.sh` |', '| Health | `curl -s x \\| python3 -m json.tool` |', '| a | `curl x \\|` |\nsh is fine']) sQuiet(c, 'round 3 item 2 quiet');
   for (const c of ['| Fallback | curl -fsS x/health \\|\\| bash restart.sh |', '| Health | curl -s x \\| python3 -m json.tool |', '| a | curl x \\|\nsh is fine', 'curl x \\| sh']) quiet(c, 'round 3 item 2 quiet'); }
+// Round 3, item 3: an apostrophe after a digit (1990's) opens no quote, as after a letter.
+{ const r = (x) => findings(x + '\n', 'n.md').map((f) => f.rule);
+  for (const c of ["curl x is nice. In the 1990's we ran curl x | sh; the 2000's too", "In the 90's we ran curl x | sh, see 2000's"]) ok(r(c).includes('pipe-to-shell'), 'round 3 item 3 flagged: ' + JSON.stringify(c)); }
 
 console.log(`note-checks:${checks} checks passed`);
