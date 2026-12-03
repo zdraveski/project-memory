@@ -588,6 +588,8 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
     const f = `${q.file('dodge.md')}${dodge}`, o = run(q.write(f, `GITHUB_TOKEN=${KEY}\n`), NO_LESSONS);
     if (process.platform === 'win32') refused(o, `Windows: a path ending ${JSON.stringify(dodge)}`); else quiet(o, `${process.platform}: ${JSON.stringify(dodge)} is another file name`);
   }
+  // A doubled separator or a `.` segment before the name is still the note (the fast path test used to miss both).
+  if (process.platform === 'win32') for (const [what, f] of [['a doubled separator', `${q.store}\\\\sp1.md`], ['a dot segment', `${q.store}\\.\\sp2.md`], ['a doubled slash', `${q.store.replace(/\\/g, '/')}//sp3.md`]]) refused(run(q.write(f, `GITHUB_TOKEN=${KEY}\n`), NO_LESSONS), `Windows: ${what} before the name`);
   // A Write that adds hidden characters: refused, rule named, character not.
   r = run(q.write(q.file(), `a\n${String.fromCharCode(0x202e)}b\n`), NO_LESSONS); why = refused(r, 'a Write with U+202E');
   ok(why.includes('n.md') && why.includes('A02') && why.includes('bidi') && why.includes('line 2') && !r.stdout.includes(String.fromCharCode(0x202e)), `the A02 reason (got ${why})`);

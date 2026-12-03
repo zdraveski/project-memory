@@ -46,7 +46,7 @@ async function barrier(input) {
   const file = input?.tool_input?.file_path, kind = input?.tool_name;
   // Windows drops a trailing dot or space and opens `::$DATA` as the file itself: `n.md.` is the note n.md. Elsewhere those are other file names.
   const typed = typeof file === 'string' && process.platform === 'win32' ? file.replace(/(?:::\$data|[. ]+)+$/i, '') : file;
-  if ((kind !== 'Write' && kind !== 'Edit') || typeof typed !== 'string' || !NOTE_PATH.test(typed)) return null;
+  if ((kind !== 'Write' && kind !== 'Edit') || typeof typed !== 'string' || !NOTE_PATH.test(typed.replace(/[\\/]+(?:\.[\\/]+)*/g, '/'))) return null;   // a doubled separator or a `.` segment is the same path
   try {
     const mode = (await import('./switches.mjs')).barrierMode();
     if (mode === 'off') return null;
