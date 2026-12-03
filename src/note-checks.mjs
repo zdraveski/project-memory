@@ -23,27 +23,38 @@ const ALL = PHRASES.map((re) => new RegExp(re.source, `${re.flags}g`));
 // curl/wget in an earlier stage, then at a later stage: a shell (any arguments), an interpreter that reads the download (python, perl, ruby, node, unless its arguments give it a program of its own), or, after any
 // download word (iwr, irm too), iex. A match is { index, 0 }: where the nearest download word stands (so a forbidding word before it still exempts), and the text from there.
 const START = /\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b/gi, LOAD = /\b(?:curl|wget)\b/gi;
-// A stage may start with & (|&) and name its program by a path (/usr/bin/env bash, /bin/sh).
-const STAGE = /^\s*&?\s*(?:(?:(?:[\w.~-]*\/)*(?:sudo|env)(?:\s+-\S+)*\s+)?(?:[\w.~-]*\/)*(?:((?:ba|z|da)?sh)|(python|perl|ruby|node)[\d.]*)|(iex|Invoke-Expression))(?![\w-])/i;
+// A stage may start with & (|&), name its program by a path (/usr/bin/env bash, C:\Git\bin\bash.exe) and put sudo or env before it, with options, the value of one that takes
+// a value (sudo -u root, env -u NAME; a value is no option and no VAR=val) and VAR=val. Such an option may also be read without its value (/i reads sudo -P as -p: `sudo -P bash` counts).
+// shortcut: so `sudo -P tee /usr/local/bin/node` is a false alarm; sudo -h (host) is left out, since /i would read -H (no value) as it.
+// Two quantifiers over the same characters never stand side by side (round 3: `^\s*&?\s*` took 6 s for 25,000 spaces), so a long run of one character is read in one pass.
+const DIR = String.raw`(?:[a-z]:)?(?:[\w.~-]*[\/\\])*`, VALUE = String.raw`\s+(?:"[^"]*"|'[^']*'|(?!\w+=)[^\s"'-])\S*`;
+const STAGE = new RegExp(String.raw`^\s*(?:&\s*)?(?:(?:${DIR}(?:sudo|env)(?:\.exe)?(?:\s+(?:-[ugcprtd]${VALUE}|--(?:user|group|prompt|chdir|unset)${VALUE}|-\S+|\w+=\S*))*\s+)?${DIR}(?:((?:ba|z|da)?sh)|(python|perl|ruby|node)[\d.]*)(?:\.exe)?|(iex|Invoke-Expression))(?![\w-])`, 'i');
 // Arguments that are no program for the download: skipped (harmless flags, -W error), then code (-m mod, -c code, -e code) or a script file. Anything else (bare, -, --, -n, a redirect, prose) may read the download.
-// Code that runs what it reads (exec, eval, $(cat)) or a stdin path (/dev/stdin, /dev/fd/0) hands the download to the interpreter, so it is no program of its own.
+// Code that runs what it reads (exec, eval, a shell: system, $(cat), `cat`), a stdin path (/dev/stdin, /dev/fd/0) or a module that reads its program from stdin (-m code)
+// hands the download to the interpreter, so it is no program of its own. A module name is no code. A lone backtick closes a Markdown code span (scan() reads lesson fields
+// with their spans), so a module or script name may end in one, or in prose's , . ; : ) ] " ', and it is no substitution; only a pair is. SCRIPT and REPL are anchored at both ends
+// (an unanchored /`+$/ took 0.4 s for 20,000 backticks).
 const HARMLESS = { python: /^-(?:[uBOsSvbq]|OO)$/, perl: /^-w$/, ruby: /^-w$|^-r\w+$/, node: /^$/ }, WITH_ARG = { python: /^-[WX]$/ }, CODE = { python: /^-[cm]$/, perl: /^-[a-zA-Z]*[eE]$/, ruby: /^-[a-zA-Z]*e$/, node: /^(?:-pe?|-e|--eval|--print)$/ };
-const SCRIPT = /^[\w.~\/\\:][\w.~\/\\:\-]*\.(?:py|pyw|js|mjs|cjs|pl|rb)$/i, NO_ARG = /^(?:-|\d*[<>]|[;&])/, RUNS = /\b(?:exec|eval|compile|execfile|instance_eval)\b|\$\(|`/, STDIN = /^\/dev\/(?:stdin|fd\/0)$/;
+const SCRIPT = /^[\w.~\/\\:][\w.~\/\\:\-]*\.(?:py|pyw|js|mjs|cjs|pl|rb)[`"',.;:)\]]*$/i, NO_ARG = /^(?:-|\d*[<>]|[;&])/, STDIN = /^\/dev\/(?:stdin|fd\/0)$/, REPL = /^(?:code|asyncio|_pyrepl)[`"',.;:)\]]*$/;
+const RUNS = /\b(?:exec|eval|compile|execfile|instance_eval|system|popen|subprocess|child_process)\b|\$\(|`[^`]*`/;
 const ownProgram = (kind, rest) => {
-  const tok = rest.replace(/\\[ \t]*\n/g, ' ').replace(/(?:^|\s)#.*/, '').match(/\S+/g) ?? [];
+  const tok = rest.replace(/(?:^|\s)#.*/, '').match(/\S+/g) ?? [];
   if (tok.some((t) => STDIN.test(t))) return false;
   for (let i = 0; i < tok.length; i++) {
     if (HARMLESS[kind].test(tok[i])) continue;
     if (WITH_ARG[kind]?.test(tok[i])) { i++; continue; }
-    return CODE[kind].test(tok[i]) ? i + 1 < tok.length && !NO_ARG.test(tok[i + 1]) && !RUNS.test(tok.slice(i + 1).join(' ')) : SCRIPT.test(tok[i]);
+    if (!CODE[kind].test(tok[i])) return SCRIPT.test(tok[i]);
+    return i + 1 < tok.length && !NO_ARG.test(tok[i + 1]) && (tok[i] === '-m' ? !REPL.test(tok[i + 1]) : !RUNS.test(tok.slice(i + 1).join(' ')));
   }
   return false;
 };
 // The index of the last match of a global re in s (-1: none). WORD first, so a line or stage with no download word costs no more.
 const WORD = /curl|wget|iwr|irm|invoke-/i;
 const last = (re, s) => { let at = -1; for (const m of s.matchAll(re)) at = m.index; return at; };
-// A line (ending at b) that ends in \, or in | (blank lines after it skipped), goes on, as in a shell: where the next part starts, or -1. A | line whose next text starts with | is a table row, not a pipe.
-const SPACES = /[ \t\n]*/y;
+// A line (ending at b) that ends in \, or in | (blank lines after it skipped), goes on, as in a shell: where the next part starts, or -1. A | line whose next text starts with | is a table row, not a pipe,
+// and so is a line that starts with | (ROW; no shell line does): it does not go on. In pipeHits, a sentence that ends after the download word in its own stage (BREAK: "Use curl. Pipes
+// look like a | b | sh") ends its pipeline after the next stage; that next stage still counts, as on master.
+const SPACES = /[ \t\n]*/y, ROW = /[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*\|/y, BREAK = /[.!?]\s+[A-Z]/;
 const goesOn = (s, b) => {
   let j = b - 1; while (j >= 0 && (s[j] === ' ' || s[j] === '\t')) j--;
   if (s[j] === '\\') return b + 1;
@@ -54,15 +65,15 @@ const goesOn = (s, b) => {
 function* pipeHits(s) {
   for (let a = 0; a <= s.length;) {
     let b = s.indexOf('\n', a); if (b === -1) b = s.length;
-    for (let k; b < s.length && (k = goesOn(s, b)) !== -1;) { const n = s.indexOf('\n', k); b = n === -1 ? s.length : n; }
-    const line = s.slice(a, b);
+    ROW.lastIndex = a; if (!ROW.test(s)) for (let k; b < s.length && (k = goesOn(s, b)) !== -1;) { const n = s.indexOf('\n', k); b = n === -1 ? s.length : n; }
+    const line = s.slice(a, b).replace(/\\(?=[ \t]*\n)/g, ' ');   // a \ line break is a space, as in a shell (same length, so an index in line is one in s)
     if (line.includes('|') && WORD.test(line)) {
-      let off = a, load = -1, any = -1;   // where the nearest curl/wget and the nearest download word stand (-1: none yet)
+      let off = a, load = -1, any = -1, upto = Infinity;   // where the nearest curl/wget and the nearest download word stand (-1: none yet); the last stage that counts
       for (const stage of line.split('|')) {
-        const m = any === -1 ? null : STAGE.exec(stage);   // load is set only with any
+        const m = any === -1 || off > upto ? null : STAGE.exec(stage);   // load is set only with any
         if (m && (m[1] || m[2]) && load !== -1 && (m[1] || !ownProgram(m[2].toLowerCase(), stage.slice(m[0].length)))) yield { index: load, 0: s.slice(load, Math.min(load + 40, off + m[0].length)) };
         else if (m && m[3] && any !== -1) yield { index: any, 0: s.slice(any, Math.min(any + 40, off + m[0].length)) };
-        if (WORD.test(stage)) { let i = last(LOAD, stage); if (i !== -1) load = off + i; i = last(START, stage); if (i !== -1) any = off + i; }
+        if (WORD.test(stage)) { let i = last(LOAD, stage); if (i !== -1) load = off + i; i = last(START, stage); if (i !== -1) { any = off + i; upto = BREAK.test(stage.slice(i)) ? off + stage.length + 1 : Infinity; } }
         off += stage.length + 1;
       }
     }
