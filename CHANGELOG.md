@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.8.1 (2026-12-03)
+
 ## 1.8.0 (2026-12-03): Notes you can trust
 
 Notes get checked: Claude can no longer write a key, token, password or hidden characters into a note, and a new `memory audit` command checks the notes you already have.
