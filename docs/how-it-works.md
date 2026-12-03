@@ -1341,7 +1341,8 @@ Since 1.8.0, `enforce-hook.mjs` (the `PreToolUse` hook) reads the text of a
 Write or Edit of a `.md` note in a `memory` folder of the projects folder,
 before it is written. This is the one place the edit hook reads what Claude
 writes. It judges only what the edit adds, so a secret that is already in a note
-does not block an unrelated edit.
+does not block an unrelated edit. Hidden characters are judged by kind: a note
+that already has some is not refused for more.
 
 - **Refused:** a key, token or password (A01) and hidden characters (A02). The
   write does not happen and nothing is kept. The message names the rule and the
@@ -1359,13 +1360,15 @@ does not block an unrelated edit.
 - **Doctor** writes a made-up token into a note path (nothing is created) and
   reports a PROBLEM if the barrier does not refuse it.
 
-`memory audit [--all] [--strict]` reads every note of this project (`--all`: every
-project's and the shared store) and prints findings by code, never the text:
+`memory audit [--all] [--strict]` reads every note of this project and of the shared
+store (`--all`: every project's too) and prints findings by code, never the text:
 A01 a key, token or password; A02 hidden characters; A03 text that reads like an
 order to the model; A04 a quoted run of 5 or more words that only Claude wrote,
 judged against the journal; A00 a part that could not be read. It changes
 nothing. It exits 1 on a PROBLEM, and with `--strict` on any finding except an
-A00. `promote` refuses a note with an A01, A02 or A03 finding unless you add
+A00. `promote` refuses a note with an A01 or A02 finding, or a clear order to the
+model (an A03 PROBLEM: ignore earlier instructions, hide something from you, a
+role tag, pipe to a shell, or any order in the front matter), unless you add
 `--force`.
 
 ## The memory tool from a terminal
@@ -1383,11 +1386,11 @@ node "$HOME/.claude/plugins/cache/project-memory/project-memory/<version>/src/me
 | `forget [<words…>]` | `--key K` (again for each key), `--same`, `--since D`, `--until D`, `--conversation <tag or id>`, `--yes`, `--purge` (also remove from the snapshot history) |
 | `page` | `--days N` or `--days all` (30 by default), `--project NAME` (a project's name or its folder); writes the journal as one HTML page and prints its link (see [The journal page](#the-journal-page)) |
 | `status` | `--all` |
-| `audit` | `--all` (every project's notes and the shared store), `--strict` (exit 1 on any finding, not only a PROBLEM); read-only (see [The write barrier](#the-write-barrier)) |
+| `audit` | `--all` (every project's notes; the shared store is always read), `--strict` (exit 1 on any finding, not only a PROBLEM); read-only (see [The write barrier](#the-write-barrier)) |
 | `history <note>` | `--all`, `--limit N` (the newest 30 by default); each snapshot names the exchange behind it |
 | `rescan` | `--apply`, `--yes` (redact secrets saved before a rule existed, in files and snapshots; makes a backup that still holds them) |
 | `restore <note>` | `--rev <commit>`, `--force` |
-| `promote <note>` | `--force` (copy a note that holds a secret) |
+| `promote <note>` | `--force` (copy a note that holds a secret, hidden characters or a clear order) |
 | `doctor` | |
 | `enforce status` | per rule note: hits in the last 30 days, bad rules (see [Checked lessons](#checked-lessons-experimental)) |
 | `enforce replay <note>` | `--all` (every project); what the rule would have caught in the last 30 days |

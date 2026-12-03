@@ -7,21 +7,21 @@ Notes get checked: Claude can no longer write a key, token, password or hidden c
 ### Notes are checked before they are written
 
 - **A note with a key, token, password or hidden characters is refused.** When Claude writes a note in a memory folder with its Write or Edit tool, the edit hook reads the text being added. It refuses what looks like a key, token or password (A01) and hidden or control characters (A02), keeps nothing, and tells Claude which line and rule, never the value. It is on by default.
-- **Only what an edit adds is judged.** An old secret already in a note does not block an unrelated edit.
+- **Only what an edit adds is judged.** An old secret already in a note does not block an unrelated edit. Hidden characters are judged by kind: a note that already has some is not refused for more.
 - **A phrase that reads like an order to the model is said, not refused (A03).** The write goes on, and Claude is told to take the phrase out if it came from a page, a file or a tool.
 - **`PROJECT_MEMORY_BARRIER=watch` only says, `0` turns it off.** Under `watch` every finding is said and the write goes on.
-- **Fewer false alarms on ordinary notes.** A note that talks about the `<private>` tag, a placeholder such as `<their choice>`, bold words and code blocks are no longer taken for a secret or a hidden span. Every secret 1.7.3 caught is still caught. A very large note can no longer push the hook past its 5 second limit.
+- **Ordinary notes go through.** A note that mentions the `<private>` tag, a placeholder such as `<their choice>`, bold words or code is not mistaken for a secret, and a very large note cannot slow the check past its 5 second limit.
 - **A note written through the shell is not checked.** `echo >> note.md` goes around the barrier; `memory audit` finds what it left.
 
 ### `memory audit`
 
-- **`memory audit [--all] [--strict]` checks every note, and changes nothing.** It prints each finding by code, with the file and line, never the text: A01 a key, token or password, A02 hidden characters, A03 text that reads like an order to the model, A04 a quoted run of 5 or more words that only Claude wrote, and A00 for a part that could not be read. `--all` takes every project and the shared store.
+- **`memory audit [--all] [--strict]` checks every note, and changes nothing.** It prints each finding by code, with the file and line, never the text: A01 a key, token or password, A02 hidden characters, A03 text that reads like an order to the model, A04 a quoted run of 5 or more words that only Claude wrote, and A00 for a part that could not be read. It reads this project and the shared store; `--all` takes every project.
 - **A04 asks who said it.** A quoted run of five words or more is checked against the journal: if only a reply of Claude's holds it and no request of yours does, the note is flagged so you can check it. The finding never quotes the words.
 - **The exit code tells scripts.** 1 on a PROBLEM, and with `--strict` on any finding except an A00.
 
 ### Sharing a note
 
-- **`promote` refuses a note with a finding.** A key, token or password (as before), hidden characters or an order to the model keeps the note out of the shared store, which every project reads, unless you add `--force`. The message names the rule, never the text.
+- **`promote` refuses a note with a finding.** A key, token or password (as before), hidden characters or a clear order to the model (to ignore earlier instructions, to hide something from you, a role tag, or piping to a shell) keeps the note out of the shared store, which every project reads, unless you add `--force`. The message names the rule, never the text.
 
 ### Privacy
 
