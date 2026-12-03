@@ -48,7 +48,11 @@ This page says what it reads, what it saves, and how to remove it.
 
 The git-rule watcher (a PreToolUse hook) reads the notes that hold an `enforce:` rule, the first bytes of the conversation's record to find its store, and the git command about to run, to compare it with the rules. It sends nothing anywhere. It stops a command only for a rule you allowed with `memory enforce block <note> --yes`, and then says that note's `instead:` line (already in the note); `PROJECT_MEMORY_ENFORCE=watch` turns the stopping off.
 
-Lessons before an edit (off unless `PROJECT_MEMORY_LESSONS` lists `edit`; the same PreToolUse script, for Edit, Write and NotebookEdit) reads the path of the file about to change, the notes that carry lessons, the conversation's session file and the counters file. The edit text is never read. It prints at most 2 lessons of this project (each note's name, description and `instead:` line, already in the note) as context that reaches Claude with that edit's result (the edit itself still runs), and sends nothing anywhere. `memory preview --file <path>` prints the same without writing.
+Lessons before an edit (off unless `PROJECT_MEMORY_LESSONS` lists `edit`; the same PreToolUse script, for Edit, Write and NotebookEdit) reads the path of the file about to change, the notes that carry lessons, the conversation's session file and the counters file. It reads no edit text for lessons. It prints at most 2 lessons of this project (each note's name, description and `instead:` line, already in the note) as context that reaches Claude with that edit's result (the edit itself still runs), and sends nothing anywhere. `memory preview --file <path>` prints the same without writing.
+
+The write barrier (since 1.8.0, on by default; the same PreToolUse script, for Write and Edit) does read text. For a note in a `memory` folder of the projects folder, it reads the text Claude is about to write (and the file as it is now, to tell what the edit adds) to refuse a key, token, password or hidden characters, and it keeps nothing: no copy, no log, no counter. Only what the edit adds is judged, so a secret already in a note does not block an unrelated edit. When it refuses, the message names the line and the rule, never the text. A phrase that reads like an order to the model is only said, not refused. `handoff.md`, `journal.md`, a project switched off and any file outside a memory folder are not read. `PROJECT_MEMORY_BARRIER=watch` says what it would refuse and lets the write go on; `PROJECT_MEMORY_BARRIER=0` turns it off. A note written through the shell (`echo >> note.md`) is not checked. It sends nothing anywhere.
+
+The command `memory audit` is run by hand. It reads every note of this project (`--all`: every project's and the shared store) and, for one check, the journal, and prints the file name, the line and the rule of each finding, never the text. It is read-only and sends nothing anywhere.
 
 Lessons before a risky command (on by default; `PROJECT_MEMORY_LESSONS=-command` turns them off; the same script, for a Bash or PowerShell command that pushes, merges, publishes, releases, deploys or deletes) reads the command only to name its kind (push, merge, publish, release, deploy, destroy), then the notes that carry lessons, the conversation's session file and the counters file. The command text is never stored. It prints at most 2 lessons of this project or the shared store, as above. `memory preview --command "<command>"` prints the same without writing.
 
@@ -160,7 +164,10 @@ All of it stays in `~/.claude/projects` on your computer:
     sees it, Claude Code keeps it in its own conversation files, and a note
     Claude writes about it is kept in the history like any other note.
   - Notes are saved and snapshotted as Claude writes them: secrets are
-    replaced in the journal and handoff, not in notes. Since 1.4.1, a note
+    replaced in the journal and handoff, not in notes. Since 1.8.0, a note
+    Claude writes with Write or Edit is checked first, and a key, token,
+    password or hidden characters are refused (a note written through the
+    shell is not checked; `memory audit` checks every note). Since 1.4.1, a note
     that holds a key, token or password (in its text or its file name) is
     kept out of the snapshots, `status` and the startup line name it, and
     `promote` refuses it unless you add `--force`. A note whose file name

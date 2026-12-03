@@ -136,6 +136,13 @@ no network code.
 4. **GitHub to the user's computer.** The plugin's code runs in every
    conversation of everyone who installs it.
 
+A note can carry an instruction (item 3): text Claude copied from a web page or
+a file may tell it what to do the next time it reads the note. The write
+barrier and `memory audit` look for phrases that read like an order to the
+model (A03). A pattern list is a tripwire, not a wall: a phrase it does not
+know passes, and a note written through the shell is not checked. Treat a
+finding as a reason to look, and a clean audit as no proof.
+
 ## Threats and what guards against them
 
 ### Secrets saved to disk
@@ -152,6 +159,12 @@ history.
   ([The handoff](how-it-works.md#the-handoff)). Handoff text is cut to 64 KB
   first. The journal cleans a reply whole and then caps it; a request over
   200,000 characters is cut to that length first.
+- Since 1.8.0, a note Claude writes with Write or Edit is checked before it is
+  written: a key, token, password or hidden characters are refused, and
+  nothing is kept (`PROJECT_MEMORY_BARRIER=watch` only says, `0` is off). Only
+  what the edit adds is judged. The barrier does not see a note written through
+  the shell, so `memory audit` checks every note, read-only, and `doctor` checks
+  that the barrier answers.
 - A note that holds a secret is kept out of the snapshots, and `promote`
   refuses it. On Linux and macOS the files are private to the user (mode
   0600, folders 0700).

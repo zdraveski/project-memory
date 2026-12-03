@@ -187,6 +187,13 @@ notes, the journal and the history stay either way (so does the journal page, if
   Private turns show no text, and helper entries and switched-off projects are
   left out. Forgetting, incognito, turning a project off and `rescan --apply`
   delete it; run `memory page` again for a fresh one.
+- **Notes are checked before Claude writes them.** When Claude writes a note
+  with its Write or Edit tool, the edit hook reads the text being added and
+  refuses a key, token, password or hidden characters. It keeps nothing, and
+  the refusal never repeats the value. `PROJECT_MEMORY_BARRIER=watch` only
+  says what it would refuse; `0` turns it off. A note written through the
+  shell is not checked. `memory audit` checks every note you already have, and
+  changes nothing.
 - **Keep text out** by putting it between `<private>` and `</private>`. Type
   `<private-session>` in any message to keep the whole conversation out; what
   was saved of it before is removed, except the history's copy of days
@@ -456,6 +463,11 @@ form, and some commands it does not see. It is a 30-day trial (see the changelog
 `memory enforce status` (hits per rule in the last 30 days) and keeps or cuts it.
 Syntax, limits and how to try a rule on past conversations:
 [Checked lessons](docs/how-it-works.md#checked-lessons-experimental).
+
+The same hook also checks notes Claude writes (the
+[write barrier](docs/how-it-works.md#the-write-barrier)). It is on by default:
+`PROJECT_MEMORY_BARRIER=watch` makes it only say what it would refuse, and
+`PROJECT_MEMORY_BARRIER=0` turns it off.
 
 ## Security and trust
 

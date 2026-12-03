@@ -70,6 +70,21 @@ or password looks like. `redact()` replaces one with `[redacted]` and a
 `BARE()` says whether a typed answer to a question that asks for one is one. It
 imports nothing, so `store.mjs` and every writer can use it.
 
+**Write barrier**: the check in `enforce-hook.mjs` on a Write or Edit of a note in a
+memory folder (1.8.0). It judges only what the edit adds. A key, token or
+password (A01) or hidden characters (A02) are refused and nothing is kept;
+`PROJECT_MEMORY_BARRIER=watch` only says, `0` turns it off. A note written
+through the shell is not checked.
+
+**Audit**: `memory audit [--all] [--strict]`, a read-only check of every note
+for the same findings, with the journal for A04. It prints the rule and the
+line, never the text.
+
+**Finding**: one thing the barrier or the audit reports about a note, with a code:
+A01 a key, token or password, A02 hidden characters, A03 text that reads like
+an order to the model, A04 a quoted run of 5 or more words that only Claude
+wrote, A00 a part that could not be read.
+
 ## The index
 
 **Index**: `MEMORY.md` and its archive, `MEMORY-archive.md`: one pointer line
