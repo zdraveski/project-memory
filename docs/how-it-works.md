@@ -393,8 +393,9 @@ Before any of it is written, these are taken out:
   private keys without a header; and a variable set mid-command whose name
   says key, secret, token or password (`docker run -e SIGNING_KEY=…`); a value
   after a placeholder (`pin: <your pin> 4821`), under a suffixed name
-  (`password_db = <x> …`, `token-prod is …`) and in a later cell of a Markdown
-  table row that starts with such a name (`| password | <pw> | … |`);
+  (`password_db = <x> …`, `token-prod is …`; a setting's name such as
+  `password_manager` is not one) and in a Markdown table cell beside such a
+  name or under it as a column's header (`| password | <pw> | … |`);
 - the same secrets behind look-alike spellings: full-width letters, hidden
   characters, accents, HTML entities, and percent and unicode escapes.
 

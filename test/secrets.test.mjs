@@ -787,4 +787,64 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   ok(ms < 1000, `a 20000-row table is read in time: ${ms.toFixed(0)} ms`);
 }
 
+// 1.8.2 round 2: each input stays whole (redact) and is no secret (holdsSecret: the note barrier and `memory audit`), or loses its value in both.
+const stays2 = (t, why) => ok(redact(t) === t && !holdsSecret(t), `${why} stays: ${JSON.stringify(t)} => ${JSON.stringify(redact(t))}`);
+const cut2 = (t, v, why) => { ok(!redact(t).includes(v) && redact(t).includes('[redacted]'), `${why} is redacted: ${JSON.stringify(t)} => ${JSON.stringify(redact(t))}`); ok(holdsSecret(t), `${why} is a secret: ${JSON.stringify(t)}`); };
+const V2 = 'Hunt3r!x9q';
+
+// Item 1: a schema or settings table names a type, a count, a hash, a path-like name or a list of acronyms, no secret. A PIN cell stays a PIN (a leaked PIN costs more than a held note).
+{
+  for (const t of ['| Column | Type |\n|---|---|\n| password | varchar(255) |\n| token | char(64) |', '| password | string(64) |', '| password_hash | CHAR(60) |', '| token | sha256 |', '| password | bcrypt |', '| secret | argon2id |', '| token | 1,234,567 |',
+    '| token | 4k/min |', '| token | 100/s |', '| secret | k8s/db-creds |', '| password | 2FA+SSO |', '| pin_retries | 10000 |', '| password | decimal(10, 2) |', '| Job | Status | Time |\n|---|---|---|\n| windows-latest | pass | 12m34s |']) stays2(t, 'a schema or settings table');
+  for (const [t, v] of [['| pin | 4821 |', '4821'], ['| Setting | Value |\n|---|---|\n| pin | 1234 |', '1234'], [`| password | ${V2} |`, V2], ['| token | ghx9Q2abcd |', 'ghx9Q2abcd'], ['| password | Pa55/word |', 'Pa55/word']]) cut2(t, v, 'a table value');
+}
+
+// Item 2: a setting's name with a secret's word in it (`password_manager`, `token_budget`) holds no secret; `password_db` still does.
+{
+  for (const t of ['secret_scanning is on-by-default', 'password_change is self-service', 'password_manager is 1Password', 'password-manager is 1Password', 'password_manager is bitwarden-cli', 'secret_manager is AWS-SM', 'secret_store is vault-1',
+    'secret_rotation is every-90d', 'api_key_rotation is 90-days', 'password_reset is 24h-link', 'password_hash is bcrypt-12', 'password_hashing is argon2id', 'token_budget is 200k', 'token_window is 200k', 'token_bucket is 100/s', 'token_cost was $0.02',
+    'token_refresh is 15m-rolling', 'token-ring is v2-standard', 'pin_attempts is 10000', 'pin_retries is 5', 'password_min is 12chars', 'token_storage: localStorage', 'max_token is 4096', 'access_token is 1h-lived', 'the token is 15m-rolling']) stays2(t, 'a setting');
+  for (const [t, v] of [[`password_db is ${V2}`, V2], ['token_prod: <t> ghx9Q2abcd', 'ghx9Q2abcd']]) cut2(t, v, 'a suffixed secret');
+}
+
+// Items 3a-3c: a prefixed name, a hyphenated name and `pin_number` (leaks on master too).
+{
+  for (const [t, v] of [[`db_password is ${V2}`, V2], [`password-db: ${V2}`, V2], [`password-db = ${V2}`, V2], ['pin_number is 4821', '4821'], ['pin_code was 4821', '4821']]) cut2(t, v, 'a prefixed or hyphenated name');
+  for (const t of ['password-reset: enabled', 'secret-name: my-app-secret', 'password-policy: strict-v2', 'user_password_hash is bcrypt-12']) stays2(t, 'a hyphenated setting');
+}
+
+// Item 3d: the label in a later cell; 3e: the label in a header row and the value under it.
+{
+  for (const [t, v] of [[`| user | password | ${V2} |`, V2], [`| prod | password | ${V2} |`, V2], [`| user | password |\n|---|---|\n| kire | ${V2} |`, V2], [`| Name | DB password | Notes |\n| --- | :--- | --- |\n| kire | ${V2} | prod |\n| bob | Abc!2345x | dev |`, 'Abc!2345x'],
+    [`| Name | Password |\n|---|---|\n| kire | ${V2} |`, V2]]) cut2(t, v, 'a header or later-cell table');
+  for (const t of ['| user | password |\n|---|---|\n| name | varchar(64) |', '| Name | Password | Notes |\n|---|---|---|\n| kire | rotated monthly | ok |\n| bob | in the vault | v1.2.3 |', '| Column | Type |\n|---|---|\n| password | varchar(255) |',
+    '| Step | Pass |\n|---|---|\n| build | 12m34s |', '| user | password | notes |', '| Test | Result |\n|---|---|\n| login | pass |', '| Test | Pass | Time |\n|---|---|---|\n| auth | yes | 1234ms |']) stays2(t, 'a header table with no value');
+}
+
+// Item 4: a row inside a list or a quote, a colon or bold in the label cell, text after the value, a plain cell before it, a long label, an escaped pipe.
+{
+  for (const [t, v] of [[`- | password | ${V2} |`, V2], [`* | password | ${V2} |`, V2], [`1. | password | ${V2} |`, V2], [`> | password | ${V2} |`, V2], [`| password: | ${V2} |`, V2], [`| **Password:** | ${V2} |`, V2],
+    [`| password | ${V2} (prod) |`, V2], [`| password | ${V2}, rotate monthly |`, V2], [`| password | ${V2}<br>old: Abc!2345 |`, V2], [`| password | ${V2}<br>old: Abc!2345 |`, 'Abc!2345'], [`| password | note | ${V2} |`, V2],
+    [`| Admin DB root password | ${V2} |`, V2], ['| password | Hunt3r\\|x9q |', 'x9q'], ['| password | ab\\|cd!efgh |', 'cd!efgh'], [`> - | password | ${V2} |`, V2]]) cut2(t, v, 'a table row');
+  for (const t of ['- | password | notes |', '> | password | <pw> |', '| password | rotated monthly (prod) |', '| password | see the vault, rotate monthly |', '| password | note | in the vault |']) stays2(t, 'a table row with no value');
+}
+
+// Item 5: a suffixed `token_x:`, a digit suffix, a placeholder in backticks or before a colon.
+{
+  for (const [t, v] of [['token_prod: ghp1234567890abcd', 'ghp1234567890abcd'], [`password2 is ${V2}`, V2], [`token2 is ${V2}`, V2], [`secret1 is ${V2}`, V2], ['pin: `<pin>` 4821', '4821'], ['pin is <your pin>: 4821', '4821'], [`password: \`<pw>\` ${V2}`, V2]]) cut2(t, v, 'a suffixed or placeholder value');
+  for (const t of ['tokenizer: gpt-4o-mini', 'token_type: bearer-v2', 'tokens: restore', 'token_budget: 200k']) stays2(t, 'a token setting');
+}
+
+// Round 2: the row and header scans stay linear (list-prefixed rows, a 20000-row header table, a 200k-character hostile line).
+{
+  const t0 = performance.now(), h = '| user | password |\n|---|---|\n' + '| kire | x |\n'.repeat(20000); redact(h + 'zq1'); holdsSecret(h + 'zq1'); const a = performance.now() - t0;
+  ok(a < 1000, `a 20000-row header table is read in time: ${a.toFixed(0)} ms`);
+  const t1 = performance.now(), l = '> - 1. | user | password | <pw> | x |\n'.repeat(20000); redact(l + 'zq2'); holdsSecret(l + 'zq2'); const b = performance.now() - t1;
+  ok(b < 1000, `20000 list-prefixed rows are read in time: ${b.toFixed(0)} ms`);
+  for (const unit of ['> - ', '| a | b | password: ', '| password |' + ' x |'.repeat(3), 'a\\|', '| user | password |\n|---|---|\n', '|-|', '<br>']) {
+    const s = unit.repeat(Math.ceil(200000 / unit.length)), t2 = performance.now(); redact(s + 'zq3'); holdsSecret(s + 'zq3'); const c = performance.now() - t2;
+    ok(c < 1000, `a hostile 200k line of ${JSON.stringify(unit)} is read in time: ${c.toFixed(0)} ms`);
+  }
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);

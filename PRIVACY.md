@@ -116,8 +116,10 @@ All of it stays in `~/.claude/projects` on your computer:
     path are kept. A number is kept only under a name that counts something,
     such as `TOKEN_LIMIT=4096`; after a password or token option, or under a
     secret's name, it is replaced, since it can be a PIN. So is a value after a
-    placeholder (`pin: <your pin> 4821`) or in a later cell of a Markdown table
-    row that starts with such a name (`| password | <pw> | … |`). A value in quotes
+    placeholder (`pin: <your pin> 4821`), under a suffixed name (`password_db`,
+    `token-prod`; not a setting's, such as `password_manager` or `token_budget`)
+    or in a Markdown table, beside such a name or under it as a column's header
+    (`| password | <pw> | … |`; a type such as `varchar(255)` is kept). A value in quotes
     is replaced whole, blanks and all. For the handoff, text is cut to 64 KB
     before the secrets are removed, so one huge paste cannot stall a hook. The
     journal cleans a reply whole before it caps it; a request over 200,000
