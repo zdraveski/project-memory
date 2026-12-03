@@ -909,4 +909,15 @@ const V2 = 'Hunt3r!x9q';
   for (const t of ['| user | password |\n|---|---|\n| kire | <pw> |\n- step1 | build-2024!', 'user | password\n---|---\nkire | <pw>\n1. step1 | build-2024!', '| user | password |\n|---|---|\n# Setup | build-2024!', '| user | password |\n|---|---|\n```\nstep1 | build-2024!']) stays2(t, 'a block after a table');
 }
 
+// 1.8.2 round 3 review: the table rules' list/quote lead and the separator repeated once per marker, so one 4 MB line of `-`, `*` or `>` (or `-|` cells)
+// overflowed the regex stack and threw RangeError from redact() and holdsSecret(); master did not. Both must return, the text kept.
+for (const [name, t] of [['dashes', '-'.repeat(4 << 20)], ['stars', '*'.repeat(4 << 20)], ['quotes', '>'.repeat(4 << 20)], ['marker runs', '- '.repeat(2 << 20)],
+  ['separator cells', 'a | b\n' + '-|'.repeat(2 << 20)], ['spaced separator', 'a | b\n' + '- | '.repeat(1 << 20)]]) {
+  let r, h, err = '';
+  try { r = redact(t); h = holdsSecret(t); } catch (e) { err = String(e); }
+  ok(!err && r === t && h === false, `round 3 review: a 4 MB line of ${name} returns, kept (${err || 'ok'})`); }
+// The bound keeps real rows: a list or quote lead of a few markers and a wide separator still read.
+ok(redact('> - | user | password |\n  |---|---|\n  | a | Hunt3r!x9q |') === '> - | user | password |\n  |---|---|\n  | a | [redacted] |', 'round 3 review: quoted list header table still cut');
+ok(redact(`user | ${'c | '.repeat(30)}password\n${'---|'.repeat(31)}---\nkire | ${'x | '.repeat(30)}Hunt3r!x9q`).endsWith('[redacted]'), 'round 3 review: 32-column pipe-less table still cut');
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
