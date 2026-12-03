@@ -21,6 +21,7 @@ A bug-fix release for the note checks: a common health-check command is no longe
 - **A suffixed name is caught**: `password_db = <x> …`, `token_prod: …`, `password_root is …`, `db_password is …`, `password-db: …`, `password2 is …`.
 - **Ordinary tables and settings are kept.** A schema (`| password | varchar(255) |`), a model's token limit (`| opus | 200000 |`), a Kubernetes Secret's name, setting names (`password_manager is 1Password`, `PASSWORD_HASHERS`), secret names (`GH_TOKEN_2`), a short commit hash (`token-v2: 3f2a1b9`) and `pin_code is 4-digit` are not taken for secrets.
 - **Design-token tables are kept**: under a `Token` or `Design token` column, `--brand-2`, `#16E0FF`, `color-primary-500` and prices like `$15.00/MTok`.
+
 ### Known limits
 
 - **Not found, as in 1.8.1:** `bash <(curl …)`, `sh -c "$(curl …)"`, `xargs sh`, `curl … | (cd /; sh)`, fullwidth characters, and fish, ksh or pwsh after a pipe.
