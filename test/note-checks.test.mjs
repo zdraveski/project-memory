@@ -465,5 +465,17 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     const t0 = performance.now(); try { scan(text); } catch (e) { threw = String(e); }
     ok(threw === '' && performance.now() - t0 < 2000, `4 MB of ${JSON.stringify(unit)} then ${JSON.stringify(tail)} does not throw (${threw}) and is fast (${Math.round(performance.now() - t0)} ms)`); }
   eq(scan('| curl | x |\n| sh | y |'), '', 'a table row is still no pipe'); eq(scan('> - 1. | curl | x |\n| sh | y |'), '', 'a table row inside a quoted list is still no pipe'); }
+// 1.8.2 release review round 2, item 1: a ; or && inside a quote glued to an option (-H"a; b", -d'a&&b', -e's/;//') or after a \ is no command boundary; a ' in a word (it's, Don't) opens no quote.
+{ const r = (x) => findings(x + '\n', 'n.md').map((f) => f.rule), found = (c, m) => ok(r(c).includes('pipe-to-shell'), m + ': ' + JSON.stringify(c)), quiet = (c, m) => ok(!r(c).includes('pipe-to-shell'), m + ': ' + JSON.stringify(c));
+  for (const c of ['curl -sSL -H"Cookie: a=1; b=2" https://x | bash', "curl -H'X: a;b' https://x | sh", "curl -d'a&&b' x | sh", 'curl https://x/a\\;b | sh', 'curl x | sed s/a\\;b// | sh', "curl x | sed -e's/;//' | sh", 'curl "x\\";y" | sh',
+    "echo it's here; curl x | sh", "Don't; curl x | sh", "curl x | sh # it's ok; really", 'curl x$(echo ;) | sh'])
+    found(c, 'round 2 item 1 flagged');
+  for (const c of ['curl -fsS localhost:8080/health || bash restart.sh', 'wget -q x || bash fallback.sh', 'curl -s x | jq . || bash retry.sh', 'curl x || true | bash', 'curl -s x && bash next.sh', 'curl -s x; bash next.sh',
+    'curl -s localhost/health | python3 -m json.tool', "it's curl x; sh y", 'curl x; echo "a" | sh'])
+    quiet(c, 'round 2 item 1 quiet');
+  const M = 1e6;
+  for (const unit of ['\\', '\\;', ' "\\"', '-H"a;', "-d'a;", "x';", '$(;', ' $(', '" "\\', "'-a'"]) for (const tail of ['', ' | sh']) {
+    const c = 'curl ' + unit.repeat(Math.ceil(M / unit.length)) + tail, t0 = performance.now(); r(c); const ms = performance.now() - t0;
+    ok(ms < 1000, 'round 2 item 1: 1 MB of ' + JSON.stringify(unit) + tail + ' is fast (' + Math.round(ms) + ' ms)'); } }
 
 console.log(`note-checks:${checks} checks passed`);

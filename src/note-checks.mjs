@@ -55,13 +55,24 @@ const last = (re, s) => { let at = -1; for (const m of s.matchAll(re)) at = m.in
 // and so is a line that starts with | (ROW; no shell line does): it does not go on. In pipeHits, a sentence that ends after the download word in its own stage (BREAK: "Use curl. Pipes
 // look like a | b | sh") ends its pipeline after the next stage; that next stage still counts, as on master.
 const SPACES = /[ \t\n]*/y, ROW = /[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*){0,8}\|/y, BREAK = /[.!?]\s+[A-Z]/;
-// The end of the last command boundary (&& or ;) in a stage that stands outside quotes, -1 for none: what follows it is a new command, and it starts its own pipeline. A quote counts only where it opens a word
-// (after a space, =, ( or the start) and closes on the same line, so a lone apostrophe in prose opens nothing. One indexOf per quote that finds its closer, and one miss per kind of quote at most: linear.
+// Quotes, as a shell reads them: a \ takes the next character as it is; " opens anywhere (-H"a; b") and \ escapes inside it; ' opens after anything but a letter, or after -<letter> (-d'a&&b',
+// -e's/;//'), so the apostrophe of it's or Don't opens nothing; $( opens up to the next ). A quote counts only if it closes. Where i opens a quote of s: the index of its closer, else -1.
+const LETTER = /[A-Za-z]/;
+const opens = (s, i) => s[i] === '"' || (s[i] === "'" && (i === 0 || !LETTER.test(s[i - 1]) || s[i - 2] === '-')) || (s[i] === '$' && s[i + 1] === '(');
+const closer = (s, i) => {
+  if (s[i] === "'") return s.indexOf("'", i + 1);
+  if (s[i] === '$') return s.indexOf(')', i + 2);
+  for (let j = i + 1; j < s.length; j++) if (s[j] === '\\') j++; else if (s[j] === '"') return j;
+  return -1;
+};
+// The end of the last command boundary (&& or ;) in a stage that stands outside quotes and is not taken by a \, -1 for none: what follows it is a new command, and it starts its own pipeline.
+// A quote that finds its closer is skipped; the first that finds none marks its kind as closed for the rest of the stage (no later one can close either): linear.
 const cmdEnd = (st) => {
-  let end = -1;
+  let end = -1; const none = {};
   for (let i = 0; i < st.length; i++) {
     const c = st[i];
-    if ((c === '"' || c === "'") && (i === 0 || /[\s=(]/.test(st[i - 1]))) { const e = st.indexOf(c, i + 1); if (e !== -1) { i = e; continue; } }
+    if (c === '\\') { i++; continue; }
+    if (!none[c] && opens(st, i)) { const e = closer(st, i); if (e !== -1) { i = e; continue; } none[c] = true; }
     if (c === ';') end = i + 1; else if (c === '&' && st[i + 1] === '&') { end = i + 2; i++; }
   }
   return end;
