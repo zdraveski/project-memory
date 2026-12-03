@@ -445,7 +445,8 @@ const SECRETS = [
   // Not a note's `originSessionId: <uuid>`: Claude Code's own front matter, and cut it held every edited note out of the snapshots.
   // 1.8.0 step 7 round 2 (L1): `password=<a> Hunt3r!x9q`: the placeholder's own word is prose, a token of 6 or more characters with a digit or symbol after it is the value.
   // 1.8.1 J: the label set is PLACEHOLDER_LABEL (the `is`/`was` rule's: password, passwd, passphrase, api key, token, secret; plus passcode, pw, pin), for both forms.
-  [new RegExp(String.raw`(\b${PLACEHOLDER_LABEL}[:=]\s{0,20}<(?:[\w-]{1,40}|[A-Za-z][A-Za-z _-]{0,40})>[ \t]+)(?=\S{0,200}[\d!@#$%^&*])(\S{6,200})`, 'gi'), (m, pre, v) => (arg(v) || code(v) ? m : `${pre}[redacted]`)],
+  // 1.8.1: up to 5 blanks may stand before the sign (`secret = <x> S3cr3t!val`, a config line's spacing); without them that leaked.
+  [new RegExp(String.raw`(\b${PLACEHOLDER_LABEL}[ \t]{0,5}[:=]\s{0,20}<(?:[\w-]{1,40}|[A-Za-z][A-Za-z _-]{0,40})>[ \t]+)(?=\S{0,200}[\d!@#$%^&*])(\S{6,200})`, 'gi'), (m, pre, v) => (arg(v) || code(v) ? m : `${pre}[redacted]`)],
   // 1.8.1: the same without a colon, `password is <my pass> Hunt3r!x9q` (a rule for `is`/`was`, not a wider one).
   [new RegExp(String.raw`(\b${PLACEHOLDER_LABEL}\s{1,5}(?:is|was)\s{1,5}<(?:[\w-]{1,40}|[A-Za-z][A-Za-z _-]{0,40})>[ \t]+)(?=\S{0,200}[\d!@#$%^&*])(\S{6,200})`, 'gi'), (m, pre, v) => (arg(v) || code(v) ? m : `${pre}[redacted]`)],
   // Named secrets (1.6.5): signing_key / signingKey, githubToken, dbPass, GITHUB_PAT. A named list, not every `*_key` (`sort_key`, `cache_key`).
