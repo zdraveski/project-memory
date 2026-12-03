@@ -954,10 +954,21 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
 // 1.8.2 release review C: a suffixed or hyphenated label (`token-v2`, `secret-leaks`, `pin_code`) read a commit's short sha, a version, an `N-word` or a path as its value and refused a note.
 // Those four shapes are kept under a suffixed label (a bare label is unchanged); a real value of any other shape, a PIN and a long random one stay cut.
 {
-  for (const t of ['branch 1.8.2/secret-leaks: 1b2cd3e', 'token-v2: 3f2a1b9', 'pin_code is 4-digit', 'pin_code is 1.4.2', 'password_reset_link is /reset/v2', 'secret-leaks: 1b2cd3e', 'token_v2: 3f2a1b9', 'token-v2 is 3f2a1b9c4d5e', 'password-db: 1.4.2',
-    'secret_name is 5-star', 'token_ref is /etc/db.pw', 'pin_number is 2.0.1', 'api_key_prod: <k> 1b2cd3e', 'password_db = <x> 3f2a1b9', '| secret_name | 1b2cd3e |', '| user | secret-leaks |\n|---|---|\n| a | 1b2cd3e |']) stays2(t, 'a sha, version, N-word or path under a suffixed label');
+  for (const t of ['branch 1.8.2/secret-leaks: 1b2cd3e', 'token-v2: 3f2a1b9', 'pin_code is 4-digit', 'pin_code is 1.4.2', 'password_reset_link is /reset/v2', 'secret-leaks: 1b2cd3e', 'token_v2: 3f2a1b9', 'password-db: 1.4.2',
+    'secret_name is 5-star', 'token_ref is /etc/db.pw', 'pin_number is 2.0.1', 'api_key_prod: <k> 1b2cd3e', '| secret_name | 1b2cd3e |', '| user | secret-leaks |\n|---|---|\n| a | 1b2cd3e |']) stays2(t, 'a sha, version, N-word or path under a suffixed label');
   for (const [t, v] of [['token_prod: ghx9Q2abcd', 'ghx9Q2abcd'], ['password_db is ghx9Q2abcd', 'ghx9Q2abcd'], ['token-prod: ghp1234567890abcd', 'ghp1234567890abcd'], ['password-db: 3F2A1B9C4D', '3F2A1B9C4D'], ['password_db is Hunt3r!x9q', 'Hunt3r!x9q'], ['secret-leaks: Hunt3r!x9q', 'Hunt3r!x9q'],
     ['pin_number is 4821', '4821'], ['pin_number is 12345678', '12345678'], ['pin_code was 4821', '4821'], ['pin_home: <x> 4821', '4821'], ['password_db is ~Hunt3r!x9q', 'Hunt3r!x9q'], ['password_db is 12345678', '12345678'], ['secret-leaks: 1b2cd3e4f5a6b7c8d9', '1b2cd3e4f5a6b7c8d9']]) cut2(t, v, 'a real value under a suffixed label');
+}
+// Round 2 (2): the four shapes kept real passwords. A sha is exactly 7 lowercase hex with a letter, and none under a password's name; an `N-word` is a counting word
+// (`4-digit`, `5-star`), none under a password's name (a PIN's `4-digit` is still kept); a path only under a label whose last part names a place (`_link`, `_ref`, `_path`).
+{
+  for (const [t, v] of [['password-db: abc12345', 'abc12345'], ['password-db: deadbeef42', 'deadbeef42'], ['token_prod: 5f4dcc3b5a', '5f4dcc3b5a'], ['secret_key is a1b2c3d4e5', 'a1b2c3d4e5'],
+    ['password-db: 2-Hunter', '2-Hunter'], ['secret-prod = 9-letmein', '9-letmein'], ['password_db is /Hunt3r/x9q', '/Hunt3r/x9q'], ['token-v2: /S3cr3t.Pw/2024', '/S3cr3t.Pw/2024'],
+    ['token-v2 is 3f2a1b9c4d5e', '3f2a1b9c4d5e'], ['password_db = <x> 3f2a1b9', '3f2a1b9'], ['password-db: 1b2cd3e', '1b2cd3e'], ['token_prod: ghx9Q2abcd', 'ghx9Q2abcd']])
+    cut2(t, v, 'round 2: a password under a suffixed label');
+  for (const t of ['branch 1.8.2/secret-leaks: 1b2cd3e', 'token-v2: 3f2a1b9', 'pin_code is 4-digit', 'pin_code is 1.4.2', 'password_reset_link is /reset/v2', 'token_ref is /etc/db.pw', 'secret_name is 5-star',
+    'token_path is /var/run/x', 'secret-dir: /etc/ssl/private'])
+    stays2(t, 'round 2: a sha, version, counting word or path under a suffixed label');
 }
 
 // 1.8.2 release review A, round 2 (1): the env-name shape is letters-only groups joined by `_` or `-`, only the last of them a number, V + a number or letters + digits (`GH_TOKEN_2`,
