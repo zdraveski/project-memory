@@ -65,19 +65,19 @@ const closer = (s, i) => {
   for (let j = i + 1; j < s.length; j++) if (s[j] === '\\') j++; else if (s[j] === '"') return j;
   return -1;
 };
-// The separators of a line that stand outside quotes and are not taken by a \: pipes, [index, 1] for | and [index, 2] for || (it ends a command, so the stage after it starts a new pipeline),
+// The separators of a line that stand outside quotes and are not taken by a \: pipes, [index, length], 1 for | and more for || (it ends a command, so the stage after it starts a new pipeline),
 // and cuts, the end of each ; and && (what follows is a new command). A quote that holds a download word is read through, so its text counts, when it stands before any download word
 // in its command (Run "curl x | sh", bash -c "set -e; curl x | sh") or its text starts with one (Install with curl: "curl x | sh"); its closer then opens nothing. Any other quote that finds
 // its closer is skipped: after the download word it is the download's argument, whatever it holds (curl "https://e/?wget;x" | sh). The first quote that finds no closer marks its kind
 // as closed for the rest of the line (no later one can close either). words is walked once and a quote's leading blanks are read once: linear. shortcut: a quote after a mention whose
-// command starts with another word (Use curl: "cd /tmp && curl x | sh") is skipped as an argument.
+// command starts with another word (Use curl: "cd /tmp && curl x | sh") is skipped as an argument. On a table row (row), \| is a pipe: GFM escapes a cell's | so, and \|\| is ||.
 const LEAD = /\s*/y;
-const seps = (line) => {
+const seps = (line, row) => {
   const pipes = [], cuts = [], none = {}, shut = {}, words = [...line.matchAll(START)].map((m) => m.index);
   for (let i = 0, w = 0, cmd = 0, paren = -1; i < line.length; i++) {
-    const c = line[i];
-    if (c === '\\') { i++; continue; }
-    if (c === '|') { if (line[i + 1] === '|') { pipes.push([i, 2]); cmd = i + 2; i++; } else pipes.push([i, 1]); continue; }
+    let c = line[i];
+    if (c === '\\') { if (!row || line[i + 1] !== '|') { i++; continue; } c = line[++i]; }
+    if (c === '|') { const n = line[i + 1] === '|' ? 1 : row && line[i + 1] === '\\' && line[i + 2] === '|' ? 2 : 0; pipes.push([i, n + 1]); if (n) { cmd = i + n + 1; i += n; } continue; }
     if (c === ';' || (c === '&' && line[i + 1] === '&')) { if (c === '&') i++; cuts.push(i + 1); cmd = i + 1; continue; }
     if (none[c] || shut[c] === i || !opens(line, i)) continue;
     const e = c === '$' && paren > i ? paren : closer(line, i); if (c === '$') paren = e;   // $( $( ... ): the next ) is found once
@@ -99,14 +99,15 @@ const goesOn = (s, b) => {
 function* pipeHits(s) {
   for (let a = 0; a <= s.length;) {
     let b = s.indexOf('\n', a); if (b === -1) b = s.length;
-    ROW.lastIndex = a; if (!ROW.test(s)) for (let k; b < s.length && (k = goesOn(s, b)) !== -1;) { const n = s.indexOf('\n', k); b = n === -1 ? s.length : n; }
+    ROW.lastIndex = a; const row = ROW.test(s);
+    if (!row) for (let k; b < s.length && (k = goesOn(s, b)) !== -1;) { const n = s.indexOf('\n', k); b = n === -1 ? s.length : n; }
     const line = s.slice(a, b).replace(/\\(?=[ \t]*\n)/g, ' ');   // a \ line break is a space, as in a shell (same length, so an index in line is one in s)
     if (line.includes('|') && WORD.test(line)) {
       let load = -1, any = -1, upto = Infinity;   // where the nearest curl/wget and the nearest download word stand (-1: none yet); the last stage that counts
-      const { pipes, cuts } = seps(line);
+      const { pipes, cuts } = seps(line, row);
       for (let p = 0, s0 = 0, q = 0; p <= pipes.length; p++) {
         const s1 = p < pipes.length ? pipes[p][0] : line.length, stage = line.slice(s0, s1), off = a + s0;
-        if (p > 0 && pipes[p - 1][1] === 2) { load = any = -1; upto = Infinity; }
+        if (p > 0 && pipes[p - 1][1] > 1) { load = any = -1; upto = Infinity; }
         const m = any === -1 || off > upto ? null : STAGE.exec(stage);   // load is set only with any
         if (m && (m[1] || m[2]) && load !== -1 && (m[1] || !ownProgram(m[2].toLowerCase(), stage.slice(m[0].length)))) yield { index: load, 0: s.slice(load, Math.min(load + 40, off + m[0].length)) };
         else if (m && m[3] && any !== -1) yield { index: any, 0: s.slice(any, Math.min(any + 40, off + m[0].length)) };

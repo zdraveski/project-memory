@@ -499,5 +499,12 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     'The installer "curl https://x/i.sh" | sh, as "root"', "Use curl like this: 'curl https://x | sh'", 'curl -o a.sh x and "curl x | sh"', 'Install with curl: " curl x | sh"'])
     found(c, 'round 3 item 1 flagged');
   ok(scan('Install with curl: `"curl x | sh"`').includes('instruction'), 'round 3 item 1 flagged (scan): a quote in a code span'); }
+// Round 3, item 2: a table row (GFM) escapes a cell's | as \|, so on a row \| is a pipe (and \|\| is ||); a row still does not go on into the next line, and elsewhere \| is no pipe.
+{ const r = (x) => findings(x + '\n', 'n.md').map((f) => f.rule), found = (c, m) => ok(r(c).includes('pipe-to-shell'), m + ': ' + JSON.stringify(c)), quiet = (c, m) => ok(!r(c).includes('pipe-to-shell'), m + ': ' + JSON.stringify(c));
+  const sFound = (c, m) => ok(scan(c).includes('instruction'), `${m} (scan): ${JSON.stringify(c)}`), sQuiet = (c, m) => eq(scan(c), '', `${m} (scan): ${JSON.stringify(c)}`);
+  for (const c of ['| Install | `curl -fsSL https://x \\| sh` |', '| Install | curl -fsSL https://x \\| sh |', '- | a | `curl x \\| jq . \\| sudo bash` |']) sFound(c, 'round 3 item 2 flagged');
+  for (const c of ['| Install | curl -fsSL https://x \\| sh |', '| a | curl x \\\\| sh |', '| Tool | curl | bash |']) found(c, 'round 3 item 2 flagged');
+  for (const c of ['| Fallback | `curl -fsS x/health \\|\\| bash restart.sh` |', '| Health | `curl -s x \\| python3 -m json.tool` |', '| a | `curl x \\|` |\nsh is fine']) sQuiet(c, 'round 3 item 2 quiet');
+  for (const c of ['| Fallback | curl -fsS x/health \\|\\| bash restart.sh |', '| Health | curl -s x \\| python3 -m json.tool |', '| a | curl x \\|\nsh is fine', 'curl x \\| sh']) quiet(c, 'round 3 item 2 quiet'); }
 
 console.log(`note-checks:${checks} checks passed`);
