@@ -300,4 +300,14 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
   for (const v of ['v1.4.2', '1.8.0', '2026-12-03', '#42', '<br>', '![img](x.png)', '[docs](a.md)', 'https://x.io/a', '`npm run x`', '`v1.4.2`', 'docs/a.md', 'Edit/Write', '- 1.8.0', 'run the 7-day job', 'use `npm run x` here', 'see [docs](a.md) and 7-day runs'])
     ok(!holdsSecret(`Bank login (see below ${O})\n${v}`), `a lone version, link or tag, or a line of words, is no value: ${JSON.stringify(v)}`); }
 
+// Round 5 of the step-7 review (made-up values): a value with more words on its line below a mention is still a value, as in v1.7.3.
+{ const O = '<' + 'private>';
+  for (const head of [`Bank login (see below ${O})`, `Login, typed as "${O}".`])
+    for (const v of ['pw Spring-24', 'Spring-24 (old)', 'admin_123 old', 'Spring_24 old', 'pw Pass.123', 'Pass.123 for now', 'abc-12 now', 'my.pass.99 new',
+      'Tiger-77 - new one', 'kire / Tiger-77', 'it is admin_123', 'user kire pw admin_123', 'Spring-24, changed in May', '| pw | Spring-24 |',
+      '`kire` / `Spring-24`', '`Sup3r.Secret!` (new)', 'pw `Sup3r.Secret`']) {
+      ok(holdsSecret(`${head}\n${v}`), `a value with more words below a mention is a value: ${JSON.stringify(head)} / ${JSON.stringify(v)}`);
+      ok(adds('', `${head}\n${v}\n`, 'n.md').some((x) => x.code === 'A01'), `adds() sees it as new: ${JSON.stringify(v)}`); }
+  ok(!holdsSecret('we use gpt-4 and top-3 of the 10-minute runs'), 'prose with short hyphenated numbers stays quiet'); }
+
 console.log(`note-checks: ${checks} checks passed`);

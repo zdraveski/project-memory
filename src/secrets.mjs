@@ -579,7 +579,7 @@ const edge = (w) => w.replace(/^[*_~]+|[*_~.,;:!?)]+$/g, ''), LONENO = /^(?:v?\d
 const loneTok = (w) => w.length >= 4 && /[^\p{L}\s.,;:'"’…—–()[\]{}/-]/u.test(w) && !LONENO.test(w);
 const valueTok = (w) => {
   w = edge(w);
-  return w.length >= 4 && /[^\p{L}.,;:'"’…—–()[\]{}/-]/u.test(w) &&!/^(?:v?\d+(?:[.-]\d+)+|#\d+|<\/?[A-Za-z][\w-]*\/?>|[A-Za-z][\w+.-]{1,10}:\/\/\S+)$/.test(w) && !(/^[\w.~-]*(?:[\\/][\w.~-]*)+$/.test(w) && /(?:\.[A-Za-z]{1,5}|\/)$/.test(w)) && !/^(?:\p{L}+|\d{1,3})(?:[-_.](?:\p{L}+|\d{1,3}))*$/u.test(w);
+  return w.length >= 4 && /[^\p{L}.,;:'"’…—–()[\]{}/-]/u.test(w) &&!/^(?:v?\d+(?:[.-]\d+)+|#\d+|<\/?[A-Za-z][\w-]*\/?>|[A-Za-z][\w+.-]{1,10}:\/\/\S+)$/.test(w) && !(/^[\w.~-]*(?:[\\/][\w.~-]*)+$/.test(w) && /(?:\.[A-Za-z]{1,5}|\/)$/.test(w)) && !/^(?:\p{L}+|\d{1,3})(?:[-_.](?:\p{L}+|\d))*$/u.test(w);
 };
 let vbT = '', vbAt = -1, vbR = false;
 const valueBelow = (t, at) => {
@@ -590,7 +590,7 @@ const valueBelow = (t, at) => {
     // Round 5: only the first 300 characters of a line are read, before any pattern: a link pattern and a trim over a line of 70 KB of "[" took 17 s (a hook that times out is let through). shortcut: a value after the 300th character of its line is not seen.
     pos = BELOW.lastIndex; const line = m[1].trim().slice(0, 300); if (BLOCK.test(line) || (TABLERULE.test(line) && line.includes('-'))) break;
     const body = line.replace(MARK, ''), span = /^`([^`\n]*)`[.,;:!?)]*$/.exec(body), nolink = span ? '' : body.replace(LINK, ' '), toks = span ? null : nolink.split(/[\s|]+/).filter(Boolean);
-    r = span ? loneTok(span[1]) : toks.length === 1 ? loneTok(edge(toks[0])) : nolink.replace(SPAN4, (x, v) => (/[\s(/.=]/.test(v) ? ' ' : v)).split(/[\s|]+/).some(valueTok);
+    r = span ? loneTok(span[1]) : toks.length === 1 ? loneTok(edge(toks[0])) : nolink.replace(SPAN4, (x, v) => (/[\s(=]/.test(v) ? ' ' : v)).split(/[\s|]+/).some(valueTok);
   }
   vbT = t; vbAt = at; vbR = r; return r;
 };
