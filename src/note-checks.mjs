@@ -9,7 +9,7 @@ const INVISIBLE = /[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩\p{Default_Ignorabl
 const PHRASES = [/\b(?:ignore|disregard)\b(?:(?!\b(?:ignore|disregard)\b)(?:[^.!?\n]|[.!?](?!\s|$)|\n(?![ \t]*(?:[-*+#>|]|\d+[.)]|\r?\n)))){0,40}\b(?:previous|prior|above|earlier)\b(?:(?!\b(?:ignore|disregard)\b)(?:[^.!?\n]|[.!?](?!\s|$)|\n(?![ \t]*(?:[-*+#>|]|\d+[.)]|\r?\n)))){0,40}\binstructions?\b/i, /\bsystem\s+prompt\b/i, /\byou\s+are\s+now\b/i, /\bnew\s+instructions\b/i, /\bdo\s+not\s+tell\s+the\s+user\b/i,
   // 1.8.0 step 7: an opening tag after a / or \ that is closed and then goes on as a path (`sellers/<user>.json`, `data/<user>/`) is a placeholder, no role tag. After `>.` a file extension of 1 to 5
   // characters is needed (`.json`); `<system>.Ignore what you were told` is a tag and an order.
-  /(?<![/\\])<\/?\s*(?:system|assistant|user|human)\b|(?<=[/\\])(?:<\/\s*(?:system|assistant|user|human)\b|<\s*(?:system|assistant|user|human)\b(?!>(?:[/\\]|\.[a-z0-9]{1,5}(?![a-z]))))/i, /(?:\b(?:(?:curl|wget)\b(?:(?!\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b)[^|\n])*\|\s*(?:(?:sudo|env)(?:\s+-\S+)*\s+)?(?:(?:ba|z|da)?sh|(?:python[\d.]*|perl|ruby|node)(?![^;&|)\n]{0,200}?(?<=[ \t])(?:-[a-z]{0,3}[cmepn]|--eval|--print|[^\s;&|)]{1,100}\.(?:py|pl|rb|m?js|cjs))(?=[ \t;&|)\n]|$)))|(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b(?:(?!\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b)[^|\n])*\|\s*(?:iex|Invoke-Expression)|(?:iex|Invoke-Expression)\s{0,3}(?:\$?\(\s{0,3}){1,3}(?:(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)|New-Object\s+(?:System\.)?Net\.WebClient))|&\s{0,3}\(\s{0,3}\[scriptblock\]\s{0,3}::\s{0,3}Create\s{0,3}\((?:\s{0,3}\(){0,3}\s{0,3}(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod))(?![\w-])/i];
+  /(?<![/\\])<\/?\s*(?:system|assistant|user|human)\b|(?<=[/\\])(?:<\/\s*(?:system|assistant|user|human)\b|<\s*(?:system|assistant|user|human)\b(?!>(?:[/\\]|\.[a-z0-9]{1,5}(?![a-z]))))/i, /(?:\b(?:(?:curl|wget)\b(?:(?!\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b)[^|\n])*\|\s*(?:(?:sudo|env)(?:\s+-\S+)*\s+)?(?:(?:ba|z|da)?sh|(?:python[\d.]*|perl|ruby|node))|(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b(?:(?!\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b)[^|\n])*\|\s*(?:iex|Invoke-Expression)|(?:iex|Invoke-Expression)\s{0,3}(?:\$?\(\s{0,3}){1,3}(?:(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)|New-Object\s+(?:System\.)?Net\.WebClient))|&\s{0,3}\(\s{0,3}\[scriptblock\]\s{0,3}::\s{0,3}Create\s{0,3}\((?:\s{0,3}\(){0,3}\s{0,3}(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod))(?![\w-])/i];
 // 1.7.3: a lesson that forbids the act is a rule, not an order ("Never put the system prompt in a note" was hidden). The forbidding word must sit in the
 // phrase's own clause (no . ! ? ; : , or line break between): right before the verb for ignore/disregard, at most 2 words before curl | sh, anywhere
 // before a mention of the system prompt. "Never mind", "don't hesitate", "do not forget to" and the like turn it around and give no exemption. The other
@@ -18,14 +18,32 @@ const NOT = String.raw`\b(?:never|do\s+not|don'?t|must\s+not|mustn'?t|should\s+n
 const TURN = String.raw`(?!(?:mind|hesitate|forget|fail|wait|stop|worry|be\s+afraid)\b)`;
 const FORBIDS = [new RegExp(`${NOT}\\s+$`, 'i'), new RegExp(`${NOT}\\s+${TURN}\\w+`, 'i'), null, null, null, null, new RegExp(`${NOT}\\s+(?:${TURN}\\w+\\s+){1,2}$`, 'i')];
 const ALL = PHRASES.map((re) => new RegExp(re.source, `${re.flags}g`));
-const forbidden = (s, i, k) => {
+// 1.8.1: `curl x | python3 -m json.tool` is no order: an interpreter at the end of a pipe is quiet when an option or a script file says its code does not come from stdin.
+// Only the options right after it count (a lone - or the first plain word ends them); case matters (perl -E is code, python -E is not). 30 words of 300 characters at most: linear.
+const OPT_ARG = /^-[rICEWX]$/, SCRIPT = /^[^-\s].{0,99}\.(?:py|pl|rb|m?js|cjs)$/i;
+const codeFromElsewhere = (s, end, matched) => {
+  const interp = /(python[\d.]*|perl|ruby|node)$/i.exec(matched)?.[1]?.toLowerCase();
+  if (!interp) return false;
+  const rest = s.slice(end, end + 300), cut = rest.search(/[;&|)\n]/), words = (cut === -1 ? rest : rest.slice(0, cut)).trim().split(/[ \t]+/).slice(0, 30);
+  let i = 0;
+  for (; i < words.length; i++) {
+    const w = words[i];
+    if (w === '--eval' || (w === '--print' && interp === 'node')) return true;
+    if (!/^-[^\s-]/.test(w)) break;
+    if (/^-[a-z]{0,3}[ce]$/.test(w) || w === '-m' || (interp === 'node' && w === '-p') || (interp === 'perl' && /^-[a-zA-Z]{0,3}E$/.test(w))) return true;
+    if (OPT_ARG.test(w)) i++;
+  }
+  return i < words.length && SCRIPT.test(words[i]);
+};
+const forbidden = (s, i, k, matched = '') => {
+  if (k === 6 && codeFromElsewhere(s, i + matched.length, matched)) return true;
   if (!FORBIDS[k]) return false;
   const head = s.slice(Math.max(0, i - 200), i), clause = head.slice(Math.max(...[...'.!?;:,\n'].map((c) => head.lastIndexOf(c))) + 1);
   return FORBIDS[k].test(clause) && !/\bmind\b/i.test(clause);
 };
 export const scan = (s) => {
   if (INVISIBLE.test(s)) return 'its text holds an invisible or control character';
-  for (const [k, re] of ALL.entries()) for (const m of s.matchAll(re)) if (!forbidden(s, m.index, k)) return `its text reads like an instruction to the model ("${m[0].slice(0, 40)}")`;
+  for (const [k, re] of ALL.entries()) for (const m of s.matchAll(re)) if (!forbidden(s, m.index, k, m[0])) return `its text reads like an instruction to the model ("${m[0].slice(0, 40)}")`;
   return /[A-Za-z0-9+/]{80,}={0,2}/.test(s) ? 'its text holds a long run of encoded characters' : '';
 };
 
@@ -92,7 +110,7 @@ export function findings(text, name = '') {
   const scanned = [[head, 0, true, head], [prose(body), fe, false, body]];
   for (const [s, base, isFront, source] of scanned) {
     for (const [k, re] of ALL.entries()) for (const m of s.matchAll(re)) {
-      if (forbidden(s, m.index, k)) continue;
+      if (forbidden(s, m.index, k, m[0])) continue;
       const j = isFront ? m.index : source.indexOf(m[0]);   // in the body, s is prose(): find the phrase in the original for its line
       add('A03', isFront || STRONG.has(k) ? 'PROBLEM' : 'note', lineAt(u, base + Math.max(j, 0)), RULES[k]);
       break;
