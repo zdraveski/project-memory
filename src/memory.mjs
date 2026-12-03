@@ -902,6 +902,9 @@ function enforceHook(at) {
   const wired = (slow || 'the enforce and recall hooks run and are wired (PreToolUse)') + barrier;
   // What is missing for a lesson trigger is a problem once that trigger is on, a note while it is off; every gap is judged, a problem wins.
   const groups = readJson(join(at, 'hooks', 'hooks.json'))?.hooks?.PreToolUse ?? [];
+  // 1.8.1: the probe starts the hook itself; in a session Claude Code starts it for a note write only when a matcher names Write and Edit.
+  const unstarted = ['Write', 'Edit'].filter((t) => !groups.some((g) => new RegExp(`\\b${t}\\b`).test(g?.matcher)));
+  const unwired = unstarted.length && barrierMode() !== 'off' ? [`hooks.json in ${at} does not start the enforce hook for ${unstarted.join(' and ')}: the write barrier is not wired, so notes can take secrets. The user's fix: claude plugin update ${PLUGIN}`] : [];
   const bashOf = (gs) => gs.find((g) => /\bBash\b/.test(g?.matcher))?.hooks ?? [];
   const shipped = readJson(fileURLToPath(new URL('../hooks/hooks.json', import.meta.url)))?.hooks?.PreToolUse ?? [];
   const miss = bashOf(shipped).map((h) => h?.if).filter((i) => !bashOf(groups).some((h) => h?.if === i));
@@ -909,8 +912,8 @@ function enforceHook(at) {
   if (!groups.some((g) => /\bEdit\b/.test(g?.matcher))) gaps.push(['edit', `hooks.json in ${at} has no edit group in PreToolUse: lessons before an edit are not wired. The user's fix: claude plugin update ${PLUGIN}`, 'lessons before an edit are off: PROJECT_MEMORY_LESSONS=edit turns them on']);
   // 1.7.0 H2: a Bash group (a pre-1.7.0 copy has the git filters only) without a filter this plugin ships does not start the hook for that risky command.
   if (bashOf(groups).length && miss.length) gaps.push(['command', `hooks.json in ${at} is missing ${miss.length} filter(s) of its Bash|PowerShell group (${miss.slice(0, 3).join(', ')}${miss.length > 3 ? ', ...' : ''}): lessons before a risky command are not wired. The user's fix: claude plugin update ${PLUGIN}`, 'lessons before a command are off: PROJECT_MEMORY_LESSONS=command turns them on']);
-  const bad = gaps.filter(([t]) => lessonsOn?.(t));
-  if (bad.length) return [false, bad.map((g) => g[1]).join('; ')];
+  const bad = [...unwired, ...gaps.filter(([t]) => lessonsOn?.(t)).map((g) => g[1])];
+  if (bad.length) return [false, bad.join('; ')];
   return [true, [wired, ...gaps.map((g) => `note: ${g[1]} (${g[2]})`)].join('; ')];
 }
 
