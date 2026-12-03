@@ -159,6 +159,8 @@ export const installPath = () => plugins('installed_plugins.json')?.plugins?.[in
 // live copy -- it is read in place (`claude plugin list`: readFromFolder), and
 // the cache copy only sits beside it (measured 2026-10-27, Claude Code 2.1.311).
 export const marketplace = () => plugins('known_marketplaces.json')?.[installedId()?.split('@')[1]]?.source ?? null;
+// The fix for a damaged copy at `at`: a plugin read in place (the live copy, or any folder marketplace) is refreshed by deploy.mjs, not by an update that re-reads the same folder.
+const fixFor = (at) => (marketplace()?.source === 'directory' || same(at, LIVE) ? 'run tools/deploy.mjs again' : `claude plugin update ${PLUGIN}`);
 export const pluginRoot = () => installPath() && (marketplace()?.source === 'directory' ? marketplace().path : installPath());
 
 // `raw` (store.mjs) is what replaceIfUnchanged compares against; `read` is for parsing.
@@ -688,6 +690,8 @@ export function promote(dir, file, { force = false } = {}) {
     // Not through a string if it is no UTF-8: the shared copy would hold U+FFFD, and the original be deleted.
     try { utf8Only(src, text); } catch (e) { return e.message; }
     // Every project reads the shared store: a secret copied there is read by all of them and kept in its git history.
+    // The file name too (audit A01 file-name): it is in the shared index line, which every project reads. Never printed as it is.
+    if (!force && redact(file) !== file) return `${redact(file)} has a name that looks like a key, token or password, and every project reads the shared store's index; nothing moved. Rename it, or promote --force to copy it as it is`;
     if (!force && holdsSecret(text)) return `${file} holds what looks like a key, token or password, and every project reads the shared store; nothing moved. Remove it, or promote --force to copy it as it is`;
     // Same for a note that hides characters (A02) or holds an order to the model (A03): the rule is named, never the text.
     const bad = force ? null : noteFindings(text).find((f) => f.level === 'PROBLEM' && (f.code === 'A02' || f.code === 'A03'));
@@ -770,6 +774,9 @@ export function doctor(site = sessionStore()) {
   // No install record: added from claude.ai (`project-memory@synced`), or wired by hand.
   else if (runs.length) say(true, `the hooks run from ${runs.at(-1).from} (no install record: added from claude.ai, or wired by hand)`);
   else say(false, `not installed: the project-memory plugin is not installed, and its hooks have never run. The user's fix: claude plugin marketplace add zdraveski/project-memory, then claude plugin install ${PLUGIN}`);
+  // Two entries named project-memory (two marketplaces): only the first is judged below, and Claude Code may run the other.
+  const ids = Object.keys(plugins('installed_plugins.json')?.plugins ?? {}).filter((k) => k.split('@')[0] === 'project-memory');
+  if (ids.length > 1) say(false, `two copies installed: ${ids.join(', ')}; doctor judges only ${id}. The user's fix: uninstall one (claude plugin uninstall <name>@<marketplace>)`);
   // Auto-update of this plugin's marketplace, as Claude Code keeps it in known_marketplaces.json (autoUpdate: true once switched on; a
   // GitHub marketplace other than the official one is off until then). A folder marketplace is the developer's own: not said.
   { const m = id && plugins('known_marketplaces.json')?.[id.split('@')[1]];
@@ -804,9 +811,12 @@ export function doctor(site = sessionStore()) {
   if (id) {
     const at = pluginRoot();
     if (!at) say(false, `${id} is listed as installed, but with no folder. The user's fix: claude plugin install ${PLUGIN}`);
+    // A folder that is gone (a cleaned cache), or one that lost its hooks.json, runs nothing.
+    else if (!existsSync(at)) say(false, `the plugin folder ${at} is missing: ${id} runs nothing. The user's fix: ${fixFor(at)}`);
     // From GitHub, or from any copy where nothing was deployed: it runs that copy.
     else if (!existsSync(join(LIVE, DEPLOYED)) || (marketplace()?.source !== 'directory' && !deployedCommit(at))) {
-      say(true, `the plugin runs version ${readJson(join(at, '.claude-plugin', 'plugin.json'))?.version ?? '(none)'} from ${at}`);
+      if (!existsSync(join(at, 'hooks', 'hooks.json'))) say(false, `hooks/hooks.json is missing from ${at}: the plugin wires no hooks. The user's fix: ${fixFor(at)}`);
+      else say(true,`the plugin runs version ${readJson(join(at, '.claude-plugin', 'plugin.json'))?.version ?? '(none)'} from ${at}`);
     }
     // Added from anywhere but the live copy (the repo, a worktree), it runs
     // untested edits, and no plugin update fixes that.
@@ -866,12 +876,12 @@ export function doctor(site = sessionStore()) {
 function enforceHook(at) {
   // A pre-1.5.6 copy keeps its files flat; a false PROBLEM on one would send the user to a needless update.
   const file = [join(at, 'src', 'enforce-hook.mjs'), join(at, 'enforce-hook.mjs')].find(existsSync) ?? join(at, 'src', 'enforce-hook.mjs');
-  if (!existsSync(file)) return [false, `${file} is missing: the enforce hook cannot run. The user's fix: claude plugin update ${PLUGIN}`];
-  if (!readJson(join(at, 'hooks', 'hooks.json'))?.hooks?.PreToolUse?.length) return [false, `hooks.json in ${at} has no PreToolUse group: the enforce hook is not wired. The user's fix: claude plugin update ${PLUGIN}`];
-  if (!readJson(join(at, 'hooks', 'hooks.json'))?.hooks?.SubagentStop?.length) return [false, `hooks.json in ${at} has no SubagentStop group: subagent reports are not saved. The user's fix: claude plugin update ${PLUGIN}`];
-  if (!readJson(join(at, 'hooks', 'hooks.json'))?.hooks?.PostToolUseFailure?.length) return [false, `hooks.json in ${at} has no PostToolUseFailure group: the stuck-streak hook is not wired. The user's fix: claude plugin update ${PLUGIN}`];
+  if (!existsSync(file)) return [false, `${file} is missing: the enforce hook cannot run. The user's fix: ${fixFor(at)}`];
+  if (!readJson(join(at, 'hooks', 'hooks.json'))?.hooks?.PreToolUse?.length) return [false, `hooks.json in ${at} has no PreToolUse group: the enforce hook is not wired. The user's fix: ${fixFor(at)}`];
+  if (!readJson(join(at, 'hooks', 'hooks.json'))?.hooks?.SubagentStop?.length) return [false, `hooks.json in ${at} has no SubagentStop group: subagent reports are not saved. The user's fix: ${fixFor(at)}`];
+  if (!readJson(join(at, 'hooks', 'hooks.json'))?.hooks?.PostToolUseFailure?.length) return [false, `hooks.json in ${at} has no PostToolUseFailure group: the stuck-streak hook is not wired. The user's fix: ${fixFor(at)}`];
   const recall = [join(at, 'src', 'recall-hook.mjs'), join(at, 'recall-hook.mjs')].find(existsSync) ?? join(at, 'src', 'recall-hook.mjs');
-  if (!existsSync(recall)) return [false, `${recall} is missing: the recall hooks cannot run. The user's fix: claude plugin update ${PLUGIN}`];
+  if (!existsSync(recall)) return [false, `${recall} is missing: the recall hooks cannot run. The user's fix: ${fixFor(at)}`];
   // Each hook gets an empty call (the enforce hook an edit with no file too) and must exit 0 and print nothing. Timing is off: this call is no look-up for the .timing file.
   let slow = ''; const timedOut = new Set(); // a script that timed out once is not asked again (15 s a call)
   // 1.7.0: a shell call with no command (the lesson path before a risky command) and a failure with no command (the stuck streak) too.
@@ -895,7 +905,7 @@ function enforceHook(at) {
     let out = '';
     try { out = execFileSync(process.execPath, [file], { input: probe, encoding: 'utf8', timeout: 15000, stdio: ['pipe', 'pipe', 'ignore'], env }); } catch (e) { if (e.code === 'ETIMEDOUT') { timedOut.add(file); slow ||= 'the enforce hook did not answer in time (15 s): the PC may be slow; run doctor again'; } }
     let deny = false; try { deny = JSON.parse(out)?.hookSpecificOutput?.permissionDecision === 'deny'; } catch {}
-    if (!timedOut.has(file) && !deny) return [false, `the write barrier does not answer: a note write holding a key was not refused by ${file}, so notes can take secrets. Its files may be missing (note-checks.mjs). The user's fix: claude plugin update ${PLUGIN}`];
+    if (!timedOut.has(file) && !deny) return [false, `the write barrier does not answer: a note write holding a key was not refused by ${file}, so notes can take secrets. Its files may be missing (note-checks.mjs). The user's fix: ${fixFor(at)}`];
     const mine = String(process.env.PROJECT_MEMORY_BARRIER ?? '').trim();
     if (!timedOut.has(file)) barrier = `; the write barrier answers${barrierMode() === 'deny' ? '' : `; note: PROJECT_MEMORY_BARRIER=${mine} is set here, so the barrier ${barrierMode() === 'watch' ? 'only says what it would refuse' : 'is off'} in the user's own sessions`}`;
   }
@@ -904,14 +914,14 @@ function enforceHook(at) {
   const groups = readJson(join(at, 'hooks', 'hooks.json'))?.hooks?.PreToolUse ?? [];
   // 1.8.1: the probe starts the hook itself; in a session Claude Code starts it for a note write only when a matcher names Write and Edit.
   const unstarted = ['Write', 'Edit'].filter((t) => !groups.some((g) => new RegExp(`\\b${t}\\b`).test(g?.matcher)));
-  const unwired = unstarted.length && barrierMode() !== 'off' ? [`hooks.json in ${at} does not start the enforce hook for ${unstarted.join(' and ')}: the write barrier is not wired, so notes can take secrets. The user's fix: claude plugin update ${PLUGIN}`] : [];
+  const unwired = unstarted.length && barrierMode() !== 'off' ? [`hooks.json in ${at} does not start the enforce hook for ${unstarted.join(' and ')}: the write barrier is not wired, so notes can take secrets. The user's fix: ${fixFor(at)}`] : [];
   const bashOf = (gs) => gs.find((g) => /\bBash\b/.test(g?.matcher))?.hooks ?? [];
   const shipped = readJson(fileURLToPath(new URL('../hooks/hooks.json', import.meta.url)))?.hooks?.PreToolUse ?? [];
   const miss = bashOf(shipped).map((h) => h?.if).filter((i) => !bashOf(groups).some((h) => h?.if === i));
   const gaps = [];
-  if (!groups.some((g) => /\bEdit\b/.test(g?.matcher))) gaps.push(['edit', `hooks.json in ${at} has no edit group in PreToolUse: lessons before an edit are not wired. The user's fix: claude plugin update ${PLUGIN}`, 'lessons before an edit are off: PROJECT_MEMORY_LESSONS=edit turns them on']);
+  if (!groups.some((g) => /\bEdit\b/.test(g?.matcher))) gaps.push(['edit', `hooks.json in ${at} has no edit group in PreToolUse: lessons before an edit are not wired. The user's fix: ${fixFor(at)}`, 'lessons before an edit are off: PROJECT_MEMORY_LESSONS=edit turns them on']);
   // 1.7.0 H2: a Bash group (a pre-1.7.0 copy has the git filters only) without a filter this plugin ships does not start the hook for that risky command.
-  if (bashOf(groups).length && miss.length) gaps.push(['command', `hooks.json in ${at} is missing ${miss.length} filter(s) of its Bash|PowerShell group (${miss.slice(0, 3).join(', ')}${miss.length > 3 ? ', ...' : ''}): lessons before a risky command are not wired. The user's fix: claude plugin update ${PLUGIN}`, 'lessons before a command are off: PROJECT_MEMORY_LESSONS=command turns them on']);
+  if (bashOf(groups).length && miss.length) gaps.push(['command', `hooks.json in ${at} is missing ${miss.length} filter(s) of its Bash|PowerShell group (${miss.slice(0, 3).join(', ')}${miss.length > 3 ? ', ...' : ''}): lessons before a risky command are not wired. The user's fix: ${fixFor(at)}`, 'lessons before a command are off: PROJECT_MEMORY_LESSONS=command turns them on']);
   const bad = [...unwired, ...gaps.filter(([t]) => lessonsOn?.(t)).map((g) => g[1])];
   if (bad.length) return [false, bad.join('; ')];
   return [true, [wired, ...gaps.map((g) => `note: ${g[1]} (${g[2]})`)].join('; ')];
