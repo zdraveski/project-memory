@@ -923,10 +923,14 @@ ok(redact(`user | ${'c | '.repeat(30)}password\n${'---|'.repeat(31)}---\nkire | 
 // 1.8.2 release review A: a design-token or name table is no secret's. A column named Token/Secret/API key holding a CSS custom property, a hex colour, a lowercase dotted or
 // hyphenated name with a number, an env-var name or a price is a name, kept; a real value of another shape in the same column is still cut.
 {
-  const hdrs = ['Token', 'Design token', 'Input token', 'Secret', 'API key'];
-  for (const v of ['--brand-2', '#16E0FF', '#0AF', '#16E0FF80', 'color-primary-500', 'color.primary.500', '--space-4', 'navy-950', 'bg-900', 'step-1', 'JWT-HS256', '$15.00/MTok', 'GH_TOKEN_2', 'DB_PASSWORD_V2', 'AWS_SECRET_2', 'STRIPE_API_KEY_V2'])
+  // Round 2 (3): the design shapes (a CSS property, a hex colour, a lowercase name with a number, a price) are kept only under a bare Token or Design token column, a price under an
+  // Input/Output token one too; under a secret's, an API key's or an access token's column only an env name is. The env names (and a price) are kept under every one of them.
+  const cases = [[['Token', 'Design token'], ['--brand-2', '#16E0FF', '#0AF', '#16E0FF80', 'color-primary-500', 'color.primary.500', '--space-4', 'navy-950', 'bg-900', 'step-1', '$15.00/MTok']],
+    [['Input token', 'Output token'], ['$15.00/MTok', '$0.30/MTok']],
+    [['Token', 'Design token', 'Input token', 'Secret', 'API key', 'Client secret', 'Access token', 'Bot token'], ['JWT-HS256', 'GH_TOKEN_2', 'DB_PASSWORD_V2', 'AWS_SECRET_2', 'STRIPE_API_KEY_V2']]];
+  for (const [hdrs, vals] of cases) for (const v of vals)
     for (const h of hdrs) {
-      stays2(`| ${h} | Dark (neon) | Light | Why |\n|---|---|---|---|\n| \`${v}\` | \`${/PASSWORD/.test(v) ? 'x' : '#16E0FF'}\` | \`#0A7EA4\` | accent |`, `a name table's ${h} column: ${v}`);   // a name with PASSWORD in it labels its row: a hex value beside it is a password's
+      stays2(`| ${h} | Dark (neon) | Light | Why |\n|---|---|---|---|\n| \`${v}\` | \`${/_(?:TOKEN|SECRET|PASSWORD|KEY)/.test(v) ? 'x' : '#16E0FF'}\` | \`#0A7EA4\` | accent |`, `a name table's ${h} column: ${v}`);   // a name with TOKEN, SECRET, PASSWORD or KEY in it labels its row: a hex value beside it is that secret's (round 2: under any column, design or not)
       stays2(`| Name | ${h} | Why |\n|---|---|---|\n| brand | \`${v}\` | accent |`, `a name table's second ${h} column: ${v}`);
       stays2(`| ${h} | ${v} |`, `a ${h} row naming ${v}`);
     }
@@ -934,6 +938,14 @@ ok(redact(`user | ${'c | '.repeat(30)}password\n${'---|'.repeat(31)}---\nkire | 
   // Real values in the same columns are still cut.
   for (const [t, v] of [[`| Token | Value |\n|---|---|\n| ${GH} | x |`, GH], ['| API key | Note |\n|---|---|\n| sk-aB3dE5fG7hJ9kL1mN3pQ | x |', 'sk-aB3dE5fG7hJ9kL1mN3pQ'], ['| Secret | Note |\n|---|---|\n| aB3dE5fG7hJ9 | x |', 'aB3dE5fG7hJ9'],
     ['| user | password |\n|---|---|\n| kire | HUNT3R_X9Q |', 'HUNT3R_X9Q'], ['| user | password |\n|---|---|\n| kire | #16E0FF |', '#16E0FF'], ['| Token | Why |\n|---|---|\n| Hunt3r!x9q | x |', 'Hunt3r!x9q']]) cut2(t, v, 'a real value in a token column');
+  // Round 2 (3): a design shape under a secret's column is its value. Under a bare Secret a lowercase hyphenated name is a k8s Secret's name (kept, cellVal's older rule), so those are tried elsewhere.
+  for (const [hdrs, vals] of [[['Secret', 'API key', 'Client secret', 'Access token', 'Bot token', 'Input token'], ['--brand-2', '#16E0FF', '#16E0FF80', 'color.primary.500', '--space-4']],
+    [['API key', 'Client secret', 'Access token', 'Bot token', 'Input token'], ['qwerty-1', 'letmein-99', 'hunter-2', 'summer-2024', 'correct-horse-battery-9', 'navy-950', 'step-1']],
+    [['Secret', 'API key', 'Access token'], ['$15.00/MTok']]])
+    for (const v of vals) for (const h of hdrs) {
+      cut2(`| user | ${h} |\n|---|---|\n| kire | ${v} |`, v, `round 2: a design shape under ${h}`);
+      cut2(`| ${h} | ${v} |`, v, `round 2: a ${h} row's design shape`);
+    }
 }
 
 // 1.8.2 release review B: the header-table rules read their rows as one regex group repeated per row, so a 4 MB table of short rows (`|` lines) threw RangeError from redact() and holdsSecret(). Rows are

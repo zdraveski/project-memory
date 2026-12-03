@@ -163,37 +163,47 @@ const TTYPE = /^[A-Za-z]+\(\d+(?:,\s?\d+)?\)$/;
 const TSKIP = /^(?:\d{1,3}(?:,\d{3})+|[a-z0-9.-]+\/[a-z0-9.-]+|[A-Z0-9]{2,10}(?:\+[A-Z0-9]{2,10})+|\d+(?:\.\d+)?(?:ms|[smhd])(?:\d+(?:ms|[smhd]))*|\d{1,3}[A-Za-z]{0,3}-\p{L}+|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:secret|credentials?|token|key)s?)$/u;
 const THASH = /^(?:md5|sha-?\d{1,3}|sha3-\d{3}|bcrypt|scrypt|argon2(?:id|i|d)?|pbkdf2(?:-sha\d{1,3})?|blake2[bs]?|crc32|hmac-sha\d{1,3}|[hre]s\d{3}|ed25519|x25519)$/i;
 // The label in a cell (marks and a closing colon off), or null. At the first cell any label; in a later one (a row's label after a name: `| user | password | X |`) not `pass` or `pw`, a CI table's words.
+const cellText = (c) => c.trim().replace(/^[*_`]{1,3}|[*_`]{1,3}$/g, '').replace(/:$/, '').replace(/[*_`]{1,3}$/, '');
 const cellLabel = (c, later) => {
   if (c.length > 100) return null;
-  const k = LABEL_CELL.exec(c.trim().replace(/^[*_`]{1,3}|[*_`]{1,3}$/g, '').replace(/:$/, '').replace(/[*_`]{1,3}$/, ''));
+  const k = LABEL_CELL.exec(cellText(c));
   if (!k || k[1].split(/[ _-]/).some((w) => FUNC.has(w.toLowerCase())) || !sfxOk(k[2], '') || (later && /^(?:pass|pw)$/i.test(k[2]))) return null;
   return k[2];
 };
+// Round 2 (3): what a label cell's column may hold besides a secret. A bare `Token` or `Design token` column is a design-token table's ('design': cellVal's NAME_DESIGN shapes are names); an
+// `Input token`/`Output token` column counts tokens ('count': a price, `$15.00/MTok`, is no secret). Any other label (Secret, API key, Access token, Bot token) is a secret's: only an env name is kept.
+// A bare `Secret` column is 'secret': a k8s Secret's name there is kept (cellVal); under `Client secret` it is a value.
+const cellKind = (c) => { const t = cellText(c); return /^(?:design[ _-])?token$/i.test(t) ? 'design' : /^(?:input|output|prompt|completion|cached?)[ _-]tokens?$/i.test(t) ? 'count' : /^(?:(?:k8s|kubernetes)[ _-])?secret$/i.test(t) ? 'secret' : ''; };
 // Round 3: digits only under a token's, a secret's or an API key's name are a count (`| Max token | 200000 |`), as `token: 200000` is in text and sfxOk has it for a suffixed name; under a password's or a PIN's they are one.
 // 1.8.2 release review A: under a token's, a secret's or an API key's name a value shaped like a NAME is no secret (a design-token table: `| Token | Dark | Light |` / `--brand-2` / `#16E0FF`): a CSS custom property,
 // a hex colour, lowercase words joined by `-` or `.` with a number (`color-primary-500`, `navy-950`), an env-var name (`GH_TOKEN_2`, `JWT-HS256`), a price (`$15.00/MTok`). Every shape is letters, digits and its own
 // separators only (no `!@%^&*`), and a mixed-case or random value is none of them. Not under a password's or a PIN's name: a password of such a shape (`HUNT3R_X9Q`, `#16E0FF`) is still cut.
 // Round 2: an env name's groups are letters only, and only the last may be a number, V + a number or letters + digits (`GH_TOKEN_2`, `DB_PASSWORD_V2`, `JWT-HS256`): a random key of capitals
 // and digits in groups (`ABCD1234-EFGH5678`, `VK7JG-NPHTM-C97JM-9MPGT-3V66T`, `HUNT3R_X9Q`) is none. shortcut: an all-letters name with a year (`ADMIN-2024`) is still kept.
-const NAMEISH = /^(?:--[a-z][a-z0-9]*(?:-[a-z0-9]+){0,8}|#(?:[0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})|[a-z]{1,15}(?:[-.](?:[a-z]{1,15}|\d{1,4})){1,6}|[A-Z]{2,15}(?:[_-][A-Z]{2,15}){0,5}[_-](?:[A-Z]{2,15}|V?\d{1,4}|[A-Z]{2,5}\d{1,4})|\$\d[\d,]{0,9}(?:\.\d{1,4})?(?:\/[A-Za-z]{1,12})?)$/;
-const cellVal = (label, w) => {
+// Round 2 (3): the env name under any of those labels; the design shapes (a CSS property, a hex colour, lowercase words with a number part) and a price only in a column cellKind calls 'design',
+// a price in a 'count' one too. Under `API key` a `--brand-2` or a `hunter-2` is a value. shortcut: under a bare Token a password shaped like a design name (`hunter-2`, `summer-2024`) is still kept.
+const NAME_ENV = /^[A-Z]{2,15}(?:[_-][A-Z]{2,15}){0,5}[_-](?:[A-Z]{2,15}|V?\d{1,4}|[A-Z]{2,5}\d{1,4})$/;
+const NAME_DESIGN = /^(?:--[a-z][a-z0-9]*(?:-[a-z0-9]+){0,8}|#(?:[0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})|(?=[a-z.-]{0,100}\d)[a-z]{1,15}(?:[-.](?:[a-z]{1,15}|\d{1,4})){1,6})$/;
+const NAME_PRICE = /^\$\d[\d,]{0,9}(?:\.\d{1,4})?(?:\/[A-Za-z]{1,12})?$/;
+const nameish = (n, kind) => NAME_ENV.test(n) || (kind === 'design' && NAME_DESIGN.test(n)) || (/^(?:design|count)$/.test(kind) && NAME_PRICE.test(n));
+const cellVal = (label, w, kind = '') => {
   if (w.length > 200 || /^\*{6,}$/.test(w)) return false;
-  if (!/^(?:password|passwd|passphrase|passcode|pwd|pw|pin|pass)/i.test(label) && NAMEISH.test(w.replace(/^[(*_~]+/, '').replace(/[*_~.,;:)]+$/, ''))) return false;
+  if (!/^(?:password|passwd|passphrase|passcode|pwd|pw|pin|pass)/i.test(label) && nameish(w.replace(/^[(*_~]+/, '').replace(/[*_~.,;:)]+$/, ''), kind)) return false;
   const v = w.replace(/^[(*_~]+/, '').replace(/[*_~.,;:!?)]+$/, ''), bang = w.replace(/^[(*_~]+/, '').replace(/[*_~.,;:)]+$/, '');
   if (/^\d+$/.test(v) && !/^(?:password|passwd|passphrase|passcode|pwd|pw|pin|pass)/i.test(label)) return false;
   // `bang` keeps a closing `!` or `?`: it is a password's, so `p4ss/w0rd!` is no `a/b` shape and `hunt3r-x9q!` no k8s name (a closing stop, comma or bracket is still prose's).
   // Under a bare `secret` (a k8s Secret's column) a lowercase DNS name of hyphenated parts, one of them a word of 2 letters or more, is the Secret's name (`postgres-creds-v2`, `redis-2`; not a code
-  // or a key's piece, `1234-5678`, `4f9a-8b2c`). shortcut: `hunter-22` there is kept.
-  if (/^secret$/i.test(label) && /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(bang) && /(?:^|-)[a-z]{2,}(?=-|$)/.test(bang)) return false;
+  // or a key's piece, `1234-5678`, `4f9a-8b2c`). shortcut: `hunter-22` there is kept. Round 2 (3): the cell's column is a bare `Secret` (cellKind), not `Client secret`.
+  if (kind === 'secret' && /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(bang) && /(?:^|-)[a-z]{2,}(?=-|$)/.test(bang)) return false;
   return (v.length >= 6 || (/^pin(?:[_-]|\d|$)/i.test(label) && /^\d{4,8}$/.test(v))) && /[\d!@#$%^&*]/.test(v) && sfxOk(label, v) && !arg(v) && !code(v) && !LONENO.test(v) && !plain(v)
     && !TTYPE.test(v) && !TSKIP.test(bang) && !THASH.test(v) && !prose(v, '');
 };
 // A cell with its value tokens cut, or null when its first token is no value (a type over the whole cell, `decimal(10, 2)`, too).
-const cutCell = (label, c) => {
+const cutCell = (label, c, kind = '') => {
   const first = /[^\s`]+/.exec(c.split(/<br\s*\/?>/i)[0]);
-  if (TTYPE.test(c.trim()) || !first || !cellVal(label, first[0])) return null;
+  if (TTYPE.test(c.trim()) || !first || !cellVal(label, first[0], kind)) return null;
   return c.split(/(<br\s*\/?>)/i).map((seg, i) => (i % 2 ? seg : seg.replace(/[^\s`]+/g, (w) => {
-    if (!cellVal(label, w)) return w;
+    if (!cellVal(label, w, kind)) return w;
     const a = /^[(*_~]*/.exec(w)[0], z = /[*_~.,;:)]*$/.exec(w.slice(a.length))[0];   // round 3: a closing `!` or `?` is the value's, cut with it
     return `${a}[redacted]${z}`;
   }))).join('');
@@ -207,7 +217,7 @@ const tableRow = (m, lead, row) => {
   for (let j = i; j < Math.min(cells.length, i + 8); j++) {
     const t = cells[j].trim();
     if (!t || PH_CELL.test(t) || /^[A-Za-z]+(?: [A-Za-z]+){0,2}$/.test(t)) continue;
-    const out = cutCell(label, cells[j]);
+    const out = cutCell(label, cells[j], cellKind(cells[i - 1]));
     if (out === null) return m;
     cells[j] = out; return lead + cells.join('|');
   }
@@ -227,14 +237,14 @@ const ncells = (b) => b.trimEnd().replace(/^\|/, '').replace(/\|$/, '').split(/(
 const tableHead = (head, rows) => {
   const [h, sep] = head.split(/\r?\n/), [, hb, ho] = lineCells(h, TLEAD), hc = hb.split(/(?<!\\)\|/), cols = [];
   if (!ho && ncells(hb) !== ncells(lineCells(sep, QLEAD)[1])) return head + rows;
-  for (let k = ho; k < hc.length; k++) { const l = cellLabel(hc[k], true); if (l) cols.push([k - ho, l]); }
+  for (let k = ho; k < hc.length; k++) { const l = cellLabel(hc[k], true); if (l) cols.push([k - ho, l, cellKind(hc[k])]); }
   if (!cols.length && ho) return head + rows;   // a piped table's rows the row rule has read
   return head + rows.replace(/[^\n]+/g, (line) => {
     let [l, b, o] = lineCells(line, QLEAD);
     if (!o) { const r = tableRow(null, '', `|${b}`); if (r !== null) b = r.slice(1); }
     if (!cols.length) return l + b;
     const cells = b.split(/(?<!\\)\|/);
-    for (const [k, lb] of cols) { if (k + o >= cells.length) break; if (!PH_CELL.test(cells[k + o].trim())) cells[k + o] = cutCell(lb, cells[k + o]) ?? cells[k + o]; }   // a row is read to its own last cell: linear
+    for (const [k, lb, kd] of cols) { if (k + o >= cells.length) break; if (!PH_CELL.test(cells[k + o].trim())) cells[k + o] = cutCell(lb, cells[k + o], kd) ?? cells[k + o]; }   // a row is read to its own last cell: linear
     return l + cells.join('|');
   });
 };
