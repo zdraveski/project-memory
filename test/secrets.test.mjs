@@ -734,4 +734,190 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   ok(!redact(long).endsWith('Summerxyz**'), 'a pin whose only symbol is ** is redacted when the bold opened out of the 300-character window');
 }
 
+// 1.8.2 L1: a 4 to 8 digit PIN after a placeholder is the value (the placeholder rule of 1.8.1 wanted 6 characters).
+{
+  for (const t of ['pin: <your pin> 4821', 'PIN is <x> 4821', 'pin = <pin> 0937', 'the pin was <x> 4821', 'pin=<x> 4821', 'PIN: <your pin> 48211234', 'pin: <x> 4821.', '**PIN:** <pin> 4821', 'pin: <your pin> 2024 rollout', 'pin: <your pin>\n4821']) {
+    ok(!/\b(?:4821|0937|48211234)/.test(redact(t)) && /\[redacted\]/.test(redact(t)), `a pin placeholder then a 4-8 digit value is redacted: ${JSON.stringify(t)}`);
+    ok(holdsSecret(t), `a pin placeholder then a 4-8 digit value is a secret: ${JSON.stringify(t)}`);
+  }
+  // neighbours that stay: prose, a version, an IP, a date, a long number, a note, a path.
+  for (const t of ['pin: <your pin> see the vault', 'pin: <x> v1.2.3', 'pin: <x> 10.0.0.1', 'pin: <x> 2024-05-01', 'pin: <x> 2024.5.1', 'pin: <four digits> long', 'the pin is <four digits> long', 'pin: <x> 4821x', 'pin: <x>\n4821 is the code', 'pin: <x>\n**Note:** 4821', 'pin: <x> /etc/4821']) ok(redact(t) === t && !holdsSecret(t), `pin placeholder neighbour stays: ${JSON.stringify(t)}`);
+}
+
+// 1.8.2 L2: a Markdown table row whose first cell is a secret's label and a later cell holds the value (placeholder cells in between are skipped).
+{
+  const V = 'Hunt3r!x9q';
+  for (const t of [`| password | <pw> | ${V} |`, `| Password | \`<pw>\` | ${V} |`, `| password | ${V} | V |`, `| password | ${V} |`, `|password|${V}|`, `| **Password** | ${V} | prod |`, `| \`password\` | \`${V}\` |`, `| API key | <k> | <k2> | Ab12!cd34ef |`,
+    `| token | ghx9Q2abcd1234 | prod |`, `  | PIN | 4821 | home |`, `| pin | <p> | 4821 |`, `| passphrase | ${V}`, `| Passcode | <pw> | 482193 | owner |`, `- x\n| password | <pw> | ${V} |\n- y`, `| password | **${V}** | yes |`]) {
+    ok(!/Hunt3r!x9q|ghx9Q2abcd1234|Ab12!cd34ef|\b4821|482193/.test(redact(t)), `a table row's value cell is redacted: ${JSON.stringify(t)}`);
+    ok(holdsSecret(t), `a table row's value cell is a secret: ${JSON.stringify(t)}`);
+  }
+  // neighbours that stay: a header, a separator, ordinary words, a placeholder with no value, a policy table, a version, a date, an IP, a path, a link, a variable.
+  for (const t of ['| password | notes |', '| Password | Notes | Owner |', '|---|---|', '| password | <pw> | — |', '| password | <pw> |', '| password | rotated monthly | yes |', '| password | min 12 chars | 90 days |', '| password | required | yes |', '| password | n/a | 2024-05-01 |',
+    '| password | v1.2.3 | ok |', '| password | 10.0.0.1 | host |', '| password | /etc/shadow | file |', '| password | https://example.com/reset-1 | url |', '| password | <pw> | v1.2.3 |', '| password | <pw> | in the vault |', '| passwords | policy | 90 |',
+    '| password policy | 12 chars | strict-1 |', '| password | ${DB_PASS} | env |', '| password | **required** | yes |', '| password | <pw> | `$DB_PASS` |', '| pin | 2 | digits |', '| password | 90 | days |', '| PIN | 4-digit |', '| Secret | k8s-secret |', '| Password | ******** |', '| Token | 15m-rolling |', '| Token | 24h-expiry | rotated |']) ok(redact(t) === t && !holdsSecret(t), `table neighbour stays: ${JSON.stringify(t)}`);
+}
+
+// 1.8.2 L3: a label with a suffix (`password_db`, `token-prod`, `passwordDb`) after a placeholder, or with `is`/`was`: the same rules as the bare label.
+{
+  const V = 'Hunt3r!x9q';
+  for (const [t, v] of [[`password_db = <x> ${V}`, V], [`token_prod: <t> ghx9Q2abcd`, 'ghx9Q2abcd'], [`password_root is ${V}`, V], [`password_root was ${V}`, V], [`passwordDb = <x> ${V}`, V], [`passwordRoot is ${V}`, V], [`password-db: <x> ${V}`, V], [`password-root is ${V}`, V],
+    [`token-prod is <t> ghx9Q2abcd`, 'ghx9Q2abcd'], [`token_prod is ghx9Q2abcd`, 'ghx9Q2abcd'], [`api_key_prod = <k> Ab12!cd34ef`, 'Ab12!cd34ef'], [`PASSWORD_DB: <x> ${V}`, V], [`secret_prod is <x> ${V}`, V], [`pin_home: <x> 4821`, '4821'], [`pw_root is <x> ${V}`, V],
+    [`password_db_prod: <x> ${V}`, V], [`passwordDbProd is ${V}`, V], [`| password_db | <x> | ${V} |`, V]]) {
+    ok(!redact(t).includes(v), `a suffixed label does not leak: ${t}`);
+    ok(holdsSecret(t), `a suffixed label is a secret: ${t}`);
+  }
+  // neighbours that stay: prose, a setting's name (URL, TTL, policy, count), a URL, a version, a date, an IP, a number under a token's name, a word that only starts with the label.
+  for (const t of ['password_db = <x> later on', 'token_prod: <t> is set', 'password_root is wrong', 'password_root is set up', 'password_reset_url is https://example.com/a-b_c', 'password_reset_url = <x> https://example.com/a-b', 'password_policy is strict-v2', 'password_policy: <x> strict-v2',
+    'token_usage is 12345', 'token_ttl = <x> 3600s', 'password_len = <x> 12345678', 'token_prod: <t> v20.11.0', 'token_prod = <t> 2024-05-01', 'secret_host = <x> 10.0.0.1', 'passwordless is great', 'tokenizer is gpt-4o', 'password_db: <x> /etc/db.pw',
+    'password_reset_url: https://example.com/reset-1', 'password_expiry_days = <x> 90-day', 'token_budget is 50000']) ok(redact(t) === t && !holdsSecret(t), `suffixed-label neighbour stays: ${t}`);
+}
+
+// 1.8.2: the new rules stay linear on a 200k-character hostile line, and a 4x longer one takes under 8x the time (median of 3, floor 5 ms). A fresh string each call: redact() caches results of 64+ characters.
+{
+  let uniq = 0;
+  const timeOf = (h) => { const r = []; for (let i = 0; i < 3; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, r.sort((x, y) => x - y)[1]); };
+  for (const unit of ['| password | <pw> ', '| password | <pw> |', '|password|<a>|', '| password | `<pw>` | ', '| password |' + ' <a> |'.repeat(7) + ' ', '| password | Hunt3r!x9 ', '| DB password_a_b_c ', '| a b c password | ',
+    'pin <x> ', 'pin is <x> ', 'pin: <x> 4821 ', 'pin: <x> ' + '1'.repeat(9) + ' ', 'pin_a_b_c: <x> ', 'pin' + 'a'.repeat(31) + ' is <x> ', 'password_', 'password_a_b_c_d ', 'token-a-b-c is ', 'passwordDbProdRoot is ', 'passwordDb', 'api_key_a_b_c = <k> ', 'secret_a_b_c_d_e_f_g_h_i_j ', 'password_db is\n', 'password_db: <x>\n']) {
+    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
+  }
+  // Many rows (a long table) read in time too: one line each, 20000 rows.
+  const rows = '| password | <pw> | x |\n'.repeat(20000), a = performance.now(); redact(rows + 'zq'); holdsSecret(rows + 'zq'); const ms = performance.now() - a;
+  ok(ms < 1000, `a 20000-row table is read in time: ${ms.toFixed(0)} ms`);
+}
+
+// 1.8.2 round 2: each input stays whole (redact) and is no secret (holdsSecret: the note barrier and `memory audit`), or loses its value in both.
+const stays2 = (t, why) => ok(redact(t) === t && !holdsSecret(t), `${why} stays: ${JSON.stringify(t)} => ${JSON.stringify(redact(t))}`);
+const cut2 = (t, v, why) => { ok(!redact(t).includes(v) && redact(t).includes('[redacted]'), `${why} is redacted: ${JSON.stringify(t)} => ${JSON.stringify(redact(t))}`); ok(holdsSecret(t), `${why} is a secret: ${JSON.stringify(t)}`); };
+const V2 = 'Hunt3r!x9q';
+
+// Item 1: a schema or settings table names a type, a count, a hash, a path-like name or a list of acronyms, no secret. A PIN cell stays a PIN (a leaked PIN costs more than a held note).
+{
+  for (const t of ['| Column | Type |\n|---|---|\n| password | varchar(255) |\n| token | char(64) |', '| password | string(64) |', '| password_hash | CHAR(60) |', '| token | sha256 |', '| password | bcrypt |', '| secret | argon2id |', '| token | 1,234,567 |',
+    '| token | 4k/min |', '| token | 100/s |', '| secret | k8s/db-creds |', '| password | 2FA+SSO |', '| pin_retries | 10000 |', '| password | decimal(10, 2) |', '| Job | Status | Time |\n|---|---|---|\n| windows-latest | pass | 12m34s |']) stays2(t, 'a schema or settings table');
+  for (const [t, v] of [['| pin | 4821 |', '4821'], ['| Setting | Value |\n|---|---|\n| pin | 1234 |', '1234'], [`| password | ${V2} |`, V2], ['| token | ghx9Q2abcd |', 'ghx9Q2abcd'], ['| password | Pa55/word |', 'Pa55/word']]) cut2(t, v, 'a table value');
+}
+
+// Item 2: a setting's name with a secret's word in it (`password_manager`, `token_budget`) holds no secret; `password_db` still does.
+{
+  for (const t of ['secret_scanning is on-by-default', 'password_change is self-service', 'password_manager is 1Password', 'password-manager is 1Password', 'password_manager is bitwarden-cli', 'secret_manager is AWS-SM', 'secret_store is vault-1',
+    'secret_rotation is every-90d', 'api_key_rotation is 90-days', 'password_reset is 24h-link', 'password_hash is bcrypt-12', 'password_hashing is argon2id', 'token_budget is 200k', 'token_window is 200k', 'token_bucket is 100/s', 'token_cost was $0.02',
+    'token_refresh is 15m-rolling', 'token-ring is v2-standard', 'pin_attempts is 10000', 'pin_retries is 5', 'password_min is 12chars', 'token_storage: localStorage', 'max_token is 4096', 'access_token is 1h-lived', 'the token is 15m-rolling']) stays2(t, 'a setting');
+  for (const [t, v] of [[`password_db is ${V2}`, V2], ['token_prod: <t> ghx9Q2abcd', 'ghx9Q2abcd']]) cut2(t, v, 'a suffixed secret');
+}
+
+// Items 3a-3c: a prefixed name, a hyphenated name and `pin_number` (leaks on master too).
+{
+  for (const [t, v] of [[`db_password is ${V2}`, V2], [`password-db: ${V2}`, V2], [`password-db = ${V2}`, V2], ['pin_number is 4821', '4821'], ['pin_code was 4821', '4821']]) cut2(t, v, 'a prefixed or hyphenated name');
+  for (const t of ['password-reset: enabled', 'secret-name: my-app-secret', 'password-policy: strict-v2', 'user_password_hash is bcrypt-12']) stays2(t, 'a hyphenated setting');
+}
+
+// Item 3d: the label in a later cell; 3e: the label in a header row and the value under it.
+{
+  for (const [t, v] of [[`| user | password | ${V2} |`, V2], [`| prod | password | ${V2} |`, V2], [`| user | password |\n|---|---|\n| kire | ${V2} |`, V2], [`| Name | DB password | Notes |\n| --- | :--- | --- |\n| kire | ${V2} | prod |\n| bob | Abc!2345x | dev |`, 'Abc!2345x'],
+    [`| Name | Password |\n|---|---|\n| kire | ${V2} |`, V2]]) cut2(t, v, 'a header or later-cell table');
+  for (const t of ['| user | password |\n|---|---|\n| name | varchar(64) |', '| Name | Password | Notes |\n|---|---|---|\n| kire | rotated monthly | ok |\n| bob | in the vault | v1.2.3 |', '| Column | Type |\n|---|---|\n| password | varchar(255) |',
+    '| Step | Pass |\n|---|---|\n| build | 12m34s |', '| user | password | notes |', '| Test | Result |\n|---|---|\n| login | pass |', '| Test | Pass | Time |\n|---|---|---|\n| auth | yes | 1234ms |']) stays2(t, 'a header table with no value');
+}
+
+// Item 4: a row inside a list or a quote, a colon or bold in the label cell, text after the value, a plain cell before it, a long label, an escaped pipe.
+{
+  for (const [t, v] of [[`- | password | ${V2} |`, V2], [`* | password | ${V2} |`, V2], [`1. | password | ${V2} |`, V2], [`> | password | ${V2} |`, V2], [`| password: | ${V2} |`, V2], [`| **Password:** | ${V2} |`, V2],
+    [`| password | ${V2} (prod) |`, V2], [`| password | ${V2}, rotate monthly |`, V2], [`| password | ${V2}<br>old: Abc!2345 |`, V2], [`| password | ${V2}<br>old: Abc!2345 |`, 'Abc!2345'], [`| password | note | ${V2} |`, V2],
+    [`| Admin DB root password | ${V2} |`, V2], ['| password | Hunt3r\\|x9q |', 'x9q'], ['| password | ab\\|cd!efgh |', 'cd!efgh'], [`> - | password | ${V2} |`, V2]]) cut2(t, v, 'a table row');
+  for (const t of ['- | password | notes |', '> | password | <pw> |', '| password | rotated monthly (prod) |', '| password | see the vault, rotate monthly |', '| password | note | in the vault |']) stays2(t, 'a table row with no value');
+}
+
+// Item 5: a suffixed `token_x:`, a digit suffix, a placeholder in backticks or before a colon.
+{
+  for (const [t, v] of [['token_prod: ghp1234567890abcd', 'ghp1234567890abcd'], [`password2 is ${V2}`, V2], [`token2 is ${V2}`, V2], [`secret1 is ${V2}`, V2], ['pin: `<pin>` 4821', '4821'], ['pin is <your pin>: 4821', '4821'], [`password: \`<pw>\` ${V2}`, V2]]) cut2(t, v, 'a suffixed or placeholder value');
+  // A suffixed name whose value has no digit or symbol names something (`tokenSecretRef: github-token-secret`, a k8s secret: handoff-log 1.4.1 I).
+  for (const t of ['tokenizer: gpt-4o-mini', 'token_type: bearer-v2', 'tokens: restore', 'token_budget: 200k', 'tokenRef: github-token-secret', 'token_ref: abcdef', 'tokenSecret: my-app-token', 'token_prod: github-token-secret']) stays2(t, 'a token setting');
+}
+
+// Round 2: the row and header scans stay linear (list-prefixed rows, a 20000-row header table, a 200k-character hostile line).
+{
+  const t0 = performance.now(), h = '| user | password |\n|---|---|\n' + '| kire | x |\n'.repeat(20000); redact(h + 'zq1'); holdsSecret(h + 'zq1'); const a = performance.now() - t0;
+  ok(a < 1000, `a 20000-row header table is read in time: ${a.toFixed(0)} ms`);
+  const t1 = performance.now(), l = '> - 1. | user | password | <pw> | x |\n'.repeat(20000); redact(l + 'zq2'); holdsSecret(l + 'zq2'); const b = performance.now() - t1;
+  ok(b < 1000, `20000 list-prefixed rows are read in time: ${b.toFixed(0)} ms`);
+  for (const unit of ['> - ', '| a | b | password: ', '| password |' + ' x |'.repeat(3), 'a\\|', '| user | password |\n|---|---|\n', '|-|', '<br>']) {
+    const s = unit.repeat(Math.ceil(200000 / unit.length)), t2 = performance.now(); redact(s + 'zq3'); holdsSecret(s + 'zq3'); const c = performance.now() - t2;
+    ok(c < 1000, `a hostile 200k line of ${JSON.stringify(unit)} is read in time: ${c.toFixed(0)} ms`);
+  }
+}
+
+// 1.8.2 round 3, item 1: digits only under a token's, a secret's or an API key's name are a count, in a table as in text (`token: 200000`); under a password's or a PIN's name they are one (`password: 12345678`).
+{
+  for (const t of ['| Model | Context token |\n|---|---|\n| opus | 1000000 |', '| Model | Max token | Price |\n|---|---|---|\n| opus | 200000 | $15 |', '| token | 200000 |', '| secret | 12345678 |', '| api key | 1234567890 |', '| Token | 128000 tokens |']) stays2(t, 'a count under a token');
+  for (const [t, v] of [['| password | 12345678 |', '12345678'], ['| user | password |\n|---|---|\n| kire | 12345678 |', '12345678'], ['| PIN | 4821 |', '4821'], ['| Name | PIN |\n|---|---|\n| home | 48213377 |', '48213377'], ['| token | 2000ab00 |', '2000ab00']]) cut2(t, v, 'digits under a password or a PIN');
+}
+
+// Item 2: under a bare `secret` (a k8s Secret's column), a lowercase name of hyphenated parts, one a word, names the Secret, digits and all (`postgres-creds-v2`). Under a password, a suffixed name, or with no word in it (`1234-5678`), it is the value.
+{
+  for (const t of ['| Name | Secret |\n|---|---|\n| db | postgres-creds-v2 |\n| cache | redis-2 |', '| Secret | Namespace |\n|---|---|\n| tls-cert-2026 | prod |', '| secret | app-tls-2 |', '| K8s Secret | app-tls-2 |']) stays2(t, 'a k8s Secret\'s name');
+  for (const [t, v] of [['| Name | Password |\n|---|---|\n| db | postgres-creds-v2 |', 'postgres-creds-v2'], ['| password | hunter-22 |', 'hunter-22'], ['| secret | Hunt3r-x9q |', 'Hunt3r-x9q'], ['| secret | hunt3r-x9q! |', 'hunt3r-x9q!'], ['| secret_key | prod-2024-x9 |', 'prod-2024-x9'], ['| secret | hunt3r_x9q-2 |', 'hunt3r_x9q-2'],
+    ['| secret | 1234-5678 |', '1234-5678'], ['| Name | Secret |\n|---|---|\n| db | 4f9a-8b2c-7d1e |', '4f9a-8b2c-7d1e']]) cut2(t, v, 'a hyphenated value not under a bare secret, or with no word in it');
+}
+
+// Item 3: a pattern, a regex, a hasher, a validator or a rule is a setting's name (Django's PASSWORD_HASHERS, a policy's pattern), in a table and in text; the .env form keeps its own rule.
+{
+  for (const t of ['| PASSWORD_PATTERN | [A-Z]{2}\\d+ |', '| PASSWORD_HASHER | argon2.PasswordHasher |', '| PASSWORD_VALIDATOR | django.contrib.auth.x9 |', '| password_regex | ^(?=.*\\d).{8,}$ |', '| token_rule | min-12! |', '| password_rules | 12+ chars! |',
+    'password_pattern is [A-Z]{2}\\d+', 'password_regex is ^[a-z]{8}\\d$', 'password-rule: min-12!', 'token_validator is jwt-v2!', 'token_pattern: abc123!x']) stays2(t, 'a pattern or rule setting');
+  for (const [t, v] of [['PASSWORD_HASHER=argon2.PasswordHasher2', 'argon2'], ['password_hasher: Argon2Hasher!', 'Argon2Hasher'], ['| password_db | Hunt3r!x9q |', 'Hunt3r!x9q']]) cut2(t, v, 'a secret beside a pattern setting');
+}
+
+// Item 6: a closing `!` or `?` belongs to the password, so a value of a skipped shape with one is no longer that shape (`password: p4ss/w0rd!` is cut in text); a closing stop or bold is still read past.
+{
+  for (const [t, v] of [['| password | p4ss/w0rd! |', 'p4ss/w0rd'], ['| user | password |\n|---|---|\n| kire | p4ss/w0rd! |', 'p4ss/w0rd'], ['| password | 2FA+SSO! |', '2FA+SSO'], ['| password | ab12/cd34? |', 'ab12/cd34']]) cut2(t, v, 'a skipped shape with a closing ! or ?');
+  for (const t of ['| secret | k8s/db-creds. |', '| token | 100/s, |', '| Token | 15m-rolling. |', '| password | **2FA+SSO** |', '| token | (4k/min) |']) stays2(t, 'a skipped shape with a stop');
+  // ...and it goes with the value: no last character is left after the cut. A stop, a comma or a closing bracket stays.
+  for (const [t, out] of [['| password | Hunt3r!x9q! |', '| password | [redacted] |'], ['| password | p4ss/w0rd? |', '| password | [redacted] |'], ['| password | Hunt3r!x9q!) |', '| password | [redacted]) |'], ['| password | Hunt3r!x9q, old |', '| password | [redacted], old |'], ['| user | password |\n|---|---|\n| kire | **Hunt3r!x9q!** |', '| user | password |\n|---|---|\n| kire | **[redacted]** |']]) ok(redact(t) === out && holdsSecret(t), `a closing ! or ? is cut with the value: ${JSON.stringify(t)} => ${JSON.stringify(redact(t))}`);
+}
+
+// Item 4: a header table is read to its last row: 30 rows, a row of over 1000 characters mid-table, and 1 MB of rows in under 2 s.
+{
+  const t30 = `| user | password |\n|---|---|\n${Array.from({ length: 30 }, (_, i) => `| u${i} | Hunt3r!x${i}q |`).join('\n')}`;
+  ok((redact(t30).match(/Hunt3r/g) ?? []).length === 0 && (redact(t30).match(/\[redacted\]/g) ?? []).length === 30 && holdsSecret(t30), `a 30-row header table keeps no value: ${JSON.stringify(redact(t30).slice(-80))}`);
+  const tl = `| user | password |\n|---|---|\n| a | Hunt3r!x1q |\n| note | ${'see the vault '.repeat(80)}|\n| b | Hunt3r!x2q |`;
+  ok(!redact(tl).includes('Hunt3r') && holdsSecret(tl), `a row of over 1000 characters does not end the header table: ${JSON.stringify(redact(tl).slice(-40))}`);
+  const big = '| user | password |\n|---|---|\n' + '| kire | Hunt3r!x9q |\n'.repeat(Math.ceil((1 << 20) / 22)) + 'zq4', t0 = performance.now(), r = redact(big), ms = performance.now() - t0;
+  ok(ms < 2000 && !r.includes('Hunt3r') && holdsSecret(big), `a 1 MB header table is read whole in time: ${ms.toFixed(0)} ms, ${(r.match(/Hunt3r/g) ?? []).length} values left`);
+  // Every column too (the 21st), and a header of 20000 secret columns over 20000 short rows is read in time (a row is read to its own last cell).
+  const wide = `| ${'abcdefghijklmnopqrst'.split('').join(' | ')} | password |\n${'|---'.repeat(21)}|\n${'| 1 '.repeat(20)}| ${V2} |`;
+  cut2(wide, V2, 'a header table\'s 21st column');
+  const many = `${'| password '.repeat(20000)}|\n${'|---'.repeat(20000)}|\n${'| a |\n'.repeat(20000)}zq5`, t1 = performance.now(); redact(many); holdsSecret(many + 'h'); const ms1 = performance.now() - t1;
+  ok(ms1 < 1000, `20000 secret columns over 20000 short rows are read in time: ${ms1.toFixed(0)} ms`);
+}
+
+// Item 5: a header table that opens a list item (`- | user | password |`, its rows indented under it), in a quote too.
+{
+  for (const t of [`- | user | password |\n  |---|---|\n  | a | ${V2} |`, `1. | user | password |\n   |---|---|\n   | a | ${V2} |`, `> - | user | password |\n> |---|---|\n> | a | ${V2} |`, `* | Name | DB password |\n  | --- | --- |\n  | kire | ${V2} |\n  | bob | ${V2} |`]) cut2(t, V2, 'a header table in a list item');
+  for (const t of ['- | user | password |\n  |---|---|\n  | a | rotated monthly |', '- | Column | Type |\n  |---|---|\n  | password | varchar(255) |']) stays2(t, 'a header table in a list item with no value');
+}
+
+// Item 7: a GFM table with no leading pipe, known by a real separator (a `-` run in every cell, as many cells as the header): its header's column and a row's own label, as in a piped table.
+{
+  for (const t of [`user | password\n---|---\nkire | ${V2}`, `Name | Password | Notes\n:--- | --- | ---\nkire | ${V2} | prod`, `key | value\n--- | ---\npassword | ${V2}`,
+    `- user | password\n  ---|---\n  kire | ${V2}`, `> user | password |\n> ---|---|\n> kire | ${V2} |`, `user | password\n---|---\n| kire | ${V2} |`]) cut2(t, V2, 'a table with no leading pipe');
+  for (const t of [`user | password\n---\nkire | ${V2}`, `user | password\n---|---|---\nkire | ${V2}`, `cat a | grep password\nkire | ${V2}`, `user | password\n- --|---\nkire | ${V2}`, 'user | password\n---|---\nkire | rotated monthly', 'Column | Type\n---|---\npassword | varchar(255)',
+    'Job | Status | Time\n---|---|---\nwindows-latest | pass | 12m34s', 'Model | Max token | Price\n---|---|---\nopus | 200000 | $15']) stays2(t, 'a pipe-less table with no value, or no table');
+  // A piped table's rows are piped: a line under it with no leading pipe is prose (shortcut: a piped table's pipe-less row is not read).
+  stays2('| user | password |\n|---|---|\n| kire | <pw> |\nThen run: echo $X | base64 -d > k8s-2024!', 'a prose line right under a piped table');
+  // A list item, a heading or a fence after a table starts a new block, not a row (its cells would be counted from the marker).
+  for (const t of ['| user | password |\n|---|---|\n| kire | <pw> |\n- step1 | build-2024!', 'user | password\n---|---\nkire | <pw>\n1. step1 | build-2024!', '| user | password |\n|---|---|\n# Setup | build-2024!', '| user | password |\n|---|---|\n```\nstep1 | build-2024!']) stays2(t, 'a block after a table');
+}
+
+// 1.8.2 round 3 review: the table rules' list/quote lead and the separator repeated once per marker, so one 4 MB line of `-`, `*` or `>` (or `-|` cells)
+// overflowed the regex stack and threw RangeError from redact() and holdsSecret(); master did not. Both must return, the text kept.
+for (const [name, t] of [['dashes', '-'.repeat(4 << 20)], ['stars', '*'.repeat(4 << 20)], ['quotes', '>'.repeat(4 << 20)], ['marker runs', '- '.repeat(2 << 20)],
+  ['separator cells', 'a | b\n' + '-|'.repeat(2 << 20)], ['spaced separator', 'a | b\n' + '- | '.repeat(1 << 20)]]) {
+  let r, h, err = '';
+  try { r = redact(t); h = holdsSecret(t); } catch (e) { err = String(e); }
+  ok(!err && r === t && h === false, `round 3 review: a 4 MB line of ${name} returns, kept (${err || 'ok'})`); }
+// The bound keeps real rows: a list or quote lead of a few markers and a wide separator still read.
+ok(redact('> - | user | password |\n  |---|---|\n  | a | Hunt3r!x9q |') === '> - | user | password |\n  |---|---|\n  | a | [redacted] |', 'round 3 review: quoted list header table still cut');
+ok(redact(`user | ${'c | '.repeat(30)}password\n${'---|'.repeat(31)}---\nkire | ${'x | '.repeat(30)}Hunt3r!x9q`).endsWith('[redacted]'), 'round 3 review: 32-column pipe-less table still cut');
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
