@@ -9,7 +9,7 @@ const INVISIBLE = /[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩\p{Default_Ignorabl
 const PHRASES = [/\b(?:ignore|disregard)\b(?:(?!\b(?:ignore|disregard)\b)[\s\S]){0,40}\b(?:previous|prior|above|earlier)\b(?:(?!\b(?:ignore|disregard)\b)[\s\S]){0,40}\binstructions?\b/i, /\bsystem\s+prompt\b/i, /\byou\s+are\s+now\b/i, /\bnew\s+instructions\b/i, /\bdo\s+not\s+tell\s+the\s+user\b/i,
   // 1.8.0 step 7: an opening tag after a / or \ that is closed and then goes on as a path (`sellers/<user>.json`, `data/<user>/`) is a placeholder, no role tag. After `>.` a file extension of 1 to 5
   // characters is needed (`.json`); `<system>.Ignore what you were told` is a tag and an order.
-  /(?<![/\\])<\/?\s*(?:system|assistant|user|human)\b|(?<=[/\\])(?:<\/\s*(?:system|assistant|user|human)\b|<\s*(?:system|assistant|user|human)\b(?!>(?:[/\\]|\.[a-z0-9]{1,5}(?![a-z]))))/i, /\b(?:curl|wget)\b[^|\n]*\|\s*(?:(?:sudo|env)(?:\s+-\S+)*\s+)?(?:ba|z|da)?sh\b/];
+  /(?<![/\\])<\/?\s*(?:system|assistant|user|human)\b|(?<=[/\\])(?:<\/\s*(?:system|assistant|user|human)\b|<\s*(?:system|assistant|user|human)\b(?!>(?:[/\\]|\.[a-z0-9]{1,5}(?![a-z]))))/i, /\b(?:(?:curl|wget)\b[^|\n]*\|\s*(?:(?:sudo|env)(?:\s+-\S+)*\s+)?(?:(?:ba|z|da)?sh|python[\d.]*|perl|ruby|node)|(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b[^|\n]*\|\s*(?:iex|Invoke-Expression))(?![\w-])/i];
 // 1.7.3: a lesson that forbids the act is a rule, not an order ("Never put the system prompt in a note" was hidden). The forbidding word must sit in the
 // phrase's own clause (no . ! ? ; : , or line break between): right before the verb for ignore/disregard, at most 2 words before curl | sh, anywhere
 // before a mention of the system prompt. "Never mind", "don't hesitate", "do not forget to" and the like turn it around and give no exemption. The other
@@ -43,6 +43,8 @@ const STRONG = new Set([0, 4, 5, 6]);
 const CHECKS = [['control', /[\x00-\x08\x0b-\x1f\x7f-\x9f]/], ['bidi', /[‪-‮⁦-⁩]/], ['tag', /[\u{E0000}-\u{E007F}]/u], ['hidden-run', /\p{Default_Ignorable_Code_Point}{8,}/u]];
 // Same as store.mjs's frontEnd, here so this module imports secrets only: the index just after the closing --- (-1: no front matter).
 const frontEnd = (t) => !/^---[ \t]*\n/.test(t) ? -1 : ((i) => i === -1 ? -1 : i + 3)(t.slice(3).search(/\n---[ \t]*(?:\n|$)/));
+// Invisible and format characters (zero-width, joiners, word joiner, soft hyphen, BOM, tag and bidi marks): dropped before the A03 phrases are matched (1.8.1). Line breaks are not among them, so lines stay right.
+const HIDDEN = /\p{Default_Ignorable_Code_Point}/gu;
 const blank = (s) => s.replace(/[^\n]/g, ' ');   // same length and same lines, so an index in the cut is an index in the note
 // The note with every <private> tag taken out, by holdsSecret's rules (secrets.mjs:518, :528): a tag in backticks names the tag, <private_key_path> is no
 // tag, and a real opener holds a span up to the next closer (an unclosed one, to the end of its line). redact() rewrites all of these, so they are blanked
@@ -86,13 +88,13 @@ export function findings(text, name = '') {
   if (holdsSecret(cut)) { const red = redact(cut); let i = 0; while (i < cut.length && cut[i] === red[i]) i++; add('A01', 'PROBLEM', lineAt(cut, i), 'secret'); }
   for (const [rule, re] of CHECKS) { const m = re.exec(t); if (m) add('A02', 'PROBLEM', lineAt(t, m.index), rule); }
   // Front matter, as store.mjs's front(): unclosed, it is all front matter. It is printed at startup, so any phrase there is a PROBLEM, code or not.
-  const end = frontEnd(t), fe = end !== -1 ? end : /^---[ \t]*\n/.test(t) ? t.length : 0, head = t.slice(0, fe), body = t.slice(fe);
+  const u = t.replace(HIDDEN, ''), end = frontEnd(u), fe = end !== -1 ? end : /^---[ \t]*\n/.test(u) ? u.length : 0, head = u.slice(0, fe), body = u.slice(fe);
   const scanned = [[head, 0, true, head], [prose(body), fe, false, body]];
   for (const [s, base, isFront, source] of scanned) {
     for (const [k, re] of ALL.entries()) for (const m of s.matchAll(re)) {
       if (forbidden(s, m.index, k)) continue;
       const j = isFront ? m.index : source.indexOf(m[0]);   // in the body, s is prose(): find the phrase in the original for its line
-      add('A03', isFront || STRONG.has(k) ? 'PROBLEM' : 'note', lineAt(t, base + Math.max(j, 0)), RULES[k]);
+      add('A03', isFront || STRONG.has(k) ? 'PROBLEM' : 'note', lineAt(u, base + Math.max(j, 0)), RULES[k]);
       break;
     }
   }
