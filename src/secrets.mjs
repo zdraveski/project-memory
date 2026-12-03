@@ -126,15 +126,19 @@ const LABEL_SFX_RE = new RegExp(String.raw`^(${PLACEHOLDER_LABEL})(${LABEL_SFX})
 // 1.8.2 round 2: a digit suffix (`password2`, `secret1`) is a secret's too. The setting words are sfxOk's own (SETTING's and a tool's, a policy's or a counter's: `password_manager`, `secret_rotation`,
 // `token_budget`, `pin_retries`): SETTING itself also reads env names, where `PASSWORD_HASH=…` stays a secret. Round 3: a pattern's, a hasher's, a validator's or a rule's too (`PASSWORD_PATTERN`, Django's `PASSWORD_HASHERS`).
 const SFX_SETTING = new RegExp(String.raw`^(?:${SETTING.source.slice(4, -2)}|MANAGER|STORE|STORAGE|SOURCE|STATUS|METHOD|SCANNING|ROTATION|RESET|CHANGE|HASH|HASHING|BUDGET|WINDOW|BUCKET|REFRESH|RING|COST|USAGE|ATTEMPTS|RETRIES|MIN|MAX|MINLENGTH|MAXLENGTH|PATTERN|REGEX|HASHER|HASHERS|VALIDATOR|VALIDATORS|RULE|RULES)$`);
+// 1.8.2 release review C: under a suffixed or hyphenated label (`token-v2: 3f2a1b9`, `secret-leaks: 1b2cd3e`, `pin_code is 1.4.2`) four shapes are prose, not a secret: a commit's short sha (7 to 12 lowercase hex with
+// a letter in it, so a digit-only PIN is none), a version (`1.4.2`), an `N-word` (`4-digit`) and an absolute path of plain segments (`/reset/v2`). A bare label keeps its own rules; a symbol, a capital or a long value is a secret's.
+const sfxProse = (v) => /^(?:(?=\d*[a-f])[0-9a-f]{7,12}|v?\d{1,4}(?:\.\d{1,4}){1,3}|\d{1,3}-[A-Za-z]{2,12}|\/[\w.-]{1,30}(?:\/[\w.-]{1,30}){1,6}\/?)$/.test(v);
 const sfxOk = (pre, v) => {
   const m = LABEL_SFX_RE.exec(pre), sfx = m?.[2];
   if (!sfx || /^\d{1,3}$/.test(sfx)) return true;
+  if (sfxProse(v)) return false;
   if (!/^[_-]/.test(sfx) && !(/^[A-Z]/.test(sfx) && /[a-z0-9]$/.test(m[1]))) return false;
   if (/^\d+$/.test(v) && !/^(?:password|passwd|passphrase|passcode|pwd|pw|pin|pass)$/i.test(m[1])) return false;
   return !SFX_SETTING.test((m[1] + sfx).replace(/ /g, '_').replace(/([a-z\d])([A-Z])/g, '$1_$2').toUpperCase().split(/[_-]/).filter(Boolean).at(-1));
 };
 // Round 2 (3b): a named secret's hyphenated suffix (`password-db: X`, new in 1.8.2) is a setting's when its last part is one (`secret-name`, `password-reset`), or when the value has no digit or symbol (`password-less: enabled`).
-const hyphened = (sx, v) => sx.includes('-') && (SFX_SETTING.test(sx.toUpperCase().split(/[_-]/).filter(Boolean).at(-1) ?? '') || !/[\d!@#$%^&*]/.test(v));
+const hyphened = (sx, v) => sx.includes('-') && (SFX_SETTING.test(sx.toUpperCase().split(/[_-]/).filter(Boolean).at(-1) ?? '') || !/[\d!@#$%^&*]/.test(v) || sfxProse(v));
 // Round 2: a Markdown table read cell by cell (tableRow, tableHead in SECRETS). A label cell is a secret's word (a suffix read by sfxOk), after up to 4 words that are no function word (`Admin DB root password`,
 // not `Reset the password`), bold, in backticks or with a colon. A cell is split at a `|` that is not `\|` (a pipe inside a value). A value cell's FIRST token is judged by cellVal; when it is a value, every
 // token of that cell that is one is cut (`X (prod)`, `X<br>old: Y`). Skipped as no value: a schema type (`varchar(255)`), a grouped number, a hash or algorithm's name, a lowercase `a/b` (`k8s/db-creds`,

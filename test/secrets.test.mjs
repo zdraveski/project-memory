@@ -951,4 +951,13 @@ for (const [name, head, row, tailRow] of [['piped', '| a | password |\n|---|---|
 // The row walk keeps the table's end: a block after the table is not a row, and a second table after the first is read.
 ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | token |\n|---|---|\n| y | Hunt3r!x8q |') === '| a | password |\n|---|---|\n| x | [redacted] |\n\ntext\n\n| b | token |\n|---|---|\n| y | [redacted] |', 'release review B: two tables in one text are both read');
 
+// 1.8.2 release review C: a suffixed or hyphenated label (`token-v2`, `secret-leaks`, `pin_code`) read a commit's short sha, a version, an `N-word` or a path as its value and refused a note.
+// Those four shapes are kept under a suffixed label (a bare label is unchanged); a real value of any other shape, a PIN and a long random one stay cut.
+{
+  for (const t of ['branch 1.8.2/secret-leaks: 1b2cd3e', 'token-v2: 3f2a1b9', 'pin_code is 4-digit', 'pin_code is 1.4.2', 'password_reset_link is /reset/v2', 'secret-leaks: 1b2cd3e', 'token_v2: 3f2a1b9', 'token-v2 is 3f2a1b9c4d5e', 'password-db: 1.4.2',
+    'secret_name is 5-star', 'token_ref is /etc/db.pw', 'pin_number is 2.0.1', 'api_key_prod: <k> 1b2cd3e', 'password_db = <x> 3f2a1b9', '| secret_name | 1b2cd3e |', '| user | secret-leaks |\n|---|---|\n| a | 1b2cd3e |']) stays2(t, 'a sha, version, N-word or path under a suffixed label');
+  for (const [t, v] of [['token_prod: ghx9Q2abcd', 'ghx9Q2abcd'], ['password_db is ghx9Q2abcd', 'ghx9Q2abcd'], ['token-prod: ghp1234567890abcd', 'ghp1234567890abcd'], ['password-db: 3F2A1B9C4D', '3F2A1B9C4D'], ['password_db is Hunt3r!x9q', 'Hunt3r!x9q'], ['secret-leaks: Hunt3r!x9q', 'Hunt3r!x9q'],
+    ['pin_number is 4821', '4821'], ['pin_number is 12345678', '12345678'], ['pin_code was 4821', '4821'], ['pin_home: <x> 4821', '4821'], ['password_db is ~Hunt3r!x9q', 'Hunt3r!x9q'], ['password_db is 12345678', '12345678'], ['secret-leaks: 1b2cd3e4f5a6b7c8d9', '1b2cd3e4f5a6b7c8d9']]) cut2(t, v, 'a real value under a suffixed label');
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
