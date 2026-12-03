@@ -113,11 +113,11 @@ const places = (t) => {
   return out.map((p) => ({ ...p, text: rows[p.line - 1] ?? '' })).sort((a, b) => a.line - b.line);   // text: for adds() to compare in memory, never printed
 };
 
-// What `after` has that `before` did not. A02 and A03 by code: the findings of `after` whose code `before` lacks. A01 by place: a place of `after` is new when
+// What `after` has that `before` did not. A02 and A03 by rule: the findings of `after` whose rule `before` lacks. A01 by place: a place of `after` is new when
 // its line's text is not among the places' lines of `before` (a multiset: two equal lines count twice), so a secret added beside an old one, or swapped for
 // another, is not hidden. Reported on the line of the first new place. The text is compared in memory and never leaves this function.
 export function adds(before, after, name = '') {
-  const had = new Set(findings(before, name).map((f) => f.code)), out = findings(after, name).filter((f) => f.code !== 'A01' && !had.has(f.code));
+  const had = new Set(findings(before, name).map((f) => f.rule)), out = findings(after, name).filter((f) => f.code !== 'A01' && !had.has(f.rule));
   const left = new Map();
   for (const p of places(read(before))) left.set(p.text, (left.get(p.text) ?? 0) + 1);
   const fresh = places(read(after)).find((p) => (left.get(p.text) ?? 0) === 0 || (left.set(p.text, left.get(p.text) - 1), false));
