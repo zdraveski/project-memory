@@ -573,8 +573,12 @@ const BELOW = /\n(?:[ \t\r]*\n)*[ \t]*([^\n]*)/y, MARK = /^(?:(?:[-*+]|\d+[.)])[
 // A line below that starts a block of its own (a fence, a heading, a rule, a table rule) ends the read: no value is there. Round 4: an image or a link, a code span with code in it, and a token that is a version, a date, an issue
 // number, a tag, a link or a path to a file or folder are ordinary markdown, no value; so is a table row's `|`; and so is a token under 4 characters (`- step 2`, a lone `1.`; a PIN has 4), and letters with short numbers joined by `-`, `_` or `.` (`7-day`, `gpt-4`), and a slash word of letters (`Edit/Write`). shortcut: `Pa55/word.x`, a path-shaped value with an extension, passes, and so does a value of under 4 characters.
 const BLOCK = /^(?:`{3,}|~{3,}|#{1,6}[ \t]|(?:[-*_=][ \t]*){3,}$)/, TABLERULE = /^[|:\t -]+$/, LINK = /!?\[[^\]\n]*\]\([^)\n]*\)/g, SPAN4 = /`([^`\n]*)`/g;
+// Round 5: a line that is ONE token or ONE code span (after its marker) is judged by the plain rule of round 2, as in 1.7.3: 4 or more characters with any character but letters and punctuation is a value (`Spring-24`, `admin_123`, `pw/Hunt3r.cfg`,
+// `Sup3r.Secret!`). Only a lone version, date, issue number, tag or URL is still no value (a lone link or image is cut out before). The markdown and prose exclusions above are for a line of more words only.
+const edge = (w) => w.replace(/^[*_~]+|[*_~.,;:!?)]+$/g, ''), LONENO = /^(?:v?\d+(?:\.\d+)+|\d{4}-\d{2}-\d{2}|#\d+|<\/?[A-Za-z][\w-]*\/?>|[A-Za-z][\w+.-]{1,10}:\/\/\S+)$/;
+const loneTok = (w) => w.length >= 4 && /[^\p{L}\s.,;:'"’…—–()[\]{}/-]/u.test(w) && !LONENO.test(w);
 const valueTok = (w) => {
-  w = w.replace(/^[*_~]+|[*_~.,;:!?)]+$/g, '');
+  w = edge(w);
   return w.length >= 4 && /[^\p{L}.,;:'"’…—–()[\]{}/-]/u.test(w) &&!/^(?:v?\d+(?:[.-]\d+)+|#\d+|<\/?[A-Za-z][\w-]*\/?>|[A-Za-z][\w+.-]{1,10}:\/\/\S+)$/.test(w) && !(/^[\w.~-]*(?:[\\/][\w.~-]*)+$/.test(w) && /(?:\.[A-Za-z]{1,5}|\/)$/.test(w)) && !/^(?:\p{L}+|\d{1,3})(?:[-_.](?:\p{L}+|\d{1,3}))*$/u.test(w);
 };
 let vbT = '', vbAt = -1, vbR = false;
@@ -584,7 +588,8 @@ const valueBelow = (t, at) => {
   for (let k = 0, pos = at; k < 2 && !r; k++) {
     BELOW.lastIndex = pos; const m = BELOW.exec(t); if (!m || !m[1]) break;
     pos = BELOW.lastIndex; const line = m[1].trim(); if (BLOCK.test(line) || (TABLERULE.test(line) && line.includes('-'))) break;
-    r = line.replace(MARK, '').replace(LINK, ' ').replace(SPAN4, (x, v) => (/[\s(/.=]/.test(v) ? ' ' : v)).split(/[\s|]+/).some(valueTok);
+    const body = line.replace(MARK, ''), span = /^`([^`\n]*)`[.,;:!?)]*$/.exec(body), toks = span ? null : body.replace(LINK, ' ').split(/[\s|]+/).filter(Boolean);
+    r = span ? loneTok(span[1]) : toks.length === 1 ? loneTok(edge(toks[0])) : body.replace(LINK, ' ').replace(SPAN4, (x, v) => (/[\s(/.=]/.test(v) ? ' ' : v)).split(/[\s|]+/).some(valueTok);
   }
   vbT = t; vbAt = at; vbR = r; return r;
 };

@@ -291,4 +291,13 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
   for (const more of ['\n## Db\npassword: Hunt3r!x9q\n', '\nAKIAIOSFODNN7EXAMPLE\n']) ok(adds(old, old + more, 'n.md').some((f) => f.code === 'A01'), `a secret far below a closer-less opener is still new: ${JSON.stringify(more)}`);
   eq(adds(old, old, 'n.md').filter((f) => f.code === 'A01'), [], 'an unchanged note gives no new A01'); }
 
+// Fix 2: a line below a mention that is ONE token or ONE code span is judged by the plain rule (any character but letters and punctuation, 4 or more characters, is a value), as in 1.7.3: common password shapes are caught
+// again. Only a lone version, date, issue number, link, image, tag or URL is still no value. A line with more words keeps the lenient markdown and prose exclusions.
+{ const O = '<' + 'private>';
+  for (const v of ['Spring-24', 'Tiger-77', 'admin_123', 'hunter_42', 'Pass.123', 'abc-12', 'my.pass.99', 'pw/Hunt3r.cfg', '`Sup3r.Secret!`', '`Hunt3r x9q`', '`a(4821`'])
+    for (const t of [`Bank login (see below ${O})\n${v}`, `Bank login (see below ${O})\n- ${v}`, `Bank login (see below ${O})\n> ${v}\n`])
+      ok(holdsSecret(t) && codes(t).join() === 'A01:private-span', `a lone value shape below the mention is a span: ${JSON.stringify(t)}`);
+  for (const v of ['v1.4.2', '1.8.0', '2026-12-03', '#42', '<br>', '![img](x.png)', '[docs](a.md)', 'https://x.io/a', '`npm run x`', '`v1.4.2`', 'docs/a.md', 'Edit/Write', '- 1.8.0', 'run the 7-day job', 'use `npm run x` here', 'see [docs](a.md) and 7-day runs'])
+    ok(!holdsSecret(`Bank login (see below ${O})\n${v}`), `a lone version, link or tag, or a line of words, is no value: ${JSON.stringify(v)}`); }
+
 console.log(`note-checks: ${checks} checks passed`);
