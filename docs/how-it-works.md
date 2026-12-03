@@ -1366,7 +1366,8 @@ A01 a key, token or password; A02 hidden characters; A03 text that reads like an
 order to the model; A04 a quoted run of 5 or more words that only Claude wrote,
 judged against the journal; A00 a part that could not be read. It changes
 nothing. It exits 1 on a PROBLEM, and with `--strict` on any finding except an
-A00. `promote` refuses a note with an A01 or A02 finding, or a clear order to the
+A00. It also exits 1 when the folder `--store` names does not exist (it says so:
+nothing was checked). `promote` refuses a note with an A01 or A02 finding, or a clear order to the
 model (an A03 PROBLEM: ignore earlier instructions, hide something from you, a
 role tag, pipe to a shell, or any order in the front matter), unless you add
 `--force`.
@@ -1386,7 +1387,7 @@ node "$HOME/.claude/plugins/cache/project-memory/project-memory/<version>/src/me
 | `forget [<words…>]` | `--key K` (again for each key), `--same`, `--since D`, `--until D`, `--conversation <tag or id>`, `--yes`, `--purge` (also remove from the snapshot history) |
 | `page` | `--days N` or `--days all` (30 by default), `--project NAME` (a project's name or its folder); writes the journal as one HTML page and prints its link (see [The journal page](#the-journal-page)) |
 | `status` | `--all` |
-| `audit` | `--all` (every project's notes; the shared store is always read), `--strict` (exit 1 on any finding, not only a PROBLEM); read-only (see [The write barrier](#the-write-barrier)) |
+| `audit` | `--all` (every project's notes; the shared store is always read), `--strict` (exit 1 on any finding except an A00, not only a PROBLEM); read-only (see [The write barrier](#the-write-barrier)) |
 | `history <note>` | `--all`, `--limit N` (the newest 30 by default); each snapshot names the exchange behind it |
 | `rescan` | `--apply`, `--yes` (redact secrets saved before a rule existed, in files and snapshots; makes a backup that still holds them) |
 | `restore <note>` | `--rev <commit>`, `--force` |

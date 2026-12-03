@@ -339,6 +339,12 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
     ok(w('art of the deal is here', 'the start of the deal is here', 'y').length === 0 && w('the start of the deal is here', 'x', 'so the start of the deal is here too').length === 1, 'whole words inside a longer reply still match'); }
   { const w = (q, asked, said) => audit(store([A], { files: { 'w.md': `He said "${q}" once.\n` } }), { entries: [E('k1', asked, said)] }).filter((x) => x.code === 'A04');
     ok(w('art of the deal is here', 'the start of the deal is here', 'art of the deal is here').length === 1, 'a run that a request holds only inside a longer word is still an A04'); }
+  // The replies are scanned as one joined text: the date is the entry that holds the run, and a run never spans two replies.
+  { const q = 'the start of the deal is here';
+    const w = (es) => audit(store([A], { files: { 'j.md': `He said "${q}" once.\n` } }), { entries: es }).filter((x) => x.code === 'A04');
+    const g = w([E('k1', 'x', 'nothing', '2026-11-01 08:00'), E('k2', 'x', 'more nothing', '2026-11-02 08:00'), E('k3', 'x', `ok ${q}`, '2026-11-03 08:00'), E('k4', 'x', q, '2026-11-04 08:00')]);
+    ok(g.length === 1 && g[0].text.includes('a reply of 2026-11-03 08:00 '), `the hit names the entry that holds the run (got ${JSON.stringify(g)})`);
+    ok(w([E('k1', 'x', 'the start of the', '2026-11-01 08:00'), E('k2', 'x', 'deal is here', '2026-11-02 08:00')]).length === 0, 'a run split over two replies is not found'); }
   const few = (q, said) => audit(store([A], { files: { 'few.md': `${q}\n` } }), { entries: [E('k1', 'x', said)] }).filter((x) => x.code === 'A04');
   ok(few('He said "this is fine indeed" once.', 'this is fine indeed ok').length === 0, 'a 4-word quote a reply holds is not an A04');
   ok(few('He said "this is fine" once.', 'this is fine ok').length === 0, 'a 3-word quote a reply holds is not an A04');
