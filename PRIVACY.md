@@ -72,7 +72,7 @@ The stuck-streak hook (a PostToolUseFailure hook for `Bash` and `PowerShell`, of
 
 Sessions that see each other: the prompt hook and the file-change hook also read the session files of the other conversations open on this project (only those changed in the last 30 minutes) and tell Claude what such a session asked, its title and the files it changed. Only `asked`, `title` and `file` lines are ever shown to another session; a private conversation or turn writes none of them. The prompt hook reads the end of this conversation's own record for the title you gave it with `/rename`. The SessionEnd hook, when a conversation ends, writes one `end` line with Claude Code's reason (a word such as `clear` or `logout`) to that conversation's session file, if it has one. None of them sends anything anywhere. `PROJECT_MEMORY_RECALL=0` turns them off.
 
-When a subagent finishes, the plugin reads the end of that subagent's own conversation record and saves its final report, the first line of its task and the files it changed in the journal. The report is cleaned of secrets, and `forget` removes it. A report over 8,000 characters keeps its first 5,000 and last 2,900, with a note of how many characters were cut between them.
+When a subagent finishes, the plugin reads the end of that subagent's own conversation record and saves its final report, the first line of its task and the files it changed in the journal. The report is cleaned of secrets, and `forget` removes it. A report is saved whole up to 50,000 characters; past that it keeps its first 30,000 and last 19,900, with a note of how many characters were cut between them.
 
 ## What it saves
 

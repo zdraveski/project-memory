@@ -573,7 +573,7 @@ limits at the end of this section: the journal is the detailed record, and
   folder>`, and the startup briefing and `status` say it all the same.
 
 An entry is kept whole, within limits. A request or reply is cut at 50,000
-characters (a reply that long keeps its end, and is cut at its start) and a
+characters (a reply over that keeps its first 20,000 and its end, with the cut counted) and a
 command at 20,000 (since 1.3.2). All the commands of a turn together are
 kept up to 50,000 characters, keeping the latest; a line such as `[3 earlier
 commands not kept]` stands for the rest. Saved text is cut before secrets

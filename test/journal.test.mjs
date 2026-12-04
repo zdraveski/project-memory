@@ -54,6 +54,11 @@ const day = (at = '2026-10-28') => readFileSync(dayFile(dir, at), 'utf8');
     ok(e.answered.length <= 50000 && m && m[1].startsWith('FIRST line ') && m[3].endsWith(' LAST line'), `a reply over 50 KB keeps its first and last lines (got ${e.answered.slice(0, 40)})`);
     ok(m && m[1].length + Number(m[2]) + m[3].length === said.length, `and says exactly how many chars were cut (got ${m?.[2]}, kept ${m && m[1].length + m[3].length} of ${said.length})`); }
   { const e = entryOf(turn({ said: 'a'.repeat(50000) }), T); ok(e.answered === 'a'.repeat(50000), 'a reply of exactly 50 KB is kept whole'); }
+  // An emoji (two UTF-16 units) on a cut edge, the head's (units 19,999-20,000) or the tail's (the tail starts on its second unit): whole or gone, never half, and the count stays exact.
+  { const loneHalf = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/, E = '\u{1F600}';
+    for (const [name, said] of [['head', 'a'.repeat(19999) + E + 'b'.repeat(40000)], ['tail', 'a'.repeat(60000 - 29940 - 1) + E + 'z'.repeat(29939)]]) {
+      const a = entryOf(turn({ said }), T).answered, m = /^([^]*?) … \((\d+) chars cut\) … ([^]*)$/.exec(a);
+      ok(m && !loneHalf.test(a) && !a.includes('�') && m[1].length + Number(m[2]) + m[3].length === said.length, `an emoji on the ${name} cut edge is kept whole or dropped whole, the count exact (got ${m?.[2]}, ${m && loneHalf.test(a)})`); } }
   { const e = entryOf(turn({ picked: ['Vermilion'] }), T); ok(/^a question Picked: Vermilion$/.test(e.asked), `a pick is in Asked (got ${e.asked})`);
     ok(holds(e, 'vermilion'), 'and a search or forget finds the entry by a word only in the pick'); }
   // 1.5.1 2b: a pick in a private turn is not saved.

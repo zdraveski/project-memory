@@ -63,8 +63,10 @@ export const rel = (p, cwd) => {
 };
 
 // The first `h` and the last `t` chars, the cut counted exactly (the blanks at a cut edge go with the middle, as clip trims them anyway).
+// An emoji on a cut edge goes whole into the middle: half of one reads back as U+FFFD.
 const headTail = (all, h, t) => {
-  const a = all.slice(0, h).trimEnd(), b = all.slice(-t).trimStart();
+  const hi = /[\uD800-\uDBFF]$/.test(all.slice(0, h)) ? h - 1 : h, lo = /^[\uDC00-\uDFFF]/.test(all.slice(-t)) ? t - 1 : t;
+  const a = all.slice(0, hi).trimEnd(), b = all.slice(-lo).trimStart();
   return `${a} … (${all.length - a.length - b.length} chars cut) … ${b}`;
 };
 // All the text, redacted whole first; past the cap the start and the end stay (the start holds the summary, the end the result), and a mark says how much of the middle went.
@@ -94,7 +96,7 @@ export function entryOf(turn, transcriptPath, when = local()) {
     // Redacted, and squeezed to one line: a day file is one entry a line per field.
     // A pick (the answer to a multiple-choice question) goes into Asked, so search and forget reach it.
     asked: forgets ? '[private]' : clip(turn.ask + (!quiet && turn.picked?.length ? ` Picked: ${turn.picked.join('; ')}` : ''), J_TEXT),
-    // All the turn's text; past the cap the start goes, so the final answer stays.
+    // All the turn's text; past the cap the start and the end stay, with the middle counted (answer()).
     answered: quiet ? '[private]' : answer(turn.said || turn.did),
     changed: quiet ? [] : turn.changed.map((p) => clip(rel(p, turn.cwd), J_PATH)),
     ran,
