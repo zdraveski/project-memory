@@ -15,7 +15,7 @@ import { OFF, PRIVATE, PRIVATE_SESSION, isOff, isQuiet, hushed, off, offLine, fo
 import { readHealth, MISSED, HELD } from './snapshot.mjs';
 import { tag, storeOf, projectsRoot, sharedStore, SHARED_BUDGET, local, POINTER, ARCHIVE, indexLines, emptyArchive, memoryOff, autoMemory } from './store.mjs';
 import { notes, edited, movedOnce, moved, movedText } from './run-records.mjs';
-import { START, render, parse, sectionOf, stalled } from './handoff-log.mjs';
+import { START, render, parse, sectionOf, stalled, SUBSTANTIAL } from './handoff-log.mjs';
 import { firstDay, rel } from './journal.mjs';
 import { byWords, sharesBlock, DEADLINE, doing, about, near } from './recall.mjs';
 import { readSession, sessionLine, sessionsOf, others as liveOthers, ACTIVE } from './sessions.mjs';
@@ -23,8 +23,7 @@ import { recover } from './compact-gate.mjs';
 import { lessonsOn, lessonsOff, readCounters, deadEnds, retiredLines, updateCounters } from './lessons.mjs';
 import { recurringLines } from './mistakes.mjs';
 
-// A session is substantial, and so may be "the last session", when it changed a file or had this many exchanges (G17).
-const SUBSTANTIAL = 3;
+// A session is substantial (handoff-log.mjs's SUBSTANTIAL), and so may be "the last session", when it changed a file or had that many exchanges (G17).
 
 // E2. The git line of a startup: the branch, how far it is from its remote, and the uncommitted files. The status is read first and the
 // diff's counts only when files are uncommitted, each held to 1.5 s by `run(args, { cwd, timeout })`, which gives git's output or throws.

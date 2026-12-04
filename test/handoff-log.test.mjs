@@ -273,6 +273,22 @@ writeFileSync(join(dirL, 'handoff.md'), docL(entryL(4, 'ssssssss', 'one'), entry
 ok(lastSession(await startup()) === 'three work ask', 'three exchanges make a session substantial without a changed file');
 writeFileSync(join(dirL, 'handoff.md'), docL(entryL(3, 'ssssssss', 'only check-in one'), entryL(0.1, 'dddddddd', 'only check-in two')));
 ok(lastSession(await startup()) === 'only check-in two', 'with no substantial session, the newest one is named, as before');
+// G17 on the write side: a real session S, then three quick check-ins C1, C2, C3 (one exchange each). The file keeps the writer and the two
+// newest others; S would be the fourth session and go, and the briefing would name a check-in. The newest substantial session is kept too.
+{
+  const cwdK = 'C:\\handoff-keep', dirK = storeFor(home, cwdK);
+  mkdirSync(dirK, { recursive: true });
+  const turnK = (id, i, iso) => {
+    const t = join(dirname(dirK), `${id}.jsonl`);
+    writeFileSync(t, user(`${id.slice(0, 4)} q${i}`, { ts: iso }) + '\n' + asst(`${id.slice(0, 4)} a${i}`) + '\n', { flag: 'a' });
+    handoff({ cwd: cwdK, transcript_path: t, session_id: id });
+    utimesSync(t, weeksAgo, weeksAgo);
+  };
+  for (let i = 0; i < 3; i++) turnK('rrrrrrrr-1', i, isoAt(11, i));
+  turnK('c1c1c1c1-2', 0, isoAt(12, 0)); turnK('c2c2c2c2-3', 0, isoAt(13, 0)); turnK('c3c3c3c3-4', 0, isoAt(14, 0));
+  const g = await briefIn({ cwd: cwdK, session_id: 'kkkkkkkk-5', source: 'startup' });
+  ok(lastSession(g) === 'rrrr q2', `after three check-ins the last real session is still named (got ${g.slice(0, 300)})`);
+}
 // G12: another session mid-turn does not take away where the last finished session stopped.
 writeFileSync(join(dirL, 'handoff.md'), docL(entryL(3, 'ssssssss', 'finished work ask', 'src/a.mjs'), entryL(0.2, 'hhhhhhhh', 'the working ask', 'src/b.mjs')));
 writeFileSync(join(dirname(dirL), 'hhhhhhhh-1.jsonl'), user('the working ask', { ts: nowIso(1) }) + '\n');

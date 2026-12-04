@@ -168,12 +168,16 @@ const byAt = (x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0);
 // The writing session's always, then the newest others: ranked by when its
 // last ask was made, a turn asked first and finished last lost to three
 // later asks, and its own Stop dropped it.
+// And one more when none of those did real work (a file changed, or SUBSTANTIAL exchanges): the newest session that did, so that quick
+// check-ins do not push out the last real session the briefing names (G17). With a real one among them, the briefing names that one.
+export const SUBSTANTIAL = 3;
 function keep(all, me) {
   const by = new Map();
   for (const t of [...all].sort(byAt)) { if (!by.has(t.s)) by.set(t.s, []); by.get(t.s).push(t); }
-  return [...by.values()]
-    .sort((x, y) => (y[0].s === me) - (x[0].s === me) || byAt(y[y.length - 1], x[x.length - 1]))
-    .slice(0, SESSIONS)
+  const ranked = [...by.values()].sort((x, y) => (y[0].s === me) - (x[0].s === me) || byAt(y[y.length - 1], x[x.length - 1]));
+  const did = (g) => g.length >= SUBSTANTIAL || g.some((t) => t.changed);
+  const real = ranked.slice(0, SESSIONS).some(did) ? null : ranked.slice(SESSIONS).find(did);
+  return [...ranked.slice(0, SESSIONS), ...(real ? [real] : [])]
     .flatMap((g) => g.slice(-TURNS))
     // Ties by session: in the order the writer came first, two sessions with
     // entries in one minute swapped places on every Stop, and the file was
