@@ -30,7 +30,8 @@ export const verRe = (t) => new RegExp(`(?<![\\p{L}\\p{N}.])v?${t.replaceAll('.'
 // shortcut: regular endings only (run and ran, or decide and decision, are not one word; no irregular-verb table).
 // A root of 5 letters or more matches at the start of a word (migrat: migrate, migration). A root of 3 or 4 letters from
 // s, es, ed, ing, ies or ied (and a 3-letter word as typed) matches only itself and those endings, so "log" finds logs, logged
-// and logging but not login, and "planned" finds plan but not planet. A 3-letter root needs a vowel and one of s, es, ed, ing.
+// and logging but not login, and "planned" finds plan but not planet. A 3-letter root needs a vowel and one of s, es, ed, ing, ies, ied.
+// A root from ies or ied also finds the y word (queries: query). A cut of ly leaves 5 letters or more (supply is not "supp"); ure may leave 4 (failure: fail).
 // A final y or e is dropped only when an ending was cut, so "ready" is not "read". "-us" and "-is" words (status) keep their s.
 const EN_SUF = ['ational', 'ations', 'ation', 'ments', 'ment', 'ingly', 'ings', 'ing', 'edly', 'ies', 'ied', 'ures', 'ure', 'ed', 'es', 's', 'ly'];
 // Macedonian: articles, plurals and common verb endings; the stem stays 3 letters or more.
@@ -41,7 +42,7 @@ function cutEn(t) {
   let x = t, cut = '', drop = '';
   for (const f of EN_SUF) {
     const n = x.length - f.length;
-    if (x.endsWith(f) && (n >= 4 || n === 3 && ['s', 'es', 'ed', 'ing'].includes(f) && /[aeiou]/.test(x.slice(0, 3))) && !(f === 's' && /(ss|us|is)$/.test(x))) { x = x.slice(0, -f.length); cut = f; break; }
+    if (x.endsWith(f) && (n >= (f === 'ly' ? 5 : 4) || n === 3 && ['s', 'es', 'ed', 'ing', 'ies', 'ied'].includes(f) && /[aeiou]/.test(x.slice(0, 3))) && !(f === 's' && /(ss|us|is)$/.test(x))) { x = x.slice(0, -f.length); cut = f; break; }
   }
   if (DOUBLED.has(cut) && x.length >= 4 && /([b-df-hj-np-tv-z])\1$/.test(x) && !/(ll|ss|zz|ff)$/.test(x)) x = x.slice(0, -1);
   else if (cut && x.length > 4 && /[^aeiou][ye]$/.test(x)) { drop = x.at(-1); x = x.slice(0, -1); }
@@ -52,11 +53,16 @@ function stem(t) {
   if (/^[Ѐ-ӿ]+$/.test(t)) for (const f of MK_SUF) if (t.endsWith(f) && t.length - f.length >= 3) return t.slice(0, -f.length);
   return t;
 }
+// A Han/Kana run has no spaces to split a sentence at, so it is read as overlapping pairs of characters (支付回调 is 支付 付回 回调):
+// a prompt and a past entry then share a pair. A lone character stays one; a Latin word touching a run is its own word.
+const RUN = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]+|[^\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]+/gu;
+const pieces = (t) => (t.match(RUN) ?? []).flatMap((r) => { const c = [...r]; return c.length > 2 && CJK.test(c[0]) ? c.slice(1).map((x, i) => c[i] + x) : [r]; });
 // The search words of a query, each as its stem; `.as` gives the word as typed. `any`: a query of only stop words
 // searches them rather than nothing. Without it, only words that say which memory (a date range alone lists the days).
 export const words = (q, any = false) => {
-  const n = q.normalize('NFC').toLowerCase();
-  const all = [...[...n.matchAll(VERSION)].map((m) => m[1]), ...n.replace(VERSION, ' ').split(/[^\p{L}\p{M}\p{N}]+/u).filter((t) => t.length >= 2 || CJK.test(t))];
+  // A contraction is its words: "isn't" is dropped like "is not" and "we've" is "we", not the fragments isn and ve (curly quote too).
+  const n = q.normalize('NFC').toLowerCase().replace(/\p{L}+n['’]t(?!\p{L})/gu, ' ').replace(/(?<=\p{L})['’](?:s|d|m|re|ve|ll)(?!\p{L})/gu, ' ');
+  const all = [...[...n.matchAll(VERSION)].map((m) => m[1]), ...n.replace(VERSION, ' ').split(/[^\p{L}\p{M}\p{N}]+/u).flatMap(pieces).filter((t) => t.length >= 2 || CJK.test(t))];
   const kept = all.filter((t) => !STOP.has(t)), as = new Map();
   for (const t of kept.length || !any ? kept : all) if (!as.has(stem(t))) as.set(stem(t), t);
   return Object.assign([...as.keys()], { as });
@@ -76,6 +82,7 @@ export const starts = (t, w = t) => {
     return new RegExp(`${B}(?:${t}${y})`, 'gu');
   }
   const l = r.at(-1), o = [`e?(?:s|es|d|ed|ing|ings|ies|ied|${l}ed|${l}ing|${l}ings)`];
+  if (f === 'ies' || f === 'ied') o.push('y');   // queries: query
   if (!d && !(f === 'ed' && r.endsWith('e'))) o.push(['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
   return new RegExp(`${B}(?:${w}|${r}(?:${o.join('|')}))(?!${NC}[\\p{L}\\p{N}])`, 'gu');
 };
