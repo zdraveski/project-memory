@@ -304,10 +304,11 @@ for (const [name, mark] of [['CRLF', (t) => t.replace(/\n/g, '\r\n')], ['BOM', (
 {
   // A path is cut relative to the turn's folder in any case only where the
   // disk ignores case (Windows, macOS): on Linux /home/USER is another folder.
-  const real = process.platform, on = (platform) => {
-    Object.defineProperty(process, 'platform', { value: platform });
+  // The platform's habit is used where the projects folder cannot say which way the disk goes (X-NW6): a config folder with no projects in it.
+  const real = process.platform, was = process.env.CLAUDE_CONFIG_DIR, on = (platform) => {
+    Object.defineProperty(process, 'platform', { value: platform }); process.env.CLAUDE_CONFIG_DIR = join(home, 'no-projects');
     try { return entryOf(turn({ cwd: '/home/user', changed: ['/home/USER/x.txt', '/home/user/y.txt'] }), T).changed.join(); }
-    finally { Object.defineProperty(process, 'platform', { value: real }); }
+    finally { Object.defineProperty(process, 'platform', { value: real }); if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = was; }
   };
   ok(on('linux') === '/home/USER/x.txt,y.txt' && on('darwin') === 'x.txt,y.txt' && on('win32') === 'x.txt,y.txt', `case folded on Windows and macOS only (got ${on('linux')}; ${on('darwin')}; ${on('win32')})`);
 }

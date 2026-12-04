@@ -667,6 +667,8 @@ ok(gitWhy({ code: 'ENOENT', syscall: 'unlink', message: "ENOENT: no such file or
   const patch = (name, make) => { const real = fs[name]; fs[name] = make(real); syncBuiltinESMExports(); return () => { fs[name] = real; syncBuiltinESMExports(); }; };
   const err = (code) => Object.assign(new Error(code), { code });
   const rep = (c, n) => Array(n).fill(c);
+  // The platform's habit is what these three go by when the projects folder cannot say (X-NW6): a config folder with no projects in it.
+  process.env.CLAUDE_CONFIG_DIR = join(home, 'no-projects');
   // Outside Windows another letter case is another folder.
   const was = process.platform, setPlatform = (v) => Object.defineProperty(process, 'platform', { value: v, configurable: true });
   setPlatform('linux');
@@ -682,6 +684,16 @@ ok(gitWhy({ code: 'ENOENT', syscall: 'unlink', message: "ENOENT: no such file or
       ok((pathKey('-Users-Foo-proj/sess') === pathKey('-Users-foo-proj/sess')) === folds, `${plat}: two spellings of one folder are ${folds ? 'one key' : 'two keys'}`);
       ok(pathKey('-Users-Foo-proj/sess') === (folds ? '-users-foo-proj/sess' : '-Users-Foo-proj/sess'), `${plat}: a mixed-case key`);
       ok(pathKey('-users-foo-proj/sess') === '-users-foo-proj/sess', `${plat}: a lower-case key (as 1.8.1 holds it) is unchanged`);
+    } finally { setPlatform(was); }
+  }
+  delete process.env.CLAUDE_CONFIG_DIR;
+  // X-NW6: the file system decides, the platform's habit only when the projects folder cannot say. Here the platform is set to the
+  // opposite of what this disk does with the projects folder's own names (this machine's, so it holds on a case-sensitive volume too).
+  {
+    const entry = readdirSync(root).find((n) => n !== n.toLowerCase()), sensitive = !existsSync(join(root, entry.toLowerCase()));
+    setPlatform(sensitive ? 'win32' : 'linux');
+    try {
+      ok(pathKey('Ab-C') === (sensitive ? 'Ab-C' : 'ab-c') && same(join(home, 'Aa'), join(home, 'aA')) === !sensitive, `${sensitive ? 'a case-sensitive' : 'a case-insensitive'} projects folder: ${sensitive ? 'two cases are two folders' : 'two cases are one folder'} whatever the platform`);
     } finally { setPlatform(was); }
   }
 

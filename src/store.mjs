@@ -329,8 +329,28 @@ export function opener(dir, listed) {
 // Every store once: one reached by two paths (a junction back to another
 // project's store) is one brain, tiered and reported once; a junction whose
 // target is gone is none.
-// A path's case folded where the disk ignores case (Windows, macOS): on Linux /home/USER is not /home/user.
-export const foldCase = (p) => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p);
+// A path's case folded where the disk ignores case: on Linux /home/USER is not /home/user. The disk is asked, once a process, with one of
+// the projects folder's own names in the other case (a case-sensitive APFS volume, a case-insensitive mount on Linux); only when it
+// cannot say (no folder, no name with a letter, none that stats) is the platform's habit used (Windows and macOS fold). Only ever compared
+// in memory, so no store moves: where the disk is as the platform's habit has it, nothing changes.
+const folding = new Map();
+function diskFolds() {
+  const root = projectsRoot();
+  if (!folding.has(root)) {
+    try {
+      for (const n of readdirSync(root)) {
+        const o = n === n.toLowerCase() ? n.toUpperCase() : n.toLowerCase();
+        if (o === n || o.length !== n.length) continue; // no letter to try, or straße's STRASSE
+        let a; try { a = statSync(join(root, n), { bigint: true }); } catch { continue; } // a dangling link
+        let same = false; try { const b = statSync(join(root, o), { bigint: true }); same = a.ino === b.ino && a.dev === b.dev; } catch {}
+        folding.set(root, same);
+        break;
+      }
+    } catch {}
+  }
+  return folding.get(root);
+}
+export const foldCase = (p) => ((diskFolds() ?? (process.platform === 'win32' || process.platform === 'darwin')) ? p.toLowerCase() : p);
 // A real path as a key: Windows and macOS spell one folder in any case. Only ever compared in memory, never written to disk.
 export const pathKey = (p) => foldCase(p);
 // A transcript as .forgotten, .imported and .checked name it: `<folder>/<session>`.
