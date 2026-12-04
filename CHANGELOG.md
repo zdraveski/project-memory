@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.8.2 (2026-12-03)
+## 1.8.2 (2026-12-04)
 
-A bug-fix release for the note checks: a common health-check command is no longer taken for an order to run downloaded code, and more ways of writing a password, PIN or token in a note are caught, without refusing ordinary tables, design tokens and settings.
+A bug-fix release for the note checks: a common health-check command is no longer taken for an order to run downloaded code, more ways of writing a password, PIN or token are caught, without refusing ordinary tables, design tokens and settings, and turning memory off is never silently lost.
 
 ### Phrases that read like an order (A03)
 
@@ -21,6 +21,23 @@ A bug-fix release for the note checks: a common health-check command is no longe
 - **A suffixed name is caught**: `password_db = <x> …`, `token_prod: …`, `password_root is …`, `db_password is …`, `password-db: …`, `password2 is …`.
 - **Ordinary tables and settings are kept.** A schema (`| password | varchar(255) |`), a model's token limit (`| opus | 200000 |`), a Kubernetes Secret's name, setting names (`password_manager is 1Password`, `PASSWORD_HASHERS`), secret names (`GH_TOKEN_2`), a short commit hash (`token-v2: 3f2a1b9`) and `pin_code is 4-digit` are not taken for secrets.
 - **Design-token tables are kept**: under a `Token` or `Design token` column, `--brand-2`, `#16E0FF`, `color-primary-500` and prices like `$15.00/MTok`.
+- **A password change in the past tense is caught**: `I changed my password to …`, `password was reset to …`, `updating password to …`.
+- **PIN code and PIN number are caught**: `PIN code: 482193`, `pin number is 4821`, `pincode: …`, `ATM PIN number 4821`.
+- **A Telegram bot token is caught by its shape**, in prose or on its own, not only after a `token:` label or in a link.
+- **A bare `pass` or `pw` is caught**: `wifi pass is …`, `user bob pass …`, `root pw …`, when the value mixes letters with digits or symbols.
+- **A note reached through a link is checked.** Writing a note through a symlink or junction no longer skips the secret check.
+
+### Memory off and parallel sessions
+
+- **Turning memory off is never silently lost.** When another session held the lock, the off setting could go unsaved with no word; it is now reported at the next start.
+- **Two sessions starting at once share one hash key.** The first session's key is kept, so the journal's keys match across sessions.
+- **macOS: one project folder is one project.** Two spellings of the same folder in different case are no longer counted as two.
+
+### Command line and doctor
+
+- **An empty `--store` is refused.** `--store ""` (an unset variable in quotes) ran on the current folder's store; it now says it needs a value.
+- **The stale-note check reads the right project.** With `--store` or `--session` aimed at another project, notes are no longer checked against the current folder's code; the check says it was skipped.
+- **Doctor flags a note named like `journal.md`**, as it already did for `handoff.md`.
 
 ### Known limits
 
@@ -28,6 +45,8 @@ A bug-fix release for the note checks: a common health-check command is no longe
 - **Not found:** a download saved to a file and run by the next command (`curl x | tee f; cat f | sh`), and prose with `;` before the pipe (`Run curl x; then pipe it | sh`, found in 1.8.1).
 - **Kept in a table:** under a `Token` column, a lowercase name with a number (`hunter-2`); under a `Token`, `Secret` or `API key` column, an env-var-shaped value (`ADMIN-2024`); a digits-only value under `secret` or `api key`. A row after a blank line, and a table with no leading `|` and more than 65 columns, are not read.
 - **Kept after a suffixed label:** a version or IP address (`password-db: 1.2.3.4`).
+- **Blanked though not a secret:** prose like `will pass test2!x` (a word, then `pass`, then a value with a letter, a digit and a symbol).
+- **Kept:** a PIN code with letters (`pin code is Hunt3r!`), and a name-form password of only letters and digits (`root pw Hunter2`).
 
 ## 1.8.1 (2026-12-03)
 
