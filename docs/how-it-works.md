@@ -1548,7 +1548,7 @@ catch up on conversations Claude Code has not yet deleted.
 - Paths follow `CLAUDE_CONFIG_DIR`, and `CLAUDE_CODE_PROJECT_DIR_NAME` only
   when `CLAUDE_CONFIG_DIR` is set too (see [Where things live](#where-things-live)).
   The `autoMemoryDirectory` setting is not followed: `doctor` only warns when
-  it is set. The plugin reads Claude Code's settings for four values only,
+  it is set. The plugin reads Claude Code's settings for five values only,
   `autoMemoryEnabled`, `autoMemoryDirectory`, `model`, `autoCompactWindow` and `autoCompactEnabled` (the last also from `~/.claude.json`).
 - Tested on Linux with Node 22, Windows with Node 22 and 24, and macOS with
   Node 26.

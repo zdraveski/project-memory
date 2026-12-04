@@ -55,9 +55,9 @@ no network code.
 - **Notes and bookkeeping files**: read and written in `~/.claude/projects`
   only ([Where things live](how-it-works.md#where-things-live)).
 - **Environment**: fourteen variables, by name: `PROJECT_MEMORY_BRIEFING`, `PROJECT_MEMORY_TIMING` and `PROJECT_MEMORY_RECALL` (the plugin's own)
-  and ten that Claude Code reads too, plus `HOME` or `USERPROFILE` to find
-  `~/.claude`. `DISABLE_COMPACT` and `ANTHROPIC_MODEL` are read only to
-  decide whether the context-size setting counts, and are never saved
+  and eleven that Claude Code reads too, plus `HOME` or `USERPROFILE` to find
+  `~/.claude`. `DISABLE_COMPACT` and `DISABLE_AUTO_COMPACT` switch off the reminder before a compaction; `DISABLE_COMPACT` and `ANTHROPIC_MODEL` also decide
+  whether the context-size setting counts. None is ever saved
   ([What it reads](../PRIVACY.md#what-it-reads)).
 - **git**: the `git` program, run without a shell, on the snapshot
   repository at `~/.claude/projects/.git`, which has no remote; and the
