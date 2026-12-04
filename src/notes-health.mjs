@@ -131,6 +131,7 @@ export function stale(dir, repo, { run = defaultGit, now = Date.now() } = {}) {
     return own.length ? [{ file: n.file, mtime: n.mtime, paths: own }] : [];
   });
   if (!of.length) return found;
+  if (repo?.skip) return skip(repo.skip);
   if (!repo) return skip('no repository');
   const since = Math.max(Math.min(...of.map((n) => n.mtime)), now - 365 * DAY);
   let log;
