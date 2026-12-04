@@ -999,4 +999,63 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
     }
 }
 
+// 1.8.2 S1: a password change told in the past or -ing form ("I changed my password to X", "password changed to X") hides the new password as "change my password to X" does.
+{
+  const V = 'Hunt3r!x9q';
+  for (const t of [`I changed my password to ${V}`, `changed the password to ${V}`, `password changed to ${V}`, `updated password to ${V}`, 'changed password to Summer2024', `changing password to ${V}`, `password was changed to ${V}`,
+    `password got updated to ${V}`, `I am updating my password to ${V}`, `The password has been changed to ${V}`, `pw reset to ${V}`, `I changed my PIN code to 4821`, `set the pin number to 4821`, `Updated passphrase to ${V}.`]) {
+    ok(!/Hunt3r!x9q|Summer2024|\b4821/.test(redact(t)) && /\[redacted\]/.test(redact(t)), `a past or -ing password change is redacted: ${JSON.stringify(t)}`);
+    ok(holdsSecret(t), `a past or -ing password change is a secret: ${JSON.stringify(t)}`);
+  }
+  // neighbours that stay: no value (words only), a count, a policy.
+  for (const t of ['password changed to a new one', 'updated password to something', 'changed the password to a new one', 'password changed to Hunter', 'changing password to', 'password reset to default', 'updated password to 12', 'changed password to hunter',
+    'updated password policy to 12 chars', 'password changed to ${DB_PASS}', 'password changed to /etc/db.pw']) ok(redact(t) === t && !holdsSecret(t), `password-change neighbour stays: ${JSON.stringify(t)}`);
+}
+
+// 1.8.2 S2: a PIN named "PIN code" or "PIN number" (with a space, `_`, `-` or glued) holds its 4 to 8 digits with a colon, `is`/`was` or only a blank (as `pin: 4821` does).
+{
+  for (const t of ['PIN code: 482193', 'PIN number: 4821', 'pin number is 4821', 'ATM PIN number 4821', 'pin_code: 4821', 'pincode: 482193', 'pin code is 4821', 'pin_number: 4821', 'pincode is 4821', 'pin_code: 482193', 'pin-code = 4821', 'the PIN code was 0937.', '**PIN code:** 4821', 'pin number 48211234']) {
+    ok(!/\b(?:4821|482193|0937|48211234)/.test(redact(t)) && /\[redacted\]/.test(redact(t)), `a PIN code or number is redacted: ${JSON.stringify(t)}`);
+    ok(holdsSecret(t), `a PIN code or number is a secret: ${JSON.stringify(t)}`);
+  }
+  // neighbours that stay: a count of attempts, prose, a word, a version, a date, a short or long number, a placeholder.
+  for (const t of ['pin number of attempts is 10000', 'the pin number is on the card', 'pin code is required', 'pin number: none', 'pin code: 12', 'pin code is 1.4.2', 'pin_code is 4-digit', 'pin number: 2024-05-01', 'pin code: 123456789', 'pin code: 4821x', 'pin number 4821-b', 'pin code: <your pin>', 'pincode is 1.4.2', 'pin number 5 digits']) {
+    ok(redact(t) === t && !holdsSecret(t), `PIN code neighbour stays: ${JSON.stringify(t)}`);
+  }
+}
+
+// 1.8.2 S3: a Telegram bot token (8 to 10 digits, a colon, 35 of A-Z a-z 0-9 _ -) is cut wherever it stands: in prose, after a label that names no token, or bare.
+{
+  const T = ['AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw', 'AAF_x-9Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9J'], one = (id, s) => `${id}:${s}`;
+  for (const [t, tok] of [[`Telegram bot token ${one('123456789', T[0])}`, T[0]], [`Telegram: ${one('123456789', T[0])}`, T[0]], [one('123456789', T[0]), T[0]], [`bot ${one('1234567890', T[1])} ok`, T[1]], [`tg ${one('12345678', T[0])}.`, T[0]],
+    [`"${one('123456789', T[1])}"`, T[1]], [`(${one('123456789', T[0])})`, T[0]], [`first line\n${one('123456789', T[0])}\nlast`, T[0]]]) {
+    ok(!redact(t).includes(tok) && /\[redacted\]/.test(redact(t)), `a Telegram bot token is redacted: ${t}`);
+    ok(holdsSecret(t), `a Telegram bot token is a secret: ${t}`);
+  }
+  // neighbours that stay: times, ratios, a short id, a 7- or 11-digit id, a 33- or 36-character tail (the tail is 34 or 35), plain words or digits only in the tail, a tail glued to a longer word.
+  for (const t of ['12:30', 'at 12:30 on 10:45:12', 'ratio 123456789:2', 'Telegram: 123456789:short', one('1234567890', 'A'.repeat(10)), one('1234567', T[0]), one('12345678901', T[0]), one('123456789', T[0].slice(1)),
+    one('123456789', T[1] + 'x'), one('123456789', 'abcdefghijklmnopqrstuvwxyzabcdefghi'), one('123456789', '12345678901234567890123456789012345'), `x${one('123456789', T[0])}`, '2026-12-04T10:45:12:123456789012345678901234567890']) {
+    ok(redact(t) === t && !holdsSecret(t), `Telegram neighbour stays: ${t}`);
+  }
+}
+
+// 1.8.2 S7: a bare `pass` or `pw` after a name ("user bob pass X", "root pw X"), or `pass is X`, is a password when the value is mixed (a letter, a digit or a symbol; after a name: a letter, a digit AND a symbol).
+{
+  const V = 'Hunt3r!x9q';
+  for (const t of [`user bob pass ${V}`, `root pw ${V}`, `wifi pass is ${V}`, `my pass is ${V}`, `ssh user bob pass ${V} to the box`, `user admin pass ${V}`, `user admin pw ${V}`, `login bob pass: ${V}`, `wifi pass was ${V}.`, `admin pass is "${V}"`]) {
+    ok(!redact(t).includes(V) && /\[redacted\]/.test(redact(t)), `a bare pass or pw is redacted: ${JSON.stringify(t)}`);
+    ok(holdsSecret(t), `a bare pass or pw is a secret: ${JSON.stringify(t)}`);
+  }
+  // neighbours that stay: the verb, a count, a version, a test run, a word with no digit or symbol, a path.
+  for (const t of ['pass the test to CI', 'pass 3 args', 'bypass 9!', 'pass the test 2', 'pass 3 times', 'root pw reset', 'user bob pass through', 'user bob pass', 'tests pass 3 of 4', 'all tests pass 100%', 'the pass is 100%', 'my pass is v2.0.1', 'wifi pass is great',
+    'the pass is 4821', 'user bob pass Hunter2', 'tests pass v1.2.3', 'build pass /tmp/x1!y', 'compass is Hunt3r!x9q', 'bypass is Hunt3r!x9q', 'pass-through is Hunt3r!x9q']) ok(redact(t) === t && !holdsSecret(t), `pass or pw neighbour stays: ${JSON.stringify(t)}`);
+  // linear on a hostile line
+  let uniq = 0;
+  const timeOf = (h) => { const r = []; for (let i = 0; i < 3; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, r.sort((x, y) => x - y)[1]); };
+  for (const unit of ['a pass ', 'a-b.c pass is ', 'x pw ', 'x pass Hunt3r', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ', 'pin number ', 'pincode: ', 'changing the password ', 'password was changed ', '123456789:A', '123456789:' + 'A'.repeat(34) + '-']) {
+    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
+  }
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);

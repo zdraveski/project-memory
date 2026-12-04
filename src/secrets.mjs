@@ -543,12 +543,19 @@ const SECRETS = [
   // 1.4.1 H: prose and chat (redaction-corpus-39, secret-paths-7). Each value has a digit or a symbol, as a password has.
   // "set the password to X", "change my pw to X", "the PIN is X".
   // Round 2 (3c): the word may carry a suffix (`pin_number is 4821`), read by sfxOk (`pin_attempts is 10000` is a setting).
-  [new RegExp(String.raw`((?:\b(?:set|change|reset|update)\b[^\n.;:]{0,30}?\b(?:password|passwd|passphrase|passcode|pwd|pw|pin)\s{1,5}(?:to|as)|(?<![A-Za-z0-9])(?:pw|pin|passcode)(?:${LABEL_SFX})?(?:\*{1,3}|_{1,2})?\s{1,5}(?:is|was))\s{1,5}["']?)(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{3,200}[^\s"',;.])`, 'gi'), (m, pre, v, at, all) => (!sfxOk(pre, v) || arg(v) || code(v) || plain(v, lineBefore(all, at, pre.length)) ? m : pre + '[redacted]')],
+  // 1.8.2 S1: the verb may be past or -ing (`I changed my password to X`, `updating password to X`), and may follow the word (`password changed to X`, `password was reset to X`); S2: `pin code` and `pin number` read as `pin`.
+  [new RegExp(String.raw`((?:\b(?:set(?:ting)?|chang(?:e|ed|ing)|reset(?:ting)?|updat(?:e|ed|ing))\b[^\n.;:]{0,30}?\b(?:password|passwd|passphrase|passcode|pwd|pw|pin(?:[ _-]?(?:code|number))?)\s{1,5}(?:to|as)|\b(?:password|passwd|passphrase|passcode|pwd|pw|pin(?:[ _-]?(?:code|number))?)\s{1,5}(?:(?:was|got|has[ ]been|been|is)\s{1,5})?(?:changed|updated|reset|set)\s{1,5}(?:to|as)|(?<![A-Za-z0-9])(?:pw|pin|passcode)(?:${LABEL_SFX})?(?:\*{1,3}|_{1,2})?\s{1,5}(?:is|was))\s{1,5}["']?)(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{3,200}[^\s"',;.])`, 'gi'), (m, pre, v, at, all) => (!sfxOk(pre, v) || arg(v) || code(v) || plain(v, lineBefore(all, at, pre.length)) ? m : pre + '[redacted]')],
   // `pin: 4821`: 4 to 8 digits (rule 323 wants 6 characters); a word after it is prose (`pin: ctrl-click`).
   [/((?<![\w-])pin(?:\*{1,3}|__)?[ \t]{0,3}[:=](?:(?:\*{1,3}|__)(?=\s))?[ \t]{0,3}["']?)\d{4,8}(?![\w-])/gi, '$1[redacted]'],
+  // 1.8.2 S2: `PIN code: 482193`, `pin number is 4821`, `pin_code = 4821`, `ATM PIN number 4821`: the same 4 to 8 digits (the verb forms `set the pin code to X` are rule 546's).
+  [/((?<![A-Za-z0-9])pin[ _-]?(?:code|number)(?:\*{1,3}|__)?(?:["']?[ \t]{0,3}[:=](?:(?:\*{1,3}|__)(?=\s))?[ \t]{0,3}|[ \t]{1,5}(?:(?:is|was)[ \t]{1,5})?)["']?)\d{4,8}(?![\w-]|[.,;:!?)]*\d)/gi, '$1[redacted]'],
   // "PW X" in capitals; "and pass X", "with pwd X".
   [/(\bPW[ \t]{1,5})(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{5,200}[^\s"',;.])/g, (m, pre, v) => (arg(v) || code(v) ? m : pre + '[redacted]')],
   [/(\b(?:and|with|plus)\s{1,5}(?:pass|pwd|pw)\s{1,5}["']?)(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{4,200}[^\s"',;.])/gi, (m, pre, v) => (arg(v) || code(v) ? m : pre + '[redacted]')],
+  // 1.8.2 S7: a bare `pass` is a password after `is`/`was` (`wifi pass is X`) when the value is mixed (a letter, and a digit or a symbol; not a version), or right after a name (`user bob pass X`, `root pw X`)
+  // when it has a letter, a digit AND a symbol (`pass 3 args`, `tests pass v1.2.3` are prose). shortcut: prose that reads so (`will pass test2!x`) is cut; a name-form password of letters and digits only (`root pw Hunter2`) is kept.
+  [/((?<![\w.-])pass[ \t]{1,5}(?:is|was)[ \t]{1,5}["']?)(?=[^\s"',;]{0,200}[\d!@#$%^&*])(?=[^\s"',;]{0,200}[A-Za-z])([^\s"',;]{5,200}[^\s"',;.])/gi, (m, pre, v) => (arg(v) || code(v) || /^v?\d+(?:\.\d+)+$/.test(v) ? m : pre + '[redacted]')],
+  [/((?<![\w.-])[A-Za-z][\w.-]{0,40}[ \t]{1,5}(?:pass|pw)[ \t]{1,5}["']?)(?=[^\s"',;]{0,200}\d)(?=[^\s"',;]{0,200}[!@#$%^&*])(?=[^\s"',;]{0,200}[A-Za-z])([^\s"',;]{6,200}[^\s"',;.])/g, (m, pre, v) => (arg(v) || code(v) ? m : pre + '[redacted]')],
   // "login with me / X", "creds: bob / X", "the credentials are me:X"; then "credential=X". Not a URL (`login: http://h`).
   [/(\b(?:creds?|credentials?|logins?|log[ -]?in|sign[ -]?in)\b(?:[ \t:]{1,3}(?:with|are|is|as|for))?[ \t:]{1,3}[^\s/:"']{1,40}[ \t]{0,3}[/:][ \t]{0,3}["']?)(?![/\\])(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{5,200}[^\s"',;.])/gi, (m, pre, v) => (arg(v) || code(v) || /^[\w./-]+\.[A-Za-z]{1,5}(?::\d+)*`?$/.test(v) || (/`[^\s`:]*$/.test(pre) && /^[A-Za-z_]+(?:[-_.][A-Za-z_]+)*(?:[-_]\d+(?:\.\d+)+)?(?:\/[A-Za-z_]+(?:[-_.][A-Za-z_]+)*(?:[-_]\d+(?:\.\d+)+)?)*\/?`$/.test(v)) ? m : pre + '[redacted]')],   // a backticked folder: words, digits only as a closing dotted version (`hunt-1.6.4`), so not `Hunter2.0` or `Pa55/word`
   [/(\b(?:creds?|credentials?)[ \t]{0,3}[:=][ \t]{0,3}["']?)(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{5,200}[^\s"',;.])/gi, (m, pre, v) => (arg(v) || code(v) || /^[\w./-]+\.[A-Za-z]{1,5}(?::\d+)*$/.test(v) ? m : pre + '[redacted]')],
@@ -674,6 +681,8 @@ const SECRETS = [
   after(String.raw`\bNew value:[ \t]+`, 'g', true),
   after(String.raw`\b(?:useradd|usermod)\b[^\n|;&]{0,200}?\s(?:-p|--password)[ \t]+`, 'g'),
   after(String.raw`\bmkpasswd\b(?:\s+-{1,2}[\w-]+(?:=\S+|\s+[A-Za-z0-9][A-Za-z0-9-]{1,11}(?=\s+[^\s-]))?){0,6}\s+`, 'g'),
+  // 1.8.2 S3: a Telegram bot token by its shape, whatever stands before it: the bot's number (8 to 10 digits), a colon, 34 or 35 of A-Z a-z 0-9 _ - with a letter and a digit in them (the label rules and the api.telegram.org URL rule cut only a labelled one).
+  [/(?<![\w:])\d{8,10}:(?=[A-Za-z0-9_-]{0,34}\d)(?=[A-Za-z0-9_-]{0,34}[A-Za-z])[A-Za-z0-9_-]{34,35}(?![\w-])/g, '[redacted]'],
 ];
 const redactRaw = (s) => SECRETS.reduce((t, [re, to]) => t.replace(re, to), s);
 // A backslash line wrap is joined first (it cuts a secret in two), then the raw rules run (on the original when the join finds none: it can glue a NAME_KEY= line onto the one above), then the same rules on a folded copy of that:
