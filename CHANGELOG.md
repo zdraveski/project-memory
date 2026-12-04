@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.8.6 (2026-12-05)
+
 ## 1.8.5 (2026-12-04)
 
 A bug-fix release for lessons and note checks: lessons and `enforce` rules read commands the way the shell runs them, emoji and flags are no longer called hidden characters, lesson counters survive edits and bad reads, and snapshots handle a few edge cases.
