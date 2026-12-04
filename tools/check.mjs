@@ -21,7 +21,7 @@ import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
 import { srcFiles, pluginFiles, plan, pool, isTimed, sourceSuites, testsOf } from './suites.mjs';
 import { decide } from './pretested.mjs';
-import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, prVerdict, deployNow, groupMerge } from './release.mjs';
+import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge } from './release.mjs';
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
@@ -116,13 +116,14 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   const mac = job('test (macos-latest, 26)', 'cancelled');
   assert.deepEqual(toRerun([mac, job('test (ubuntu-latest, 22)', 'success')], [mac.databaseId]), { rerun: [], red: [], lost: [mac.name] });
   assert.deepEqual(toRerun([mac], []), { rerun: [], red: [mac.name], lost: [] });
-  // after: the pull request's run stands in for master's only when pretested says so and the release has its files.
-  assert.deepEqual(prVerdict('pretested: test run 7 passed on the same tree'), { ok: true, why: 'pretested: test run 7 passed on the same tree' });
-  assert.equal(prVerdict("not pretested: the merge's tree is not the branch's").ok, false);
-  assert.equal(prVerdict('').ok, false);
-  assert.equal(deployNow({ ok: true }, []), true);
-  assert.equal(deployNow({ ok: true }, ['SHA256SUMS']), false);
-  assert.equal(deployNow({ ok: false }, []), false);
+  // An annotations call that throws leaves the job red, not a crash.
+  assert.deepEqual(annotationsOr(() => { throw new Error('gh: 404'); }), []);
+  assert.deepEqual(annotationsOr(() => [{ message: 'x' }]), [{ message: 'x' }]);
+  assert.equal(notAcquired(annotationsOr(() => { throw new Error('boom'); })), false);
+  // ready: the draft's own run (all jobs skipped) is never the one waited for.
+  assert.equal(pickRun([{ databaseId: 5, conclusion: 'skipped' }], [5]), undefined);
+  assert.equal(pickRun([{ databaseId: 5, conclusion: 'skipped' }], []), undefined);
+  assert.deepEqual(pickRun([{ databaseId: 9, conclusion: '' }, { databaseId: 5, conclusion: 'skipped' }], [5]), { databaseId: 9, conclusion: '' });
   // start: the merge command for group pull requests, never --auto.
   assert.match(groupMerge('1.8.3'), /gh pr checks N --watch && gh pr merge N --merge/);
   assert.match(groupMerge('1.8.3'), /dco only/);

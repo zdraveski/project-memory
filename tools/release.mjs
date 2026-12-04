@@ -11,9 +11,7 @@
 //                 the version's changelog section has text; it leaves draft (which starts the one full test run), waits for
 //                 every check of the pull request (not only the required ones), and merges. `claude plugin validate . --strict` is run by hand first (--validated says so):
 //                 nothing in this repository runs the claude command (CONTRIBUTING).
-//   after X.Y.Z   accepts the release pull request's green test run when the merge has the tree that run tested (tools/pretested.mjs)
-//                 and the release already has its files (needs the repository variable PUBLISH_EARLY=true); otherwise waits
-//                 for master's test run; red: re-runs a failed publish or assets job, names a failed test or lint,
+//   after X.Y.Z   waits for master's test run; red: re-runs a failed publish or assets job, names a failed test or lint,
 //                 and stops. Green: checks the release has its three files and prints the deploy command.
 // Run: node tools/release.mjs start|ready|after X.Y.Z [--headline "..."] [--validated]
 import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
@@ -80,10 +78,11 @@ export const toRerun = (jobs, notStarted = []) => {
   const lost = (j) => !ours(j) && j.conclusion === 'cancelled' && notStarted.includes(j.databaseId);
   return { rerun: failed.filter(ours), red: failed.filter((j) => !ours(j) && !lost(j)).map((j) => j.name), lost: failed.filter(lost).map((j) => j.name) };
 };
-// tools/pretested.mjs prints "pretested: why" or "not pretested: why".
-export const prVerdict = (out) => ({ ok: /^pretested:/.test(out ?? ''), why: String(out ?? '').trim() });
-// The deploy line may come now, without the master run, only when the pull request's run covers the merge AND the release has its files.
-export const deployNow = (verdict, missing) => verdict.ok && missing.length === 0;
+// A job's annotations, [] when they cannot be read: the job then counts as red, never as lost.
+export const annotationsOr = (read) => { try { return read(); } catch { return []; } };
+// The test run `ready` waits for: one that was not there before the pull request left draft (the draft's own run, on the same
+// commit, has every job skipped) and is not skipped itself. runs: gh run list's { databaseId, conclusion }; before: ids seen earlier.
+export const pickRun = (runs, before) => runs.find((r) => !before.includes(r.databaseId) && r.conclusion !== 'skipped');
 // What `start` prints for group pull requests: auto-merge fails on patch-* (no protection rules there).
 export const groupMerge = (v) => `Group pull requests (into patch-${v}) run dco only; merge each with:  gh pr checks N --watch && gh pr merge N --merge   (not --auto: patch-${v} has no protection rules)`;
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -136,11 +135,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     if (!process.argv.includes('--validated')) { console.error('run `claude plugin validate . --strict` (it should exit 0), then: node tools/release.mjs ready ' + v + ' --validated'); process.exit(1); }
     // The test matrix skips a draft: leaving draft starts the release's one full run. Then every check, not only the
     // required ones (auto-merge waits for those alone); a red one stops here, the pull request left open and out of draft.
-    show('gh', 'pr', 'ready', branch);
     const head = run('gh', 'pr', 'view', branch, '--json', 'headRefOid', '--jq', '.headRefOid');
+    const runsOf = () => JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--commit', head, '--event', 'pull_request', '--json', 'databaseId,conclusion') || '[]');
+    const before = runsOf().map((r) => r.databaseId);
+    show('gh', 'pr', 'ready', branch);
     let started;
     for (let i = 0; i < 18 && !started; i++) {
-      [started] = JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--commit', head, '--event', 'pull_request', '--json', 'databaseId') || '[]');
+      started = pickRun(runsOf(), before);
       if (!started) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
     }
     if (!started) { console.error(`${branch}: no test run started after leaving draft: see the Actions tab, then rerun`); process.exit(1); }
@@ -150,17 +151,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     const sha = run('gh', 'pr', 'view', branch, '--json', 'mergeCommit', '--jq', '.mergeCommit.oid');
     if (!sha) { console.error(`${branch} is not merged yet`); process.exit(1); }
     const files = () => { try { return JSON.parse(run('gh', 'release', 'view', tag, '--json', 'assets')).assets.map((a) => a.name); } catch { return []; } };
-    // The release pull request's green run, when the merge has the tree it tested (the same rule pretested.mjs gives publish-early).
-    let pr = { ok: false, why: '' };
-    try { run('git', 'fetch', 'origin', 'master'); pr = prVerdict(run('node', 'tools/pretested.mjs', sha)); } catch (e) { pr.why = String(e.message ?? e).split('\n')[0]; }
-    if (deployNow(pr, missingAssets(files(), tag))) console.log(`master's own run skipped: ${pr.why}`);
-    else {
-      if (pr.ok) console.log(`${pr.why}, but ${tag} has no files yet: publishing waits for the master run (set the repository variable PUBLISH_EARLY=true to publish from the pull request's run)`);
+    {
       const [r] = JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--commit', sha, '--event', 'push', '--json', 'databaseId') || '[]');
       if (!r) { console.error(`no test run on master for ${sha} yet: try again in a minute`); process.exit(1); }
       try { show('gh', 'run', 'watch', String(r.databaseId), '--exit-status'); } catch {
         const jobs = JSON.parse(run('gh', 'run', 'view', String(r.databaseId), '--json', 'jobs')).jobs;
-        const notStarted = jobs.filter((j) => j.conclusion === 'cancelled' && notAcquired(JSON.parse(run('gh', 'api', `repos/{owner}/{repo}/check-runs/${j.databaseId}/annotations`) || '[]'))).map((j) => j.databaseId);
+        const notStarted = jobs.filter((j) => j.conclusion === 'cancelled' && notAcquired(annotationsOr(() => JSON.parse(run('gh', 'api', `repos/{owner}/{repo}/check-runs/${j.databaseId}/annotations`) || '[]')))).map((j) => j.databaseId);
         const { rerun, red, lost } = toRerun(jobs, notStarted);
         if (red.length) console.error(`the master run failed in ${red.join(', ')}: fix it in a new pull request (never re-run a red test)`);
         if (lost.length) console.error(`${lost.join(', ')} never started (cancelled: "not acquired by Runner"), not a red test; run: gh run rerun ${r.databaseId} --failed`);
