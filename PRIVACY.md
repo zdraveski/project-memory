@@ -23,7 +23,7 @@ This page says what it reads, what it saves, and how to remove it.
 - The git information of the folder a conversation starts in (its `.git`
   folder or file, and those of the folders above it), to find the repository
   whose notebook Claude Code uses, as Claude Code does.
-- Thirteen settings from the environment, by name: `PROJECT_MEMORY_BRIEFING`
+- Fourteen settings from the environment, by name: `PROJECT_MEMORY_BRIEFING`
   (set to `0`, the startup briefing is not shown), `PROJECT_MEMORY_TIMING`
   (set to `0`, the hook times are not recorded), `PROJECT_MEMORY_RECALL`
   (set to `1`, pointers to earlier exchanges are on; set to `0`, the recall hooks do nothing), and ten that Claude Code
@@ -31,19 +31,19 @@ This page says what it reads, what it saves, and how to remove it.
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY` (where the notes are, and whether they're
   on), and `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, `CLAUDE_CODE_DISABLE_1M_CONTEXT`,
   `CLAUDE_CODE_AUTO_COMPACT_WINDOW` and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`
-  (how big a conversation can get). `DISABLE_COMPACT` (on or off) and
+  (how big a conversation can get). `DISABLE_COMPACT` (on or off), `DISABLE_AUTO_COMPACT` (on or off: when either is on, no reminder before a compaction is given) and
   `ANTHROPIC_MODEL` (tested against a pattern, never saved) are read only to
   decide whether `CLAUDE_CODE_MAX_CONTEXT_TOKENS` counts. The home folder (`HOME` or `USERPROFILE`)
   is read to find `~/.claude`. Nothing else in the environment, apart from
-  `PROJECT_MEMORY_TIDY`, a switch the tests set to `inline` so the tidy step runs inside the hook.
+  `PROJECT_MEMORY_LESSONS`, `PROJECT_MEMORY_ENFORCE` and `PROJECT_MEMORY_BARRIER` (the switches described below), `PROJECT_MEMORY_TIDY` (a switch the tests set to `inline` so the tidy step runs inside the hook), `PROJECT_MEMORY_TIDY_ID` (set by the plugin for its own background tidy process) and `PROJECT_MEMORY_LESSON_MS` (a number that raises the time limit of the lesson before an edit).
 - Claude Code's lists of installed plugins and marketplaces, and the plugin's
   own manifest, in `~/.claude/plugins`, only when you run the `doctor` check,
   to see where the plugin is installed and whether its auto-update is on.
-- Claude Code's settings files, for two values only: `autoMemoryEnabled` (the
+- Claude Code's settings files, for these values only: `autoMemoryEnabled` (the
   hooks and `doctor` read it from the managed settings, the project's
   `.claude/settings.local.json` and `.claude/settings.json`, and
   `settings.json` in Claude Code's folder) and `autoMemoryDirectory` (`doctor`,
-  from that last file only). The files can hold keys; nothing else in them is
+  from that last file only). The compaction check also reads `model`, `autoCompactWindow` and `autoCompactEnabled` from them, and `autoCompactEnabled` from `~/.claude.json` (in `CLAUDE_CONFIG_DIR` when set). The files can hold keys; nothing else in them is
   read or printed.
 
 The git-rule watcher (a PreToolUse hook) reads the notes that hold an `enforce:` rule, the first bytes of the conversation's record to find its store, and the git command about to run, to compare it with the rules. It sends nothing anywhere. It stops a command only for a rule you allowed with `memory enforce block <note> --yes`, and then says that note's `instead:` line (already in the note); `PROJECT_MEMORY_ENFORCE=watch` turns the stopping off.
@@ -330,8 +330,7 @@ project-memory itself connects to nothing: it makes no internet connections
 and has no server, and the git repository it keeps has no remote and is never
 pushed.
 
-It does add a briefing to your conversations: when one starts or
-resumes, after
+It does add a briefing to your conversations: when one starts, after
 `/clear` and after a compaction, up to 9,500 characters. The briefing can hold
 the start of recent messages and replies in this project, what other
 conversations open on this project were last asked, a line saying the

@@ -45,7 +45,7 @@ exchange until you delete it.
 ### What does it cost?
 
 Nothing. It is free (MIT license), needs no account and no API key, and uses no
-AI model of its own. The short briefing at the start of a conversation is read
+AI model of its own, apart from the recall helper (a Sonnet helper Claude can start to answer a question about the past). The short briefing at the start of a conversation is read
 by Claude like any other text, so it uses a little of the conversation's room
 (see below).
 
@@ -118,7 +118,7 @@ under env in my Claude Code settings,"* then restart Claude Code.
 
 To update, run `claude plugin marketplace update project-memory` and then
 `claude plugin update project-memory@project-memory` in a terminal, and
-restart Claude Code. A conversation that is already open keeps running the old
+run `/reload-plugins` (restart Claude Code instead when the update changes `hooks.json`). A conversation that is already open keeps running the old
 version: after its next reply it says once `project-memory X is installed, run
 /reload-plugins to use it`. A marketplace you added from GitHub has auto-update off.
 To turn it on, open `/plugin`, then Marketplaces, then project-memory, then

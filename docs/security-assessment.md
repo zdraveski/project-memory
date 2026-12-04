@@ -54,7 +54,7 @@ no network code.
   only ([What it reads](../PRIVACY.md#what-it-reads)).
 - **Notes and bookkeeping files**: read and written in `~/.claude/projects`
   only ([Where things live](how-it-works.md#where-things-live)).
-- **Environment**: thirteen variables, by name: `PROJECT_MEMORY_BRIEFING`, `PROJECT_MEMORY_TIMING` and `PROJECT_MEMORY_RECALL` (the plugin's own)
+- **Environment**: fourteen variables, by name: `PROJECT_MEMORY_BRIEFING`, `PROJECT_MEMORY_TIMING` and `PROJECT_MEMORY_RECALL` (the plugin's own)
   and ten that Claude Code reads too, plus `HOME` or `USERPROFILE` to find
   `~/.claude`. `DISABLE_COMPACT` and `ANTHROPIC_MODEL` are read only to
   decide whether the context-size setting counts, and are never saved
