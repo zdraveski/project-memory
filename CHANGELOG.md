@@ -21,10 +21,11 @@ A bug-fix release for the note checks: a common health-check command is no longe
 - **A suffixed name is caught**: `password_db = <x> …`, `token_prod: …`, `password_root is …`, `db_password is …`, `password-db: …`, `password2 is …`.
 - **Ordinary tables and settings are kept.** A schema (`| password | varchar(255) |`), a model's token limit (`| opus | 200000 |`), a Kubernetes Secret's name, setting names (`password_manager is 1Password`, `PASSWORD_HASHERS`), secret names (`GH_TOKEN_2`), a short commit hash (`token-v2: 3f2a1b9`) and `pin_code is 4-digit` are not taken for secrets.
 - **Design-token tables are kept**: under a `Token` or `Design token` column, `--brand-2`, `#16E0FF`, `color-primary-500` and prices like `$15.00/MTok`.
-- **A password change in the past tense is caught**: `I changed my password to …`, `password was reset to …`, `updating password to …`.
-- **PIN code and PIN number are caught**: `PIN code: 482193`, `pin number is 4821`, `pincode: …`, `ATM PIN number 4821`.
-- **A Telegram bot token is caught by its shape**, in prose or on its own, not only after a `token:` label or in a link.
-- **A bare `pass` or `pw` is caught**: `wifi pass is …`, `user bob pass …`, `root pw …`, when the value mixes letters with digits or symbols.
+- **A password change in the past tense is caught**: `I changed my password to …`, `password has changed to …`, `password changed: …`, `reset the password for bob to …`, and both values in `changed my password from … to …`.
+- **PIN code and PIN number are caught**: `PIN code: 482193`, `pin number is 4821`, `pincode changed to 4821`, `PIN no: 4821`, `PIN #: 4821`, `ATM PIN number 4821`.
+- **A Telegram bot token is caught by its shape**, in prose, on its own and inside the Bot API link (`https://api.telegram.org/bot…/sendMessage`).
+- **A bare `pass`, `pw` or `pwd` is caught**: `wifi pass is …`, `wifi_pass is: …`, `user bob, pass …`, `root pwd …`, when the value mixes letters with digits or symbols.
+- **Ordinary notes after `pass` or `pin` are kept**: timings and versions (`the cold pass was 1500ms`, `All checks pass v1.8.2!`, `node pin changed to 22.11.0`), GPIO pins (`LED pin set to GPIO2`), postal codes (`delivery pincode is 560034`).
 - **A note reached through a link is checked.** Writing a note through a symlink or junction no longer skips the secret check.
 
 ### Memory off and parallel sessions
@@ -36,7 +37,7 @@ A bug-fix release for the note checks: a common health-check command is no longe
 ### Command line and doctor
 
 - **An empty `--store` is refused.** `--store ""` (an unset variable in quotes) ran on the current folder's store; it now says it needs a value.
-- **The stale-note check reads the right project.** With `--store` or `--session` aimed at another project, notes are no longer checked against the current folder's code; the check says it was skipped.
+- **The stale-note check reads the right project.** With `--store` or `--session` aimed at another project, notes are no longer checked against the current folder's code; the check says `skipped: another project's store`.
 - **Doctor flags a note named like `journal.md`**, as it already did for `handoff.md`.
 
 ### Known limits
@@ -47,6 +48,7 @@ A bug-fix release for the note checks: a common health-check command is no longe
 - **Kept after a suffixed label:** a version or IP address (`password-db: 1.2.3.4`).
 - **Blanked though not a secret:** prose like `will pass test2!x` (a word, then `pass`, then a value with a letter, a digit and a symbol).
 - **Kept:** a PIN code with letters (`pin code is Hunt3r!`), and a name-form password of only letters and digits (`root pw Hunter2`).
+- **Blanked though maybe a postal code:** a bare 6-digit `Pincode: 110001`, which looks the same as a PIN.
 
 ## 1.8.1 (2026-12-03)
 
