@@ -67,9 +67,11 @@ that fails stops at the first failed check, prints that check's message
 
 CI ([`test.yml`](.github/workflows/test.yml)) runs `node tools/check.mjs`,
 every suite (`node tools/suites.mjs`, in parallel) and `node tools/survive.mjs` (which facts of a session the briefing after
-a compaction still carries; it exits 1 if one is lost) on every pull request
-and every push to `master`, in four test jobs (and Linux once more in New York time). CI runs no fuzz or lints: those tools are for a bug hunt by hand.
-Linux with Node 22, Windows with Node 22 and 24, and macOS with Node 26. A pull request
+a compaction still carries; it exits 1 if one is lost) on every pull request into `master` that is not a draft
+and on every push to `master`, in four test jobs (and Linux once more in New York time). CI runs no fuzz or lints: those tools are for a bug hunt by hand.
+Linux with Node 22, Windows with Node 22 and 24, and macOS with Node 26. A draft pull request, and one into another
+branch (a group pull request into `patch-X.Y.Z`), runs only the `dco` check, so the matrix, macOS included,
+runs once per release. A pull request
 can't merge until the Linux 22, Windows 24 and macOS 26 jobs and the dco check pass (Windows 22, the oldest Node the README promises, is not required). Each job's log on GitHub shows the same lines as a run here.
 
 Beyond the suites:
@@ -209,7 +211,7 @@ false test here.
 Open a pull request against `master`: nobody, the maintainer included, can
 push to it directly. Sign off every commit
 ([below](#developer-certificate-of-origin)). Run `node tools/check.mjs` first; CI runs
-the suites on every platform, and once more in New York time. When several people (or agents)
+the suites on every platform (once the pull request is out of draft and into `master`), and once more in New York time. When several people (or agents)
 build at once, each runs `node tools/check.mjs --base <ref>`: the suites of the files
 they changed, and every suite after a change to a shared file; CI and one full
 check before the merge run those. The pull request merges only when its required
@@ -248,8 +250,10 @@ A release, patch or minor or major, is one pull request, and merging it is the r
 1. `node tools/release.mjs start X.Y.Z` makes the branch `patch-X.Y.Z` from `master` with
    `version` bumped in `.claude-plugin/plugin.json` and `## Unreleased` in
    `CHANGELOG.md` turned into `## X.Y.Z (date)` (or that heading added), and
-   opens it as a draft pull request, so CI runs on each push while the fixes
-   are built. One commit per fix (each bug fix with a test that failed first),
+   opens it as a draft pull request (CI's test matrix skips a draft; only `dco` runs) while the fixes
+   are built. Group branches (for example `X.Y.Z/caps`) get pull requests into `patch-X.Y.Z`, which run `dco`
+   only; merge each with `gh pr checks N --watch && gh pr merge N --merge` (`--auto` fails there: `patch-X.Y.Z`
+   has no protection rules). `start` prints that command. One commit per fix (each bug fix with a test that failed first),
    and the changelog written for the people who use the plugin. A minor or
    major (X.Y.0) also takes `--headline "Notes you can trust"`: the heading
    becomes `## X.Y.0 (date): Notes you can trust`, and the headline names the
@@ -259,9 +263,9 @@ A release, patch or minor or major, is one pull request, and merging it is the r
    pull request. Findings become more commits on the same pull request,
    and only those commits are reviewed again.
 4. `node tools/release.mjs ready X.Y.Z --validated` once the review is clean:
-   it refuses an empty changelog section, waits for every check of the pull
-   request (not only the required ones) and stops on a red one, then takes the
-   pull request out of draft and merges it. When the repository variable
+   it refuses an empty changelog section, takes the
+   pull request out of draft (which starts the release's one full test run), waits for every check of the pull
+   request (not only the required ones), stops on a red one, and merges it. When the repository variable
    `PUBLISH_EARLY` is `true` (off until then), on the push to
    `master`, the `pretested` job asks whether the merge's tree is the tree a
    green pull request run of this repository already tested (`tools/pretested.mjs`:
@@ -277,7 +281,8 @@ A release, patch or minor or major, is one pull request, and merging it is the r
    the GitHub Pages site. A red test job on `master`, when the tree was not
    pretested, publishes nothing: fix it in a new pull request, and the release
    follows that merge.
-5. `node tools/release.mjs after X.Y.Z` waits for the `master` run. If it is
+5. `node tools/release.mjs after X.Y.Z` waits for the `master` run. A job cancelled with "not acquired by Runner" never started: it is not called a red test,
+   and the command `gh run rerun <id> --failed` is printed. If the run is
    red, it re-runs only a failed `publish` or `assets` job (re-running finds the
    tag already made and skips it) and names any failed test or lint job, which
    is fixed, never re-run; either way it stops with no deploy line. If it is

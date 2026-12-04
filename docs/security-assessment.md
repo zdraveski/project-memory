@@ -372,7 +372,7 @@ encrypted. What Claude Code sends to Anthropic is Claude Code's.
 
 ## How this stays true
 
-- Eight test suites run on every pull request and every push to `master`, on
+- Eight test suites run on every pull request into `master` that is not a draft, and every push to `master`, on
   Linux, macOS and Windows; before each release the changes get one code
   review ([CONTRIBUTING.md](../CONTRIBUTING.md#tests)).
 - CodeQL scans the code and the workflows every week

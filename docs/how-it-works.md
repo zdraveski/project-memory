@@ -1548,7 +1548,7 @@ catch up on conversations Claude Code has not yet deleted.
 - Tested on Linux with Node 22, Windows with Node 22 and 24, and macOS with
   Node 26.
 - The snapshot repository only grows.
-- The suite is 24 test files and about 3,500 checks. Each pull request runs
+- The suite is 24 test files and about 3,500 checks. Each release pull request (into `master`, out of draft) runs
   them on all three systems, with a sign-off check; the long
   fuzz runs by hand.
 
