@@ -720,7 +720,7 @@ rmSync(join(root, '.stop-ran'), { force: true });
   utimesSync(join(L, 'edit-note.md'), week, week);
   writeFileSync(join(L, 'MEMORY.md'), '- [Edit note](edit-note.md) — x\n');
   put(L, [E('e1', `${day(3)} 10:00`, 'c1', 'touch WALRUS1', ['src/x.mjs']), E('e2', `${day(3)} 10:05`, 'c1', 'no, always run the tests for src/x.mjs WALRUS2')]);
-  writeFileSync(join(L, '.lessons.json'), JSON.stringify({ v: 1, notes: { 'edit-note.md': { rev: 'ab', shown: 9, followed: 6, broken: 1, na: 1, unknown: 1, sessions: [], last: '2026-11-26', retired: '', told: false } }, errors: {} }));
+  writeFileSync(join(L, '.lessons.json'), JSON.stringify({ v: 1, notes: { 'edit-note.md': { shown: 9, followed: 6, broken: 1, na: 1, unknown: 1, sessions: [], last: '2026-11-26', retired: '', told: false } }, errors: {} }));
 
   r = await run(['lessons', '--store', L]);
   ok(r.status === 0 && r.stdout.trim() === 'edit-note.md   shown 9, followed 6, broken 1, not applicable 1, unknown 1; last 2026-11-26', `memory lessons prints the lesson's counters (got ${r.stdout})`);

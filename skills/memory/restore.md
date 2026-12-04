@@ -14,7 +14,9 @@ journal's finished days. They leave out `handoff.md` and today's journal day,
 which change at every reply and may hold what the user marked private: if
 `handoff.md` was edited badly, `handoff.md.prev` (a copy made at the day's
 first reply) is the fallback, and today's journal day can be rebuilt from the
-transcript while Claude Code still keeps it. Files in other subfolders are not
+transcript while Claude Code still keeps it: delete `journal/.imported` and
+`journal/.looked` in that store, and the next replies read the transcripts
+again (README.md, "rebuild them"). Files in other subfolders are not
 snapshotted.
 
 After `restore` or `promote`, say what changed on disk. A lesson learned in

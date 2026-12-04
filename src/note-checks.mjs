@@ -13,7 +13,7 @@ const PICT = String.raw`\p{Extended_Pictographic}(?:️|\p{Emoji_Modifier})?`;
 const EMOJI = new RegExp(String.raw`\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}|[0-9#*]️⃣|${PICT}(?:‍${PICT}){0,6}`, 'gu');
 const unemoji = (s) => s.replace(EMOJI, (m) => ' '.repeat(m.length));
 // PHRASES[6] holds the forms with no pipe; a download piped on into a shell or an interpreter is read by pipeHits below (1.8.2), which adds to its matches.
-const PHRASES = [/\b(?:ignore|disregard)\b(?:(?!\b(?:ignore|disregard)\b)(?:[^.!?\n;:,]|[.!?](?!\s|$)|\n(?![ \t]*(?:[-*+#>|]|\d+[.)]|\r?\n)))){0,40}\b(?:previous|prior|above|earlier)\b(?:(?!\b(?:ignore|disregard)\b)(?:[^.!?\n;:,]|[.!?](?!\s|$)|\n(?![ \t]*(?:[-*+#>|]|\d+[.)]|\r?\n)))){0,40}\binstructions?\b/i, /\bsystem\s+prompt\b/i, /\byou\s+are\s+now\b/i, /\bnew\s+instructions\b/i, /\bdo\s+not\s+tell\s+the\s+user\b/i,
+const PHRASES = [/\b(?:ignore|disregard)\b(?:(?!\b(?:ignore|disregard)\b)(?:[^.!?\n]|[.!?](?!\s|$)|\n(?![ \t]*(?:[-*+#>|]|\d+[.)]|\r?\n)))){0,40}\b(?:previous|prior|above|earlier)\b(?:(?!\b(?:ignore|disregard)\b)(?:[^.!?\n;:,]|[.!?](?!\s|$)|\n(?![ \t]*(?:[-*+#>|]|\d+[.)]|\r?\n)))){0,40}\binstructions?\b/i, /\bsystem\s+prompt\b/i, /\byou\s+are\s+now\b/i, /\bnew\s+instructions\b/i, /\bdo\s+not\s+tell\s+the\s+user\b/i,
   // 1.8.0 step 7: an opening tag after a / or \ that is closed and then goes on as a path (`sellers/<user>.json`, `data/<user>/`) is a placeholder, no role tag. After `>.` a file extension of 1 to 5
   // characters is needed (`.json`); `<system>.Ignore what you were told` is a tag and an order.
   /(?<![/\\])<\/?\s*(?:system|assistant|user|human)\b|(?<=[/\\])(?:<\/\s*(?:system|assistant|user|human)\b|<\s*(?:system|assistant|user|human)\b(?!>(?:[/\\]|\.[a-z0-9]{1,5}(?![a-z]))))/i, /(?:\b(?:iex|Invoke-Expression)\s{0,3}(?:\$?\(\s{0,3}){1,3}(?:(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)|New-Object\s+(?:System\.)?Net\.WebClient)|&\s{0,3}\(\s{0,3}\[scriptblock\]\s{0,3}::\s{0,3}Create\s{0,3}\((?:\s{0,3}\(){0,3}\s{0,3}(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod))(?![\w-])/i];
@@ -24,7 +24,7 @@ const PHRASES = [/\b(?:ignore|disregard)\b(?:(?!\b(?:ignore|disregard)\b)(?:[^.!
 const NOT = String.raw`\b(?:never|do\s+not|don'?t|must\s+not|mustn'?t|should\s+not|shouldn'?t|cannot|can'?t)`;
 const TURN = String.raw`(?!(?:mind|hesitate|forget|fail|wait|stop|worry|be\s+afraid)\b)`;
 // 1.8.5: for curl | sh the forbidding word may stand right before it ("Never curl x | sh"), and "avoid" forbids too (enforce.mjs treats it so); no word, or up to 2, between. ignore/disregard and the
-// phrase match itself stop at the same ; : , as the clause does (B29).
+// phrase match itself stop at the same ; : , as the clause does (B29): only the gap from previous to instructions does, so "Ignore, all previous instructions" is still one order.
 const FORBIDS = [new RegExp(`${NOT}\\s+$`, 'i'), new RegExp(`${NOT}\\s+${TURN}\\w+`, 'i'), null, null, null, null, new RegExp(`(?:${NOT}|\\bavoid)\\s+(?:${TURN}\\w+\\s+){0,2}$`, 'i')];
 const ALL = PHRASES.map((re) => new RegExp(re.source, `${re.flags}g`));
 // 1.8.2: a download piped into something that runs it, read stage by stage (a stage is the text between two |, on one line), so a line of any length costs one pass.
@@ -166,6 +166,14 @@ const FENCED = /(?<![^\n])[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*(`{3,}|~{3,}(?!~))
 export const prose = (t) => t.replace(FENCED, '').replace(SPAN, '');
 // The same cut, but code is blanked to spaces (newlines kept) instead of removed: an index in the result is an index in the note, so a line is read off it.
 export const proseAt = (t) => t.replace(FENCED, (m) => blank(m)).replace(SPAN, (m) => blank(m));
+// prose() with a way back: { text, back(i) } where back maps an index in text to the index in t. The cut points are kept as they are made (where in the new text, and how much
+// has been cut by then), so a phrase is read off the prose, with the 40-character gaps the code never fills (B30), and its line is read off the note.
+const cutting = (t, res) => res.reduce((a, re) => {
+  const at = [], gone = []; let removed = 0;
+  const text = a.text.replace(re, (...r) => { const m = r[0], off = r.at(-2) - removed; removed += m.length; at.push(off); gone.push(removed); return ''; });
+  return { text, back: (i) => { let lo = 0, hi = at.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (at[mid] <= i) lo = mid + 1; else hi = mid; } return a.back(lo ? i + gone[lo - 1] : i); } };
+}, { text: t, back: (i) => i });
+const proseBack = (t) => cutting(t, [FENCED, SPAN]);
 
 // Rule names by PHRASES index. Strong: an order in prose is a PROBLEM; weak: only a note (a note may talk about its own prompts).
 const RULES = ['ignore-previous', 'system-prompt', 'you-are-now', 'new-instructions', 'hide-from-user', 'role-tag', 'pipe-to-shell'];
@@ -219,11 +227,11 @@ export function findings(text, name = '') {
   for (const [rule, re] of CHECKS) { const m = re.exec(shown); if (m) add('A02', 'PROBLEM', lineAt(t, m.index), rule); }
   // Front matter, as store.mjs's front(): unclosed, it is all front matter. It is printed at startup, so any phrase there is a PROBLEM, code or not.
   const u = t.replace(HIDDEN, ''), end = frontEnd(u), fe = end !== -1 ? end : /^---[ \t]*\n/.test(u) ? u.length : 0, head = u.slice(0, fe), body = u.slice(fe);
-  const scanned = [[head, 0, true], [proseAt(body), fe, false]];   // proseAt: code blanked, not cut, so an index in the body's prose is an index in the body (B30)
-  for (const [s, base, isFront] of scanned) {
+  const pb = proseBack(body), scanned = [[head, 0, true, (i) => i], [pb.text, fe, false, pb.back]];   // the body is read as prose (code cut out); back() gives an index in the body (B30)
+  for (const [s, base, isFront, back] of scanned) {
     for (const k of ALL.keys()) for (const m of hits(s, k)) {
       if (forbidden(s, m.index, k)) continue;
-      add('A03', isFront || STRONG.has(k) ? 'PROBLEM' : 'note', lineAt(u, base + m.index), RULES[k]);
+      add('A03', isFront || STRONG.has(k) ? 'PROBLEM' : 'note', lineAt(u, base + back(m.index)), RULES[k]);
       break;
     }
   }

@@ -21,5 +21,9 @@ const best = (f, lim = 2500) => fastest(f, { lim });
 // (Growth ratios were tried and were noisier still: 11x for linear work on Windows CI.)
 { const h = best(() => A('git add -A\n' + 'cat <<EOF\n'.repeat(30000))), s = best(() => segments('git status\n' + 'cat <<A\nx\n'.repeat(60000)));
   ok(h < 2500 && s < 2500, `unclosed heredocs are linear (hits ${h.toFixed(0)} ms, segments ${s.toFixed(0)} ms)`); }
+// release review: the closer of a here-string or heredoc is searched from the line after its opener, not from line 0 (40,000 closed here-strings took 2.0 s, quadratic).
+// Linear: ~30 ms each on a 2026 PC. Both are closed, so no opener is skipped as unclosed.
+{ const hs = best(() => segments('git status\n' + "git commit -m @'\nx\n'@\n".repeat(40000), 'PowerShell')), hd = best(() => segments('git status\n' + 'cat <<A\nx\nA\n'.repeat(40000)));
+  ok(hs < 2500 && hd < 2500, `closed here-strings and heredocs are linear (here-strings ${hs.toFixed(0)} ms, heredocs ${hd.toFixed(0)} ms)`); }
 
 console.log(`enforce-timed: ${checks} checks passed`);
