@@ -42,10 +42,11 @@ export function switchOff(dir) {
   return replaceIfUnchanged(marker, raw(marker), JSON.stringify({ t: Date.now() })) !== 'conflict';
 }
 // memory on: the period is kept (wasOff) before the marker goes. `was` is isOff(dir): a marker that won't read has no start, so
-// no period is written for it.
+// no period can be written for it, and it stays (throws): removed, what was said while it was off would be saved. Ask again.
 export function switchOn(dir, was) {
   const marker = join(dir, PROJECT_OFF);
-  if (!was.unread) appendFileSync(join(dir, OFF_PERIODS), `${was.since ?? statSync(marker).mtimeMs} ${Date.now()}\n`);
+  if (was.unread) throw new Error(`the off marker can't be read (${was.unread})`);
+  appendFileSync(join(dir, OFF_PERIODS), `${was.since ?? statSync(marker).mtimeMs} ${Date.now()}\n`);
   unlinkSync(marker);
 }
 // When a project was off, one `<from ms> <to ms>` a line (memory on adds it). A transcript runs on while the marker is there, and
@@ -58,9 +59,9 @@ export function wasOff(dir) {
   return (t) => Number.isNaN(t.ms) ? periods.length > 0 : periods.some(([from, to]) => t.ms >= from && t.ms <= to);
 }
 
-// The conversations marked private, by tag: the newest 1,000, one per line
-// (9 KB). The newest 50 let an older private conversation, resumed, be
-// recorded again.
+// The conversations marked private, by tag: one per line. Kept as .memory-off's are (off() below): a tag whose transcript is still on
+// disk stays however old, and the newest 999 stay whatever. The newest 50 let an older private conversation, resumed, be recorded
+// again, and so did the newest 1,000 alone (X-PS3).
 // The conversations held with auto memory off, kept the same way beside the
 // projects (off(), at their start and every Stop, which make no store for
 // them): the journal never records or imports them.
@@ -72,7 +73,7 @@ export const offLine = (o) => (o.unread
 // lost every race, unwritten. Null: unknown, the list refused `tries` reads. Null counts as private: it is for the one caller that must
 // record the failure (the Stop hook throws unreadable()); every other asks isHushed(). `tries` is the caller's choice, 3 by default
 // (a scan can hold the list for a moment); the git-rule hook makes one, because its timeout is 5 s.
-export function hushed(dir, s, mark = false, list = QUIET, prune = (have) => have.slice(-999), tries = 3) {
+export function hushed(dir, s, mark = false, list = QUIET, prune = keepLive, tries = 3) {
   const p = join(dir, list);
   if (!s) return false;
   let unread;
@@ -121,6 +122,11 @@ function onDisk(root) {
   } catch { return null; }
   return all;
 }
+// The tags a list keeps: those with a transcript on disk (all when the folders won't list), else the newest `fresh`; at most `most`.
+const keep = (fresh, most) => (have) => {
+  const live = onDisk(projectsRoot());
+  return have.filter((t, i) => !live || live.has(t) || i >= have.length - fresh).slice(-most);
+};
 // A conversation held with auto memory off, into OFF. Under the projects'
 // lock: 24 memory-off Stops at once, with no lock, lost 46 tags of 96 (P1
 // hunt, 2026-10-29). Pruned by the transcripts still on disk, as the
@@ -130,14 +136,11 @@ function onDisk(root) {
 // False when the tag is not there. A list that won't read throws, after
 // writing nothing, so the Stop records it: swallowed, the conversation stayed
 // untagged, nothing said so, and once the list read the journal took it in (R67).
-const OFF_NEW = 100, OFF_MOST = 10_000;
+const OFF_NEW = 100, OFF_MOST = 10_000, keepLive = keep(999, OFF_MOST);
 export function off(input) {
   const root = projectsRoot(), s = tag(input.session_id || basename(String(input.transcript_path || ''), '.jsonl'));
   const done = withLock(root, () => {
-    const r = hushed(root, s, true, OFF, (have) => {
-      const live = onDisk(root);
-      return have.filter((t, i) => !live || live.has(t) || i >= have.length - OFF_NEW).slice(-OFF_MOST);
-    });
+    const r = hushed(root, s, true, OFF, keep(OFF_NEW, OFF_MOST));
     if (r === null) throw unreadable(root, OFF);
     return r;
   });

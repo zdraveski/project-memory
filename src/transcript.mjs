@@ -176,8 +176,13 @@ export const text = (r) => {
 
 // Claude Code may hand a Stop reason back wrapped ("Stop hook feedback: ..."),
 // and no real nudge record survives to show which: look near the start, not
-// only at it.
-const nudged = (s) => NUDGE_TAGS.some((n) => s.slice(0, 200).includes(n));
+// only at it. `typed`: the text of a user record, which a person can have typed with
+// the tag quoted or opening a question: then the text must be the bare tag, or the nudge's own sentence
+// (compact-gate.mjs, "Context is at N% ...") must follow it.
+const nudged = (s, typed = false) => NUDGE_TAGS.some((n) => {
+  const i = s.slice(0, 200).indexOf(n);
+  return i !== -1 && (!typed || s.trim() === n || /^\s*Context is at \d+%/.test(s.slice(i + n.length, i + n.length + 40)));
+});
 
 // A user record can also be a tool result, a slash-command echo, or something
 // the harness injected (`isMeta`: a skill body, a hook's output). None is a
@@ -221,7 +226,7 @@ const isCommand = (s) => /^\s*<command-(?:name|message)>/.test(unwrap(s));
 // and read as no ask, each one's answer was saved as the answer to the one before.
 // (A record the harness added, or a compaction summary, prompt() turns away first.)
 export const asked = (r, s) => {
-  if (!s || isCommand(s) || nudged(s)) return false;
+  if (!s || isCommand(s) || nudged(s, true)) return false;
   const o = own(s);
   return !!o && !o.startsWith('[SYSTEM:') && !o.startsWith('[Request interrupted');   // "[SYSTEM_SERVICE] ..." is a pasted log line
 };
@@ -467,7 +472,7 @@ export function turns(tail, { sidechain = false } = {}) {
     if (r.type === 'assistant') { const qs = questions(r); if (qs) said = qs; }
     if (!t && !ask && !typed) continue;
     if (r.type === 'assistant' && t) said = t;
-    if (ask && r.type === 'user' && BARE(ask, said)) ask = '[redacted]';
+    if (ask && BARE(ask, said)) ask = '[redacted]';   // a queued message too (an attachment record)
     // A message queued before a private ask was answered: that answer is to both, and may repeat the private text, so it is not this turn's either.
     const inherit = !!q && !!pending && !pending.did && PRIVATE.test(userText(pending));
     if (ask) { pending = { at: local(r.timestamp), ms: Date.parse(r.timestamp), ask, raw: unwrap(n), queued: !!q, did: '', changed: [], ran: [], base: [], ids: [], edits: new Map(), said: '', picked: [],
@@ -479,7 +484,7 @@ export function turns(tail, { sidechain = false } = {}) {
     // Not a skill's body (isMeta, opens "Base directory for this skill:"): it names <private> in its own text, and froze the turn
     // with the answer unsaved (1.3.2). Any other isMeta record that names the tag still freezes it.
     else if ((r.type === 'user' || typed) && pending && !(r.isMeta && /^Base directory for this skill:/.test(t)) && /<\s*private/i.test(typed || mine)) pending.frozen = true;
-    else if (r.type === 'user' && pending && nudged(t)) hold(pending);
+    else if (r.type === 'user' && pending && nudged(t, true)) hold(pending);
     else if (r.type === 'user' && /^\[Request interrupted by user/.test(t)) keep(pending);
     else if (r.type === 'assistant' && pending) {
       // did: the last text block of the turn (the briefing's), said: all of them (the journal's); neither once a nudge froze it

@@ -88,7 +88,7 @@ const FIXTURES = {
     a('after the task'),
     u('second ask'),
     a('second reply'),
-    u('[SYSTEM: compaction gate] save again'),
+    u('[SYSTEM: compaction gate] Context is at 90% of the compaction window: save again'),
     a('saved again'),
   ],
   // What the harness adds: none of it is an ask.
@@ -949,6 +949,41 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(sdk.length === 1 && sdk[0].headless === true, `a turn from an sdk-cli session is headless (got ${JSON.stringify(sdk[0])})`);
   const cli = turns(text(u('typed ask', { entrypoint: 'cli' }), a('typed reply')));
   ok(cli.length === 1 && !('headless' in cli[0]), 'an interactive turn is not');
+}
+
+// 1.8.4 B13: a prompt the user typed that quotes the compaction-gate tag is an ask; the plugin's own wrapped Stop feedback is not.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const got = turns(text(u('fix the login bug'), a('Fixed it in auth.ts'),
+    u('Stop hook feedback: [project-memory: compaction gate] what does this message mean?'), a('It is the plugin asking me to save notes.'),
+    u('ok thanks, now run the tests'), a('Tests pass.')));
+  ok(got.map((x) => x.ask).join('|') === 'fix the login bug|Stop hook feedback: [project-memory: compaction gate] what does this message mean?|ok thanks, now run the tests' && got[1].did === 'It is the plugin asking me to save notes.',
+    `a typed question that quotes the tag is kept with its answer (got ${JSON.stringify(got.map((x) => [x.ask, x.did]))})`);
+  const wrapped = turns(text(u('fix the login bug'), a('Fixed it in auth.ts'),
+    u('Stop hook feedback:\n[project-memory: compaction gate] Context is at 86% of the compaction window: this session compacts within a turn or two.'), a('Memory updated.')));
+  ok(wrapped.length === 1 && wrapped[0].did === 'Fixed it in auth.ts' && !/compaction gate/.test(wrapped[0].ask), `the plugin's own wrapped feedback is still no ask, its answer no part of the turn (got ${JSON.stringify(wrapped)})`);
+  // Release review r1: a typed prompt that BEGINS with the tag and asks something is an ask too; the bare tag and the tag with the nudge's own sentence are nudges.
+  for (const tag of ['[project-memory: compaction gate]', '[SYSTEM: compaction gate]']) {
+    // (A prompt that starts with `[SYSTEM:` is no ask whatever follows: asked() reads it so, since 1.3.2 B4.)
+    const q = turns(text(u('fix the login bug'), a('Fixed it in auth.ts'), u(`${tag} what is this?`), a('It is the plugin asking me to save notes.')));
+    if (tag.startsWith('[project-memory')) ok(q.length === 2 && q[1].ask === `${tag} what is this?` && q[1].did === 'It is the plugin asking me to save notes.', `a typed prompt that begins with ${tag} is an ask (got ${JSON.stringify(q.map((x) => [x.ask, x.did]))})`);
+    for (const nudge of [tag, `  ${tag}\n`, `${tag} Context is at 90% of the compaction window.`]) {
+      const n = turns(text(u('fix the login bug'), a('Fixed it in auth.ts'), u(nudge), a('Memory updated.')));
+      ok(n.length === 1 && n[0].did === 'Fixed it in auth.ts', `${JSON.stringify(nudge)} is a nudge, no ask (got ${JSON.stringify(n.map((x) => [x.ask, x.did]))})`);
+    }
+  }
+}
+
+// 1.8.4 B14: a bare secret typed as a message queued while Claude works is redacted, as the same answer typed after a reply is.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const PW = 'Hx7#qLp2vR!9', Q = 'What is the database password? Please paste it.';
+  const typed = turns(text(a(Q), u(PW), a('Thanks.')));
+  ok(typed.length === 1 && typed[0].ask === '[redacted]', `control: a typed answer is redacted (got ${JSON.stringify(typed.map((x) => x.ask))})`);
+  const mid = turns(text(u('start'), a([txt(Q), use('t1', 'Bash', { command: 'echo hi' })], 'tool_use'), queued(PW), a('Got it.')));
+  ok(mid.at(-1).ask === '[redacted]' && !JSON.stringify(mid).includes(PW), `the same answer queued meanwhile is redacted (got ${JSON.stringify(mid.map((x) => x.ask))})`);
+  const plain = turns(text(u('start'), a([txt('Working.'), use('t2', 'Bash', { command: 'echo hi' })], 'tool_use'), queued('also run the lint'), a('Will do.')));
+  ok(plain.at(-1).ask === 'also run the lint', 'an ordinary queued message is kept as typed');
 }
 
 rmSync(home, { recursive: true, force: true });

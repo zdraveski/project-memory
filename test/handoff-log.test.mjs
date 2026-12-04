@@ -2691,7 +2691,7 @@ require('node:module').syncBuiltinESMExports();
   ok(turns(lines(user('<private>ZQXQ2</private> go'), asst('first'), att({ type: 'queued_command', prompt: 'then this' }), asst('second')))[1]?.did === 'second', 'a message queued after the private ask was answered is a turn of its own');
   // A forget run after a freeze still counts (F14, R32).
   const fg = { type: 'tool_use', name: 'Bash', input: { command: 'node "C:/p/memory.mjs" forget quokka --yes' } };
-  ok(JSON.stringify(turns(lines(user('go'), asst('a'), user(`${NUDGE_TAG} update the memory`), rec('assistant', [fg, { type: 'tool_use', name: 'Bash', input: { command: 'ls after' } }]), endTurn('done')))[0].ran) === JSON.stringify([fg.input.command]),
+  ok(JSON.stringify(turns(lines(user('go'), asst('a'), user(`${NUDGE_TAG} Context is at 90% of the window: update the memory`), rec('assistant', [fg, { type: 'tool_use', name: 'Bash', input: { command: 'ls after' } }]), endTurn('done')))[0].ran) === JSON.stringify([fg.input.command]),
   'a forget run in a nudge\'s memory update is the turn\'s, and no other command after it');
   // A tool call among a user record's blocks is no edit by Claude.
   ok(turns(lines(user('go'), rec('user', [{ type: 'tool_use', name: 'Edit', input: { file_path: 'C:\\x\\in-user.txt' } }]), asst('done')))[0].changed.length === 0, 'a user record is not read for edits');
@@ -2700,7 +2700,7 @@ require('node:module').syncBuiltinESMExports();
   ok(turns(lines(user('go'), att({ type: 'queued_command', prompt: '<private-session>' }), asst('x'))).hush === true, 'a queued prompt can mark the conversation private');
   ok(turns(lines(user('go'), att({ type: 'hook_success', prompt: '<private-session>' }), asst('x'))).hush !== true, 'an attachment that is no queued prompt cannot');
   // After a nudge the turn stays held until a prompt-like record follows the memory update's own turn.
-  const held = (...probe) => turns(lines(user('do it'), asst('real answer'), user(`${NUDGE_TAG} update the memory`), endTurn('memory updated'), ...probe, asst('later work')))[0].did;
+  const held = (...probe) => turns(lines(user('do it'), asst('real answer'), user(`${NUDGE_TAG} Context is at 90% of the window: update the memory`), endTurn('memory updated'), ...probe, asst('later work')))[0].did;
   ok(held() === 'real answer', 'a reply after the memory update is not the turn\'s answer');
   ok(held(att({ type: 'todo_reminder' })) === 'real answer', 'an attachment of another kind does not end the hold');
   ok(held(tool_(5)) === 'real answer', 'a tool result does not end the hold');
@@ -2708,7 +2708,7 @@ require('node:module').syncBuiltinESMExports();
   // A prompt that is one custom element, or starts with "[SYSTEM", is an ask; the harness's own tags and nudge label are not (1.3.2 B4).
   const askOf = (s) => turns(lines(user('first'), endTurn('a1'), user(s), endTurn('a2'))).map((x) => x.ask).join('|');
   ok(askOf('<my-card class="x">why empty?</my-card>') === 'first|<my-card class="x">why empty?</my-card>' && askOf('[SYSTEM_SERVICE] failed to start, why?') === 'first|[SYSTEM_SERVICE] failed to start, why?', 'a custom element or a [SYSTEM line is an ask');
-  ok(askOf('<ide_opened_file>x</ide_opened_file>') === 'first' && askOf(`${NUDGE_TAG} go`) === 'first' && askOf('[SYSTEM: compaction gate] go') === 'first', 'a harness tag or the nudge label is not');
+  ok(askOf('<ide_opened_file>x</ide_opened_file>') === 'first' && askOf(`${NUDGE_TAG} Context is at 90%: go`) === 'first' && askOf('[SYSTEM: compaction gate] Context is at 90%: go') === 'first' && askOf(NUDGE_TAG) === 'first', 'a harness tag or the nudge label is not');
   // A message typed while Claude worked (no user record, only an attachment) is an ask, and its reply is its own (1.3.2 B1).
   const qd = (...l) => turns(lines(user('first'), endTurn('a1'), att({ type: 'queued_command', prompt: 'second', commandMode: 'prompt' }), ...l, endTurn('a2'))).map((x) => `${x.ask}>${x.did}`).join('|');
   ok(qd() === 'first>a1|second>a2', `a queued message opens a turn (got ${qd()})`);
@@ -3998,8 +3998,11 @@ process.exit(s.code || 0);
   // text(): a record with no message, a message with no content, a null block among the blocks.
   ok(text(null) === '' && text({}) === '' && text({ message: null }) === '' && text({ message: { content: 5 } }) === '', 'text() of a record with no words is empty');
   ok(text({ message: { content: [null, { type: 'image' }, P('a'), P('b')] } }) === 'a b', 'text() joins the text blocks only, and a null block is no block');
-  // The nudge tag is looked for in the first 200 characters only: whole inside them, it is a nudge; ending at the 201st, it is not.
-  ok(asked({}, 'x'.repeat(200 - NUDGE_TAG.length) + NUDGE_TAG) === false && asked({}, 'x'.repeat(201 - NUDGE_TAG.length) + NUDGE_TAG) === true, 'a nudge tag ending at the 200th character marks the record, one ending at the 201st does not');
+  // The nudge tag is looked for in the first 200 characters only: whole inside them, with the nudge's own sentence after it, it is a nudge; ending at the 201st, it is not.
+  // 1.8.4 B13: a tag with something else before it and no such sentence after it is a person's quote, and an ask.
+  const gate = ' Context is at 86% of the compaction window.';
+  ok(asked({}, 'x'.repeat(200 - NUDGE_TAG.length) + NUDGE_TAG + gate) === false && asked({}, 'x'.repeat(201 - NUDGE_TAG.length) + NUDGE_TAG + gate) === true, 'a nudge tag ending at the 200th character marks the record, one ending at the 201st does not');
+  ok(asked({}, 'Stop hook feedback: ' + NUDGE_TAG + ' what does this mean?') === true && asked({}, 'Stop hook feedback: ' + NUDGE_TAG + gate) === false && asked({}, NUDGE_TAG + ' go') === true && asked({}, NUDGE_TAG) === false && asked({}, '  ' + NUDGE_TAG + '\n') === false, 'a typed question that quotes or opens with the tag is an ask; the wrapped nudge and a bare tag are not');
   // A slash command's record: its name, its arguments; none when the name is missing, too long or holds a tag.
   const cmd = (s) => prompt(U([P(s)]), s);
   ok(cmd('<command-name>/foo</command-name><command-args> a b </command-args>') === '/foo a b' && cmd('<command-name>bar</command-name>') === '/bar', 'a slash command reads as its name and arguments');
@@ -4231,7 +4234,7 @@ process.exit(s.code || 0);
   {
     const r = { type: 'user' };
     ok(asked(r, 'x'.repeat(168) + NUDGE_TAG) === true, 'a tag past 200 chars is an ordinary ask');
-    ok(asked(r, 'x'.repeat(167) + NUDGE_TAG) === false, 'a tag ending at 200 is a nudge');
+    ok(asked(r, 'x'.repeat(167) + NUDGE_TAG + ' Context is at 86% of the compaction window.') === false, 'a tag ending at 200, with the nudge sentence after it, is a nudge (1.8.4 B13: a quote without it is an ask)');
   }
   {
     ok(FORGETS.test('node memory.mjs search x') === false, 'a search is not a forget');
@@ -4375,6 +4378,44 @@ process.exit(s.code || 0);
   const ru = storeFor(home, 'C:\\x\\проект'), other = storeFor(home, 'D:\\y\\тест');
   mkdirSync(other, { recursive: true }); writeFileSync(join(other, 'unrelated-plan.md'), 'x');
   ok(!moved(ru).length, 'a slug whose last two segments are empty matches nothing');
+}
+// X-UC5: an entry that does not match the entry shape (a hand edit inside the auto block) is kept at the next write, not lost.
+{
+  const cwdS = 'C:\\strays-selftest', dirS = storeFor(home, cwdS), file = join(dirS, 'handoff.md'), tS = join(dirS, 's.jsonl');
+  mkdirSync(dirS, { recursive: true });
+  const turn = (ask, ts) => writeFileSync(tS, [user(ask, { ts }), asst('ok')].join('\n') + '\n', { flag: 'a' });
+  turn('first ask', '2026-10-27T12:00:00Z');
+  ok(handoff({ cwd: cwdS, transcript_path: tS, session_id: 'ssssssss-1' }) === true, 'the first entry is written');
+  // No did line; a tag in brackets; a time with no colon after it; and a note the gate left, which is no entry.
+  const odd = '- **asked** 2026-10-27 11:00 [oooooooo]: ask with no answer line\n- **asked** 2026-10-27 11:30 hand edited, no colon\n  **did:** kept answer\n';
+  writeFileSync(file, readFileSync(file, 'utf8').replace('<!-- auto:end -->', odd + '<!-- auto:end -->'));
+  turn('second ask', '2026-10-27T12:05:00Z');
+  ok(handoff({ cwd: cwdS, transcript_path: tS, session_id: 'ssssssss-1' }) === true, 'the next turn is written');
+  const d = readFileSync(file, 'utf8');
+  ok(/second ask/.test(d) && /first ask/.test(d), 'the real entries are there');
+  ok(/ask with no answer line/.test(d) && /hand edited, no colon[^]*kept answer/.test(d), 'off-shape entries stay in the section');
+  handoff({ cwd: cwdS, transcript_path: tS, session_id: 'ssssssss-1' });
+  ok(readFileSync(file, 'utf8') === d, 'and a write that adds nothing leaves the file as it is');
+  const { unsay } = await import('../src/handoff-log.mjs');
+  unsay(dirS, (t) => t.s === 'oooooooo');
+  ok(!/ask with no answer line/.test(readFileSync(file, 'utf8')) && /hand edited, no colon/.test(readFileSync(file, 'utf8')), 'a private conversation sweep removes an off-shape entry by its tag');
+}
+// Release review r1 (X-UC5): off-shape bullets are kept, but only the newest 20 of them: they are rewritten at every write, so a hand-edited block must not grow without end.
+{
+  const cwdS = 'C:\\strays-cap-selftest', dirS = storeFor(home, cwdS), file = join(dirS, 'handoff.md'), tS = join(dirS, 's.jsonl');
+  mkdirSync(dirS, { recursive: true });
+  const turn = (ask, ts) => writeFileSync(tS, [user(ask, { ts }), asst('ok')].join('\n') + '\n', { flag: 'a' });
+  turn('first ask', '2026-10-27T12:00:00Z');
+  handoff({ cwd: cwdS, transcript_path: tS, session_id: 'ssssssss-2' });
+  const odd = Array.from({ length: 30 }, (_, i) => `- **asked** 2026-10-27 11:${String(i).padStart(2, '0')} stray number ${i} has no colon\n  **did:** answer ${i}\n`).join('');
+  writeFileSync(file, readFileSync(file, 'utf8').replace('<!-- auto:end -->', odd + '<!-- auto:end -->'));
+  turn('second ask', '2026-10-27T12:05:00Z');
+  handoff({ cwd: cwdS, transcript_path: tS, session_id: 'ssssssss-2' });
+  const d = readFileSync(file, 'utf8'), kept = [...d.matchAll(/stray number (\d+) has no colon/g)].map((m) => +m[1]);
+  ok(kept.length === 20 && kept[0] === 10 && kept[19] === 29 && /answer 29/.test(d) && !/answer 9\b/.test(d), `only the newest 20 off-shape entries stay (kept ${JSON.stringify(kept)})`);
+  ok(/first ask/.test(d) && /second ask/.test(d), 'the real entries are there');
+  handoff({ cwd: cwdS, transcript_path: tS, session_id: 'ssssssss-2' });
+  ok(readFileSync(file, 'utf8') === d, 'and a write that adds nothing leaves the file as it is');
 }
 rmSync(home, { recursive: true, force: true });
 console.log(`handoff-log: ${checks} checks passed`);

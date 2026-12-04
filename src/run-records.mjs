@@ -123,12 +123,13 @@ export function notes(dir) {
   // which is retried): only status said so, and every reply went unrecorded.
   // And one its folder would not take, kept beside the projects (JOURNAL_FAILED).
   for (const p of [join(dir, JOURNAL, FAILED), aside(dir)]) {
-    try {
-      for (const l of (readText(p) ?? '').split(/\r?\n/).filter(Boolean)) {
+    // A line that is no record is skipped alone: the try wrapped the loop, and one bad line hid every older record after it.
+    for (const l of (readText(p) ?? '').split(/\r?\n/).filter(Boolean)) {
+      try {
         const f = JSON.parse(l);
         if (!String(f.error).startsWith('backfill: ')) out.push(`Memory store needs attention (${dir}): the journal could not be written after the reply at ${local(f.at)}: ${f.error}`);
-      }
-    } catch {}
+      } catch {}
+    }
   }
   return out;
 }

@@ -69,10 +69,22 @@ for (const [what, list, dirOf] of [['private conversation', QUIET, () => store('
 // Pruning. .private-sessions keeps the newest 999 with the new tag; a plain list of 1,005 is cut to 1,000.
 {
   const d = store('prune-quiet'), old = Array.from({ length: 1005 }, (_, i) => `q${String(i).padStart(7, '0')}`);
+  mkdirSync(projectsRoot(), { recursive: true });   // a folder that won't list says which transcripts are on disk: none known, none dropped
   writeFileSync(join(d, QUIET), old.join('\n') + '\n');
   ok(hushed(d, 'new00000', true) === true, 'a new tag is marked');
   const have = readFileSync(join(d, QUIET), 'utf8').trim().split('\n');
   ok(have.length === 1000 && have[0] === old[6] && have.at(-1) === 'new00000' && have.at(-2) === old.at(-1), `.private-sessions keeps the newest 999 and the new tag (got ${have.length}, first ${have[0]})`);
+}
+// X-PS3: a private conversation whose transcript is still on disk keeps its tag however many newer ones there are: dropped, resuming it
+// would record it as public.
+{
+  const d = store('prune-quiet-live'), proj = join(projectsRoot(), 'C--quietlive'), old = Array.from({ length: 1005 }, (_, i) => `r${String(i).padStart(7, '0')}`);
+  mkdirSync(proj, { recursive: true });
+  writeFileSync(join(proj, 'liveq001-aaaa.jsonl'), '');
+  writeFileSync(join(d, QUIET), ['liveq001', ...old].join('\n') + '\n');
+  ok(hushed(d, 'new00001', true) === true, 'a new tag is marked beside 1,006 old ones');
+  const have = readFileSync(join(d, QUIET), 'utf8').trim().split('\n');
+  ok(have[0] === 'liveq001' && have.at(-1) === 'new00001' && have.includes(old.at(-1)) && !have.includes(old[0]), `.private-sessions keeps a tag whose transcript is on disk, and the newest 999 (got ${have.length}, first ${have[0]})`);
 }
 // .memory-off keeps what is on disk, plus the newest 100, up to 10,000: the list is the projects root's, written by off().
 {
@@ -213,8 +225,9 @@ for (const [what, list, dirOf] of [['private conversation', QUIET, () => store('
   switchOn(was, isOff(was));
   ok(Number(readFileSync(join(was, OFF_PERIODS), 'utf8').split(' ')[0]) > 0, 'a marker with no time: the period starts at its mtime');
   const un = store('switch-unread'); writeFileSync(join(un, PROJECT_OFF), '{"t":5}');
-  switchOn(un, { since: null, unread: 'EACCES' });
-  ok(!existsSync(join(un, OFF_PERIODS)) && !existsSync(join(un, PROJECT_OFF)), 'a marker that would not read writes no period');
+  // X-PS6: with no start to record, the marker is kept: removed, what was said while it was off would be saved after memory on.
+  assert.throws(() => switchOn(un, { since: null, unread: 'EBUSY' }), /off marker can't be read \(EBUSY\)/); checks++;
+  ok(!existsSync(join(un, OFF_PERIODS)) && existsSync(join(un, PROJECT_OFF)), 'a marker that would not read: memory on writes no period and keeps the marker');
 }
 // The forget list's writer: added by key, a key once, and a line whose transcript is gone dropped; an older key-alone line kept.
 {

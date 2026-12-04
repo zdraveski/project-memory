@@ -1865,7 +1865,7 @@ const NOW = Math.floor(Date.now() / 1000) * 1000;
 // An exchange longer than a segment is read in several, rebuilt from what the earlier ones held: a private message queued meanwhile
 // (or a nudge's memory update) still freezes the answer, so the reply to it is not journaled (F17, R40).
 for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.stringify({ type: 'attachment', timestamp: '2026-09-01T10:00:40Z', attachment: { type: 'queued_command', prompt: '<private>ZQXSEG</private>' } }), 'p'],
-  ['a nudge', (id, r) => rec('user', id, '2026-09-01T10:00:40Z', `${NUDGE_TAG} update the memory`, r) + '\n' + JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'memory updated' }], stop_reason: 'end_turn' } }), 'q']]) {
+  ['a nudge', (id, r) => rec('user', id, '2026-09-01T10:00:40Z', `${NUDGE_TAG} Context is at 90% of the compaction window: update the memory`, r) + '\n' + JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'memory updated' }], stop_reason: 'end_turn' } }), 'q']]) {
   const [r, d] = repo(`segfreeze${c}`), S = sid(c), p = join(projects, slug(r), `${S}.jsonl`);
   const head = [rec('user', S, '2026-09-01T10:00:00Z', 'the question', r), rec('assistant', S, '2026-09-01T10:00:30Z', 'public answer', r), freeze(S, r),
     JSON.stringify({ type: 'attachment', attachment: { type: 'hook_success', content: 'F'.repeat(20_000) } })].join('\n') + '\n';
@@ -2526,6 +2526,61 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
   ok(w({ deadline: performance.now() - 1 }) === null, 'past the deadline the walk gives up');
   ok(recent(shut, { days: 30, bytes: 1e6, deadline: performance.now() + 1e4, now }, () => true) === null, 'a forget list that will not read gives up');
   ok(keys(recent(mute, { days: 30, bytes: 1e6, deadline: performance.now() + 1e4, now }, () => true)) === '', 'a private list that will not read shows nothing');
+}
+
+// 1.8.4 B12: a path and a command are exact text: only a line break is flattened, and a length cut still ends them.
+{
+  const p = '/home/DD  STORE/.claude/CLAUDE.md', c = 'git -C "/home/DD  STORE/repo" commit -m "a  b"';
+  const e = entryOf(turn({ changed: [p], ran: [c], cwd: '/work/proj' }), T);
+  ok(e.changed[0] === p, `a path with two blanks is kept as it is (got ${e.changed[0]})`);
+  ok(e.ran[0] === c, `a command with two blanks is kept as it is (got ${e.ran[0]})`);
+  ok(entryOf(turn({ ran: ['echo a\n\nb\tc'] }), T).ran[0] === 'echo a b\tc', 'a line break is a blank: an entry is one line a field');
+  const sec = ['Zx9', 'Qv', '7mT3kLp'].join('');
+  ok(!entryOf(turn({ ran: [`curl  --password  ${sec}`, `export API_KEY=${sec}  `] }), T).ran.join().includes(sec), 'a secret in a command with two blanks is still redacted');
+  ok(entryOf(turn({ ran: ['echo ' + 'z  '.repeat(10000)] }), T).ran[0].length <= 20000, 'a command past the cap is still cut');
+}
+
+// 1.8.4 X-UC4: a path holding ", " and a command holding " · " read back as one item each, not two.
+{
+  const files = ['/a/b, c/d.js', '/a/x,\\ y.js', 'e.js,', 'f.js'], cmds = ['echo a · b', 'echo x ·', 'ls'];
+  const e = entryOf(turn({ changed: files, ran: cmds, cwd: '/work/proj' }), T);
+  const back = parseDay(render(e)).entries[0];
+  ok(JSON.stringify(back.changed) === JSON.stringify(e.changed) && e.changed.length === 4, `Changed reads back as written (got ${JSON.stringify(back.changed)})`);
+  ok(JSON.stringify(back.ran) === JSON.stringify(e.ran) && e.ran.length === 3, `Ran reads back as written (got ${JSON.stringify(back.ran)})`);
+  const plain = entryOf(turn({ changed: ['a.js', 'b.js'], ran: ['x', 'y'] }), T);
+  ok(render(plain).includes('**Changed:** a.js, b.js') && render(plain).includes('**Ran:** x · y'), 'an entry with no separator in an item is written as before');
+  ok(parseDay('<!-- j:k t:t d:2026-10-28 -->\n**Changed:** a, b\n**Ran:** x · y').entries[0].changed.join('|') === 'a|b', 'a day written before reads as before');
+  // Release review r1: separators that overlap (` · ·`, `, ,`) read back as written. Every list of 1 or 2 items of up to 3 characters of `a , blank · \`, and 3000 longer lists (about 13,000 lists) (a fixed pseudo-random run).
+  const alpha = ['a', ',', ' ', '·', '\\'], single = [];
+  const grow = (s, n) => { if (s && s === s.trim()) single.push(s); if (n) for (const c of alpha) grow(s + c, n - 1); };
+  grow('', 3);
+  const raw = (xs) => ({ key: 'k', t: 't', at: '2026-12-04 10:00', s: 's', asked: 'q', answered: 'a', changed: xs, ran: xs });
+  let bad = null, tried = 0;
+  const check = (xs) => { tried++; const b = parseDay(render(raw(xs))).entries[0]; if (!bad && (JSON.stringify(b.changed) !== JSON.stringify(xs) || JSON.stringify(b.ran) !== JSON.stringify(xs))) bad = { xs, changed: b.changed, ran: b.ran }; };
+  check(['a · ·', '\\']);
+  for (const x of single) { check([x]); for (const y of single) check([x, y]); }
+  let seed = 12345; const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  for (let i = 0; i < 3000; i++) {
+    const xs = Array.from({ length: 2 + rnd(3) }, () => { let s = ''; for (let k = 0, n = 1 + rnd(6); k < n; k++) s += alpha[rnd(5)]; return s.trim(); }).filter(Boolean);
+    if (xs.length) check(xs);
+  }
+  ok(!bad && tried > 10000, `every list of items with overlapping separators reads back as written (${tried} tried, first bad ${JSON.stringify(bad)})`);
+}
+
+// 1.8.4 B10: a helper's report is the model's text: quoting the <private> tag in it does not hide it. The user's own prompt still does.
+{
+  const rep = 'Found 2 bugs. 2) A prompt wrapped in <private> still saves its files list. Fixed in src/a.js.';
+  const h = entryOf(turn({ id: 'subagent-x', ask: 'Subagent bug-hunter: look at saving', raw: rep, said: rep, did: rep, changed: ['src/a.js'], cwd: undefined, report: true }), T);
+  ok(h.answered.includes('Found 2 bugs') && h.changed.join() === 'src/a.js', `a helper report that quotes the tag is saved (got ${h.answered}, ${h.changed})`);
+  const mine = entryOf(turn({ ask: 'my <private>secret</private> plan', raw: 'my <private>secret</private> plan', said: 'ok', changed: ['a.js'] }), T);
+  ok(mine.answered === '[private]' && mine.changed.length === 0, 'a prompt of the user\'s that holds the tag still hides the entry');
+  const sd = storeFor(home, 'C:\\journal-b10'), main = join(dirname(sd), 'bbbb2222-main.jsonl'), at = join(dirname(sd), 'agent-b10.jsonl');
+  mkdirSync(sd, { recursive: true });
+  const rec = (type, content) => JSON.stringify({ type, message: { content } });
+  writeFileSync(at, [rec('user', 'Look at saving'), rec('assistant', [{ type: 'tool_use', name: 'SubagentHandback', input: { report: rep } }])].join('\n') + '\n');
+  ok(subagent({ agent_type: 'Explore', agent_id: 'b10', agent_transcript_path: at, transcript_path: main, cwd: 'C:\\journal-b10' }) === true, 'a report that quotes the tag is saved');
+  const got = entries([sd]).map((x) => x.e ?? x).find((x) => /Found 2 bugs/.test(x.answered));
+  ok(got && got.answered.includes('<') === false && got.answered !== '[private]', `end to end: the saved report is not [private] (got ${JSON.stringify(got)})`);
 }
 
 console.log(`journal: ${checks} checks passed`);

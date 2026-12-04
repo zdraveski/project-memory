@@ -1159,4 +1159,76 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   }
 }
 
+// 1.8.4 g4 (bug-hunt B1, B2, B20, B21): a qualifier after the label, a list of passwords, a word between the label and the value, an opener with no `>`.
+{
+  const A = 'Hunt3r!x9q', B = 'Summer24!', C = 'Tr0ub4dor&3';
+  const cuts = (list, leaks, why) => { for (const t of list) { const o = redact(t); ok(leaks.every((v) => !o.includes(v)) && /\[redacted\]/.test(o), `${why} is redacted: ${JSON.stringify(t)} -> ${JSON.stringify(o)}`); ok(holdsSecret(t), `${why} is a secret: ${JSON.stringify(t)}`); } };
+  const stays = (list, why) => { for (const t of list) ok(redact(t) === t && !holdsSecret(t), `${why} stays: ${JSON.stringify(t)} -> ${JSON.stringify(redact(t))}`); };
+
+  // B1: a parenthesised qualifier between the label and the sign.
+  cuts(['Password (prod): ' + A, 'password (staging) = ' + A, 'API key (prod): abc123DEF456ghi789', 'secret (db): ' + A, 'token (ci): ghx' + A, 'Password (prod, eu): ' + A, 'password (prod) := ' + A], [A, 'abc123DEF456ghi789'], 'a password with a qualifier');
+  stays(['Password (required): enter it', 'password (optional): none', 'the password (see below) is stored hashed', 'Password (hashed): n/a', 'Password (see vault): none','password (min 8 characters): required', 'token (see above): TBD', 'password (prod) is in the vault', 'Password (prod):', 'E2E verification PASS (2026-07-16, later session): headless', 'pw (see below): headless', 'pass (round 2): all green'], 'a label with a qualifier and no value, a bare pass or pw with a date or a note');
+
+  // B2: a list of passwords: every value is cut. `password: A, backup: B` stays as is: `backup` is no secret label, and one `password:` names one value.
+  cuts([`passwords: [${A}, ${B}]`, `passwords: ${A}, ${B}`, `passwords: ["${A}", "${B}"]`, `Passwords: ${A}, ${B}, ${C}`, `passwords = ${A}; ${B}`.replace('; ', ', '), `Passwords are ${A} and ${B}`, `passwords are ${A}, ${B}, and ${C}`, `Passwords were ${A} or ${B}.`, `the passwords are ${A} & ${B}`],
+    [A, B, C], 'every password of a list');
+  ok(redact(`password: ${A}, backup: ${B}`) === `password: [redacted], backup: ${B}`, 'a second labelled value of another name stays (backup is no secret label)');
+  stays(['passwords: required', 'passwords are hashed', 'passwords are stored in the vault', 'passwords are now longer than 8 characters', 'the passwords are 12-character strings', 'passwords are rotated every 90 days',
+    'passwords are required, and 2FA too', 'passwords are 8', 'passwords are at least 12 characters', 'passwords are strong', 'the passwords are on page 12'], 'a sentence about passwords');
+  ok(redact(`passwords: ${A}, ${B}, see the vault`) === 'passwords: [redacted], [redacted], see the vault', 'the comma list ends where the prose starts');
+  ok(redact(`passwords: ${A}, rotated, ${B}`) === 'passwords: [redacted], rotated, [redacted]', 'an item of the comma list that is no value is kept, the next one is cut');
+  ok(redact(`passwords are ${A} and stored in the vault`) === 'passwords are [redacted] and stored in the vault', 'the list ends at a word that is prose (are)');
+
+  // B20: a word between the label and the value, a contraction, a verb.
+  cuts(['the password is now ' + A, 'password is still ' + A, 'password is currently ' + A, 'password is just ' + A, 'password remains ' + A, 'password now ' + A, "password's " + A, 'the password’s ' + A,
+    'API key is now abc123DEF456ghi789', 'token is now ' + A, 'secret was still ' + A, 'password is now: ' + A, 'password became ' + A, 'pass is now ' + A, 'the password for the prod db is now ' + A, 'password is now correct horse battery staple, remember it'],
+  [A, 'abc123DEF456ghi789', 'horse battery'], 'a password after a word between label and value');
+  cuts(['password is now <my pass> ' + A, 'password was still <my pass> ' + A], [A], 'a password after a word and a placeholder');
+  // neighbours: ordinary text next to each new form.
+  stays(['the password field is now required', 'password is now longer than 8 characters', 'the password is now 8 characters', "the password's length is 12", 'password is still wrong', 'password is now stored in vault', 'API key is now rotated', 'token is now valid',
+    'password is now expired!', 'the password is just a1', "the password's 8-char minimum", 'password is now 2FA-protected', 'secret is now rotated', 'password now required', 'password now stored', "the password's expiry", 'the password remains hidden', 'the password is now wrong',
+    'the password is now hashed', 'password is always 8-char', 'the pass is now 2.5GiB', 'password is now null', 'the password remains stored in the vault'], 'prose with a word between label and value');
+
+  // B21: an opener with no `>` takes the rest of the text, as redact() and PRIVATE say; holdsSecret agrees.
+  for (const t of ['DB login <private ' + A, 'DB login: <private reason="db"\n' + A + '\n', '<private ' + A, 'x <private' + '\n' + A, '< private ' + A]) {
+    ok(/\[private\]/.test(redact(t)), `redact cuts an opener with no >: ${JSON.stringify(t)}`);
+    ok(holdsSecret(t), `holdsSecret agrees with redact on an opener with no >: ${JSON.stringify(t)}`);
+  }
+  ok(!holdsSecret('Typing <private hides the whole turn') && !holdsSecret('Typing <private') && !holdsSecret('<private'), 'an opener with no > that names the tag (a sentence, or nothing after it) holds none');
+  ok(!holdsSecret('use <private_key_path here') && !holdsSecret('see <privately> there'), 'a longer word after `<private` is no tag');
+
+  // linear on hostile lines (each regex changed here)
+  let uniq = 0;
+  const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
+  for (const unit of ['password (', 'password (a b c) ', 'password (' + 'a '.repeat(20) + ') ', 'passwords: ', 'passwords: a1b2c3d4, ', 'passwords: [a1b2c3d4, ', 'passwords: ' + 'a1b2c3d4,'.repeat(30) + ' ', 'passwords are ', 'passwords are a1b2c3d4 and ', 'passwords are a1b2c3d4, and ', 'passwords are a1b2c3d4 & ',
+    'password is now ', 'password is now still ', 'password is now just ', "password's ", 'password now ', 'API key is now ', 'password is ' + 'now '.repeat(20), 'pass is now ', 'password is now <a b> ', '<private ', 'a <private x\n', '<private\n- ', '<\t private ', 'password was still ' + 'a'.repeat(300) + ' ']) {
+    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit.slice(0, 40))} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
+  }
+}
+
+// 1.8.4 release review r1: the new links and the plural rule leave everyday prose alone, the pin and pw rules read the adverb, a list may be cut by `and`, `;` or a YAML block.
+{
+  const stays = (list, why) => { for (const t of list) ok(redact(t) === t && !holdsSecret(t), `${why} stays: ${JSON.stringify(t)} -> ${JSON.stringify(redact(t))}`); };
+  const cutsAll = (list, leaks, why) => { for (const t of list) { const o = redact(t); ok(leaks.every((v) => !o.includes(v)) && /\[redacted\]/.test(o), `${why} is redacted: ${JSON.stringify(t)} -> ${JSON.stringify(o)}`); ok(holdsSecret(t), `${why} is a secret: ${JSON.stringify(t)}`); } };
+  // 1: prose after the new links (now, 's, stays) and in the plural rule: a hyphen word of letters, a measure, an algorithm name.
+  stays(['The CI token now auto-refreshes, so no manual rotation.', "Keep the API key's SHA-256 out of logs.", 'The session token stays read-only for CI jobs.', 'Session token now 3600s', "the token's TTL-based expiry", "the secret's sha-256 is logged",
+    'Secrets are AES-256 encrypted at rest.', 'Passwords are argon2id hashed.', 'Tokens are SHA-256 hashed before storage.', 'API keys are base64-encoded.', 'The tokens are OAuth2 bearer tokens.', 'Passwords are bcrypt hashed.'], 'prose after a new link or in the plural rule');
+  cutsAll(['the token now Hunt3r!x9q', "the token's Hunt3r!x9q", 'the token stays Hunt3r!x9q', 'Passwords are Hunt3r!x9q and Summer24!', 'Secrets are Hunt3r!x9q, Summer24!'], ['Hunt3r!x9q', 'Summer24!'], 'a value after a new link or in the plural rule');
+  // 2: the adverb in the pw / pin / passcode rules, and after `password's`.
+  cutsAll(['my pin is now 4821', 'the PIN is still 4821', 'pin was just 4821', 'pin is now: 4821', 'pw is now Hunt3r!x9q', 'pwd is now Hunt3r!x9q', 'passcode is now 48213377', "password's now Hunt3r!x9q", "the password's still Hunt3r!x9q"], ['Hunt3r!x9q', '4821', '48213377'], 'a pin or password after a word');
+  stays(['my pin is now required', 'the pin is still wrong', "the password's now required", 'pw is now stored in vault'], 'prose after pin or pw and an adverb');
+  // 3: a list by `and`, `;`, or a YAML block.
+  cutsAll(['Passwords: Hunt3r9q and Summer24!', 'passwords: Hunt3r9q; Summer24!', 'passwords: Hunt3r9q, and Summer24!', 'passwords: Hunt3r9q or Summer24!', 'passwords:\n  - Hunt3r9q\n  - Summer24!', 'passwords:\r\n- Hunt3r9q\r\n- Summer24!\r\n', 'tokens:\n  - Hunt3r9q\n  - Summer24!\nother: 1'], ['Hunt3r9q', 'Summer24!'], 'a list of passwords');
+  ok(redact('passwords: Hunt3r9q and rotation') === 'passwords: [redacted] and rotation', 'a word after `and` with no digit or symbol is kept');
+  ok(redact('tokens:\n  - github\n  - gitlab') === 'tokens:\n  - github\n  - gitlab', 'a YAML list of plain names stays');
+  ok(redact('secrets:\n  - name: db\n  - Hunt3r9q') === 'secrets:\n  - name: db\n  - [redacted]', 'a YAML list item with a key is kept, a plain value is cut');
+  let uniq = 0;
+  const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
+  for (const unit of ['passwords: a1b2c3d4 and ', 'passwords: a1b2c3d4; ', 'passwords: a1b2c3d4 and a1b2c3d4, or ', 'passwords:\n- ', 'passwords:\n- a1b2c3d4\n', 'passwords:\n  - ', "password's now ", 'pin is now ', 'pw is now still ', 'Secrets are AES-256 ', 'tokens are base64-']) {
+    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
+  }
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);

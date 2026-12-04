@@ -36,6 +36,11 @@ const codes = (t, name = 'n.md') => findings(t, name).map((f) => `${f.code}:${f.
 // 2c. A key beside a real private span is named too: one finding per rule, each on its own line.
 { eq(findings(`<private>4821</private>\nx\n${KEY}\n`, 'n.md').map((x) => `${x.rule}:${x.line}`), ['private-span:1', 'secret:3'], 'a span and a key'); }
 
+// 2d. 1.8.4 (B21, B1, B20): an opener with no `>` is a private span (redact and PRIVATE already say so), and a password with a qualifier or a word before it is a secret.
+{ for (const t of ['DB login <private Hunt3r!x9q', 'DB login: <private reason="db"\nHunt3r!x9q']) eq(codes(note(t)), ['A01:private-span'], `an opener with no > is a span: ${JSON.stringify(t)}`);
+  for (const t of ['Password (prod): Hunt3r!x9q', 'the password is now Hunt3r!x9q', 'passwords: Hunt3r!x9q, Summer24!']) eq(codes(note(t)), ['A01:secret'], `a secret: ${JSON.stringify(t)}`);
+  eq(codes(note('Typing <private hides the whole turn.')), [], 'a sentence that names the opener is no finding'); }
+
 // 3. Hidden characters. CRLF, a BOM, a variation selector and a joined emoji are fine.
 { const fine = '﻿heart ❤️ and family \u{1F468}‍\u{1F469}‍\u{1F467}\r\nsecond line\rthird\r\n';
   eq(findings(fine, 'n.md'), [], 'CRLF, BOM and emoji sequences give no A02');
