@@ -1123,7 +1123,7 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   // 1: `changed my password from X to Y` where X is short or a phrase; the old secret when Y is a phrase.
   cuts(['changed my password from the default to Zz9!xq77', 'changed my password from abc to Zz9!xq77', 'changed the wifi password from the old one to Zz9!xq77', 'changed my password from Zz9!xq77 to the usual',
     'changed my password from 1234 to Zz9!xq77'], /Zz9!xq77/, 'a password change from a short or phrase value');
-  stays(['changed my password from the old one to a new one', 'changed the password from admin to hunter', 'changed the password from 1.2.3 to 1.2.4', 'changed my password from abc to xyz', 'set the password from now on to expire'], 'a password change of no secret');
+  stays(['changed the password from 8 to 12 characters', 'changed the minimum password from 8 to 12', 'changed my password from the old one to a new one', 'changed the password from admin to hunter', 'changed the password from 1.2.3 to 1.2.4', 'changed my password from abc to xyz', 'set the password from now on to expire'], 'a password change of no secret');
 
   // 2: a board or address word before the PIN is no longer a reason to keep it; only a postal word right before it (6 digits), or GPIO right before `pin`.
   cuts(['LED panel PIN 4821', 'LED panel PIN code 4821', 'my ESP32 alarm panel pin code 4821', 'the relay box pin code 4821', 'the sensor alarm pin number 7731', 'sensor pin number 4821', 'Arduino pin number 1000'], /\b(?:4821|7731|1000)\b/, 'a PIN after a board word');
