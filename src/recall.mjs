@@ -31,7 +31,8 @@ export const verRe = (t) => new RegExp(`(?<![\\p{L}\\p{N}.])v?${t.replaceAll('.'
 // A root of 5 letters or more matches at the start of a word (migrat: migrate, migration). A root of 3 or 4 letters from
 // s, es, ed, ing, ies or ied (and a 3-letter word as typed) matches only itself and those endings, so "log" finds logs, logged
 // and logging but not login, and "planned" finds plan but not planet. A 3-letter root needs a vowel and one of s, es, ed, ing, ies, ied.
-// A root from ies or ied also finds the y word (queries: query). A cut of ly leaves 5 letters or more (supply is not "supp"); ure may leave 4 (failure: fail).
+// A root from ies or ied also finds the y word (queries: query). A cut of ly leaves 5 letters or more (supply is not "supp"); ure may leave 4 (failure: fail), and
+// such a root is its forms (fail, failed, failing, failure, failures) like the others, not a word start: feature is not feather.
 // A final y or e is dropped only when an ending was cut, so "ready" is not "read". "-us" and "-is" words (status) keep their s.
 const EN_SUF = ['ational', 'ations', 'ation', 'ments', 'ment', 'ingly', 'ings', 'ing', 'edly', 'ies', 'ied', 'ures', 'ure', 'ed', 'es', 's', 'ly'];
 // Macedonian: articles, plurals and common verb endings; the stem stays 3 letters or more.
@@ -76,12 +77,14 @@ export const plain = (t) => t.length > 2 || /^[\p{scx=Han}\p{scx=Hiragana}\p{scx
 // A short English root (see stem()) is a whole word with its endings instead; `w` is the word as typed.
 export const starts = (t, w = t) => {
   const [r, f, d] = /^[a-z]+$/.test(w) ? cutEn(w) : [], B = `(?<!${NC}[\\p{L}\\p{N}])`;
-  if (!r || r.length > 4 || !(f ? INFL.has(f) : r.length === 3)) {
+  const ure = f === 'ure' || f === 'ures';   // a 4-letter root cut from -ure(s) is a root of its forms too: feature is not feather
+  if (!r || r.length > 4 || !(f ? INFL.has(f) || ure : r.length === 3)) {
     // An uncut consonant + y word also finds its plural and past: library, libraries; story, stories (not store).
     const y = !f && /[^aeiou]y$/.test(t) ? `|${t.slice(0, -1)}i(?:es|ed)` : '';
     return new RegExp(`${B}(?:${t}${y})`, 'gu');
   }
   const l = r.at(-1), o = [`e?(?:s|es|d|ed|ing|ings|ies|ied|${l}ed|${l}ing|${l}ings)`];
+  if (ure) o.push('ures?');
   if (f === 'ies' || f === 'ied') o.push('y');   // queries: query
   if (!d && !(f === 'ed' && r.endsWith('e'))) o.push(['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
   return new RegExp(`${B}(?:${w}|${r}(?:${o.join('|')}))(?!${NC}[\\p{L}\\p{N}])`, 'gu');
