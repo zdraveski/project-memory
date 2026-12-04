@@ -5,7 +5,7 @@
 import { mkdirSync, existsSync, readdirSync, readFileSync, statSync, unlinkSync, openSync, fstatSync, closeSync } from 'node:fs';
 import { join, basename, dirname } from 'node:path';
 import { isUtf8 } from 'node:buffer';
-import { clip } from './text.mjs';
+import { clip, keep } from './text.mjs';
 import { tag, unsay } from './handoff-log.mjs';
 import { text, readTail, readHead, openFile, records, chunk, markFrom, userText, FORGETS, turns, TAIL, NUDGE_TAG, promptBefore, BLOCK } from './transcript.mjs';
 import { PRIVATE, hushed, isHushed, isQuiet, QUIET, FORGOTTEN, forgotten, forgottenIn, listForgotten, OFF, unreadable, wasOff } from './privacy.mjs';
@@ -81,10 +81,11 @@ export function entryOf(turn, transcriptPath, when = local()) {
   const s = tag(basename(transcriptPath, '.jsonl'));
   // Every command: a forget among a turn's first ones counts.
   const forgets = turn.ran.some((c) => FORGETS.test(c));
-  const quiet = forgets || PRIVATE.test(userText(turn));
+  // A helper's report (`report`) is the model's text, not the user's: the parent's own privacy is checked before it is saved (subagent()).
+  const quiet = forgets || (!turn.report && PRIVATE.test(userText(turn)));
   // Past the cap the newest commands stay (a git push is the last thing a turn did), the earlier ones are counted.
   let room = 50000;
-  const cmds = quiet ? [] : turn.ran.map((c) => clip(c, J_RAN));
+  const cmds = quiet ? [] : turn.ran.map((c) => keep(c, J_RAN));
   let from = cmds.length;
   while (from > 0 && (room -= cmds[from - 1].length) >= 0) from--;
   const ran = quiet ? [] : [...(from ? [`[${from} earlier command${from > 1 ? 's' : ''} not kept]`] : []), ...cmds.slice(from)];
@@ -98,20 +99,23 @@ export function entryOf(turn, transcriptPath, when = local()) {
     asked: forgets ? '[private]' : clip(turn.ask + (!quiet && turn.picked?.length ? ` Picked: ${turn.picked.join('; ')}` : ''), J_TEXT),
     // All the turn's text; past the cap the start and the end stay, with the middle counted (answer()).
     answered: quiet ? '[private]' : answer(turn.said || turn.did),
-    changed: quiet ? [] : turn.changed.map((p) => clip(rel(p, turn.cwd), J_PATH)),
+    changed: quiet ? [] : turn.changed.map((p) => keep(rel(p, turn.cwd), J_PATH)),
     ran,
   };
 }
 
-// shortcut: files joined by ", " and commands by " · " -- one containing its
-// separator reads back as two; upgrade if a search ever needs them whole.
+// Files are joined by ", " and commands by " · ". An item holding its separator gets a backslash put into it (",\ "); one already
+// holding a comma, backslashes and a blank gets one more, so `items` reads each item back as written. An item's end counts: a separator follows it.
+const sepRe = (sep, back) => new RegExp(sep[0] + (back ? '\\\\' : '') + '(\\\\*)' + sep.slice(1), 'g');
+const joined = (xs, sep) => xs.map((x) => (x + ' ').replace(sepRe(sep), (_, b) => sep[0] + '\\' + b + sep.slice(1)).slice(0, -1)).join(sep);
+const items = (v, sep) => v.split(sep).map((x) => (x + ' ').replace(sepRe(sep, true), (_, b) => sep[0] + b + sep.slice(1)).slice(0, -1));
 export const render = (e) => [
   `<!-- j:${e.key} t:${e.t} d:${day(e.at)} -->`,
   `## ${e.at.slice(11)} · conversation ${e.s}${e.branch ? ` · branch ${e.branch}` : ''}`,
   `**Asked:** ${e.asked}`,
   `**Answered:** ${e.answered}`,
-  ...(e.changed.length ? [`**Changed:** ${e.changed.join(', ')}`] : []),
-  ...(e.ran.length ? [`**Ran:** ${e.ran.join(' · ')}`] : []),
+  ...(e.changed.length ? [`**Changed:** ${joined(e.changed, ', ')}`] : []),
+  ...(e.ran.length ? [`**Ran:** ${joined(e.ran, ' · ')}`] : []),
 ].join('\n');
 
 // An entry is its marker and the field lines under it. A blank line keeps it
@@ -137,7 +141,7 @@ export function parseDay(text) {
       last = at;
       const [, k, v] = f;
       if (k === 'Asked') e.asked = v; else if (k === 'Answered') e.answered = v;
-      else if (k === 'Changed') e.changed = v ? v.split(', ') : []; else e.ran = v ? v.split(' · ') : [];
+      else if (k === 'Changed') e.changed = v ? items(v, ', ') : []; else e.ran = v ? items(v, ' · ') : [];
     } else { e = null; const up = entries.at(-1); (up ? (up.after ??= []) : prose).push(line); }
   }
   for (const x of entries) if (x.after) x.after = x.after.join('\n').trim();
@@ -284,7 +288,7 @@ export function subagent(input, { held = false, at: when } = {}) {
       // Past the cap of a reply, the start and the end stay: the end usually holds the result. 30,000 + 19,900 + the mark stay under J_TEXT.
       const all = clip(report, Infinity), rep = all.length <= J_TEXT ? all : headTail(all, 30000, 19900);
       const n = record(dir, tp, [{ at: when ?? local(), id: `subagent-${String(id ?? '').replace(/[^\w-]/g, '').slice(0, 64) || keyed(rep, 12)}`, ask: `Subagent ${clip(type, 80)}: ${clip(ask, 500)}`.replace(/: $/, ''),
-        raw: rep, said: rep, did: rep, changed, ran: [], cwd: input.cwd }]);
+        raw: rep, said: rep, did: rep, changed, ran: [], cwd: input.cwd, report: true }]);
       T.mark('write');
       return n > 0;
     };
