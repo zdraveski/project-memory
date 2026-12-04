@@ -149,6 +149,11 @@ ok(codes(store([A, B], { files: { 'handoff.md': 'no front matter here', 'journal
   const f = structure(d);
   ok(f.map((x) => x.code).join() === 'N10,N10' && f[0].text === 'the lesson alpha.md is not shown: its text reads like an instruction to the model ("Ignore all previous instructions")' && f[1].text === 'the lesson beta.md is not shown: retired (broken 3)', `N10 (got ${JSON.stringify(f)})`);
 }
+// G62: a lesson retired under an older text of its note is shown again, so it is not reported as retired
+{
+  const d = store([['delta', 'Plain good lesson text', 'applies_to: [src/]\n']], { files: { '.lessons.json': JSON.stringify({ v: 1, notes: { 'delta.md': { rev: 'ab', retired: 'broken 3' } }, errors: {} }) } });
+  ok(structure(d).length === 0, `N10: a note edited since its retirement is no longer retired (got ${JSON.stringify(structure(d))})`);
+}
 // N11: MEMORY.md over its budget
 {
   const d = store([A], { index: `- [alpha](alpha.md) — ${'x'.repeat(BUDGET)}\n` });
