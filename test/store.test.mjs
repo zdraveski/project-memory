@@ -11,7 +11,7 @@ import { createHmac } from 'node:crypto';
 import { tool, tempHome, slug, fastClock } from './harness.mjs';
 
 const { home, env } = tempHome('store-test-');
-const { storeOf, withLock, replaceIfUnchanged, sharedStore, isShared, budgetOf, local, front, frontEnd, isIndex, reason, allStores, pointerLine, POINTER, inProjects, transcriptKey, listOf, opener, same, sleep, lockBudget, sweepTemps, appendCapped, keyed, offSince, tag, indexLines, eolOf, wraps, archiveLine, emptyArchive, mark, unmark } = await import('../src/store.mjs'), { gitWhy } = await import('../src/snapshot.mjs'), { wasOff, OFF_PERIODS } = await import('../src/privacy.mjs');
+const { storeOf, withLock, replaceIfUnchanged, sharedStore, isShared, budgetOf, local, front, frontEnd, isIndex, reason, allStores, pointerLine, POINTER, inProjects, transcriptKey, listOf, opener, same, sleep, lockBudget, sweepTemps, appendCapped, pathKey, keyed, offSince, tag, indexLines, eolOf, wraps, archiveLine, emptyArchive, mark, unmark } = await import('../src/store.mjs'), { gitWhy } = await import('../src/snapshot.mjs'), { wasOff, OFF_PERIODS } = await import('../src/privacy.mjs');
 // A test that sets TZ puts back this: assigning, because deleting TZ leaves the zone on the last one set (Node 24 on Windows).
 const TZ0 = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 let checks = 0;
@@ -673,6 +673,16 @@ ok(gitWhy({ code: 'ENOENT', syscall: 'unlink', message: "ENOENT: no such file or
   // 1.8.1: macOS folds case like Windows (foldCase), so two paths in another case are one folder there.
   setPlatform('darwin');
   try { ok(same(join(home, 'Aa'), join(home, 'aA')), 'macOS: two paths in another case are one folder'); } finally { setPlatform(was); }
+  // 1.8.2 (S13): pathKey folds where foldCase does, so a folder spelt in two cases is one key on macOS too. Keys are only compared
+  // in memory (Sets, ===), never written, so the fold orphans no data.
+  for (const [plat, folds] of [['darwin', true], ['win32', true], ['linux', false]]) {
+    setPlatform(plat);
+    try {
+      ok((pathKey('-Users-Foo-proj/sess') === pathKey('-Users-foo-proj/sess')) === folds, `${plat}: two spellings of one folder are ${folds ? 'one key' : 'two keys'}`);
+      ok(pathKey('-Users-Foo-proj/sess') === (folds ? '-users-foo-proj/sess' : '-Users-Foo-proj/sess'), `${plat}: a mixed-case key`);
+      ok(pathKey('-users-foo-proj/sess') === '-users-foo-proj/sess', `${plat}: a lower-case key (as 1.8.1 holds it) is unchanged`);
+    } finally { setPlatform(was); }
+  }
 
   // sleep() waits.
   { const t0 = Date.now(); sleep(80); ok(Date.now() - t0 >= 60, `sleep(80) sleeps (${Date.now() - t0} ms)`); }
