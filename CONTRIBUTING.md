@@ -71,7 +71,7 @@ a compaction still carries; it exits 1 if one is lost) on every pull request int
 and on every push to `master`, in four test jobs (and Linux once more in New York time). CI runs no fuzz or lints: those tools are for a bug hunt by hand.
 Linux with Node 22, Windows with Node 22 and 24, and macOS with Node 26. A draft pull request, and one into another
 branch (a group pull request into `patch-X.Y.Z`), runs only the `dco` check, so the matrix, macOS included,
-runs once per release. A pull request moved from `patch-X.Y.Z` to `master` starts no run until a push or a close and reopen. A pull request
+runs once per release. A pull request
 can't merge until the Linux 22, Windows 24 and macOS 26 jobs and the dco check pass (Windows 22, the oldest Node the README promises, is not required). Each job's log on GitHub shows the same lines as a run here.
 
 Beyond the suites:
