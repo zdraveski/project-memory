@@ -4,7 +4,9 @@ on:
   # A pull request's own run covers its branch; a push to a branch ran the same tests twice.
   push:
     branches: [master]
+  # ready_for_review: the release pull request is made as a draft, so its one full run starts when `release.mjs ready` takes it out of draft.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # A newer push to the same branch makes an older run pointless.
 concurrency:
@@ -17,7 +19,11 @@ permissions:
   contents: read
 
 jobs:
+  # The matrix runs once per release, on the release pull request (base master, not a draft) and on the push to master. A draft
+  # and a group pull request into patch-X.Y.Z (base not master) skip it: dco still checks them. The macOS row is part of that
+  # matrix, so it runs only there too.
   test:
+    if: github.event_name != 'pull_request' || (github.base_ref == 'master' && !github.event.pull_request.draft)
     strategy:
       fail-fast: false
       matrix:
