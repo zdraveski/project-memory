@@ -21,7 +21,7 @@ import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
 import { srcFiles, pluginFiles, plan, pool, isTimed, sourceSuites, testsOf } from './suites.mjs';
 import { decide } from './pretested.mjs';
-import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun } from './release.mjs';
+import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, prVerdict, deployNow, groupMerge } from './release.mjs';
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
@@ -107,8 +107,25 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.deepEqual(missingAssets(['project-memory-v1.6.6.zip', 'SHA256SUMS'], 'v1.6.6'), ['project-memory-v1.6.6.tar.gz']);
   assert.deepEqual(missingAssets(['project-memory-v1.6.6.tar.gz', 'project-memory-v1.6.6.zip', 'SHA256SUMS'], 'v1.6.6'), []);
   const job = (name, conclusion) => ({ name, conclusion, databaseId: name.length });
-  assert.deepEqual(toRerun([job('test (ubuntu-latest, 22)', 'success'), job('assets-early / attach', 'failure')]), { rerun: [job('assets-early / attach', 'failure')], red: [] });
-  assert.deepEqual(toRerun([job('test (macos-latest, 26)', 'failure'), job('publish / publish', 'skipped')]), { rerun: [], red: ['test (macos-latest, 26)'] });
+  assert.deepEqual(toRerun([job('test (ubuntu-latest, 22)', 'success'), job('assets-early / attach', 'failure')]), { rerun: [job('assets-early / attach', 'failure')], red: [], lost: [] });
+  assert.deepEqual(toRerun([job('test (macos-latest, 26)', 'failure'), job('publish / publish', 'skipped')]), { rerun: [], red: ['test (macos-latest, 26)'], lost: [] });
+  // A job cancelled with "not acquired by Runner" never started: not a red test, and the rerun command is offered.
+  assert.equal(notAcquired([{ message: 'The job was not acquired by Runner of type hosted even after multiple attempts' }]), true);
+  assert.equal(notAcquired([{ message: 'The operation was canceled.' }]), false);
+  assert.equal(notAcquired(undefined), false);
+  const mac = job('test (macos-latest, 26)', 'cancelled');
+  assert.deepEqual(toRerun([mac, job('test (ubuntu-latest, 22)', 'success')], [mac.databaseId]), { rerun: [], red: [], lost: [mac.name] });
+  assert.deepEqual(toRerun([mac], []), { rerun: [], red: [mac.name], lost: [] });
+  // after: the pull request's run stands in for master's only when pretested says so and the release has its files.
+  assert.deepEqual(prVerdict('pretested: test run 7 passed on the same tree'), { ok: true, why: 'pretested: test run 7 passed on the same tree' });
+  assert.equal(prVerdict("not pretested: the merge's tree is not the branch's").ok, false);
+  assert.equal(prVerdict('').ok, false);
+  assert.equal(deployNow({ ok: true }, []), true);
+  assert.equal(deployNow({ ok: true }, ['SHA256SUMS']), false);
+  assert.equal(deployNow({ ok: false }, []), false);
+  // start: the merge command for group pull requests, never --auto.
+  assert.match(groupMerge('1.8.3'), /gh pr checks N --watch && gh pr merge N --merge/);
+  assert.match(groupMerge('1.8.3'), /dco only/);
 }
 // The suites' order: biggest first in a pool a core narrower than the machine, the timed files after, alone; never no pool at all.
 assert.deepEqual(plan([{ file: 'a.test.mjs', size: 1 }, { file: 'b-timed.test.mjs', size: 9 }, { file: 'c.test.mjs', size: 5 }, { file: 'd-timed.test.mjs', size: 2 }], 4),
