@@ -465,6 +465,11 @@ ok(sh().failures === 0 && sh().lastOk, 'and a good one resets the count');
     { const old = new Date(Date.now() - 40_000); utimesSync(join(mem, '.tidy-running'), old, old); }
     r = await swap('node:child_process', 'spawn', fake, () => stopAs('Stop'));
     ok(r.status === 0 && spawned.length === 1, `a child marker 40 s old still blocks a second child (got ${spawned.length})`);
+    // 1.8.5 (B15): a marker dated in the future (the clock was set back) is a killed child's too, as staleLock and busy() read it.
+    { const fut = new Date(Date.now() + 3600_000); utimesSync(join(mem, '.tidy-running'), fut, fut); }
+    r = await swap('node:child_process', 'spawn', fake, () => stopAs('Stop'));
+    ok(r.status === 0 && spawned.length === 2 && readFileSync(join(mem, '.tidy-running'), 'utf8') === spawned[1][2].env.PROJECT_MEMORY_TIDY_ID,
+      `a marker dated 1 h in the future is replaced and the next Stop starts a child (got ${spawned.length})`);
     r = await call(['--tidy', mem]);
     ok(!existsSync(join(mem, '.tidy-running')), 'the child removes its marker when it ends');
     ok(r.status === 0 && commits() === n + 1 && tracked().includes('proj-one/memory/bg-one.md') && readFileSync(join(mem, 'MEMORY.md'), 'utf8').includes('bg-one.md') &&
