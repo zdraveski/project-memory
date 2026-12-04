@@ -9,6 +9,14 @@ project, or when the hooks may not be running.
 | `promote <memory>` | a lesson holds in every project (how the user works, a tool installed machine-wide): moves it, and its index line, to the shared store, where every project's startup prints it. Ask the user first. It leaves its project, so its `[[links]]` to that project's memories stop resolving: trim project-only details first. It refuses a note that holds a key, token or password; `--force` moves it anyway, so use it only if the user says so |
 | `doctor` | the hooks may not be running: the install, the deployed copy, the Stop hook (and whether it runs twice per reply), the enforce hook (it fails open, so this line is the only sign it broke), locks, git. It reads only two settings from settings.json, `autoMemoryEnabled` and `autoMemoryDirectory`, and never prints what the file holds |
 
+The snapshots hold the top-level `*.md` files of each memory folder and the
+journal's finished days. They leave out `handoff.md` and today's journal day,
+which change at every reply and may hold what the user marked private: if
+`handoff.md` was edited badly, `handoff.md.prev` (a copy made at the day's
+first reply) is the fallback, and today's journal day can be rebuilt from the
+transcript while Claude Code still keeps it. Files in other subfolders are not
+snapshotted.
+
 After `restore` or `promote`, say what changed on disk. A lesson learned in
 another project is promoted with `--store ~/.claude/projects/<project>/memory`
 (options: [search.md](search.md)).

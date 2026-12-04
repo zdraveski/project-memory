@@ -502,7 +502,7 @@ function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap
     const running = join(handTo, '.tidy-running');
     // Created with `wx`, so of two Stops at the same moment one wins; a stale one is removed first. The child gets the marker's
     // id and removes only a marker that holds it: one that ended first left the marker of the child still running.
-    try { if (Date.now() - statSync(running).mtimeMs < 2 * gitWait + 10_000) return 0; else unlinkSync(running); } catch {}
+    try { if (Math.abs(Date.now() - statSync(running).mtimeMs) < 2 * gitWait + 10_000) return 0; else unlinkSync(running); } catch {}
     const id = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
     try { writeFileSync(running, id, { flag: 'wx' }); } catch (e) { if (e.code === 'EEXIST') return 0; }
     try {
