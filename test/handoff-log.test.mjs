@@ -2802,7 +2802,22 @@ require('node:module').syncBuiltinESMExports();
     const dG = store('C:\hl-A-sfail2'), tr2 = join(dG, 't.jsonl');
     writeFileSync(tr2, lines(user('only look', { ts: '2026-09-12T08:00:00Z' }), rec('assistant', [{ type: 'tool_use', id: 'u1', name: 'Read', input: { file_path: '/w/a' } }])));
     handoff({ cwd: 'C:\hl-A-sfail2', transcript_path: tr2, session_id: 'sfailse2', hook_event_name: 'StopFailure' });
-    ok(!existsSync(join(dG, 'handoff.md')) || !/only look/.test(sectionOfFile(dG)), 'and a StopFailure with no edits and no commands saves nothing');
+    // 1.8.3 G02: a failed turn is saved with its ask even when it ran no command and changed no file.
+    ok(existsSync(join(dG, 'handoff.md')) && /only look/.test(sectionOfFile(dG)) && /stopped before a reply/.test(sectionOfFile(dG)), 'and a StopFailure with no edits and no commands is saved too, with its ask');
+    const dH = store('C:\hl-A-sfail3'), tr3 = join(dH, 't.jsonl');
+    writeFileSync(tr3, lines(user('just a question about kumquats', { ts: '2026-09-12T08:00:00Z' }), rec('assistant', [{ type: 'text', text: 'API Error: rate limit' }], { ts: '2026-09-12T08:00:05Z', isApiErrorMessage: true, message: { model: '<synthetic>', content: [{ type: 'text', text: 'API Error: rate limit' }] } })));
+    handoff({ cwd: 'C:\hl-A-sfail3', transcript_path: tr3, session_id: 'sfailse3', hook_event_name: 'Stop' });
+    ok(/just a question about kumquats/.test(sectionOfFile(dH)) && /stopped before a reply/.test(sectionOfFile(dH)) && !/rate limit/.test(sectionOfFile(dH)), 'a question-only turn whose transcript ends in an API error record is saved, without the error text');
+  }
+  // 1.8.3 G42: a `claude -p` session (entrypoint "sdk-cli") is saved nowhere; the same turns typed (entrypoint "cli") are.
+  {
+    const dP = store('C:\hl-A-sdk'), trP = join(dP, 't.jsonl'), dQ = store('C:\hl-A-cli'), trQ = join(dQ, 't.jsonl');
+    const pair = (e) => lines(user('scripted ask about pomelos', { ts: '2026-09-12T08:00:00Z', entrypoint: e }), asst('scripted pomelo reply', { ts: '2026-09-12T08:00:05Z', entrypoint: e }));
+    writeFileSync(trP, pair('sdk-cli')); writeFileSync(trQ, pair('cli'));
+    handoff({ cwd: 'C:\hl-A-sdk', transcript_path: trP, session_id: 'sdksess1', hook_event_name: 'Stop', last_assistant_message: 'scripted pomelo reply' });
+    handoff({ cwd: 'C:\hl-A-cli', transcript_path: trQ, session_id: 'clisess1', hook_event_name: 'Stop', last_assistant_message: 'scripted pomelo reply' });
+    ok(!existsSync(join(dP, 'handoff.md')) || !/pomelo/.test(readFileSync(join(dP, 'handoff.md'), 'utf8')), 'a claude -p session writes nothing to handoff.md');
+    ok(/pomelo/.test(sectionOfFile(dQ)), 'the same turns of an interactive session are written');
   }
 
   // Forget takes out the exchange it names from this session's entries, and only that one.

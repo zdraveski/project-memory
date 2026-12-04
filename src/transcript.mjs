@@ -379,7 +379,8 @@ export function turns(tail, { sidechain = false } = {}) {
   // A turn with edits or commands but no reply (Escape, an API error) is still saved: what it changed is true.
   // A refused call is nulled in ran/base/ids (indexes stay put for `look`) and filtered out once at the end.
   const look = new WeakMap(), slot = (p) => look.get(p) ?? look.set(p, { id: new Map(), cmd: new Map() }).get(p);
-  const keep = (p) => { if (p && !p.frozen && (p.changed.length || p.ran.some((c) => c !== null)) && out[out.length - 1] !== p) { p.did ||= '[stopped before a reply]'; out.push(p); } };
+  // `failed`: the turn ended in an API error (1.8.3 G02), so it is kept with its ask though it ran and changed nothing.
+  const keep = (p, failed = false) => { if (p && !p.frozen && (failed || p.changed.length || p.ran.some((c) => c !== null)) && out[out.length - 1] !== p) { p.did ||= '[stopped before a reply]'; out.push(p); } };
   // Not a record whose first key is a type nothing here reads (api-request-blob: 7 of 32 MB), and not a subagent's record
   // (isSidechain), as a Claude Code version wrote them into its conversation's transcript: neither the user's words nor the
   // conversation's reply, and a tag it quotes marks nothing (e2e audit, 2026-11-01).
@@ -421,7 +422,7 @@ export function turns(tail, { sidechain = false } = {}) {
     // private tags. Written normalized, `…` and CJK punctuation became ASCII,
     // and every entry an older version wrote was added again beside it.
     // An API error is written as an assistant record of the model "<synthetic>": no reply, so no text of ours.
-    if (r.type === 'assistant' && r.message?.model === '<synthetic>') { keep(pending); continue; }
+    if (r.type === 'assistant' && r.message?.model === '<synthetic>') { keep(pending, r.isApiErrorMessage === true || /^API Error/.test(text(r).trim())); continue; }
     const t = text(r).trim(), n = r.type === 'user' ? norm(t) : '', told = heard(r);   // n only for a user record: nothing else reads it
     // A pick answering a question that asks for a secret is redacted like a typed answer (BARE); `said` is still the question.
     if (pending && !pending.frozen && heard.picks.length) pending.picked.push(...heard.picks.map(([q, p]) => (BARE(p, q) ? '[redacted]' : p)));
@@ -470,7 +471,9 @@ export function turns(tail, { sidechain = false } = {}) {
     // A message queued before a private ask was answered: that answer is to both, and may repeat the private text, so it is not this turn's either.
     const inherit = !!q && !!pending && !pending.did && PRIVATE.test(userText(pending));
     if (ask) { pending = { at: local(r.timestamp), ms: Date.parse(r.timestamp), ask, raw: unwrap(n), queued: !!q, did: '', changed: [], ran: [], base: [], ids: [], edits: new Map(), said: '', picked: [],
-      id: r.uuid || '', branch: r.gitBranch && r.gitBranch !== 'HEAD' ? r.gitBranch : '', cwd: r.cwd || '', ...(inherit && { frozen: true }) }; opened.push(pending); }
+      id: r.uuid || '', branch: r.gitBranch && r.gitBranch !== 'HEAD' ? r.gitBranch : '', cwd: r.cwd || '', ...(inherit && { frozen: true }),
+      // A scripted session (`claude -p`): Claude Code writes entrypoint "sdk-cli" on its records, "cli" on a typed one (1.8.3 G42).
+      ...(r.entrypoint === 'sdk-cli' && { headless: true }) }; opened.push(pending); }
     // A nudge, or a private message that is no ask: the answer after it is not
     // this turn's, and it is not saved.
     // Not a skill's body (isMeta, opens "Base directory for this skill:"): it names <private> in its own text, and froze the turn

@@ -927,5 +927,28 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(endedOf(u('go'), a('done'), queued('<private></private>'), a([use('t3', 'Bash', { command: 'ls' })], 'tool_use')) === true, 'a frozen turn keeps what it had');
 }
 
+// 1.8.3 G02: a turn that only ended in an API error (a <synthetic> record) is kept, ask and all, though it ran and changed nothing.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const err = (msg) => ({ type: 'assistant', uuid: 'err', timestamp: stamp(), isApiErrorMessage: true, message: { role: 'assistant', model: '<synthetic>', content: [txt(msg)], stop_reason: 'stop_sequence' } });
+  let got = turns(text(u('what is a kumquat?'), err('API Error: rate limit')));
+  ok(got.length === 1 && got[0].ask === 'what is a kumquat?' && got[0].did === '[stopped before a reply]' && !/API Error/.test(got[0].said + got[0].did), `a question-only turn that ends in an API error is kept (got ${JSON.stringify(got)})`);
+  got = turns(text(u('first'), a('first reply'), u('second'), err('API Error: overloaded')));
+  ok(got.length === 2 && got[1].ask === 'second' && got[1].did === '[stopped before a reply]', 'and so is the turn after a finished one');
+  got = turns(text(u('hello'), a('hi'), err('API Error: late')));
+  ok(got.length === 1 && got[0].did === 'hi', 'a turn with its reply is listed once, with the reply');
+  got = turns(text(u('stop me'), u('[Request interrupted by user]')));
+  ok(got.length === 0, 'an interrupt with no work is still not saved');
+}
+
+// 1.8.3 G42: a turn of a `claude -p` session (entrypoint "sdk-cli" on its records) is flagged headless; an interactive one is not.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const sdk = turns(text(u('scripted ask', { entrypoint: 'sdk-cli' }), a('scripted reply', 'end_turn', { entrypoint: 'sdk-cli' })));
+  ok(sdk.length === 1 && sdk[0].headless === true, `a turn from an sdk-cli session is headless (got ${JSON.stringify(sdk[0])})`);
+  const cli = turns(text(u('typed ask', { entrypoint: 'cli' }), a('typed reply')));
+  ok(cli.length === 1 && !('headless' in cli[0]), 'an interactive turn is not');
+}
+
 rmSync(home, { recursive: true, force: true });
 console.log(`transcript.test.mjs: ${checks} checks passed`);

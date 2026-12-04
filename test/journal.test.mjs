@@ -853,6 +853,63 @@ const due = (d) => looked(d, Date.now() - 3600e3);
   ok(asks(d).join() === 'the main ask' && !listed(d).some((l) => l.includes('agent-')), `a subagent's own transcript is not imported (got ${asks(d)}; ${listed(d)})`);
 }
 {
+  // 1.8.3 G38: a helper killed or interrupted never ran SubagentStop. Its transcript, in <session>/subagents/, is read by the next
+  // backfill: its last handback else its last text is saved once, redacted; one the live path saved is not saved again.
+  const [r, d] = repo('killed'), me = sid('m'), subs = join(projects, slug(r), me, 'subagents');
+  const main = old(r, me, 30, ['the main ask']);
+  mkdirSync(subs, { recursive: true });
+  const side = (type, content, ts) => JSON.stringify({ type, isSidechain: true, uuid: `s${++uuid}`, timestamp: ts, cwd: r, message: { role: type, content } });
+  const helper = (id, lines, h, type) => {
+    const p = join(subs, `agent-${id}.jsonl`);
+    writeFileSync(p, lines.join('\n') + '\n');
+    if (type) writeFileSync(join(subs, `agent-${id}.meta.json`), JSON.stringify({ agentType: type }));
+    utimesSync(p, ago(h), ago(h));
+    return p;
+  };
+  const task = (t) => side('user', t, '2026-09-01T10:00:10Z');
+  // Killed mid-work: no handback, the last text it wrote is the report. A secret in it is redacted.
+  helper('kill1', [task('Hunt the okapi leak\nin detail'), side('assistant', [{ type: 'text', text: `Found a partial okapi trail. ${stripe('sk', 'live')}` }], '2026-09-01T10:00:20Z'),
+    side('assistant', [{ type: 'tool_use', id: 'x1', name: 'Read', input: { file_path: '/a' } }], '2026-09-01T10:00:30Z')], 5, 'Explore');
+  // Handback sent but SubagentStop never delivered: the handback is the report, not the text before it.
+  helper('kill2', [task('Check the tapir cache'), side('assistant', [{ type: 'text', text: 'working on it' }], '2026-09-01T10:00:20Z'),
+    side('assistant', [{ type: 'tool_use', id: 'h1', name: 'SubagentHandback', input: { message: 'tapir cache is clean' } }], '2026-09-01T10:00:30Z')], 5);
+  // Saved by the live path already: no second entry. Still running (written a minute ago): left alone.
+  const live = helper('live1', [task('Count the lemurs'), side('assistant', [{ type: 'tool_use', id: 'h2', name: 'SubagentHandback', input: { message: 'nine lemurs counted' } }], '2026-09-01T10:00:30Z')], 5, 'Explore');
+  ok(subagent({ agent_type: 'Explore', agent_id: 'live1', agent_transcript_path: live, transcript_path: main, cwd: r }) === true, 'the live path saves a helper that finished');
+  helper('run1', [task('Still working on pangolins'), side('assistant', [{ type: 'text', text: 'pangolin notes so far' }], '2026-09-01T10:00:20Z')], 0.01, 'Explore');
+  const helpers = () => asks(d).filter((a) => a.startsWith('Subagent'));
+  due(d); fill(d);
+  const saved = days(d).flatMap((x) => parseDay(readFileSync(dayFile(d, x), 'utf8')).entries).filter((e) => e.asked.startsWith('Subagent'));
+  const by = (w) => saved.filter((e) => e.asked.includes(w));
+  ok(by('okapi').length === 1 && by('okapi')[0].asked === 'Subagent Explore: Hunt the okapi leak' && /partial okapi trail/.test(by('okapi')[0].answered) && !by('okapi')[0].answered.includes(stripe('sk', 'live')),
+    `a killed helper's last text is saved, redacted (got ${JSON.stringify(helpers())})`);
+  ok(by('tapir').length === 1 && by('tapir')[0].answered === 'tapir cache is clean', `a helper that sent its handback is saved with the handback (got ${JSON.stringify(by('tapir'))})`);
+  ok(by('lemurs').length === 1 && saved.length === 3 && !helpers().some((a) => /pangolin/.test(a)), `one the live path saved is not saved again, one still running is left (got ${JSON.stringify(helpers())})`);
+  const text = () => days(d).map((x) => readFileSync(dayFile(d, x), 'utf8')).join() + listed(d).join();
+  due(d); const before = text(); fill(d);
+  ok(text() === before, 'the next look saves nothing more of them');
+  // The conversation it belongs to is private: its helpers' reports are not saved, as at the live path.
+  const [r2, d2] = repo('killedpriv'), pm = sid('p');
+  const pp = join(projects, slug(r2), `${pm}.jsonl`);
+  mkdirSync(join(projects, slug(r2), pm, 'subagents'), { recursive: true });
+  writeFileSync(pp, [rec('user', pm, '2026-09-01T10:00:00Z', '<private>the vault</private> check it', r2), rec('assistant', pm, '2026-09-01T10:00:30Z', 'ok', r2)].join('\n') + '\n');
+  utimesSync(pp, ago(30), ago(30));
+  const hp = join(projects, slug(r2), pm, 'subagents', 'agent-pk1.jsonl');
+  writeFileSync(hp, [side('user', 'Open the vault', '2026-09-01T10:00:10Z'), side('assistant', [{ type: 'text', text: 'the vault holds quetzal' }], '2026-09-01T10:00:20Z')].join('\n') + '\n');
+  utimesSync(hp, ago(5), ago(5));
+  fill(d2);
+  ok(!JSON.stringify(days(d2).map((x) => readFileSync(dayFile(d2, x), 'utf8'))).includes('quetzal'), "a private turn's helper report is not saved by a look");
+}
+{
+  // 1.8.3 G42: a `claude -p` conversation (entrypoint "sdk-cli") is not journaled, by a look or a Stop; a typed one is.
+  const [r, d] = repo('headless');
+  const mk = (c, e) => { const p = join(projects, slug(r), `${sid(c)}.jsonl`); writeFileSync(p, [rec('user', sid(c), '2026-09-01T10:00:00Z', `ask of ${e}`, r), rec('assistant', sid(c), '2026-09-01T10:00:30Z', `reply of ${e}`, r)].map((l) => l.replace('{', `{"entrypoint":"${e}",`)).join('\n') + '\n'); utimesSync(p, ago(30), ago(30)); };
+  mkdirSync(join(projects, slug(r)), { recursive: true });
+  mk('a', 'sdk-cli'); mk('b', 'cli');
+  fill(d);
+  ok(asks(d).join() === 'ask of cli', `a look imports the typed conversation and not the scripted one (got ${asks(d)})`);
+}
+{
   // Between looks the list is not even read: its length costs an idle Stop nothing.
   const [r, d] = repo('idle'), list = join(d, 'journal', '.imported'), failed = join(d, 'journal', '.failed');
   old(r, sid('a'), 30, ['idle']);
