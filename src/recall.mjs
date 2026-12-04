@@ -31,7 +31,7 @@ export const verRe = (t) => new RegExp(`(?<![\\p{L}\\p{N}.])v?${t.replaceAll('.'
 // A root of 5 letters or more matches at the start of a word (migrat: migrate, migration). A root of 3 or 4 letters from
 // s, es, ed, ing, ies or ied (and a 3-letter word as typed) matches only itself and those endings, so "log" finds logs, logged
 // and logging but not login, and "planned" finds plan but not planet. A 3-letter root needs a vowel and one of s, es, ed, ing, ies, ied.
-// A root from ies or ied also finds the y word (queries: query). A cut of ly or ure leaves 5 letters or more (supply is not "supp").
+// A root from ies or ied also finds the y word (queries: query). A cut of ly leaves 5 letters or more (supply is not "supp"); ure may leave 4 (failure: fail).
 // A final y or e is dropped only when an ending was cut, so "ready" is not "read". "-us" and "-is" words (status) keep their s.
 const EN_SUF = ['ational', 'ations', 'ation', 'ments', 'ment', 'ingly', 'ings', 'ing', 'edly', 'ies', 'ied', 'ures', 'ure', 'ed', 'es', 's', 'ly'];
 // Macedonian: articles, plurals and common verb endings; the stem stays 3 letters or more.
@@ -42,7 +42,7 @@ function cutEn(t) {
   let x = t, cut = '', drop = '';
   for (const f of EN_SUF) {
     const n = x.length - f.length;
-    if (x.endsWith(f) && (n >= (f === 'ly' || f.startsWith('ure') ? 5 : 4) || n === 3 && ['s', 'es', 'ed', 'ing', 'ies', 'ied'].includes(f) && /[aeiou]/.test(x.slice(0, 3))) && !(f === 's' && /(ss|us|is)$/.test(x))) { x = x.slice(0, -f.length); cut = f; break; }
+    if (x.endsWith(f) && (n >= (f === 'ly' ? 5 : 4) || n === 3 && ['s', 'es', 'ed', 'ing', 'ies', 'ied'].includes(f) && /[aeiou]/.test(x.slice(0, 3))) && !(f === 's' && /(ss|us|is)$/.test(x))) { x = x.slice(0, -f.length); cut = f; break; }
   }
   if (DOUBLED.has(cut) && x.length >= 4 && /([b-df-hj-np-tv-z])\1$/.test(x) && !/(ll|ss|zz|ff)$/.test(x)) x = x.slice(0, -1);
   else if (cut && x.length > 4 && /[^aeiou][ye]$/.test(x)) { drop = x.at(-1); x = x.slice(0, -1); }

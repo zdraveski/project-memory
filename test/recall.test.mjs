@@ -86,6 +86,8 @@ for (const [q, text] of [['supply', 'add support for it'], ['really', 'the realm
   ok(!hits(text, q)[0][0], `${q} does not find "${text}"`);
 }
 ok(hits('the supply chain', 'supply')[0][0] && hits('the supplies', 'supply')[0][0] && hits('a family', 'family')[0][0] && hits('a migration plan', 'migrating')[0][0], 'the word itself and long roots still match');
+// B33 does not cost -ure: failure(s) still finds fail, failed and failing
+ok(hits('the build failed', 'failures')[0][0] && hits('tests failing', 'failures')[0][0] && hits('a fail', 'failure')[0][0], 'failure finds fail, failed, failing');
 // 1.8.6 (B32): a contraction is its words, not a word and a fragment
 for (const q of ["isn't", 'isn’t', "didn't", "doesn't", "we've", "you're", "they'll", 'we’ve', 'you’re', 'they’ll']) {
   ok(words(`the webhook ${q} firing`).join(' ') === 'webhook fir', `${q} adds no search word`);
