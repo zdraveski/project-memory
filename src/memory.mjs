@@ -454,9 +454,10 @@ function sessionStore() {
   if (t) return storeOf({ transcript_path: t });
   return cwdStore();
 }
-// The repository the stale check reads for a store: the cwd's, only for the cwd's own store. Another project's (--store, or a --session
-// of another folder) has paths of a repository this does not know: null, and the check says it was skipped (1.8.2 S6).
-function repoOf(dir) { return same(dir, cwdStore()) ? workRoot(process.cwd()) : null; }
+// The repository the stale check reads for a store: the cwd's, for the cwd's own store or when the cwd has no store of its own (a
+// worktree or checkout run with --store: check this store against this folder, 1.7.1 audit item 6). A cwd that is another project
+// with its own store has paths of a repository the target does not share: null, and the check says it was skipped (1.8.2 S6).
+function repoOf(dir) { const own = cwdStore(); return same(dir, own) || !existsSync(own) ? workRoot(process.cwd()) : null; }
 // The store of the folder this runs in (or the nearest folder above it with one): the one process.cwd()'s repository belongs to.
 function cwdStore() {
   for (let d = process.cwd(); ; d = dirname(d)) {
