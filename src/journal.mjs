@@ -62,10 +62,18 @@ export const rel = (p, cwd) => {
   return c && p.length > c.length + 1 && /[\\/]/.test(p[c.length]) && foldCase(p.slice(0, c.length)) === foldCase(c) ? p.slice(c.length + 1) : p;
 };
 
-// All the text, redacted whole first; past the cap the start goes, so the final answer stays, and a lead says how much went.
+// The first `h` and the last `t` chars, the cut counted exactly (the blanks at a cut edge go with the middle, as clip trims them anyway).
+// An emoji on a cut edge goes whole into the middle: half of one reads back as U+FFFD.
+const headTail = (all, h, t) => {
+  const hi = /[\uD800-\uDBFF]$/.test(all.slice(0, h)) ? h - 1 : h, lo = /^[\uDC00-\uDFFF]/.test(all.slice(-t)) ? t - 1 : t;
+  const a = all.slice(0, hi).trimEnd(), b = all.slice(-lo).trimStart();
+  return `${a} … (${all.length - a.length - b.length} chars cut) … ${b}`;
+};
+// All the text, redacted whole first; past the cap the start and the end stay (the start holds the summary, the end the result), and a mark says how much of the middle went.
 const answer = (text) => {
   const all = clip(text, Infinity);
-  return all.length <= J_TEXT ? clip(all, J_TEXT) : clip(`… (${all.length - (J_TEXT - 40)} chars before) ${all.slice(-(J_TEXT - 40))}`, J_TEXT);
+  if (all.length <= J_TEXT) return clip(all, J_TEXT);
+  return clip(headTail(all, 20000, J_TEXT - 60 - 20000), J_TEXT);
 };
 // `when`: the time of a turn whose own won't parse (a transcript another tool
 // wrote): NaN-NaN-Na.md was its day file, which nothing lists or sweeps.
@@ -88,7 +96,7 @@ export function entryOf(turn, transcriptPath, when = local()) {
     // Redacted, and squeezed to one line: a day file is one entry a line per field.
     // A pick (the answer to a multiple-choice question) goes into Asked, so search and forget reach it.
     asked: forgets ? '[private]' : clip(turn.ask + (!quiet && turn.picked?.length ? ` Picked: ${turn.picked.join('; ')}` : ''), J_TEXT),
-    // All the turn's text; past the cap the start goes, so the final answer stays.
+    // All the turn's text; past the cap the start and the end stay, with the middle counted (answer()).
     answered: quiet ? '[private]' : answer(turn.said || turn.did),
     changed: quiet ? [] : turn.changed.map((p) => clip(rel(p, turn.cwd), J_PATH)),
     ran,
@@ -205,7 +213,6 @@ export function record(dir, transcriptPath, turns, when) {
 
 // 1.5.0 item 10: a subagent's report, saved as an entry of its own (SubagentStop). Claude Code 2.1.271+ delivers the report through the
 // SubagentHandback tool, so it is that call's input in the agent's transcript; last_assistant_message is the fallback. Never throws.
-const J_REPORT = 8000;
 // shortcut: last 8 MB only, a handback earlier than that is missed; a resumed agent (same agent_id) replaces its earlier report.
 const handback = (path) => {
   let last = '';
@@ -262,8 +269,8 @@ export function subagent(input) {
       if (isQuiet(dir, s)) return false;
       // The parent's open turn is private: so is its subagent's report.
       if (hush || t && (t.frozen === true || PRIVATE.test(userText(t)))) return false;
-      // Past the cap, the start and the end stay: the end usually holds the result.
-      const all = clip(report, Infinity), rep = all.length <= J_REPORT ? all : `${all.slice(0, 5000)} … (${all.length - 7900} chars cut) … ${all.slice(-2900)}`;
+      // Past the cap of a reply, the start and the end stay: the end usually holds the result. 30,000 + 19,900 + the mark stay under J_TEXT.
+      const all = clip(report, Infinity), rep = all.length <= J_TEXT ? all : headTail(all, 30000, 19900);
       const n = record(dir, tp, [{ at: local(), id: `subagent-${String(id ?? '').replace(/[^\w-]/g, '').slice(0, 64) || keyed(rep, 12)}`, ask: `Subagent ${clip(type, 80)}: ${clip(ask, 500)}`.replace(/: $/, ''),
         raw: rep, said: rep, did: rep, changed, ran: [], cwd: input.cwd }]);
       T.mark('write');

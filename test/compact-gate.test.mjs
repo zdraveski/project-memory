@@ -119,6 +119,14 @@ ok(/edited this turn:\*\* a\.py/.test(doc) && !/C:\\repo/.test(doc), 'files edit
 ok(/last said:\*\* running the suites/.test(doc), 'the last words said are kept');
 ok(doc.indexOf('cut mid-turn') < doc.indexOf('<!-- auto:end -->'), 'the note sits inside the auto section, so the next Stop drops it');
 ok(!/<\n- \*\*cut mid-turn/.test(doc) && /edited this turn:\*\* a\.py\n<!-- auto:end -->\n$/.test(doc), 'the note is spliced in whole: nothing of the end marker is carried before it');
+// G82: the cut turn's ask is kept to the handoff's own cap (500), not clipped to 240: a 450-char ask survives whole.
+{
+  const long = `build ${'the long thing '.repeat(30)}`.slice(0, 449) + 'Z';
+  writeFileSync(join(dir, 'handoff.md'), '---\nname: handoff\n---\n\n<!-- auto:start -->\n<!-- auto:end -->\n');
+  write(user(long), asst('editing', 965_000, 'tool_use'), result('ok'));
+  ok(gate().code === 0, 'over the ceiling the compaction runs (long ask)');
+  ok(readFileSync(join(dir, 'handoff.md'), 'utf8').split('**cut mid-turn**')[1].includes(`: ${long}\n`),'a 450-char ask is kept whole in the cut-turn note');
+}
 // 1.5.0: the edited list leaves out an edit whose result is an error (refused, or not applied), as the handoff's Changed does.
 {
   const e = (id, file) => rec('assistant', [{ type: 'tool_use', id, name: 'Edit', input: { file_path: file } }]);

@@ -516,8 +516,8 @@ limits at the end of this section: the journal is the detailed record, and
 - A subagent's final report is an entry of its own, with the key
   `subagent-<id>` and `Asked:` set to the subagent's type and the first
   line of its task, and `Changed:` set to the files the subagent changed
-  (1.6.0; read from its own conversation file as a turn's are). A report over 8,000 characters keeps its first 5,000 and
-  last 2,900, with `(N chars cut)` between them. Nothing is saved when the
+  (1.6.0; read from its own conversation file as a turn's are). A report over 50,000 characters keeps its first 30,000 and
+  last 19,900, with `(N chars cut)` between them. Nothing is saved when the
   conversation's turn is private or memory is off. A subagent that is
   resumed and finishes again replaces its earlier report, since the key is
   the same. The plugin's own `recall` helper (below) is the exception: its
@@ -573,7 +573,7 @@ limits at the end of this section: the journal is the detailed record, and
   folder>`, and the startup briefing and `status` say it all the same.
 
 An entry is kept whole, within limits. A request or reply is cut at 50,000
-characters (a reply that long keeps its end, and is cut at its start) and a
+characters (a reply over that keeps its first 20,000 and its end, with the cut counted) and a
 command at 20,000 (since 1.3.2). All the commands of a turn together are
 kept up to 50,000 characters, keeping the latest; a line such as `[3 earlier
 commands not kept]` stands for the rest. Saved text is cut before secrets

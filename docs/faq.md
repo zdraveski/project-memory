@@ -136,7 +136,7 @@ and the journal stay either way, and so do the lines it added to each
 The journal keeps each exchange whole, so an entry is as long as what was
 said: everything Claude wrote in the turn (up to 50,000 characters), the commands
 it ran, the files it edited, your answers to multiple-choice questions (as "Picked:"), and
-each subagent report as its own entry (cut at 8,000 characters). Half are
+each subagent report as its own entry (cut at 50,000 characters). Half are
 under about 5 KB, and one in a hundred is over about 60 KB. A
 very busy project adds up to about 110 MB a year. The journal stays until
 you delete it or ask Claude to forget part of it.
