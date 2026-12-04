@@ -39,9 +39,12 @@ export function sweepSessions(now = Date.now()) {
   const root = join(projectsRoot(), SESSIONS);
   let n = 0;
   try {
-    for (const d of readdirSync(root)) for (const f of readdirSync(join(root, d))) try {
-      if (statSync(join(root, d, f)).mtimeMs < now - WEEK) { rmSync(join(root, d, f), { force: true }); n++; }
-    } catch {}
+    for (const d of readdirSync(root)) {
+      let files = []; try { files = readdirSync(join(root, d)); } catch {} // a stray file, or a folder that will not list: skipped, the rest still swept
+      for (const f of files) try {
+        if (statSync(join(root, d, f)).mtimeMs < now - WEEK) { rmSync(join(root, d, f), { force: true }); n++; }
+      } catch {}
+    }
   } catch {}
   return n;
 }
