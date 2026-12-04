@@ -230,15 +230,19 @@ async function print(input, { dry = false, run, info } = {}) {
     if (!dry && (retired.names.length || again.ids.length)) updateCounters(dir, (c) => { for (const n of retired.names) if (c.notes[n]) c.notes[n].told = true; for (const id of again.ids) (c.errors[id] ??= { listed: 0 }).listed = (c.errors[id].listed || 0) + 1; });
     const rest = [...journal, ...(gitting ? await gitting : []), ...health(dir), ...retired.lines, ...(dry ? moved(dir).map((m) => movedText(dir, m)) : movedOnce(dir)), ...(doc ? stalled(live[0]) : []), ...ends, ...again.lines, ...edited(), ...shared()];
     T.mark('shared');
-    const say = (ex) => fit([...lines, ...(ex.length ? ['Its last exchanges, oldest first:', ...ex] : []), ...rest].join('\n') + '\n', 1000);
+    // G29: what was left out is said, with where it is. The tail stays whole: a candidate that fit() cut (it ends in its cut line)
+    // never fits, whatever its length, or the exchanges push the shared lessons off the end (B16).
+    const pointer = last?.s ? `memory skill, search --conversation ${last.s}` : 'memory skill, search the journal';
+    const say = (ex, left = 0) => fit([...lines, ...(left ? [`${left} earlier exchange${left === 1 ? '' : 's'} left out to fit this briefing: ${pointer}`] : []), ...(ex.length ? ['Its last exchanges, oldest first:', ...ex] : []), ...rest].join('\n') + '\n', 1000);
+    const cut = (t) => t.endsWith('startup limit)\n');
     // The most that fit, from the newest back; none when not even it does.
     // Found, not looped: a while on the length, its && made ||, never ended
     // when the rest alone was over BRIEF, and no test could fail it.
     // The budget is BRIEF, or what is there without them plus a reserve of their own: a full shared index left no room for any.
-    const room = Math.max(BRIEF, say([]).length + EXCHANGES);
-    const from = theirs.findIndex((_, i) => say(theirs.slice(i)).length <= room);
+    const room = Math.max(BRIEF, say([], theirs.length).length + EXCHANGES);
+    const from = theirs.findIndex((_, i) => { const t = say(theirs.slice(i), i); return t.length <= room && !cut(t); });
     if (info) info.left = from === -1 ? theirs.length : from;
-    const out = say(from === -1 ? [] : theirs.slice(from));
+    const out = from === -1 ? say([], theirs.length) : say(theirs.slice(from), from);
     T.mark('fit');
     return out;
   }
@@ -252,10 +256,12 @@ async function print(input, { dry = false, run, info } = {}) {
   T.mark('recall');
   const tail = [...recall, ...journal, ...shared()];
   T.mark('shared');
-  const say = () => [...(note || mine.length ? ['The last exchanges before this compaction, from handoff.md:', ...(note ? [note] : []), ...mine, ...others] : []), ...tail].join('\n') + '\n';
+  // G06/G29: what is left out is said, with where it is.
+  let left = 0;
+  const say = () => [...(note || mine.length || left ? ['The last exchanges before this compaction, from handoff.md:', ...(note ? [note] : []), ...(left ? [`${left} earlier exchange${left === 1 ? '' : 's'} left out to fit this briefing: memory skill, search ${me ? `--conversation ${me}` : 'the journal'}`] : []), ...mine, ...others] : []), ...tail].join('\n') + '\n';
   // The oldest exchanges go first, until it fits.
   let out = say();
-  while (mine.length && out.length > SAY) { mine.shift(); out = say(); }
+  while (mine.length && out.length > SAY) { mine.shift(); left++; out = say(); }
   // The pointers' fixed last line keeps its <key> as written (fit defuses every tag-like "<"), as the change hook's does.
   out = fit(out).replaceAll('show "&lt;key>"', 'show "<key>"');
   T.mark('fit');
