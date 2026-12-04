@@ -76,4 +76,55 @@ assert.deepStrictEqual(whoChanged(['2026-11-12 23:59'], [at('00:01', { at: '2026
 checks += 17;
 ok(tame('a\u001b[31m\u202eb\tc\nd\u0000') === 'a\uFFFD[31m\uFFFDb\tc\nd\uFFFD', 'control and bidi characters print as U+FFFD, tab and newline stay');
 
+// 1.8.6 (B6): a plural or past query of a short y word finds the singular, as dependencies finds dependency
+for (const [q, text] of [['queries', 'we ran a query'], ['entries', 'one entry'], ['stories', 'a story'], ['studies', 'the study'], ['replies', 'a reply'], ['bodies', 'the body'], ['studied', 'the study']]) {
+  ok(hits(text, q)[0][0], `${q} finds "${text}"`);
+}
+ok(!hits('quern and quest', 'queries')[0][0] && !hits('the store', 'stories')[0][0], 'the y form adds no prefix match');
+// 1.8.6 (B33): cutting -ly or -ure to a 4-letter root is not a prefix match
+for (const [q, text] of [['supply', 'add support for it'], ['really', 'the realm config'], ['partly', 'the party page'], ['nearly', 'nearby stores'], ['lately', 'the latest build'], ['family', 'familiar code']]) {
+  ok(!hits(text, q)[0][0], `${q} does not find "${text}"`);
+}
+ok(hits('the supply chain', 'supply')[0][0] && hits('the supplies', 'supply')[0][0] && hits('a family', 'family')[0][0] && hits('a migration plan', 'migrating')[0][0], 'the word itself and long roots still match');
+// B33 does not cost -ure: failure(s) still finds fail, failed and failing
+ok(hits('the build failed', 'failures')[0][0] && hits('tests failing', 'failures')[0][0] && hits('a fail', 'failure')[0][0], 'failure finds fail, failed, failing');
+// and a 4-letter root cut from -ure(s) is no word start either: texture is not text-anything, posture not postgres, capture not caption,
+// feature not feather, closure not closet. (The root as a whole word stays a hit, as fail is for failure.)
+for (const [q, text] of [['texture', 'the textbook'], ['textures', 'a textual note'], ['posture', 'the postgres db'], ['capture', 'the caption'], ['feature', 'a feather'], ['closure', 'the closet']]) {
+  ok(!hits(text, q)[0][0], `${q} does not find "${text}"`);
+}
+ok(hits('a texture', 'texture')[0][0] && hits('two textures', 'texture')[0][0] && hits('the failure', 'failures')[0][0] && hits('two failures', 'failure')[0][0], 'the word and its ure/ures forms still match');
+// 1.8.6 (B32): a contraction is its words, not a word and a fragment
+for (const q of ["isn't", 'isn’t', "didn't", "doesn't", "we've", "you're", "they'll", 'we’ve', 'you’re', 'they’ll']) {
+  ok(words(`the webhook ${q} firing`).join(' ') === 'webhook fir', `${q} adds no search word`);
+}
+// 1.8.6 (B31): a Chinese or Japanese run has no spaces, so it is read as two-character pieces
+ok(words('支付回调又失败了').join(' ') === '支付 付回 回调 调又 又失 失败 败了', 'a Han run is split in overlapping pairs');
+ok(words('支付').join(' ') === '支付' && words('支').join(' ') === '支', 'a pair and a single character stay');
+ok(words('修复 payment 回调').join(' ') === '修复 payment 回调', 'a Latin word keeps its own');
+ok(words('ビルドが失敗した').length > 1 && words('ビルドが失敗した').includes('失敗'), 'Kana and Han split alike');
+ok(has('支付回调已修复：签名校验错了。', words('支付回调')[0]) && has('xx支付回调', words('回调')[0]), 'a pair is found as a substring');
+
+// 1.8.6 (B31, B32) end to end: the prompt pointer's look-up finds the entry for an unspaced Chinese prompt and for a contraction
+const { mkdirSync, writeFileSync } = await import('node:fs');
+const { join } = await import('node:path');
+const { tempHome, storeFor, slug } = await import('./harness.mjs');
+const { render } = await import('../src/journal.mjs');
+const { byWords } = await import('../src/recall.mjs');
+const { home } = tempHome('recall-words-');
+const SID = 'abcd1234-0000-4000-8000-000000000000', DAY = new Date(Date.now() - 2 * 864e5).toISOString().slice(0, 10);
+const cwd = join(home, 'shop'), store = storeFor(home, cwd);
+mkdirSync(join(store, 'journal'), { recursive: true });
+let n = 0;
+const entry = (over) => ({ key: `aaaa1111 ${DAY}T09:00 k${++n}`, at: `${DAY} 09:${String(10 + n).padStart(2, '0')}`, s: 'aaaa1111', t: `${slug(cwd)}/aaaa1111-x`, branch: '', asked: 'tidy the readme', answered: 'Tidied it.', changed: [], ran: [], ...over });
+const es = [entry({ asked: '修复支付回调', answered: '支付回调已修复：签名校验错了。' }), entry({ asked: 'the stripe webhook stopped, fix it', answered: 'Fixed: the webhook fires again.' }),
+  ...['整理文档', '添加深色主题', '重命名配置加载器', '加快测试', '更新依赖'].map((a) => entry({ asked: a, answered: '好的。' })),
+  ...Array.from({ length: 10 }, (_, i) => entry({ asked: `tidy chapter ${i}`, answered: "It isn't done yet." })), ...Array.from({ length: 30 }, (_, i) => entry({ asked: `other work ${i}`, answered: 'ok' }))];
+writeFileSync(join(store, 'journal', `${DAY}.md`), `# Journal ${DAY}\n\n${es.map(render).join('\n\n')}\n`);
+const ask = async (q, o = {}) => await byWords(store, q, SID, { deadline: performance.now() + 10_000, ...o });
+const got = await ask('支付回调又失败了');
+ok(got.length === 1 && got[0].asked === '修复支付回调', `an unspaced Chinese prompt finds its entry: ${JSON.stringify(got)}`);
+ok((await ask('支付回调又失败了', { test: true }))(es[0]), 'and the change hook test matches it');
+ok((await ask("the webhook isn't firing")).map((x) => x.asked).join() === 'the stripe webhook stopped, fix it', 'a contraction does not block the pointer');
+
 console.log(`recall.test.mjs: ${checks} checks passed`);

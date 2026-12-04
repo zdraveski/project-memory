@@ -236,7 +236,8 @@ ok(shownF === 0 && !/The last exchanges/.test(pf), `a session with no entries of
 
 // 16. At startup: who is working here now, or where the last session stopped; then anything failing.
 const ps = await printS('eeeeeeee-5', 'startup');
-ok(/^Another session is working in this project: \[dddddddd\]; the last request recorded for it, at \S+ \S+: dddd q1$/m.test(ps) && !/Last session here/.test(ps), 'startup names the session working here now');
+ok(/^Another session is working in this project: \[dddddddd\]; the last request recorded for it, at \S+ \S+: dddd q1$/m.test(ps), 'startup names the session working here now');
+ok(/^Last session here ended \S+ \S+ on: cccc q11 /m.test(ps) && /\*\*asked\*\*[^\n]*cccc q11/.test(ps) && !/\*\*asked\*\*[^\n]*dddd/.test(ps), 'and the last finished session still says where it stopped (G12)');
 ok(!/Another session/.test(await printS('dddddddd-4', 'startup')), 'and never names a session to itself');
 const cwdL = 'C:\\handoff-last';
 const dirL = storeFor(home, cwdL);
@@ -251,7 +252,7 @@ const clearL = () => briefIn({ cwd: cwdL, session_id: 'gggggggg-7', source: 'cle
 // After /clear, the conversation just cleared is the newest transcript and the
 // last entry: neither is named, or the cleared ask comes back.
 writeFileSync(join(dirname(dirL), 'ffffffff-1.jsonl'), user('the cleared ask', { ts: nowIso(1) }) + '\n');
-ok(/Another session is working/.test(await startup()) && !/Another session|Last session here/.test(await clearL()), 'a /clear names neither the conversation it cleared nor its ask');
+{ const c = await clearL(); ok(/Another session is working/.test(await startup()) && !/Another session|[Ll]ast session here/.test(c) && !/the cleared ask|the old question/.test(c), 'a /clear names neither the conversation it cleared nor its ask'); }
 rmSync(join(dirname(dirL), 'ffffffff-1.jsonl'));
 // The newest entry is this conversation's own (a startup of a session that already has entries): the line names the last OTHER session (1.5.3 holes).
 writeFileSync(join(dirL, 'handoff.md'),
@@ -259,8 +260,61 @@ writeFileSync(join(dirL, 'handoff.md'),
 { const own = await startup(); ok(/^Last session here ended \S+ \S+ on: the old question/m.test(own) && !/my own ask/.test(own.split('Its last exchanges')[0]), `the last session named is another one, not this conversation (got ${own.slice(0, 300)})`); }
 handoffAt(10);
 ok(/^Last session here ended \S+ \S+ on: the old question/m.test(await startup()), 'a session of ten days ago still shows where you left off (1.5.0: 30 days)');
+// G09: no cut-off. A project idle past 30 days still says where it stopped, dated, with the exchanges.
 handoffAt(40);
-ok(bare(await startup()) === '', 'and nothing about one forty days old');
+{ const idle = await startup(); ok(/^Last session here ended \S+ \S+ on: the old question/m.test(idle) && /Its last exchanges, oldest first:\n- \*\*asked\*\*[^\n]*the old question/.test(idle), `a session forty days old is still named, with its exchanges (got ${idle.slice(0, 300)})`); }
+// G17: the last session is the last substantial one (a file changed, or three exchanges), not the newest check-in.
+const entryL = (daysAgo, s, ask, changed = '') => `- **asked** ${localAt(daysAgo)} [${s}]: ${ask}\n  **did:** done${changed ? `\n  **changed:** ${changed}` : ''}\n`;
+const docL = (...es) => `---\nname: handoff\n---\n\n<!-- auto:start -->\n${es.join('')}<!-- auto:end -->\n`;
+const lastSession = (text) => /^Last session here ended \S+ \S+ on: (.*?) \(log:/m.exec(text)?.[1];
+writeFileSync(join(dirL, 'handoff.md'), docL(entryL(3, 'ssssssss', 'build the release', 'src/a.mjs'), entryL(2, 'ssssssss', 'fix the test'), entryL(0.1, 'dddddddd', 'run doctor')));
+{ const g = await startup(); ok(lastSession(g) === 'fix the test' && !/run doctor/.test(g), `a one-question session after real work does not push it out (got ${g.slice(0, 300)})`); }
+writeFileSync(join(dirL, 'handoff.md'), docL(entryL(4, 'ssssssss', 'one'), entryL(3.5, 'ssssssss', 'two'), entryL(3, 'ssssssss', 'three work ask'), entryL(0.1, 'dddddddd', 'run doctor')));
+ok(lastSession(await startup()) === 'three work ask', 'three exchanges make a session substantial without a changed file');
+writeFileSync(join(dirL, 'handoff.md'), docL(entryL(3, 'ssssssss', 'only check-in one'), entryL(0.1, 'dddddddd', 'only check-in two')));
+ok(lastSession(await startup()) === 'only check-in two', 'with no substantial session, the newest one is named, as before');
+// G17 on the write side: a real session S, then three quick check-ins C1, C2, C3 (one exchange each). The file keeps the writer and the two
+// newest others; S would be the fourth session and go, and the briefing would name a check-in. The newest substantial session is kept too.
+{
+  const cwdK = 'C:\\handoff-keep', dirK = storeFor(home, cwdK);
+  mkdirSync(dirK, { recursive: true });
+  const turnK = (id, i, iso) => {
+    const t = join(dirname(dirK), `${id}.jsonl`);
+    writeFileSync(t, user(`${id.slice(0, 4)} q${i}`, { ts: iso }) + '\n' + asst(`${id.slice(0, 4)} a${i}`) + '\n', { flag: 'a' });
+    handoff({ cwd: cwdK, transcript_path: t, session_id: id });
+    utimesSync(t, weeksAgo, weeksAgo);
+  };
+  for (let i = 0; i < 3; i++) turnK('rrrrrrrr-1', i, isoAt(11, i));
+  turnK('c1c1c1c1-2', 0, isoAt(12, 0)); turnK('c2c2c2c2-3', 0, isoAt(13, 0)); turnK('c3c3c3c3-4', 0, isoAt(14, 0));
+  const g = await briefIn({ cwd: cwdK, session_id: 'kkkkkkkk-5', source: 'startup' });
+  ok(lastSession(g) === 'rrrr q2', `after three check-ins the last real session is still named (got ${g.slice(0, 300)})`);
+}
+// G12: another session mid-turn does not take away where the last finished session stopped.
+writeFileSync(join(dirL, 'handoff.md'), docL(entryL(3, 'ssssssss', 'finished work ask', 'src/a.mjs'), entryL(0.2, 'hhhhhhhh', 'the working ask', 'src/b.mjs')));
+writeFileSync(join(dirname(dirL), 'hhhhhhhh-1.jsonl'), user('the working ask', { ts: nowIso(1) }) + '\n');
+{ const g = await startup();
+  ok(/^Another session is working in this project: \[hhhhhhhh\]/m.test(g) && lastSession(g) === 'finished work ask' && /Its last exchanges, oldest first:\n- \*\*asked\*\*[^\n]*finished work ask/.test(g) && !/\*\*asked\*\*[^\n]*the working ask/.test(g), `a working session and the last finished one are both told (got ${g.slice(0, 500)})`); }
+rmSync(join(dirname(dirL), 'hhhhhhhh-1.jsonl'));
+// G13: after /clear, the session before the cleared conversation, marked as earlier; the cleared one stays out.
+writeFileSync(join(dirL, 'handoff.md'), docL(entryL(3, 'ssssssss', 'the work before', 'src/a.mjs'), entryL(0.2, 'ffffffff', 'the cleared ask', 'src/b.mjs')));
+writeFileSync(join(dirname(dirL), 'ffffffff-1.jsonl'), user('the cleared ask', { ts: nowIso(1) }) + '\n');
+{ const g = await clearL();
+  ok(/^Before the conversation just cleared, the last session here ended \S+ \S+ on: the work before/m.test(g) && /\*\*asked\*\*[^\n]*the work before/.test(g) && !/the cleared ask/.test(g), `after /clear the conversation before the cleared one is shown as earlier, the cleared ask is not (got ${g.slice(0, 500)})`); }
+rmSync(join(dirname(dirL), 'ffffffff-1.jsonl'));
+// G13 with two windows: B replied after A, so B's transcript is the newest. /clear in A cleared A's conversation, the one whose session file
+// ends `end clear` (SessionEnd wrote it), not the newest transcript: B is still named, A's cleared ask is not.
+{
+  const { sessionsOf, sessionLine } = await import('../src/sessions.mjs');
+  writeFileSync(join(dirL, 'handoff.md'), docL(entryL(3, 'ssssssss', 'the work before', 'src/a.mjs'), entryL(0.2, 'ffffffff', 'the cleared ask', 'src/b.mjs'), entryL(0.1, 'bbbbbbbb', 'the other window ask', 'src/c.mjs')));
+  const tA = join(dirname(dirL), 'ffffffff-1.jsonl'), tB = join(dirname(dirL), 'bbbbbbbb-1.jsonl'), hoursAgo = (h) => new Date(Date.now() - h * 3600e3);
+  writeFileSync(tA, user('the cleared ask', { ts: nowIso(180) }) + '\n'); writeFileSync(tB, user('the other window ask', { ts: nowIso(60) }) + '\n');
+  utimesSync(tA, hoursAgo(3), hoursAgo(3)); utimesSync(tB, hoursAgo(1), hoursAgo(1));   // both idle (past ACTIVE); B the newer
+  mkdirSync(sessionsOf(dirL), { recursive: true });
+  writeFileSync(join(sessionsOf(dirL), 'ffffffff'), sessionLine('file', 'src/b.mjs') + sessionLine('end', 'clear'));
+  const g = await clearL();
+  ok(!/the cleared ask/.test(g) && /^Before the conversation just cleared, the last session here ended \S+ \S+ on: the other window ask/m.test(g), `a /clear in one window shows the other window's session, not the ask it cleared (got ${g.slice(0, 500)})`);
+  rmSync(join(sessionsOf(dirL), 'ffffffff')); rmSync(tA); rmSync(tB);
+}
 writeFileSync(join(dirL, '.health'), 'over budget: 9000B > 7000B\n');
 writeFileSync(join(home, '.claude', 'projects', '.snapshot-health'), JSON.stringify({ lastOk: '2026-10-01T00:00:00Z', failures: 3, error: 'git not found' }));
 mkdirSync(join(dirL, 'journal'), { recursive: true });
@@ -2875,12 +2929,12 @@ require('node:module').syncBuiltinESMExports();
     ok(!/Another session is working/.test(print_(cw, 'pppppppp-1', 'startup', M + ACTIVE)), 'one changed exactly ACTIVE ago is not');
     rmSync(tw);
 
-    // The last session's line is for 30 days, not 30 days and a moment.
+    // The last session's line has no cut-off by age (G09).
     const cw2 = 'C:\\hl-A-print2', dP2 = store(cw2), at = Date.UTC(2026, 9, 1, 10, 0);
     writeFileSync(join(dP2, 'handoff.md'), docOf(entry('2026-10-01 10:00', 'zzzzzzzz', 'the last ask', 'the last answer')));
     ok(/Last session here ended 2026-10-01 10:00 on: the last ask/.test(print_(cw2, 'pppppppp-1', 'startup', at + 30 * 86400000 - 1)), `a session that ended just under 30 days ago is named (${print_(cw2, 'pppppppp-1', 'startup', at + 30 * 86400000 - 1).slice(0, 300)})`);
     ok(/Last session here ended 2026-10-01 10:00/.test(print_(cw2, 'pppppppp-1', 'startup', at + 10 * 86400000)), 'a session that ended 10 days ago still shows where you left off');
-    ok(!/Last session here ended/.test(print_(cw2, 'pppppppp-1', 'startup', at + 30 * 86400000)), 'one that ended exactly 30 days ago is not');
+    ok(/Last session here ended 2026-10-01 10:00/.test(print_(cw2, 'pppppppp-1', 'startup', at + 30 * 86400000)) && /Last session here ended 2026-10-01 10:00/.test(print_(cw2, 'pppppppp-1', 'startup', at + 400 * 86400000)), 'one that ended 30 or 400 days ago is named too (G09: no cut-off)');
 
     // The shared index is held to 3000 B: a set of lines that fills it exactly is printed whole.
     const shared = join(root_, '_shared', 'memory', 'MEMORY.md'), had = existsSync(shared) ? readFileSync(shared) : null;

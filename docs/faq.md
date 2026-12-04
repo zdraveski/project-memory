@@ -196,8 +196,8 @@ conversation in this project. If that finds nothing, type
 `/project-memory:memory doctor` in Claude Code. A line that starts with
 `PROBLEM` says what to do. Right after installing, one line says it's waiting
 for Claude's first reply, which is normal: the record is written after each
-reply. The startup briefing names the last conversation only if it was
-within the last 30 days; older work is still found by asking.
+reply. The startup briefing names the last conversation that did real work (it
+changed a file or had three exchanges), however long ago it was.
 [What each message means](how-it-works.md#when-something-seems-wrong).
 
 ### What happens when auto memory is turned off?

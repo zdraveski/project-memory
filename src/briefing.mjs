@@ -15,7 +15,7 @@ import { OFF, PRIVATE, PRIVATE_SESSION, isOff, isQuiet, hushed, off, offLine, fo
 import { readHealth, MISSED, HELD } from './snapshot.mjs';
 import { tag, storeOf, projectsRoot, sharedStore, SHARED_BUDGET, local, POINTER, ARCHIVE, indexLines, emptyArchive, memoryOff, autoMemory } from './store.mjs';
 import { notes, edited, movedOnce, moved, movedText } from './run-records.mjs';
-import { START, render, parse, sectionOf, stalled } from './handoff-log.mjs';
+import { START, render, parse, sectionOf, stalled, SUBSTANTIAL } from './handoff-log.mjs';
 import { firstDay, rel } from './journal.mjs';
 import { byWords, sharesBlock, DEADLINE, doing, about, near } from './recall.mjs';
 import { readSession, sessionLine, sessionsOf, others as liveOthers, ACTIVE } from './sessions.mjs';
@@ -23,7 +23,7 @@ import { recover } from './compact-gate.mjs';
 import { lessonsOn, lessonsOff, readCounters, deadEnds, retiredLines, updateCounters } from './lessons.mjs';
 import { recurringLines } from './mistakes.mjs';
 
-const RECENT = 30 * 86400000;  // older than this, the startup line has nothing to say
+// A session is substantial (handoff-log.mjs's SUBSTANTIAL), and so may be "the last session", when it changed a file or had that many exchanges (G17).
 
 // E2. The git line of a startup: the branch, how far it is from its remote, and the uncommitted files. The status is read first and the
 // diff's counts only when files are uncommitted, each held to 1.5 s by `run(args, { cwd, timeout })`, which gives git's output or throws.
@@ -192,11 +192,21 @@ async function print(input, { dry = false, run, info } = {}) {
   }), ...elsewhere.map((o) => `Another session is working in this project: ${about(o, cwd)}`)].slice(0, 2);
   if (input.source === 'startup' || input.source === 'clear') {
     const told = all.filter((t) => !quiet(t.s));
-    const last = told.filter((t) => t.s !== me).at(-1);
-    // After /clear the conversation just cleared is the newest transcript and
-    // the last entry: named, it brought back the ask the user had cleared away.
-    const lines = input.source === 'clear' ? [] : others.length ? others
-      : last && age(last) < RECENT ? [`Last session here ended ${last.at} on: ${clip(last.ask, 120)} (log: ${file})`] : [];
+    // The last session: a finished one (not this conversation, not one working now, after /clear not the conversation just
+    // cleared, the newest transcript) and the newest of those that did real work, a file changed or SUBSTANTIAL exchanges: a
+    // doctor run or a one-question session does not push it out (G17). With none that did, the newest finished one.
+    // The cleared conversation is the one whose session file ends `end clear` (SessionEnd wrote it), the newest of those; with two windows
+    // the newest transcript may be the other window's. None says so: the newest transcript, as before (G13).
+    const clear = input.source === 'clear', ended = (t) => { const e = readSession(join(sessionsOf(dir), t.s))?.at(-1); return e?.kind === 'end' && e.rest === 'clear'; };
+    const cleared = clear ? live.find(ended) ?? live[0] : null;
+    const skip = new Set([me, ...working.map((t) => t.s), ...elsewhere.map((o) => o.s), ...(cleared ? [cleared.s] : [])]);
+    const done = told.filter((t) => !skip.has(t.s));
+    const real = (s) => { const e = done.filter((t) => t.s === s); return e.length >= SUBSTANTIAL || e.some((t) => t.changed); };
+    const last = done.findLast((t) => real(t.s)) ?? done.at(-1);
+    // No age limit (G09): the line carries the date. Another session working now is named first and does not hide it (G12). After
+    // /clear the conversation just cleared is not named, as it brought back the ask the user had cleared away; the one before it
+    // is, said to be earlier (G13).
+    const lines = [...(clear ? [] : others), ...(last ? [`${clear ? 'Before the conversation just cleared, the last' : 'Last'} session here ended ${last.at} on: ${clip(last.ask, 120)} (log: ${file})`] : [])];
     // A project with no handoff is not judged: its sessions were never the
     // Stop hook's to record (from before the plugin, or `claude --bare` runs,
     // which load no hooks).
@@ -211,7 +221,7 @@ async function print(input, { dry = false, run, info } = {}) {
     // with it on reads back what was typed while it was off.
     const { listed, shut } = forgottenIn(dir);
     const gone = new Set(listed.filter(([, t]) => t).map(([, t, at]) => `${tag(basename(t))} ${at}`));
-    const theirs = lines.length && last && !others.length && !shut && hushed(projectsRoot(), last.s, false, OFF) === false
+    const theirs = last && !shut && hushed(projectsRoot(), last.s, false, OFF) === false
       ? told.filter((t) => t.s === last.s && !gone.has(`${t.s} ${t.at}`)).slice(-NEWEST).map(headline) : [];
     const journal = await journalLine(dir);
     T.mark('journal');
@@ -223,15 +233,21 @@ async function print(input, { dry = false, run, info } = {}) {
     if (!dry && (retired.names.length || again.ids.length)) updateCounters(dir, (c) => { for (const n of retired.names) if (c.notes[n]) c.notes[n].told = true; for (const id of again.ids) (c.errors[id] ??= { listed: 0 }).listed = (c.errors[id].listed || 0) + 1; });
     const rest = [...journal, ...(gitting ? await gitting : []), ...health(dir), ...retired.lines, ...(dry ? moved(dir).map((m) => movedText(dir, m)) : movedOnce(dir)), ...(doc ? stalled(live[0]) : []), ...ends, ...again.lines, ...edited(), ...shared()];
     T.mark('shared');
-    const say = (ex) => fit([...lines, ...(ex.length ? ['Its last exchanges, oldest first:', ...ex] : []), ...rest].join('\n') + '\n', 1000);
+    // G29: what was left out is said, with where it is. The tail stays whole: a candidate that fit() cut (it ends in its cut line)
+    // never fits, whatever its length, or the exchanges push the shared lessons off the end (B16).
+    const pointer = last?.s ? `memory skill, search --conversation ${last.s}` : 'memory skill, search the journal';
+    const say = (ex, left = 0) => fit([...lines, ...(left ? [`${left} earlier exchange${left === 1 ? '' : 's'} left out to fit this briefing: ${pointer}`] : []), ...(ex.length ? ['Its last exchanges, oldest first:', ...ex] : []), ...rest].join('\n') + '\n', 1000);
+    const cut = (t) => t.endsWith('startup limit)\n');
     // The most that fit, from the newest back; none when not even it does.
     // Found, not looped: a while on the length, its && made ||, never ended
     // when the rest alone was over BRIEF, and no test could fail it.
     // The budget is BRIEF, or what is there without them plus a reserve of their own: a full shared index left no room for any.
-    const room = Math.max(BRIEF, say([]).length + EXCHANGES);
-    const from = theirs.findIndex((_, i) => say(theirs.slice(i)).length <= room);
+    const room = Math.max(BRIEF, say([], theirs.length).length + EXCHANGES);
+    const from = theirs.findIndex((_, i) => { const t = say(theirs.slice(i), i); return t.length <= room && !cut(t); });
     if (info) info.left = from === -1 ? theirs.length : from;
-    const out = say(from === -1 ? [] : theirs.slice(from));
+    // None fit: the line saying so goes too when it is what would cut the shared lessons (B16, macOS's longer paths).
+    const none = say([], theirs.length);
+    const out = from !== -1 ? say(theirs.slice(from), from) : cut(none) && !cut(say([])) ? say([]) : none;
     T.mark('fit');
     return out;
   }
@@ -245,10 +261,12 @@ async function print(input, { dry = false, run, info } = {}) {
   T.mark('recall');
   const tail = [...recall, ...journal, ...shared()];
   T.mark('shared');
-  const say = () => [...(note || mine.length ? ['The last exchanges before this compaction, from handoff.md:', ...(note ? [note] : []), ...mine, ...others] : []), ...tail].join('\n') + '\n';
+  // G06/G29: what is left out is said, with where it is.
+  let left = 0;
+  const say = () => [...(note || mine.length || left ? ['The last exchanges before this compaction, from handoff.md:', ...(note ? [note] : []), ...(left ? [`${left} earlier exchange${left === 1 ? '' : 's'} left out to fit this briefing: memory skill, search ${me ? `--conversation ${me}` : 'the journal'}`] : []), ...mine, ...others] : []), ...tail].join('\n') + '\n';
   // The oldest exchanges go first, until it fits.
   let out = say();
-  while (mine.length && out.length > SAY) { mine.shift(); out = say(); }
+  while (mine.length && out.length > SAY) { mine.shift(); left++; out = say(); }
   // The pointers' fixed last line keeps its <key> as written (fit defuses every tag-like "<"), as the change hook's does.
   out = fit(out).replaceAll('show "&lt;key>"', 'show "<key>"');
   T.mark('fit');

@@ -133,8 +133,33 @@ export function setting(key, ok, managed = MANAGED, cwd = process.env.CLAUDE_PRO
 export const memoryOff = (o) => autoMemory(o).off;
 
 // NFC first, as Claude Code: a decomposed accent (macOS) was two characters, `cafe-` for its `caf-` (item 52).
-// shortcut: a slug over 200 characters is not cut as Claude Code cuts it (its scheme unknown here); only reached with no transcript_path.
+// shortcut: a slug over 200 characters is not cut as Claude Code cuts it (the first 200 and a hash of the path, its runtime's: a hash made here
+// would be a guess); only reached with no transcript_path. folderOf below finds the folder it made instead.
 const slugOf = (p) => String(p).normalize('NFC').replace(/[^A-Za-z0-9]/g, '-');
+// The project folder a path has when no transcript names it. Up to 200 characters, its slug. Past that: a store already under the whole name
+// stays; else the one folder whose name starts with the first 200 and whose conversation (a transcript's first cwd, as startCwd reads it) started in
+// this very path, so a neighbour with the same start is never taken; else the whole name, as before.
+const CC_NAME = 200;
+function folderOf(path) {
+  const s = slugOf(path);
+  if (s.length <= CC_NAME) return s;
+  const root = projectsRoot(), start = `${s.slice(0, CC_NAME)}-`;
+  try {
+    if (existsSync(join(root, s))) return s;
+    const found = readdirSync(root).filter((d) => d.startsWith(start) && (() => {
+      // A stray file, or a folder that cannot be listed, is no match: it must not end the search for the others.
+      try {
+        return readdirSync(join(root, d)).some((f) => {
+          if (!f.endsWith('.jsonl')) return false;
+          const cwd = startCwd(join(root, d, f));
+          return cwd && slugOf(cwd) === s;
+        });
+      } catch { return false; }
+    })());
+    if (found.length === 1) return found[0];
+  } catch {}
+  return s;
+}
 
 // The git repository a folder is in, as Claude Code finds it for memory: the
 // nearest folder up with a `.git`, and for a worktree (whose `.git` is a file)
@@ -219,7 +244,6 @@ export function startCwd(t) {
 // journal. Under the whole long name, past the 255 characters a folder name
 // can have, a session in a subfolder saved nothing, and the record of that
 // failure, named after it, failed too (audit H-F11).
-const CC_NAME = 200;
 const repoFolder = (repo, t) => join(slugOf(repo).length > CC_NAME ? dirname(t) : join(projectsRoot(), slugOf(repo)), 'memory');
 export function storeOf(payload = {}) {
   // As Claude Code takes it: a plain name of up to 64 letters, digits, - and
@@ -237,7 +261,7 @@ export function storeOf(payload = {}) {
     return repo && !same(repo, cwd) ? repoFolder(repo, t) : join(dirname(t), 'memory');
   }
   const cwd = String(payload.cwd || process.cwd());
-  return join(projectsRoot(), slugOf(repoRoot(cwd) || cwd), 'memory');
+  return join(projectsRoot(), folderOf(repoRoot(cwd) || cwd), 'memory');
 }
 
 // Lessons that hold in every project. `_` is in no project's slug -- storeOf
@@ -310,8 +334,29 @@ export function opener(dir, listed) {
 // Every store once: one reached by two paths (a junction back to another
 // project's store) is one brain, tiered and reported once; a junction whose
 // target is gone is none.
-// A path's case folded where the disk ignores case (Windows, macOS): on Linux /home/USER is not /home/user.
-export const foldCase = (p) => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p);
+// A path's case folded where the disk ignores case: on Linux /home/USER is not /home/user. The disk is asked, once a process, with one of
+// the projects folder's own names in the other case (a case-sensitive APFS volume, a case-insensitive mount on Linux); only when it
+// cannot say (no folder, no name with a letter, none that stats) is the platform's habit used (Windows and macOS fold). Only ever compared
+// in memory, so no store moves: where the disk is as the platform's habit has it, nothing changes.
+const folding = new Map();
+function diskFolds() {
+  const root = projectsRoot();
+  if (!folding.has(root)) {
+    folding.set(root, null);   // "cannot tell" is an answer too: kept, so the folder is not listed again on every call
+    try {
+      for (const n of readdirSync(root)) {
+        const o = n === n.toLowerCase() ? n.toUpperCase() : n.toLowerCase();
+        if (o === n || o.length !== n.length) continue; // no letter to try, or straße's STRASSE
+        let a; try { a = statSync(join(root, n), { bigint: true }); } catch { continue; } // a dangling link
+        let same = false; try { const b = statSync(join(root, o), { bigint: true }); same = a.ino === b.ino && a.dev === b.dev; } catch {}
+        folding.set(root, same);
+        break;
+      }
+    } catch {}
+  }
+  return folding.get(root);
+}
+export const foldCase = (p) => ((diskFolds() ?? (process.platform === 'win32' || process.platform === 'darwin')) ? p.toLowerCase() : p);
 // A real path as a key: Windows and macOS spell one folder in any case. Only ever compared in memory, never written to disk.
 export const pathKey = (p) => foldCase(p);
 // A transcript as .forgotten, .imported and .checked name it: `<folder>/<session>`.

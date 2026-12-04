@@ -229,4 +229,70 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   ok(shown(plain) > shown(full) && shown(full) >= 1, `the older exchanges go first, for the new lines (${shown(plain)} then ${shown(full)})`);
 }
 
+// 6. B16: when the rest of the briefing is near the cap, the exchanges go first: the shared lessons at its end are never cut for them.
+{
+  const p = project();
+  env('0');
+  mkdirSync(join(p.dir, 'journal'), { recursive: true });
+  // Each health line names the store: its error is padded to the same length with any temp path (macOS's is ~45 longer than /tmp).
+  writeFileSync(join(p.dir, 'journal', '.failed'), Array.from({ length: 27 }, (_, i) => JSON.stringify({ at: Date.now() - i * 60000, error: `EPERM: operation not permitted, open journal day file number ${i} ${'x'.repeat(Math.max(0, 128 - p.dir.length))}` })).join('\n') + '\n');
+  const sh = sharedStore(); mkdirSync(sh, { recursive: true });
+  writeFileSync(join(sh, 'MEMORY.md'), Array.from({ length: 10 }, (_, i) => `- [Lesson ${i}](lesson-${i}.md) — a lesson that holds in every project number ${i}`).join('\n') + '\n- [LAST-SHARED](last.md) — the final shared lesson\n');
+  const stamp = (m) => new Date(Date.now() - 3600e3 + m * 60000).toLocaleString('sv-SE').slice(0, 16);
+  const entries = [0, 1, 2, 3, 4].map((i) => `- **asked** ${stamp(i)} [bbbbbbbb]: request number ${i} about the build ${'x'.repeat(100)}\n  **did:** ${'did the thing and more '.repeat(20)}`);
+  const without = await start(p);
+  ok(without.length < 9500 && without.includes('LAST-SHARED'), `baseline holds the whole shared index (${without.length})`);
+  writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${entries.join('\n')}\n<!-- auto:end -->\n`);
+  const info = {}, out = await start(p, 'startup', { info });
+  ok(out.includes('LAST-SHARED') && !out.includes('the rest cut'), `the exchanges do not cost the shared lessons (len ${out.length}, left ${info.left}, tail ${JSON.stringify(out.slice(-80))})`);
+  // G29: Claude is told how many older exchanges were left out, and where they are.
+  ok(info.left >= 1 && out.includes(`${info.left} earlier exchange`) && out.includes('search'), `the briefing says it left out ${info.left} earlier exchange(s) (got ${JSON.stringify(out.slice(0, 700))})`);
+  env(undefined);
+}
+
+// 6b. B16 at any path length: when the rest alone fits but the "left out" line would push it past SAY (macOS's longer
+// temp path did it in CI), that line goes, not the shared lessons. The shared index is padded to land the rest just under SAY.
+{
+  const p = project();
+  env('0');
+  mkdirSync(join(p.dir, 'journal'), { recursive: true });
+  writeFileSync(join(p.dir, 'journal', '.failed'), Array.from({ length: 27 }, (_, i) => JSON.stringify({ at: Date.now() - i * 60000, error: `EPERM: operation not permitted, open journal day file number ${i} ${'x'.repeat(Math.max(0, 128 - p.dir.length))}` })).join('\n') + '\n');
+  const sh = sharedStore(); mkdirSync(sh, { recursive: true });
+  // `pad` characters more, as lines of at most 250 (a line is held to 299), within the shared index's 3,000 B.
+  const index = (pad) => {
+    const ls = [];
+    for (let i = 0; pad > 0; i++) { const head = `- [Pad ${i}](pad-${i}.md) — `, body = Math.max(1, Math.min(250 - head.length, pad - head.length - 1)); ls.push(head + 'p'.repeat(body)); pad -= head.length + body + 1; }
+    writeFileSync(join(sh, 'MEMORY.md'), [...ls, '- [LAST-SHARED](last.md) — the final shared lesson'].join('\n') + '\n');
+  };
+  index(0);
+  const stamp = (m) => new Date(Date.now() - 3600e3 + m * 60000).toLocaleString('sv-SE').slice(0, 16);
+  writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${[0, 1, 2].map((i) => `- **asked** ${stamp(i)} [cccccccc]: request number ${i}\n  **did:** did it`).join('\n')}\n<!-- auto:end -->\n`);
+  // What there is without the exchanges: the briefing with them all shown, less their block.
+  const all = {}, shownAll = await start(p, 'startup', { info: all, dry: true });
+  const block = shownAll.match(/Its last exchanges, oldest first:\n(?:.*request number.*\n|.*did it.*\n)+/)?.[0] ?? '';
+  ok(all.left === 0 && block.includes('request number 2'), `with room, all three show (left ${all.left})`);
+  const pad = 9500 - 30 - (shownAll.length - block.length);
+  ok(pad > 0 && pad < 2400, `the fixture can be padded to the cap (${pad})`);
+  index(pad);
+  const info = {}, out = await start(p, 'startup', { info });
+  ok(out.includes('LAST-SHARED') && !out.includes('the rest cut') && info.left === 3, `the left-out line does not cost the shared lessons (len ${out.length}, left ${info.left}, tail ${JSON.stringify(out.slice(-80))})`);
+  env(undefined);
+}
+
+// 7. G06: after a compaction the oldest of this conversation's exchanges go first when they are long, and the briefing says how many.
+{
+  const p = project();
+  env('0');
+  const sh = sharedStore(); mkdirSync(sh, { recursive: true });
+  writeFileSync(join(sh, 'MEMORY.md'), '- [LAST-SHARED](last.md) — the final shared lesson\n');
+  const stamp = (m) => new Date(Date.now() - 3600e3 + m * 60000).toLocaleString('sv-SE').slice(0, 16);
+  const entries = Array.from({ length: 10 }, (_, i) => `- **asked** ${stamp(i)} [aaaaaaaa]: request number ${i} ${'x'.repeat(100)}\n  **did:** ${'did the thing and more '.repeat(40)}`);
+  writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${entries.join('\n')}\n<!-- auto:end -->\n`);
+  const out = await start(p, 'compact');
+  const shown = (out.match(/\*\*asked\*\*/g) ?? []).length;
+  ok(out.includes('LAST-SHARED') && out.length <= 9500 && shown >= 1 && shown < 10 && out.includes('request number 9') && !out.includes('request number 0'), `the oldest go first and the lessons stay (shown ${shown}, len ${out.length})`);
+  ok(out.includes(`${10 - shown} earlier exchanges left out`) && out.includes('search --conversation aaaaaaaa'), `it says how many it left out (got ${JSON.stringify(out.slice(0, 400))})`);
+  env(undefined);
+}
+
 console.log(`briefing.test.mjs: ${checks} checks passed`);

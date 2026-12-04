@@ -1,13 +1,13 @@
 // Self-check for headline 4 of 1.6.0, sessions that see each other: the `title`, `saw` and `end` lines, the SessionEnd hook,
 // and the four places (the briefing, status, a prompt, a change). Two made-up sessions in one made-up project.
 // Run: node test/sessions.test.mjs
-import { mkdirSync, writeFileSync, appendFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, appendFileSync, existsSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert';
 import { tempHome, tool, storeFor } from './harness.mjs';
 import { onChange, onPrompt, cleanPath, titleOf } from '../src/recall.mjs';
-import { sessionsOf, readSession, sessionLine, dropSessions, others, ACTIVE } from '../src/sessions.mjs';
+import { sessionsOf, readSession, sessionLine, dropSessions, others, ACTIVE, sweepSessions, SESSIONS } from '../src/sessions.mjs';
 import { readTail } from '../src/transcript.mjs';
 import { hushed } from '../src/privacy.mjs';
 import { local, projectsRoot } from '../src/store.mjs';
@@ -145,5 +145,18 @@ p.b(['asked', 'x', 0]);
 writeFileSync(`${p.file(B)}.pre-toolu_1`, ''); writeFileSync(`${p.file(B)}.pre-toolu_2`, ''); writeFileSync(`${p.file(A)}.pre-toolu_1`, '');
 ok(dropSessions(p.store, B.slice(0, 8)) === true && !existsSync(p.file(B)) && !existsSync(`${p.file(B)}.pre-toolu_1`) && !existsSync(`${p.file(B)}.pre-toolu_2`), 'dropSessions of one conversation takes its file and its markers');
 ok(existsSync(`${p.file(A)}.pre-toolu_1`), 'and not another conversation\'s marker');
+
+// B17: a stray file in .sessions (Finder's .DS_Store) is skipped; the sweep still takes the old files of every project.
+{
+  const sroot = join(projectsRoot(), SESSIONS), old = new Date(Date.now() - 30 * 864e5), olds = [];
+  mkdirSync(sroot, { recursive: true });
+  for (const d of ['A--proj', 'M--proj', 'Z--proj']) {
+    mkdirSync(join(sroot, d), { recursive: true });
+    const f = join(sroot, d, 'old-session'); writeFileSync(f, sessionLine('file', '/x')); utimesSync(f, old, old); olds.push(f);
+  }
+  for (const s of ['.DS_Store', '0-stray', 'B-stray', 'N-stray']) writeFileSync(join(sroot, s), 'x'); // names on both sides of every project, whatever order readdir has
+  const n = sweepSessions();
+  ok(n === 3 && olds.every((f) => !existsSync(f)), `a stray file in .sessions does not stop the sweep (swept ${n} of 3)`);
+}
 
 console.log(`sessions.test.mjs: ${checks} checks passed`);
