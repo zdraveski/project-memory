@@ -2,6 +2,27 @@
 
 ## 1.8.3 (2026-12-04)
 
+A bug-fix release for what gets saved: long helper reports and replies keep their middle and their opening, a helper that was stopped or killed still gets its report saved, a turn that ends in an API error is no longer lost, and scripted `claude -p` runs stay out of your history.
+
+### Nothing cut
+
+- **Helper reports are saved whole up to 50,000 characters** (G39). They were cut at 8,000, and the middle of long review, audit and research reports was lost for good. Past 50,000 the start and the end are kept, with the number of characters cut between them.
+- **A long reply keeps its opening** (G40). Past 50,000 characters the journal kept only the end, so a reply's summary at the top was lost. It now keeps the start and the end and says how much was cut.
+- **The note for a turn cut by a compaction keeps up to 500 characters of the ask** (G82), the same as the handoff, instead of 240.
+
+### Nothing missed
+
+- **A helper that was stopped or killed is still saved** (G38). The catch-up after each reply now reads helper transcripts too, and saves the helper's last handback or last words once.
+- **A turn that ends in an API error or a rate limit is saved** (G02), with its ask and "[stopped before a reply]", even when it ran no command and changed no file.
+
+### Nothing extra
+
+- **Scripted `claude -p` sessions are not saved as your work** (G42). A session Claude Code marks as started from the SDK (`entrypoint: sdk-cli`) is left out of the journal and the handoff.
+
+### Tests
+
+- **Timed tests take the fastest of 5 runs**, so one slow run on a busy CI machine no longer turns `master` red.
+
 ## 1.8.2 (2026-12-04)
 
 A bug-fix release for the note checks: a common health-check command is no longer taken for an order to run downloaded code, more ways of writing a password, PIN or token are caught, without refusing ordinary tables, design tokens and settings, and turning memory off is never silently lost.

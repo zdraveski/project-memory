@@ -862,6 +862,115 @@ const due = (d) => looked(d, Date.now() - 3600e3);
   ok(asks(d).join() === 'the main ask' && !listed(d).some((l) => l.includes('agent-')), `a subagent's own transcript is not imported (got ${asks(d)}; ${listed(d)})`);
 }
 {
+  // 1.8.3 G38: a helper killed or interrupted never ran SubagentStop. Its transcript, in <session>/subagents/, is read by the next
+  // backfill: its last handback else its last text is saved once, redacted; one the live path saved is not saved again.
+  const [r, d] = repo('killed'), me = sid('m'), subs = join(projects, slug(r), me, 'subagents');
+  const main = old(r, me, 30, ['the main ask']);
+  mkdirSync(subs, { recursive: true });
+  const side = (type, content, ts) => JSON.stringify({ type, isSidechain: true, uuid: `s${++uuid}`, timestamp: ts, cwd: r, message: { role: type, content } });
+  const helper = (id, lines, h, type) => {
+    const p = join(subs, `agent-${id}.jsonl`);
+    writeFileSync(p, lines.join('\n') + '\n');
+    if (type) writeFileSync(join(subs, `agent-${id}.meta.json`), JSON.stringify({ agentType: type }));
+    utimesSync(p, ago(h), ago(h));
+    return p;
+  };
+  const task = (t) => side('user', t, '2026-09-01T10:00:10Z');
+  // Killed mid-work: no handback, the last text it wrote is the report. A secret in it is redacted.
+  helper('kill1', [task('Hunt the okapi leak\nin detail'), side('assistant', [{ type: 'text', text: `Found a partial okapi trail. ${stripe('sk', 'live')}` }], '2026-09-01T10:00:20Z'),
+    side('assistant', [{ type: 'tool_use', id: 'x1', name: 'Read', input: { file_path: '/a' } }], '2026-09-01T10:00:30Z')], 5, 'Explore');
+  // Handback sent but SubagentStop never delivered: the handback is the report, not the text before it.
+  helper('kill2', [task('Check the tapir cache'), side('assistant', [{ type: 'text', text: 'working on it' }], '2026-09-01T10:00:20Z'),
+    side('assistant', [{ type: 'tool_use', id: 'h1', name: 'SubagentHandback', input: { message: 'tapir cache is clean' } }], '2026-09-01T10:00:30Z')], 5, 'general-purpose');
+  // Saved by the live path already: no second entry. Still running (written a minute ago): left alone.
+  const live = helper('live1', [task('Count the lemurs'), side('assistant', [{ type: 'tool_use', id: 'h2', name: 'SubagentHandback', input: { message: 'nine lemurs counted' } }], '2026-09-01T10:00:30Z')], 5, 'Explore');
+  ok(subagent({ agent_type: 'Explore', agent_id: 'live1', agent_transcript_path: live, transcript_path: main, cwd: r }) === true, 'the live path saves a helper that finished');
+  helper('run1', [task('Still working on pangolins'), side('assistant', [{ type: 'text', text: 'pangolin notes so far' }], '2026-09-01T10:00:20Z')], 0.01, 'Explore');
+  helper('plain1', [task('Summarise the whole conversation'), side('assistant', [{ type: 'text', text: 'summary of the narwhal talk' }], '2026-09-01T10:00:20Z')], 5);
+  helper('recall1', [task('Look up the beluga'), side('assistant', [{ type: 'text', text: 'recalled beluga' }], '2026-09-01T10:00:20Z')], 5, 'project-memory:recall');
+  const helpers = () => asks(d).filter((a) => a.startsWith('Subagent'));
+  due(d); fill(d);
+  const saved = days(d).flatMap((x) => parseDay(readFileSync(dayFile(d, x), 'utf8')).entries).filter((e) => e.asked.startsWith('Subagent'));
+  const by = (w) => saved.filter((e) => e.asked.includes(w));
+  ok(by('okapi').length === 1 && by('okapi')[0].asked === 'Subagent Explore: Hunt the okapi leak' && /partial okapi trail/.test(by('okapi')[0].answered) && !by('okapi')[0].answered.includes(stripe('sk', 'live')),
+    `a killed helper's last text is saved, redacted (got ${JSON.stringify(helpers())})`);
+  ok(by('tapir').length === 1 && by('tapir')[0].answered === 'tapir cache is clean', `a helper that sent its handback is saved with the handback (got ${JSON.stringify(by('tapir'))})`);
+  ok(by('lemurs').length === 1 && saved.length === 3 && !helpers().some((a) => /pangolin/.test(a)), `one the live path saved is not saved again, one still running is left (got ${JSON.stringify(helpers())})`);
+  const text = () => days(d).map((x) => readFileSync(dayFile(d, x), 'utf8')).join() + listed(d).join();
+  due(d); const before = text(); fill(d);
+  ok(text() === before, 'the next look saves nothing more of them');
+  // No meta file (or no agentType) is an internal agent, a compaction or a prompt suggestion: nothing saved, as at the live path, and it is
+  // listed so it is not read again. A recall helper's report is not saved either.
+  ok(!JSON.stringify(helpers()).match(/narwhal|beluga|Summarise/) && listed(d).some((l) => l.includes('subagents/agent-plain1 ')) && listed(d).some((l) => l.includes('subagents/agent-kill1 ')),
+    `a helper with no type, or a recall helper, saves nothing and is listed (got ${JSON.stringify(helpers())}; ${listed(d)})`);
+  // A conversation's folder is looked at only when it is itself a candidate: a helper added beside a conversation that has not grown is
+  // not found; once the conversation grows it is. The Stop's own conversation is left to its own Stop.
+  helper('late1', [task('Weigh the manatee'), side('assistant', [{ type: 'text', text: 'the manatee weighs a lot' }], '2026-09-01T10:00:20Z')], 5, 'Explore');
+  due(d); fill(d);
+  ok(!helpers().some((a) => /manatee/.test(a)), 'a helper beside a conversation that has not grown is not looked for');
+  appendFileSync(main, rec('user', me, '2026-09-02T10:00:00Z', 'a later ask', r) + '\n' + rec('assistant', me, '2026-09-02T10:00:30Z', 'a later reply', r) + '\n');
+  utimesSync(main, ago(1), ago(1));
+  due(d); fill(d, { skip: main });
+  ok(!helpers().some((a) => /manatee/.test(a)), "a helper of the Stop's own conversation is not saved early");
+  due(d); fill(d);
+  ok(helpers().some((a) => /manatee/.test(a)), 'and is, once the conversation has grown and is quiet');
+  // The conversation it belongs to is private: its helpers' reports are not saved, as at the live path.
+  const [r2, d2] = repo('killedpriv'), pm = sid('p');
+  const pp = join(projects, slug(r2), `${pm}.jsonl`);
+  mkdirSync(join(projects, slug(r2), pm, 'subagents'), { recursive: true });
+  writeFileSync(pp, [rec('user', pm, '2026-09-01T10:00:00Z', '<private>the vault</private> check it', r2), rec('assistant', pm, '2026-09-01T10:00:30Z', 'ok', r2)].join('\n') + '\n');
+  utimesSync(pp, ago(30), ago(30));
+  const hp = join(projects, slug(r2), pm, 'subagents', 'agent-pk1.jsonl');
+  writeFileSync(hp, [side('user', 'Open the vault', '2026-09-01T10:00:10Z'), side('assistant', [{ type: 'text', text: 'the vault holds quetzal' }], '2026-09-01T10:00:20Z')].join('\n') + '\n');
+  utimesSync(hp, ago(5), ago(5));
+  fill(d2);
+  ok(!JSON.stringify(days(d2).map((x) => readFileSync(dayFile(d2, x), 'utf8'))).includes('quetzal'), "a private turn's helper report is not saved by a look");
+  // Nothing saved while something would not read, and not listed: a look that finds the memory-off list unreadable tries again later.
+  const [r3, d3] = repo('killedunk'), um = sid('u'), udir = join(projects, slug(r3), um, 'subagents');
+  mkdirSync(udir, { recursive: true });
+  const up = old(r3, um, 30, ['the unread ask']);
+  const uh = join(udir, 'agent-uk1.jsonl');
+  writeFileSync(uh, [side('user', 'Name the dugong', '2026-09-01T10:00:10Z'), side('assistant', [{ type: 'text', text: 'the dugong is named Doug' }], '2026-09-01T10:00:20Z')].join('\n') + '\n');
+  writeFileSync(join(udir, 'agent-uk1.meta.json'), JSON.stringify({ agentType: 'Explore' }));
+  utimesSync(uh, ago(5), ago(5));
+  const readOrig = fs.readFileSync;
+  fs.readFileSync = (q, ...a) => { if (String(q).endsWith('.memory-off')) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }); return readOrig(q, ...a); };
+  syncBuiltinESMExports();
+  try { fill(d3); } finally { fs.readFileSync = readOrig; syncBuiltinESMExports(); }
+  ok(!asks(d3).some((a) => /dugong/.test(a)) && !(existsSync(join(d3, 'journal', '.imported')) && listed(d3).some((l) => l.includes('agent-uk1'))), 'a helper met while the memory-off list will not read is neither saved nor listed');
+  due(d3); fill(d3);
+  ok(asks(d3).some((a) => /Name the dugong/.test(a)) && listed(d3).some((l) => l.includes('agent-uk1')), 'and is saved by the next look');
+  // The same at the seam: a parent transcript that will not read is unknown, which a backfill is told with null.
+  const real = fs.openSync;
+  fs.openSync = function (p, ...a) { if (String(p) === up) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return real.call(this, p, ...a); }; syncBuiltinESMExports();
+  let seam; try { seam = subagent({ agent_type: 'Explore', agent_id: 'uk2', agent_transcript_path: uh, transcript_path: up, cwd: r3 }, { held: true }); } finally { fs.openSync = real; syncBuiltinESMExports(); }
+  ok(seam === null, `a parent that will not read is unknown (null) for a held call, not false (got ${seam})`);
+}
+{
+  // A helper of a `claude -p` conversation (its prompt record has entrypoint "sdk-cli"): nothing saved, by the live path or a look.
+  const [r, d] = repo('killedsdk'), hm = sid('h'), hdir = join(projects, slug(r), hm, 'subagents');
+  mkdirSync(hdir, { recursive: true });
+  const hp = join(projects, slug(r), `${hm}.jsonl`);
+  writeFileSync(hp, [rec('user', hm, '2026-09-01T10:00:00Z', 'scripted ask', r), rec('assistant', hm, '2026-09-01T10:00:30Z', 'ok', r)].map((l) => l.replace('{', '{"entrypoint":"sdk-cli",')).join('\n') + '\n');
+  utimesSync(hp, ago(30), ago(30));
+  const hf = join(hdir, 'agent-sd1.jsonl');
+  writeFileSync(hf, [JSON.stringify({ type: 'user', isSidechain: true, timestamp: '2026-09-01T10:00:10Z', message: { role: 'user', content: 'Scripted helper task' } }), JSON.stringify({ type: 'assistant', isSidechain: true, timestamp: '2026-09-01T10:00:20Z', message: { role: 'assistant', content: [{ type: 'text', text: 'scripted helper wombat' }] } })].join('\n') + '\n');
+  writeFileSync(join(hdir, 'agent-sd1.meta.json'), JSON.stringify({ agentType: 'Explore' }));
+  utimesSync(hf, ago(5), ago(5));
+  ok(subagent({ agent_type: 'Explore', agent_id: 'sd1', agent_transcript_path: hf, transcript_path: hp, cwd: r }) === false, 'a helper of a claude -p conversation is not saved at its Stop');
+  fill(d);
+  ok(!JSON.stringify(days(d).map((x) => readFileSync(dayFile(d, x), 'utf8'))).includes('wombat') && asks(d).length === 0, `nor by a look (got ${asks(d)})`);
+}
+{
+  // 1.8.3 G42: a `claude -p` conversation (entrypoint "sdk-cli") is not journaled, by a look or a Stop; a typed one is.
+  const [r, d] = repo('headless');
+  const mk = (c, e) => { const p = join(projects, slug(r), `${sid(c)}.jsonl`); writeFileSync(p, [rec('user', sid(c), '2026-09-01T10:00:00Z', `ask of ${e}`, r), rec('assistant', sid(c), '2026-09-01T10:00:30Z', `reply of ${e}`, r)].map((l) => l.replace('{', `{"entrypoint":"${e}",`)).join('\n') + '\n'); utimesSync(p, ago(30), ago(30)); };
+  mkdirSync(join(projects, slug(r)), { recursive: true });
+  mk('a', 'sdk-cli'); mk('b', 'cli');
+  fill(d);
+  ok(asks(d).join() === 'ask of cli', `a look imports the typed conversation and not the scripted one (got ${asks(d)})`);
+}
+{
   // Between looks the list is not even read: its length costs an idle Stop nothing.
   const [r, d] = repo('idle'), list = join(d, 'journal', '.imported'), failed = join(d, 'journal', '.failed');
   old(r, sid('a'), 30, ['idle']);

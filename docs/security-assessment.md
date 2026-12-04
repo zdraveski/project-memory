@@ -379,3 +379,9 @@ encrypted. What Claude Code sends to Anthropic is Claude Code's.
   ([SECURITY.md](../SECURITY.md#code-scanning)).
 - This page is reviewed at each release, and updated with any change to
   what the plugin reads, saves or sends.
+- 2026-12-04 (1.8.3): the journal's import now also reads a conversation's
+  helper files (`<conversation>/subagents/agent-<id>.jsonl` and its
+  `.meta.json`), for a conversation it is already reading, to save the report
+  of a helper that was killed. Same reads, same cleaning and privacy checks as
+  a finished helper's report; nothing is sent anywhere. Turns of a `claude -p`
+  session (entrypoint `sdk-cli`) are no longer saved.

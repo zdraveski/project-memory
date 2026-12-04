@@ -200,6 +200,7 @@ notes, the journal and the history stay either way (so does the journal page, if
   already over.
 - ***"Forget …"*** removes the journal entries you confirm. A copy of days that
   are already over stays in the history unless you use `forget --purge`.
+- **Scripted sessions** (`claude -p`) are not saved.
 
 Everything it reads and saves, and how to delete it: [privacy policy](PRIVACY.md).
 
