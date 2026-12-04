@@ -24,7 +24,7 @@ git(main, 'worktree', 'add', '-q', '-b', 'feat', tree);
 writeFileSync(join(tree, 'src', 'new.js'), 'b\n');
 git(tree, 'add', 'src/new.js'); git(tree, 'commit', '-q', '-m', 'new');
 
-const store = join(home, '.claude', 'projects', 'C--stale-worktree', 'memory');
+const store = join(home, '.claude', 'projects', main.normalize('NFC').replace(/[^A-Za-z0-9]/g, '-'), 'memory'); // the main repository's store: a worktree's own (S6)
 mkdirSync(store, { recursive: true });
 const note = (name, path) => writeFileSync(join(store, `${name}.md`), `---\nname: ${name}\ndescription: Edit ${name} carefully\ntype: project\napplies_to: [${path}]\n---\n\nbody\n`);
 note('onbranch', 'src/new.js'); note('removed', 'src/gone.js');

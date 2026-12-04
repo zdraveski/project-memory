@@ -84,16 +84,22 @@ export function mistakesOwed(store, now) {
 // A keyed fingerprint of raw text for dedup keys and proof-of-life lines: an unsalted hash of a short prompt that is just a
 // password falls to a dictionary run. The salt is a random per-machine file in the projects folder (never snapshotted, 0600);
 // when it cannot be kept, a one-off salt: keys then differ between runs, and nothing else breaks.
+const SALT_GRACE = 5000;   // ms a short salt file must be old before it is replaced: a younger one may be a writer's work in progress
 export const keyed = (text, n) => {
   const f = join(projectsRoot(), '.hash-salt');
   let salt = ''; try { salt = readFileSync(f, 'utf8'); } catch {}
   if (salt.length < 32) { salt = randomBytes(32).toString('hex'); try { mkdirSync(projectsRoot(), { recursive: true, mode: 0o700 }); writeFileSync(f, salt, { mode: 0o600, flag: 'wx' }); } catch {
     // A file another session made and has not written yet reads empty: wait for it (5 reads, 10 ms apart) before taking it for a
-    // cut-short one, so the first writer's salt is the one kept.
-    let there = ''; for (let i = 0; i < 5 && there.length < 32; i++) { if (i) sleep(10); try { there = readFileSync(f, 'utf8'); } catch {} }
-    // 'wx' never repairs an empty or cut-short file (a crash between create and write): replace it, atomically.
+    // cut-short one, so the first writer's salt is the one kept. Only while the read returns a short string: a read that throws (a folder
+    // in the file's place) waits for nothing.
+    let there = ''; for (let i = 0; i < 5 && there.length < 32; i++) { if (i) sleep(10); try { there = readFileSync(f, 'utf8'); } catch { break; } }
     if (there.length >= 32) salt = there;
-    else { const tmp = `${f}.tmp${process.pid}`; try { writeFileSync(tmp, salt, { mode: 0o600 }); renameSync(tmp, f); } catch { try { unlinkSync(tmp); } catch {} } }
+    else {
+      // 'wx' never repairs an empty or cut-short file (a crash between create and write): replace it, atomically, once it is past the
+      // grace period. A younger one is used as it is for this call (a salt of this call's own), and left for its writer.
+      let old = false; try { old = Date.now() - statSync(f).mtimeMs > SALT_GRACE; } catch {}
+      if (old) { const tmp = `${f}.tmp${process.pid}`; try { writeFileSync(tmp, salt, { mode: 0o600 }); renameSync(tmp, f); } catch { try { unlinkSync(tmp); } catch {} } }
+    }
   } }
   return createHmac('sha256', salt).update(String(text)).digest('hex').slice(0, n);
 };

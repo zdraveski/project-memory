@@ -2193,4 +2193,32 @@ After the log: narwhalqq stays.
   rmSync(join(root, 'C--other-project'), { recursive: true });
 }
 
+// 1.8.2 release review 4 + 12: S6 again. (a) A git repo with no store anywhere, `--store <another project's>`: the repo's files are not that store's.
+// (b) A folder above the repo has a store: status finds it by walking up, and the skip says whose store it is, not "no repository".
+{
+  const parent = tempDir('stale-up-'), other = join(root, 'C--other-up', 'memory');
+  const repoB = join(parent, 'repoB');
+  mkdirSync(join(repoB, 'src'), { recursive: true });
+  writeFileSync(join(repoB, 'src', 'keep.js'), 'x\n');
+  for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'one']]) spawnSync('git', ['-C', repoB, ...a]);
+  const mk = (d, f) => {
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, 'MEMORY.md'), `- [${f}](${f}.md) — x\n`);
+    writeFileSync(join(d, `${f}.md`), `---\nname: ${f}\ndescription: Edit src/only-in-b.js carefully\ntype: feedback\n---\n\nx\n`);
+  };
+  mk(other, 'b-note');
+  const cwd0 = process.cwd();
+  try {
+    process.chdir(parent);
+    const up = join(root, process.cwd().replace(/[^A-Za-z0-9]/g, '-'), 'memory');
+    process.chdir(repoB);
+    const a = await run(['status', '--store', other]);
+    ok(!/S02|no longer exists/.test(a.stdout) && /stale check skipped: another project's store/.test(a.stdout), `(a) repo with no store, --store another project: skipped, no S02 (got ${a.stdout})`);
+    mk(up, 'up-note');
+    const b = await run(['status']);
+    ok(/stale check skipped: another project's store/.test(b.stdout) && !/no repository/.test(b.stdout), `(b) a store above the repo: the skip names the real reason (got ${b.stdout})`);
+  } finally { process.chdir(cwd0); }
+  rmSync(join(root, 'C--other-up'), { recursive: true });
+}
+
 console.log(`memory-doctor: ${checks} checks passed`);
