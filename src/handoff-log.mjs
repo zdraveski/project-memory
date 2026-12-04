@@ -111,6 +111,22 @@ export const newest = (xs, n, older = 'more') => (xs.length > n ? `${xs.slice(-n
 // greedy, it took the colon of an untagged "[word]: ..." ask, and the word read as a tag.
 const ENTRY = /^- \*\*asked\*\* (\S+ \S+?)(?: \[([\w-]+)\])?: (.*?)\r?\n  \*\*did:\*\* (.*?)\r?$(?:\n  \*\*changed:\*\* (.*?)\r?$)?/gm;
 export const parse = (section) => [...section.matchAll(ENTRY)].map((m) => ({ at: m[1], s: m[2] || '', ask: m[3], did: m[4], changed: m[5] || '' }));
+// What parse() leaves out: a bullet in the section that is not the entry shape (hand-edited inside the auto block, or
+// a shape of another version), with its indented lines. Kept at the next write instead of dropped (audit X-UC5).
+// `at` and `s` as far as the line says them, so a sweep of a private conversation still finds it. The compaction
+// gate's note is no entry: it is rewritten from its own state.
+export const strays = (section) => {
+  const out = []; let cur = null;
+  for (const l of section.replace(ENTRY, '').split(/\r?\n/)) {
+    if (l.startsWith('- ')) out.push(cur = [l]);
+    else if (cur && /^ {2}\S/.test(l)) cur.push(l);
+    else cur = null;
+  }
+  return out.filter((b) => !b[0].startsWith('- **cut mid-turn**')).map((b) => {
+    const raw = b.join('\n'), m = raw.match(/^- \*\*asked\*\* (\d{4}-\d\d-\d\d \d\d:\d\d)(?: \[([\w-]+)\])?/);
+    return { at: m?.[1] ?? '', s: m?.[2] ?? '', raw };
+  });
+};
 // The LAST START that has an END after it, and the first END after it.
 // Searching for the first START let a stray START -- one whose END was lost --
 // pair with the next run's END; taking the last END let one quoted below the
@@ -177,6 +193,8 @@ function build(before, fresh, drop = null, me = fresh[0]?.s, whole = false, note
   const { a, b } = sectionOf(doc);
   const has = a !== -1;                       // a START before the last END
   const have = has ? parse(doc.slice(a, b)) : [];
+  // Off-shape entries ride along after the others, redacted and bounded as any text shown here.
+  const stray = has ? strays(doc.slice(a, b)) : [], text = (t) => clip(t.raw, ASK + DID), odd = stray.filter((t) => !drop?.(t)).map(text);
   // Merge, keyed by session + time + ask: a turn seen again replaces its own
   // line, a new one is added, and two sessions on the same project interleave
   // by time. Without the session in the key, "continue" typed into two
@@ -217,16 +235,16 @@ function build(before, fresh, drop = null, me = fresh[0]?.s, whole = false, note
   // with no session id is not every entry written before tags.
   const kept = uniq.filter((t) => !(whole && me && t.s === me) && !gone.has(t) && !(t.s === '' && seenBare.has(bare(t))) && !drop?.(t) && !fresh.some((f) => twin(f, t)));
   const merged = keep([...kept, ...fresh], me);
-  if (!merged.length && !((drop || note) && has)) return null;
+  if (!merged.length && !odd.length && !((drop || note) && has)) return null;
   // An entry kept from the file is rendered once, for the comparison and the
   // write: each render runs every secret pattern over it.
   const shown = new Map(), show = (t) => shown.get(t) ?? shown.set(t, render(t)).get(t);
-  const core = merged.map(show).join('\n');
+  const core = [...merged.map(show), ...odd].join('\n');
   // Compare the entries, not the stamp line, or the guard is dead code. A note
   // the compaction gate left lives until the next write: with one there, this
   // is a write.
   const notes = has && doc.slice(a, b).includes('**cut mid-turn**');
-  if (!note && !notes && have.map(show).join('\n') === core) return 'unchanged';
+  if (!note && !notes && [...have.map(show), ...stray.map(text)].join('\n') === core) return 'unchanged';
   const head = [START,
     `_Written after every turn by \`handoff-log.mjs\`, so an interrupted session still leaves this. Last: ${local()}._`,
     '', core].join('\n');
