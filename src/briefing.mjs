@@ -245,7 +245,9 @@ async function print(input, { dry = false, run, info } = {}) {
     const room = Math.max(BRIEF, say([], theirs.length).length + EXCHANGES);
     const from = theirs.findIndex((_, i) => { const t = say(theirs.slice(i), i); return t.length <= room && !cut(t); });
     if (info) info.left = from === -1 ? theirs.length : from;
-    const out = from === -1 ? say([], theirs.length) : say(theirs.slice(from), from);
+    // None fit: the line saying so goes too when it is what would cut the shared lessons (B16, macOS's longer paths).
+    const none = say([], theirs.length);
+    const out = from !== -1 ? say(theirs.slice(from), from) : cut(none) && !cut(say([])) ? say([]) : none;
     T.mark('fit');
     return out;
   }
