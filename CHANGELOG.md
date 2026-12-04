@@ -2,6 +2,31 @@
 
 ## 1.8.4 (2026-12-04)
 
+A bug-fix release for privacy and for what gets read back: more ways of typing a password are cut, the off switch and private conversations hold in edge cases, and journal entries, handoff lines and failure records read back as they were written.
+
+### Secrets cut
+
+- **A password with a note before the sign is cut** (B1): `Password (prod): …`, `API key (staging) = …`, `token (ci): …`.
+- **Every password in a list is cut** (B2), not just the first: `passwords: A, B`, `passwords: [A, B]`, `Passwords are A and B`, lists joined with `and` or `;`, and a YAML list under `passwords:`.
+- **A word between the label and the value no longer hides it** (B20): `the password is now …`, `password is still …`, `password remains …`, `API key is now …`, `my PIN is now …`. Sentences about passwords (`Passwords are argon2id hashed`, `the token now auto-refreshes`) stay as written.
+- **An unclosed `<private` tag hides the rest of its line** in `memory doctor` and in what snapshots hold back (B21), as it already did in the journal.
+- **A password typed as a queued message** (sent while Claude was still working) is cut like one typed at the prompt (B14).
+
+### Privacy switches
+
+- **`memory on` with an off marker it cannot read changes nothing** (X-PS6). It says "NOT applied" and memory stays off, instead of removing the marker and saving what was said while memory was off.
+- **A private conversation stays marked as long as its transcript is on disk** (X-PS3), plus the newest 999, up to 10,000. A long-running private conversation could lose its mark and be saved on resume.
+- **The docs say a turn with no time is skipped** once a project has ever been off (X-PS5), which is what the code does.
+
+### Read back as written
+
+- **A changed file or command holding `, ` or ` · ` reads back whole** (X-UC4), instead of splitting into two items.
+- **Paths and commands keep their double spaces** (B12), so a saved command can be run again as typed.
+- **A helper's report that mentions `<private>` is saved** (B10), with the private part cut, instead of being dropped as a private turn.
+- **A prompt that quotes the compaction gate's tag is saved** (B13); only the plugin's own nudge is left out.
+- **Hand-written lines in the handoff are kept** (X-UC5), the newest 20, instead of vanishing at the next write.
+- **One broken failure record no longer hides the older ones** (X-UC7).
+
 ## 1.8.3 (2026-12-04)
 
 A bug-fix release for what gets saved: long helper reports and replies keep their middle and their opening, a helper that was stopped or killed still gets its report saved, a turn that ends in an API error is no longer lost, and scripted `claude -p` runs stay out of your history.
