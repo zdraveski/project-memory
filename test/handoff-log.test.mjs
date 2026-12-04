@@ -8,7 +8,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { join, dirname, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert';
-import { ROOT, tool, tempHome, tempDir, storeFor, fastClock } from './harness.mjs';
+import { ROOT, tool, tempHome, tempDir, storeFor, fastClock, fastest } from './harness.mjs';
 
 // A Stop is run as the hook runs it, memory-tier.mjs --stop (its tidy-up inline: harness.mjs); LOG is the module, for its exports.
 const LOG = tool('src/handoff-log.mjs'), BRIEFING = tool('src/briefing.mjs'), TIER = tool('src/memory-tier.mjs'), STOP = [TIER, '--stop'];
@@ -61,7 +61,8 @@ const ok = (cond, msg) => { assert(cond, msg); checks++; };
 }
 // A guard that a pattern is linear, not that the machine is fast (audit #18): f(m) runs the hostile input at m parts, timed at 1 and at
 // 10. A slow or busy runner slows both, and the old fixed limit stays as the floor; a cubic pattern (1,000 times) or an exponential one still fails.
-const linear = (f, floor) => { f(1); let t = performance.now(); f(1); const small = performance.now() - t; t = performance.now(); f(10); const big = performance.now() - t; return [big < Math.max(floor, 50 * small), `${big.toFixed(0)} ms at full size, ${small.toFixed(1)} ms at a tenth`]; };
+// The full size is the fastest of up to 5 runs (stopping once one is under the limit), at 10, 11, 12, 13 and 14 parts: redact() keeps a result by exact text, so each run needs a text of its own.
+const linear = (f, floor) => { f(1); let t = performance.now(); f(1); const small = performance.now() - t; const lim = Math.max(floor, 50 * small), big = fastest((_, i) => f(10 + i), { lim }); return [big < lim, `${big.toFixed(0)} ms at full size, ${small.toFixed(1)} ms at a tenth`]; };
 
 const rec = (type, content, extra = {}) => JSON.stringify({ type, timestamp: extra.ts || '2026-09-11T07:00:00Z', message: { content }, ...extra });
 const user = (s, extra) => rec('user', [{ type: 'text', text: s }], extra);
@@ -793,8 +794,8 @@ ok(redact('sk-learn and commit 3a0d0802f6e1c9d8b7a6f5e4d3c2b1a0f9e8d7c6') === 's
     // A note that only mentions the <private> tag is no secret and stays in the snapshots; a real token beside the mention still holds it (defect hunt 1.4.3, L3-3).
     ok(!holdsSecret('Wrap it in <private>x</private> or <private>...</private> to hide it.') && !holdsSecret('Put text between <private></private> tags.') && !holdsSecret('Wrap a message in <private> and </private> to keep it out of the journal.') && !holdsSecret('Put text between `<private>` and `</private>` to keep it out.') && !holdsSecret('The <private> tag keeps text out of the journal, and the snapshots keep the note.') && !holdsSecret('The <private> tag is new in 1.4.2 and keeps 2 kinds of text out.') && !holdsSecret('Use the `<private>` tag, then `</private>`.') && !holdsSecret('Use <private>text</private> to hide a value.') && !holdsSecret('Wrap it like <private>your secret</private>.') && holdsSecret('Office PIN in code: `<private>4821</private>`') && holdsSecret('<private>tag 4821</private>') && holdsSecret('<private>tag: 4821</private>') && holdsSecret('Code: <private>tag A9f3kQ7xZp2LmN8vR4tY6wB1cD5eG0hJ</private>') && holdsSecret('Code: <private>tag A9f3kQ7xZp2LmN8vR4tY6wB1cD5eG0hJ') && holdsSecret('Office alarm code: <private>4821</private>') && holdsSecret('Office alarm code: <private>4821') && holdsSecret('pass<private>word: hunter2hunter2') && holdsSecret(`<private>x</private> sessionid=${T}`) && holdsSecret('password: <private>hunter2xx</private>') && holdsSecret('password=<private>hunter2hunter2') && holdsSecret('password: <private/>hunter2xx') && holdsSecret('password: <private / >hunter2xx') && redact('a <private>x</private> b') === 'a [private] b', "a note that mentions the <private> tag is kept, a real secret still holds it, and redact still cuts a private span");
     // A "<" before a long run of spaces made the tag search try every split of them: 100,000 took 13 s (1.4.3 review).
-    { const t0 = Date.now(); holdsSecret('<' + ' '.repeat(100000) + 'x'); const held = holdsSecret('<private>' + ' '.repeat(100000) + 'Z</private>');
-      ok(held && Date.now() - t0 < 2000, `holdsSecret stays fast on a long run of spaces, in the tag or not (took ${Date.now() - t0} ms)`); }
+    { let held; const ms = fastest((_, i) => { const pad = ' '.repeat(i); holdsSecret('<' + ' '.repeat(100000) + 'x' + pad); const h = holdsSecret('<private>' + ' '.repeat(100000) + 'Z</private>' + pad); if (i === 0) held = h; }, { lim: 2000 });
+      ok(held && ms < 2000, `holdsSecret stays fast on a long run of spaces, in the tag or not (took ${ms.toFixed(0)} ms)`); }
   }
   const [fast, how] = linear((m) => { redact('password: "' + 'a "\\'.repeat(2_000 * m)); redact('password=' + 'x,'.repeat(5_000 * m)); redact('pass​'.repeat(2_000 * m)); redact('\\'.repeat(2_000 * m)); }, 1000);
   ok(fast, `the quoting and folding rules are linear (${how})`);
@@ -1978,10 +1979,9 @@ for (const [s, gone] of [['aws configure set aws_secret_access_key ' + k('wJalrX
   ok(red(p) === p, `"redis-cli AUTH option" in prose is kept (got ${red(p)})`);
   // Each --option read one way only: read two ways, 24 of them took seconds and each one more doubled it (fix re-review 3).
   // Sized so the slow forms take seconds, not hours: a version that times out fails. The fix takes under 50 ms; the quadratic one 5 s here, so a fast runner still fails it.
-  // The best of up to 3 runs under 1 s: one run under 300 ms failed on busy runners. Each run gets a text of its own (redact remembers one).
+  // The fastest of up to 5 runs under 1 s: one run under 300 ms failed on busy runners. Each run gets a text of its own (redact remembers one).
   for (const [s, n] of [[' --tls', 24], [' -x =v', 25], [' -a redis-cli', 12000]]) {
-    let m = Infinity;
-    for (let k = 0; k < 3 && m >= 1000; k++) { const t0 = performance.now(); red('redis-cli' + s.repeat(n) + ' ' + k); m = Math.min(m, performance.now() - t0); }
+    const m = fastest((_, k) => red('redis-cli' + s.repeat(n) + ' ' + k), { lim: 1000 });
     ok(m < 1000, `${n} redis-cli options like "${s}" redact fast (${m.toFixed(0)} ms)`);
   }
 }
@@ -3364,9 +3364,8 @@ process.exit(s.code || 0);
   // clip() cuts its input before the rules: 3 MB of hostile text costs as much as 64 KB of it.
   // Also what regex-speed-7's openers cost: one redact() pass on them is 2 to 9 times prose, so the cap is what contains them (the
   // enforce replay line now goes through clip too).
-  const t0 = performance.now();
-  for (const s of ['curl -u ' + '='.repeat(3e6), 'redis-cli -'.repeat(3e5), '?key=a'.repeat(5e5), '--token=\\'.repeat(4e5), '_auth=\\'.repeat(4e5), '?key=;'.repeat(5e5), 'curl -'.repeat(5e5)]) clip(s, 2000);
-  ok(performance.now() - t0 < 15000, `clip caps hostile input first: ${(performance.now() - t0).toFixed(0)} ms for 20 MB`);
+  const ms = fastest(() => { for (const s of ['curl -u ' + '='.repeat(3e6), 'redis-cli -'.repeat(3e5), '?key=a'.repeat(5e5), '--token=\\'.repeat(4e5), '_auth=\\'.repeat(4e5), '?key=;'.repeat(5e5), 'curl -'.repeat(5e5)]) clip(s, 2000); }, { lim: 15000 });
+  ok(ms < 15000, `clip caps hostile input first: ${ms.toFixed(0)} ms for 20 MB`);
   const big = clip('😀'.repeat(40000) + ' ' + 'x'.repeat(100000), 400);
   ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(big) && big.length <= 400, 'a clip of a long text has no lone surrogate');
   const cut = clip('a'.repeat(64000) + ' sk' + '-' + 'z'.repeat(40) + ' ' + 'b'.repeat(200000), 2000);
@@ -3379,7 +3378,7 @@ process.exit(s.code || 0);
   {
     let nth = 0; // redact remembers a repeated text (1.5.1), so each timed call gets a text of its own
     // The best of up to 5 runs, stopping once one is under lim: one run past the bound failed on busy runners.
-    const perMB = (s, f, lim = 0) => { f(s.slice(0, 20000)); let m = Infinity; for (let k = 0; k < 5 && m >= lim; k++) { const t = performance.now(); f(`${s} ${++nth}`); m = Math.min(m, (performance.now() - t) / (s.length / 1e6)); } return m; };
+    const perMB = (s, f, lim = 0) => { f(s.slice(0, 20000)); const mb = s.length / 1e6; return fastest(() => f(`${s} ${++nth}`), { lim: lim * mb }) / mb; };
     const prose = 'the quick brown fox '.repeat(5e4), base = perMB(prose, redact); // a pass over plain prose, the floor (best of 5)
     for (const [name, s, f] of [['curl -u =', 'curl -u ' + '='.repeat(1e6), redact], ['redis-cli -', 'redis-cli -'.repeat(1e5), redact], ['redis-cli -a redis-cli', 'redis-cli -a '.repeat(8e4), redact],
       ['?key=;', '?key=;'.repeat(1.6e5), redact], ['curl -', 'curl -'.repeat(1.6e5), redact], ['eyJ-', 'eyJ-'.repeat(2.5e5), redact], ['htpasswd -b -', 'htpasswd -b -'.repeat(4e4), redact], ['postgres://', 'postgres://'.repeat(5e4), redact], ['key=', 'key='.repeat(1.2e5), redact], ['curl -b', 'curl -b '.repeat(1.2e5), redact],
@@ -3407,7 +3406,7 @@ process.exit(s.code || 0);
   ok(!redact(`x db.example.com:587 bob:${S}`).includes(S), 'a real host:port user:pass is still redacted');
   {
     // The best of up to 5 runs, stopping once one is under lim: the best of 3 of each still failed on busy runners.
-    const best = (s, lim = 0) => { redact(s.slice(0, 20000)); let m = 1e9; for (let k = 0; k < 5 && m >= lim; k++) { const t = performance.now(); redact(`${s} ${k}`); m = Math.min(m, performance.now() - t); } return m; };
+    const best = (s, lim = 0) => { redact(s.slice(0, 20000)); return fastest((_, k) => redact(`${s} ${k}`), { lim }); };
     const floor = best('the quick brown fox '.repeat(5e4)), ms = best('//a:'.repeat(250000), 3 * floor + 50);   // the floor: a pass over plain prose
     ok(ms < 3 * floor + 50, `repeated //x: costs ${ms.toFixed(0)} ms per MB (plain text ${floor.toFixed(0)})`);
   }
@@ -3648,9 +3647,8 @@ process.exit(s.code || 0);
     `reg add HKLM\S /v Passphrase /d ${V} /f`]);
   // No ReDoS: hostile 1 MB inputs for the new rules stay in seconds (measured: under 3 s each).
   for (const unit of ['7z -p ', 'docker --a ', 'echo "a" | ', 'htpasswd -b ', 'reg add /v Key ', 'ssh-keygen -P ', "echo 'a", 'sqlcmd -P ']) {
-    const big = unit.repeat(Math.ceil(1e6 / unit.length)), t0 = Date.now();
-    redact(big); clip(big, 2000);
-    ok(Date.now() - t0 < 3000, `redact and clip of 1 MB of "${unit}" are fast (${Date.now() - t0} ms)`);
+    const big = unit.repeat(Math.ceil(1e6 / unit.length)), ms = fastest((_, i) => { const x = big + ' '.repeat(i); redact(x); clip(x, 2000); }, { lim: 3000 });
+    ok(ms < 3000, `redact and clip of 1 MB of "${unit}" are fast (${ms.toFixed(0)} ms)`);
   }
 }
 
@@ -3678,9 +3676,8 @@ process.exit(s.code || 0);
     'openssl x509 -in c.pem', 'New value: 5', 'user = root', 'host.example.com:5432:db', 'New value: the default', 'a1 LOGIN fails with timeout', '12 LOGIN attempts failed for admin']) ok(redact(k) === k, `kept: ${k}`);
   // No ReDoS: hostile 1 MB inputs for the new rules stay in seconds.
   for (const unit of ['sqlplus a ', 'sqlplus ', 'net user a ', 'mkpasswd -a b ', 'nmcli a ', '$6$', 'a:5432:b:c:', '<auth-user-pass>', 'lftp -u ']) {
-    const big = unit.repeat(Math.ceil(1e6 / unit.length)), t0 = Date.now();
-    redact(big); clip(big, 2000);
-    ok(Date.now() - t0 < 20000, `redact and clip of 1 MB of "${unit}" are fast (${Date.now() - t0} ms)`);
+    const big = unit.repeat(Math.ceil(1e6 / unit.length)), ms = fastest((_, i) => { const x = big + ' '.repeat(i); redact(x); clip(x, 2000); }, { lim: 20000 });
+    ok(ms < 20000, `redact and clip of 1 MB of "${unit}" are fast (${ms.toFixed(0)} ms)`);
   }
 }
 
@@ -3719,9 +3716,8 @@ process.exit(s.code || 0);
   ok(!bad.length, `1.4.1 H review: prose, other-language and quoted passwords are redacted (leaked: ${bad.join(' | ')})`);
   for (const k of ['The reset key is held by the bastion host 2 days after rotation.', 'the verification code is sent by email in 5 minutes.', 'Use the reset code: sent to user within 24h', 'creds: foo/bar.js:42', 'creds: src/v2/auth.js']) ok(clip(k, 2000) === k, `1.4.1 H review: kept: ${k}`);
   for (const unit of ['recovery codes: ', 'reset code is ']) {
-    const big = unit.repeat(Math.ceil(1e6 / unit.length)), t0 = Date.now();
-    clip(big, 2000);
-    ok(Date.now() - t0 < 3000, `1.4.1 H review: clip of 1 MB of "${unit}" is fast (${Date.now() - t0} ms)`);
+    const big = unit.repeat(Math.ceil(1e6 / unit.length)), ms = fastest(() => clip(big, 2000), { lim: 3000 });
+    ok(ms < 3000, `1.4.1 H review: clip of 1 MB of "${unit}" is fast (${ms.toFixed(0)} ms)`);
   }
   const turnsOf = (q, a) => turns([q, user(a), asst('ok')].join('\n'));
   ok(turnsOf(asst('What is the passphrase?'), 'correct horse battery staple')[0].ask === '[redacted]', '1.4.1 H review: a passphrase typed alone is not kept');

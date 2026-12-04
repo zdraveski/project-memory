@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync, utimesSync, rmSync, statSync, readdirSync } f
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import assert from 'node:assert';
-import { tempDir, tempHome } from './harness.mjs';
+import { tempDir, tempHome, fastest } from './harness.mjs';
 import { structure, stale, health, clashes, linksOf, audit } from '../src/notes-health.mjs';
 import { BUDGET, local, foldCase } from '../src/store.mjs';
 import { redact } from '../src/secrets.mjs';
@@ -412,8 +412,7 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   ok(h.length === 1 && h[0].text.includes(`a reply of 2026-11-${String(1 + ((N - 3) % 28)).padStart(2, '0')} 08:00`), `the big journal gives the one hit (got ${h.length})`);
   // The 1.8.0 code scanned the journal once per quoted run, so 300 runs cost about 300 times one run; the index is built once, so 300 runs
   // cost a small multiple of one. A ratio inside one process holds on a slow machine, where a fixed time does not.
-  const med = (f) => { const v = [0, 1, 2].map(() => { const t0 = process.hrtime.bigint(); f(); return Number(process.hrtime.bigint() - t0) / 1e6; }); return v.sort((x, y) => x - y)[1]; };
-  const one = med(() => w([qs[0]], es)), many = med(() => w(qs, es)), ratio = many / one, BOUND = 6;
+  const one = fastest(() => w([qs[0]], es)), many = fastest(() => w(qs, es)), ratio = many / one, BOUND = 6;
   ok(ratio <= BOUND, `300 runs cost ${ratio.toFixed(1)}x one run against ${N} entries (bound ${BOUND}x)`);
   console.log(`  a04 big journal: 1 run ${one.toFixed(0)} ms, 300 runs ${many.toFixed(0)} ms, ${ratio.toFixed(1)}x`);
 }

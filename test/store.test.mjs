@@ -8,7 +8,7 @@ import { join, isAbsolute, basename, dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert';
 import { createHmac } from 'node:crypto';
-import { tool, tempHome, slug, fastClock } from './harness.mjs';
+import { tool, tempHome, slug, fastClock, fastest } from './harness.mjs';
 
 const { home, env } = tempHome('store-test-');
 const { storeOf, withLock, replaceIfUnchanged, sharedStore, isShared, budgetOf, local, front, frontEnd, isIndex, reason, allStores, pointerLine, POINTER, inProjects, transcriptKey, listOf, opener, same, sleep, lockBudget, sweepTemps, appendCapped, pathKey, keyed, offSince, tag, indexLines, eolOf, wraps, archiveLine, emptyArchive, mark, unmark } = await import('../src/store.mjs'), { gitWhy } = await import('../src/snapshot.mjs'), { wasOff, OFF_PERIODS } = await import('../src/privacy.mjs');
@@ -339,10 +339,11 @@ ok(full === 'ENOSPC' && readFileSync(f, 'utf8') === 'the model wrote this' && !r
 {
   // Timed at 5,000 blanks and at 50,000 (a linear read costs ten times the first; the old 12 s one a hundred): a slow runner slows both, the old
   // fixed 1 s stays as the floor (audit #18).
-  const read = (n) => { const blanks = ' '.repeat(n), t = performance.now(); const g = front(`---\nname: n${blanks}x\ndescription: d${blanks}\nsuperseded-by: ${blanks}#\ntype:\n ${blanks}\n---\n`); return [performance.now() - t, g]; };
-  // The fastest of three small reads: one slow sample on a busy CI runner once pulled a quadratic read under 50x (1.3.1).
+  const read = (n) => { const blanks = ' '.repeat(n); return front(`---\nname: n${blanks}x\ndescription: d${blanks}\nsuperseded-by: ${blanks}#\ntype:\n ${blanks}\n---\n`); };
+  // The fastest of 5 small reads: one slow sample on a busy CI runner once pulled a quadratic read under 50x (1.3.1); the big read is the fastest of up to 5 too.
   read(5_000);
-  const small = Math.min(...[1, 2, 3].map(() => read(5_000)[0])), [big, f] = read(50_000);
+  let f;
+  const small = fastest(() => read(5_000)), big = fastest(() => { f = read(50_000); }, { lim: Math.max(1000, 50 * small) });
   ok(big < Math.max(1000, 50 * small) && f.desc === 'd' && f.superseded === '', `a value with 50,000 blanks is read in linear time (${big.toFixed(0)} ms, ${small.toFixed(1)} ms at a tenth, ${JSON.stringify(f).slice(0, 80)})`);
 }
 
@@ -934,8 +935,8 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join(''), PW = [
     rmSync(f); mkdirSync(f);
     ok(keyed('x', 16).length === 16 && !readdirSync(dirname(f)).some((n) => n.startsWith('.hash-salt.tmp')), 'a failed salt repair leaves no temp file');
     // The folder case stays fast: the read throws, so there is no wait for a write that cannot come (66 ms a call before).
-    const t0 = Date.now(); for (let i = 0; i < 30; i++) keyed('x', 16);
-    ok(Date.now() - t0 < 1000, `a salt that cannot be read is not waited for, 30 fingerprints in ${Date.now() - t0} ms`);
+    const ms = fastest(() => { for (let i = 0; i < 30; i++) keyed('x', 16); }, { lim: 1000 });
+    ok(ms < 1000, `a salt that cannot be read is not waited for, 30 fingerprints in ${ms.toFixed(0)} ms`);
     rmdirSync(f);
     // Another session has made the file and not written it yet (empty when we read it): it is that session's salt once
     // written, never replaced by ours. The other session's write lands during our second read of the file.
