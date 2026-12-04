@@ -112,7 +112,7 @@ export const releaseReady = (v, validated, io) => {
   }
   if (!started) { err(`${branch}: no test run started after leaving draft: see the Actions tab, then rerun`); return 1; }
   try { show('gh', 'run', 'watch', String(started.databaseId), '--exit-status'); show('gh', 'pr', 'checks', branch, '--watch', '--fail-fast'); } catch { err(`${branch}: a check failed: see above, fix and rerun`); return 1; }
-  show('gh', 'pr', 'merge', branch, '--merge');
+  show('gh', 'pr', 'merge', branch, '--merge', '--match-head-commit', head);
   return 0;
 };
 export const releaseAfter = (v, io) => {
@@ -123,22 +123,26 @@ export const releaseAfter = (v, io) => {
   // Master's test runs, newest first: the merge commit's own, and those after it (a fix pull request's, G118).
   const masterRuns = () => JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--branch', 'master', '--event', 'push', '--limit', '30', '--json', 'databaseId,conclusion,headSha') || '[]');
   const own = masterRuns().find((r) => r.headSha === sha);
+  // The commit whose green test run is relied on, and whether that run is the release pull request's (R2): the merge may not have a master run yet.
+  let tested = sha, viaPr = false;
   if (!own) {
     // No run on master (R2): the release pull request's own green run stands in when master's tree is the head's tree, so the same files were tested.
     const green = JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--commit', pr.headRefOid, '--event', 'pull_request', '--json', 'databaseId,conclusion') || '[]').some((r) => r.conclusion === 'success');
     const treeOf = (c) => run('gh', 'api', `repos/{owner}/{repo}/commits/${c}`, '--jq', '.commit.tree.sha');
     if (!green || treeOf(sha) !== treeOf(pr.headRefOid)) { err(`no test run on master for ${sha} yet: try again in a minute`); return 1; }
+    viaPr = true;
     err(`no test run on master: the release pull request's green run tested the same tree, accepting it`);
   } else {
     let reran = false;
     for (;;) {
       try { show('gh', 'run', 'watch', String(own.databaseId), '--exit-status'); break; } catch {
-        const newer = masterRuns(); newer.splice(newer.findIndex((r) => r.headSha === sha));
-        const fixed = newer.find((r) => r.conclusion === 'success');
-        if (fixed) { err(`the master run for ${sha.slice(0, 7)} is red, but a newer one (${fixed.databaseId}, ${fixed.headSha.slice(0, 7)}) is green: carrying on`); break; }
         const jobs = JSON.parse(run('gh', 'run', 'view', String(own.databaseId), '--json', 'jobs')).jobs;
         const notStarted = jobs.filter((j) => j.conclusion === 'cancelled' && notAcquired(annotationsOr(() => JSON.parse(run('gh', 'api', `repos/{owner}/{repo}/check-runs/${j.databaseId}/annotations`) || '[]')))).map((j) => j.databaseId);
         const { rerun, red, lost } = toRerun(jobs, notStarted);
+        // G118: a newer green run stands in only for a red test; a failed publish or assets job is re-run, since the newer run's publish finds the tag taken and skips.
+        const newer = masterRuns(); newer.splice(newer.findIndex((r) => r.headSha === sha));
+        const fixed = red.length ? newer.find((r) => r.conclusion === 'success') : undefined;
+        if (fixed) { tested = fixed.headSha; err(`the master run for ${sha.slice(0, 7)} is red, but a newer one (${fixed.databaseId}, ${fixed.headSha.slice(0, 7)}) is green: carrying on`); break; }
         if (red.length) err(`the master run failed in ${red.join(', ')}: fix it in a new pull request (never re-run a red test)`);
         if (!red.length && lost.length && !reran) {
           // R1: those jobs never started, so no test failed: re-run them once and watch the re-run.
@@ -155,8 +159,9 @@ export const releaseAfter = (v, io) => {
     }
   }
   const missing = missingAssets(files(), tag);
+  if (missing.length && viaPr) { err(`no master run yet, so the publish has not run yet: try again in a minute (${tag} lacks ${missing.join(', ')})`); return 1; }
   if (missing.length) { err(`${tag} lacks ${missing.join(', ')}, though master is green`); return 1; }
-  out(`${tag} has its three files. Deploy: claude plugin update project-memory@project-memory, then check the installed commit is ${sha.slice(0, 7)}`);
+  out(`${tag} has its three files. Deploy: claude plugin update project-memory@project-memory, then check the installed commit is ${tested.slice(0, 7)}`);
   return 0;
 };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };

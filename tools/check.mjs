@@ -153,7 +153,7 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   // G117: ready reads the pull request head's changelog, not the local checkout's (which has no ## 1.8.9 here).
   let f = fake(readyRoutes(good));
   assert.equal(releaseReady('1.8.9', true, f.io), 0, f.errs.join('|'));
-  assert.ok(f.calls.includes('gh pr merge patch-1.8.9 --merge'));
+  assert.ok(f.calls.includes('gh pr merge patch-1.8.9 --merge --match-head-commit abc'));
   f = fake(readyRoutes('# Changelog\n\n## 1.8.9 (2026-12-05)\n\n## 1.8.8 (2026-12-04)\n\nold\n'));
   assert.equal(releaseReady('1.8.9', true, f.io), 1);
   assert.match(f.errs.join('|'), /no text under ## 1\.8\.9/);
@@ -181,7 +181,15 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
     [/^gh run view 7 --json jobs/, jobsOf({ name: 'test (ubuntu-latest, 22)', conclusion: 'failure', databaseId: 5 })], [/^gh api .*annotations/, '[]']]);
   assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
   assert.match(f.outs.join('|'), /has its three files/);
+  assert.match(f.outs.join('|'), /commit is m2$/, 'the deploy line names the commit the green run tested, not the red merge commit');
   assert.ok(!f.calls.some((c) => /rerun/.test(c)));
+  // G118: the old run's tests were green but its publish job failed: a newer green run does not hide that; the job is re-run.
+  f = fake([...base, master([{ databaseId: 8, conclusion: 'success', headSha: 'm2' }, { databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]),
+    [/^gh run view 7 --json jobs/, jobsOf({ name: 'test (ubuntu-latest, 22)', conclusion: 'success', databaseId: 5 }, { name: 'publish / publish', conclusion: 'failure', databaseId: 30 })], [/^gh api .*annotations/, '[]'],
+    [/^gh run rerun --job 30/, '']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);
+  assert.ok(f.calls.includes('gh run rerun --job 30'), 'the failed publish job is re-run');
+  assert.deepEqual(f.outs, []);
   // ...but a newer run that is not green does not rescue a red one.
   f = fake([...base, master([{ databaseId: 8, conclusion: 'failure', headSha: 'm2' }, { databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]),
     [/^gh run view 7 --json jobs/, jobsOf({ name: 'test (ubuntu-latest, 22)', conclusion: 'failure', databaseId: 5 })], [/^gh api .*annotations/, '[]']]);
@@ -211,6 +219,11 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   f = fake([...noMaster, tree('t1', 't1')]);
   assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
   assert.match(f.outs.join('|'), /has its three files/);
+  // R2: right after ready merges there is no master run and no release yet: say publish has not run, never "though master is green".
+  f = fake([[/^gh release view v1\.8\.9 --json assets/, '{"assets":[]}'], ...noMaster, tree('t1', 't1')]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);
+  assert.match(f.errs.join('|'), /publish has not run yet: try again in a minute/);
+  assert.doesNotMatch(f.errs.join('|'), /though master is green/);
   f = fake([...noMaster, tree('t1', 't2')]);
   assert.equal(releaseAfter('1.8.9', f.io), 1);
   assert.match(f.errs.join('|'), /no test run on master/);
