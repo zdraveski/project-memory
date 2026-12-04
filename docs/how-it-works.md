@@ -689,11 +689,13 @@ At the start of a conversation, and after `/clear`, Claude is told:
 - which other conversations are working in this project right now (their
   transcript changed in the last 30 minutes and has a turn still open), and
   the last request recorded for each, said as such: what it works on now may
-  be newer; if none, where the last conversation stopped, if
-  that was in the last 30 days, followed by that conversation's own exchanges
+  be newer; and where the last conversation stopped, however long ago, followed by that conversation's own exchanges
   from the handoff, oldest first, the newest five as headlines (the request, the first 160
-  characters of the answer and the files), as many as fit (see below). After `/clear` neither, since the conversation
-  just cleared is the newest. It names at most two, and only conversations
+  characters of the answer and the files), as many as fit (see below). That is the last
+  conversation that finished and did real work (it changed a file or had three exchanges),
+  not a quick check-in after it, and never one that is working now. After `/clear` it is the
+  conversation before the one just cleared, said to be earlier: the cleared one is not named,
+  since its ask was cleared away on purpose. It names at most two working conversations, and only conversations
   started in the project's folder or in the folder this one started in.
   A conversation marked `<private-session>` is never named as the last one
   or shown, even when `handoff.md` still holds it because removing it

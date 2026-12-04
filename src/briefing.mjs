@@ -23,7 +23,8 @@ import { recover } from './compact-gate.mjs';
 import { lessonsOn, lessonsOff, readCounters, deadEnds, retiredLines, updateCounters } from './lessons.mjs';
 import { recurringLines } from './mistakes.mjs';
 
-const RECENT = 30 * 86400000;  // older than this, the startup line has nothing to say
+// A session is substantial, and so may be "the last session", when it changed a file or had this many exchanges (G17).
+const SUBSTANTIAL = 3;
 
 // E2. The git line of a startup: the branch, how far it is from its remote, and the uncommitted files. The status is read first and the
 // diff's counts only when files are uncommitted, each held to 1.5 s by `run(args, { cwd, timeout })`, which gives git's output or throws.
@@ -192,11 +193,17 @@ async function print(input, { dry = false, run, info } = {}) {
   }), ...elsewhere.map((o) => `Another session is working in this project: ${about(o, cwd)}`)].slice(0, 2);
   if (input.source === 'startup' || input.source === 'clear') {
     const told = all.filter((t) => !quiet(t.s));
-    const last = told.filter((t) => t.s !== me).at(-1);
-    // After /clear the conversation just cleared is the newest transcript and
-    // the last entry: named, it brought back the ask the user had cleared away.
-    const lines = input.source === 'clear' ? [] : others.length ? others
-      : last && age(last) < RECENT ? [`Last session here ended ${last.at} on: ${clip(last.ask, 120)} (log: ${file})`] : [];
+    // The last session: a finished one (not this conversation, not one working now, after /clear not the conversation just
+    // cleared, the newest transcript) and the newest of those that did real work, a file changed or SUBSTANTIAL exchanges: a
+    // doctor run or a one-question session does not push it out (G17). With none that did, the newest finished one.
+    const clear = input.source === 'clear', skip = new Set([me, ...working.map((t) => t.s), ...elsewhere.map((o) => o.s), ...(clear && live[0] ? [live[0].s] : [])]);
+    const done = told.filter((t) => !skip.has(t.s));
+    const real = (s) => { const e = done.filter((t) => t.s === s); return e.length >= SUBSTANTIAL || e.some((t) => t.changed); };
+    const last = done.findLast((t) => real(t.s)) ?? done.at(-1);
+    // No age limit (G09): the line carries the date. Another session working now is named first and does not hide it (G12). After
+    // /clear the conversation just cleared is not named, as it brought back the ask the user had cleared away; the one before it
+    // is, said to be earlier (G13).
+    const lines = [...(clear ? [] : others), ...(last ? [`${clear ? 'Before the conversation just cleared, the last' : 'Last'} session here ended ${last.at} on: ${clip(last.ask, 120)} (log: ${file})`] : [])];
     // A project with no handoff is not judged: its sessions were never the
     // Stop hook's to record (from before the plugin, or `claude --bare` runs,
     // which load no hooks).
@@ -211,7 +218,7 @@ async function print(input, { dry = false, run, info } = {}) {
     // with it on reads back what was typed while it was off.
     const { listed, shut } = forgottenIn(dir);
     const gone = new Set(listed.filter(([, t]) => t).map(([, t, at]) => `${tag(basename(t))} ${at}`));
-    const theirs = lines.length && last && !others.length && !shut && hushed(projectsRoot(), last.s, false, OFF) === false
+    const theirs = last && !shut && hushed(projectsRoot(), last.s, false, OFF) === false
       ? told.filter((t) => t.s === last.s && !gone.has(`${t.s} ${t.at}`)).slice(-NEWEST).map(headline) : [];
     const journal = await journalLine(dir);
     T.mark('journal');
