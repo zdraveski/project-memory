@@ -106,9 +106,10 @@ export function entryOf(turn, transcriptPath, when = local()) {
 
 // Files are joined by ", " and commands by " · ". An item holding its separator gets a backslash put into it (",\ "); one already
 // holding a comma, backslashes and a blank gets one more, so `items` reads each item back as written. An item's end counts: a separator follows it.
-const sepRe = (sep, back) => new RegExp(sep[0] + (back ? '\\\\' : '') + '(\\\\*)' + sep.slice(1), 'g');
-const joined = (xs, sep) => xs.map((x) => (x + ' ').replace(sepRe(sep), (_, b) => sep[0] + '\\' + b + sep.slice(1)).slice(0, -1)).join(sep);
-const items = (v, sep) => v.split(sep).map((x) => (x + ' ').replace(sepRe(sep, true), (_, b) => sep[0] + b + sep.slice(1)).slice(0, -1));
+// The match is the separator's first character only, the rest a lookahead, so two separators that share a character (` · ·`) are both found.
+const sepRe = (sep, back) => new RegExp(sep[0] + (back ? '\\\\' : '') + '(?=\\\\*' + sep.slice(1) + ')', 'g');
+const joined = (xs, sep) => xs.map((x) => (x + ' ').replace(sepRe(sep), sep[0] + '\\').slice(0, -1)).join(sep);
+const items = (v, sep) => v.split(sep).map((x) => (x + ' ').replace(sepRe(sep, true), sep[0]).slice(0, -1));
 export const render = (e) => [
   `<!-- j:${e.key} t:${e.t} d:${day(e.at)} -->`,
   `## ${e.at.slice(11)} · conversation ${e.s}${e.branch ? ` · branch ${e.branch}` : ''}`,
