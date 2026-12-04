@@ -2159,17 +2159,67 @@ After the log: narwhalqq stays.
 }
 
 // The stale check runs for the store of the folder status runs in, and for no other project's: its paths are this repository's.
+// The folder is a git repo of its own that has src/ (a note naming src/zz-gone-*.js is a true S02 there, a false one anywhere else).
 {
-  const mine = join(root, 'C--mine-project', 'memory'), other = join(root, 'C--other-project', 'memory');
-  for (const [d, f] of [[mine, 'mine-note'], [other, 'other-note']]) {
+  const repo = tempDir('stale-cwd-'), outside = tempDir('stale-nongit-');
+  mkdirSync(join(repo, 'src'));
+  writeFileSync(join(repo, 'src', 'keep.js'), 'x\n');
+  for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'one']]) spawnSync('git', ['-C', repo, ...a]);
+  const cwd0 = process.cwd();
+  process.chdir(repo);
+  try {
+    const physical = process.cwd();
+    const mine = join(root, physical.replace(/[^A-Za-z0-9]/g, '-'), 'memory'), other = join(root, 'C--other-project', 'memory');
+    for (const [d, f] of [[mine, 'mine-note'], [other, 'other-note']]) {
+      mkdirSync(d, { recursive: true });
+      writeFileSync(join(d, 'MEMORY.md'), `- [${f}](${f}.md) — x\n`);
+      writeFileSync(join(d, `${f}.md`), `---\nname: ${f}\ndescription: Edit src/zz-gone-${f}.js carefully\ntype: feedback\n---\n\nx\n`);
+    }
+    const s02 = (o) => o.stdout.split('\n').filter((l) => /S0\d/.test(l));
+    const lines = (await run(['status', '--all', '--store', mine])).stdout.split('\n');
+    ok(lines.includes(`  note    S02 mine-note.md names src/zz-gone-mine-note.js, which no longer exists`), `the current folder's store gets its stale check (got ${lines.filter((l) => /S0\d/.test(l))})`);
+    ok(!lines.some((l) => /other-note\.md names/.test(l)), "another project's store gets none");
+    ok(s02(await run(['status'])).some((l) => /mine-note\.md names src\/zz-gone-mine-note\.js, which no longer exists/.test(l)), 'no --store, run inside the project: the same S02');
+    // S6: --store pointing at another project is not read against this folder's repository: no false S02, and it says it skipped.
+    const away = await run(['status', '--store', other]);
+    ok(!/S02|no longer exists/.test(away.stdout) && /stale check skipped/.test(away.stdout), `--store another project: no S02 from the cwd's repo, and the skip is said (got ${s02(away)})`);
+    const awayDoctor = await run(['doctor', '--store', other]);
+    ok(!/S02|no longer exists/.test(awayDoctor.stdout), `doctor --store another project: no S02 from the cwd's repo (got ${s02(awayDoctor)})`);
+    // The same from a folder that is no repository: no S02 either way, and none read from the cwd's.
+    process.chdir(outside);
+    const fromOut = await run(['status', '--store', mine]);
+    ok(!/S02|no longer exists/.test(fromOut.stdout), `--store a project, run from a non-repo folder: no S02 (got ${s02(fromOut)})`);
+    ok(/stale check skipped: no repository/.test(fromOut.stdout) && !/another project.s store/.test(fromOut.stdout), "run from a non-repo folder, the skip says no repository");
+  } finally { process.chdir(cwd0); }
+  rmSync(join(root, 'C--other-project'), { recursive: true });
+}
+
+// 1.8.2 release review 4 + 12: S6 again. (a) A git repo with no store anywhere, `--store <another project's>`: the repo's files are not that store's.
+// (b) A folder above the repo has a store: status finds it by walking up, and the skip says whose store it is, not "no repository".
+{
+  const parent = tempDir('stale-up-'), other = join(root, 'C--other-up', 'memory');
+  const repoB = join(parent, 'repoB');
+  mkdirSync(join(repoB, 'src'), { recursive: true });
+  writeFileSync(join(repoB, 'src', 'keep.js'), 'x\n');
+  for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'one']]) spawnSync('git', ['-C', repoB, ...a]);
+  const mk = (d, f) => {
     mkdirSync(d, { recursive: true });
     writeFileSync(join(d, 'MEMORY.md'), `- [${f}](${f}.md) — x\n`);
-    writeFileSync(join(d, `${f}.md`), `---\nname: ${f}\ndescription: Edit src/zz-gone-${f}.js carefully\ntype: feedback\n---\n\nx\n`);
-  }
-  const lines = (await run(['status', '--all', '--store', mine])).stdout.split('\n');
-  ok(lines.includes(`  note    S02 mine-note.md names src/zz-gone-mine-note.js, which no longer exists`), `the current folder's store gets its stale check (got ${lines.filter((l) => /S0\d/.test(l))})`);
-  ok(!lines.some((l) => /other-note\.md names/.test(l)), "another project's store gets none");
-  rmSync(join(root, 'C--mine-project'), { recursive: true }); rmSync(join(root, 'C--other-project'), { recursive: true });
+    writeFileSync(join(d, `${f}.md`), `---\nname: ${f}\ndescription: Edit src/only-in-b.js carefully\ntype: feedback\n---\n\nx\n`);
+  };
+  mk(other, 'b-note');
+  const cwd0 = process.cwd();
+  try {
+    process.chdir(parent);
+    const up = join(root, process.cwd().replace(/[^A-Za-z0-9]/g, '-'), 'memory');
+    process.chdir(repoB);
+    const a = await run(['status', '--store', other]);
+    ok(!/S02|no longer exists/.test(a.stdout) && /stale check skipped: another project's store/.test(a.stdout), `(a) repo with no store, --store another project: skipped, no S02 (got ${a.stdout})`);
+    mk(up, 'up-note');
+    const b = await run(['status']);
+    ok(/stale check skipped: another project's store/.test(b.stdout) && !/no repository/.test(b.stdout), `(b) a store above the repo: the skip names the real reason (got ${b.stdout})`);
+  } finally { process.chdir(cwd0); }
+  rmSync(join(root, 'C--other-up'), { recursive: true });
 }
 
 console.log(`memory-doctor: ${checks} checks passed`);

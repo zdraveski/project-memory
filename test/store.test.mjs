@@ -11,7 +11,7 @@ import { createHmac } from 'node:crypto';
 import { tool, tempHome, slug, fastClock } from './harness.mjs';
 
 const { home, env } = tempHome('store-test-');
-const { storeOf, withLock, replaceIfUnchanged, sharedStore, isShared, budgetOf, local, front, frontEnd, isIndex, reason, allStores, pointerLine, POINTER, inProjects, transcriptKey, listOf, opener, same, sleep, lockBudget, sweepTemps, appendCapped, keyed, offSince, tag, indexLines, eolOf, wraps, archiveLine, emptyArchive, mark, unmark } = await import('../src/store.mjs'), { gitWhy } = await import('../src/snapshot.mjs'), { wasOff, OFF_PERIODS } = await import('../src/privacy.mjs');
+const { storeOf, withLock, replaceIfUnchanged, sharedStore, isShared, budgetOf, local, front, frontEnd, isIndex, reason, allStores, pointerLine, POINTER, inProjects, transcriptKey, listOf, opener, same, sleep, lockBudget, sweepTemps, appendCapped, pathKey, keyed, offSince, tag, indexLines, eolOf, wraps, archiveLine, emptyArchive, mark, unmark } = await import('../src/store.mjs'), { gitWhy } = await import('../src/snapshot.mjs'), { wasOff, OFF_PERIODS } = await import('../src/privacy.mjs');
 // A test that sets TZ puts back this: assigning, because deleting TZ leaves the zone on the last one set (Node 24 on Windows).
 const TZ0 = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 let checks = 0;
@@ -673,6 +673,16 @@ ok(gitWhy({ code: 'ENOENT', syscall: 'unlink', message: "ENOENT: no such file or
   // 1.8.1: macOS folds case like Windows (foldCase), so two paths in another case are one folder there.
   setPlatform('darwin');
   try { ok(same(join(home, 'Aa'), join(home, 'aA')), 'macOS: two paths in another case are one folder'); } finally { setPlatform(was); }
+  // 1.8.2 (S13): pathKey folds where foldCase does, so a folder spelt in two cases is one key on macOS too. Keys are only compared
+  // in memory (Sets, ===), never written, so the fold orphans no data.
+  for (const [plat, folds] of [['darwin', true], ['win32', true], ['linux', false]]) {
+    setPlatform(plat);
+    try {
+      ok((pathKey('-Users-Foo-proj/sess') === pathKey('-Users-foo-proj/sess')) === folds, `${plat}: two spellings of one folder are ${folds ? 'one key' : 'two keys'}`);
+      ok(pathKey('-Users-Foo-proj/sess') === (folds ? '-users-foo-proj/sess' : '-Users-Foo-proj/sess'), `${plat}: a mixed-case key`);
+      ok(pathKey('-users-foo-proj/sess') === '-users-foo-proj/sess', `${plat}: a lower-case key (as 1.8.1 holds it) is unchanged`);
+    } finally { setPlatform(was); }
+  }
 
   // sleep() waits.
   { const t0 = Date.now(); sleep(80); ok(Date.now() - t0 >= 60, `sleep(80) sleeps (${Date.now() - t0} ms)`); }
@@ -911,14 +921,33 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join(''), PW = [
     ok(existsSync(f) && readFileSync(f, 'utf8').length === 64, 'the salt is made, with its folders, at the first fingerprint');
     ok(a === hmac(readFileSync(f, 'utf8'), 'hello', 12) && keyed('hello', 12) === a && keyed('world', 12) !== a, 'a fingerprint is the salted HMAC of its text, the same each time');
     ok(keyed('hello', 1).length === 1 && keyed('hello', 12).length === 12 && keyed('hello', 64).length === 64, 'and as long as asked');
+    // S10 grace: a short file is replaced only once it is a few seconds old; a fresh one may be another session's write in progress,
+    // so it is used for this call and left as it is.
     writeFileSync(f, 'short');
-    ok(keyed('x', 16) === keyed('x', 16) && readFileSync(f, 'utf8').length === 64, 'a salt file under 32 characters is written over once, then kept');
+    const fresh = keyed('x', 16);
+    ok(readFileSync(f, 'utf8') === 'short' && fresh.length === 16, 'a fresh salt file under 32 characters is not written over');
+    const old = (Date.now() - 60_000) / 1000; utimesSync(f, old, old);
+    ok(keyed('x', 16) === keyed('x', 16) && readFileSync(f, 'utf8').length === 64, 'a salt file under 32 characters and past the grace period is written over once, then kept');
     writeFileSync(f, 'k'.repeat(32));
     ok(keyed('x', 16) === hmac('k'.repeat(32), 'x', 16) && readFileSync(f, 'utf8') === 'k'.repeat(32), 'a salt file of exactly 32 characters is kept');
     // A repair whose rename fails (a folder in the salt's place) leaves no .hash-salt.tmp<pid> behind.
     rmSync(f); mkdirSync(f);
     ok(keyed('x', 16).length === 16 && !readdirSync(dirname(f)).some((n) => n.startsWith('.hash-salt.tmp')), 'a failed salt repair leaves no temp file');
+    // The folder case stays fast: the read throws, so there is no wait for a write that cannot come (66 ms a call before).
+    const t0 = Date.now(); for (let i = 0; i < 30; i++) keyed('x', 16);
+    ok(Date.now() - t0 < 1000, `a salt that cannot be read is not waited for, 30 fingerprints in ${Date.now() - t0} ms`);
     rmdirSync(f);
+    // Another session has made the file and not written it yet (empty when we read it): it is that session's salt once
+    // written, never replaced by ours. The other session's write lands during our second read of the file.
+    const theirs = 's'.repeat(64), read = fs.readFileSync;
+    let reads = 0;
+    writeFileSync(f, '');
+    fs.readFileSync = (p, ...r) => { const got = read(p, ...r); if (p === f && ++reads === 2) writeFileSync(f, theirs); return got; };
+    syncBuiltinESMExports();
+    try { var mine = keyed('x', 16); } finally { fs.readFileSync = read; syncBuiltinESMExports(); }
+    ok(mine === hmac(theirs, 'x', 16) && readFileSync(f, 'utf8') === theirs, 'a salt file another session is still writing is waited for, not written over');
+    rmSync(f);
+    ok(keyed('x', 16) === hmac(readFileSync(f, 'utf8'), 'x', 16) && readFileSync(f, 'utf8').length === 64, 'with no salt file, the first fingerprint still makes it');
   } finally { if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = was; }
 }
 

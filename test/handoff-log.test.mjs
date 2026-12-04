@@ -1301,10 +1301,10 @@ const root = join(home, '.claude', 'projects'), list = join(root, OFF);
 const tags = () => { try { return readFileSync(list, 'utf8').split(/\r?\n/).filter(Boolean); } catch { return []; } };
 mkdirSync(root, { recursive: true });
 // Another hook holds the lock: the tag waits for it (on a fast
-// clock), and is not said written.
+// clock), and a tag it could not write is said so: off() throws (1.8.2), it does not answer false.
 mkdirSync(join(root, '.lock'));
-let held; try { held = ((f) => f())(() => off({ session_id: 'heldlock-0000' })); } finally { rmSync(join(root, '.lock'), { recursive: true }); }
-ok(held === false && !tags().includes('heldlock'), `a tag waits for the projects' lock, and one it could not write is reported unwritten (got ${held}, ${tags()})`);
+let held; try { held = ((f) => f())(() => off({ session_id: 'heldlock-0000' })); } catch (e) { held = e.message; } finally { rmSync(join(root, '.lock'), { recursive: true }); }
+ok(/lock is busy/.test(held) && !tags().includes('heldlock'), `a tag waits for the projects' lock, and one it could not write is reported unwritten (got ${held}, ${tags()})`);
 // Every SessionStart while auto memory is off: no briefing, and the tag, so no
 // backfill imports a conversation whose first reply got no Stop (P1 hunt, 2026-10-29).
 const started = (source, session_id) => briefIn({ cwd: 'C:\\off-start', session_id, source });

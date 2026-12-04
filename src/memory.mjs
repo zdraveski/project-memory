@@ -452,6 +452,14 @@ function transcriptOf(id) {
 function sessionStore() {
   const t = session && transcriptOf(session);
   if (t) return storeOf({ transcript_path: t });
+  return cwdStore();
+}
+// The repository the stale check reads for a store: the cwd's own, when the store is the one the cwd's repository belongs to (storeOf of the
+// cwd is the repository's store at every depth, the main repository's for a worktree: a worktree run with --store of it is checked against
+// this worktree, 1.7.1 audit item 6). Any other store holds another project's paths: { skip } says why, and the check is skipped (1.8.2 S6).
+function repoOf(dir) { const root = workRoot(process.cwd()); return !root ? null : same(dir, storeOf({ cwd: process.cwd() })) ? root : { skip: "another project's store" }; }
+// The store of the folder this runs in (or the nearest folder above it with one).
+function cwdStore() {
   for (let d = process.cwd(); ; d = dirname(d)) {
     if (existsSync(storeOf({ cwd: d }))) return storeOf({ cwd: d });
     if (dirname(d) === d) return storeOf({ cwd: process.cwd() });
@@ -856,7 +864,7 @@ export function doctor(site = sessionStore()) {
     else if (existsSync(file)) say('note', `mistakes: ${file} is damaged (not JSON, or not version 1); the next daily build replaces it`);
     else say(true, 'mistakes: none built yet (the first build runs after a reply, once a day)'); }
   // The notes' structure and stale notes, as status shows them: a PROBLEM line is the only one that changes the exit.
-  for (const l of notesHealth(site, workRoot(process.cwd()), { shared: names(memories(sharedStore())) })) { lines.push(l); if (l.startsWith('PROBLEM')) bad++; }
+  for (const l of notesHealth(site, repoOf(site), { shared: names(memories(sharedStore())) })) { lines.push(l); if (l.startsWith('PROBLEM')) bad++; }
   const stale = allStores().map((d) => join(d, '.lock')).filter((l) => { try { return staleLock(l); } catch { return false; } });
   if (stale.length) say(true, `locks a killed hook left, taken over at the next write: ${stale.join(', ')}`);
   // No git is a setup the README allows: everything works but the history.
@@ -1187,7 +1195,7 @@ export function parseArgs(given) {
   // A value is never an option, nor missing: `forget --key --store X` took "--store" for the key, and a last --key was dropped,
   // so the words alone said what went (audit C-7). --rev says what it takes itself.
   // An empty --conversation or --file (an unset variable in quotes) is none given: forget took it for "every conversation", search ran unfiltered.
-  const bare = argv.find((a, i) => valued.has(a) && (a !== '--rev' || i + 1 >= argv.length) && !(a === '--session' && i === argv.length - 1) && !valued.has(argv[i - 1]) && (i + 1 >= argv.length || argv[i + 1].startsWith('--') || ((a === '--conversation' || a === '--file' || a === '--command' || a === '--project' || a === '--except' || a === '--prompt') && argv[i + 1] === '')));
+  const bare = argv.find((a, i) => valued.has(a) && (a !== '--rev' || i + 1 >= argv.length) && !(a === '--session' && i === argv.length - 1) && !valued.has(argv[i - 1]) && (i + 1 >= argv.length || argv[i + 1].startsWith('--') || ((a === '--store' || a === '--conversation' || a === '--file' || a === '--command' || a === '--project' || a === '--except' || a === '--prompt') && argv[i + 1] === '')));
   if (bare) return `${bare} needs a value after it`;
   const at = argv.findIndex((a, i) => !a.startsWith('--') && !valued.has(argv[i - 1]));
   const cmd = argv.some((a, i) => (a === '--help' || a === '-h') && !valued.has(argv[i - 1])) ? 'help' : at === -1 ? 'status' : argv[at], rest = argv.filter((_, i) => i !== at);
@@ -1365,7 +1373,7 @@ export function main(given) {
   else if (cmd === 'status') {
     const sharedNames = names(memories(sharedStore()));
     const am = autoMemory();
-    r = { ok: true, lines: [...(am.off ? [`auto memory is off (${am.why}): nothing is saved or briefed`] : []), ...scope.flatMap((d) => status(d, sharedNames, rest.includes('--all'), d === here && !isShared(d) ? workRoot(process.cwd()) : undefined)), verdict().say] };
+    r = { ok: true, lines: [...(am.off ? [`auto memory is off (${am.why}): nothing is saved or briefed`] : []), ...scope.flatMap((d) => status(d, sharedNames, rest.includes('--all'), d === here && !isShared(d) ? repoOf(d) : undefined)), verdict().say] };
   } else if (cmd === 'history' && file) r = history(scope, file, rest.includes('--all'), n > 0 ? n : undefined, failed);
   else if (cmd === 'restore' && file) r = restore(here, named(here, file), { rev: opt('--rev'), force: rest.includes('--force') });
   else if (cmd === 'promote' && file) r = promote(here, onDisk(here, file), { force: rest.includes('--force') });

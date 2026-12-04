@@ -118,8 +118,166 @@ const lineBefore = (all, at, n) => { const from = Math.max(0, at + n - 300), s =
 // (`my_<x>Hunt3r!x9q`), or a word with a digit or symbol after blanks (`<their choice> Hunt3r!x9q`), is the value. shortcut: a letters-only word after the blanks (`<their choice> Summer`) is kept as prose.
 // Round 2: that word is lowercase or a function word (`<their choice> Summer` is the value, `<their choice> The vault` is prose); the word is read off the match, the regex stays linear.
 const PLACEHOLDER_LABEL = String.raw`(?:password|passwd|passphrase|passcode|pwd|pw|pin|pass|api[ _-]?key|token|secret)`;
+// 1.8.2 L3: the label may carry a suffix (`password_db`, `token-prod`, `passwordDb`, `api_key_prod`): 1 to 3 `_`/`-` parts, or glued letters (a camel boundary: sfxOk reads it). `passwords`, `tokenizer`, `passwordless` are no label.
+const LABEL_SFX = String.raw`(?:(?:[_-][A-Za-z0-9]{1,20}){1,3}|[A-Za-z0-9]{1,30})`;
+const LABEL_SFX_RE = new RegExp(String.raw`^(${PLACEHOLDER_LABEL})(${LABEL_SFX})?`, 'i');
+// A suffixed label counts when its suffix is `_`/`-` parts or a capital after a lowercase letter or digit (passwordDb), when the suffix's last part is no setting's name (URL, TTL, POLICY, COUNT: the SETTING list),
+// and, unless the label is a password or a PIN, when the value is not only digits (`token_usage is 12345` is a count). A suffix it does not know is a secret's.
+// 1.8.2 round 2: a digit suffix (`password2`, `secret1`) is a secret's too. The setting words are sfxOk's own (SETTING's and a tool's, a policy's or a counter's: `password_manager`, `secret_rotation`,
+// `token_budget`, `pin_retries`): SETTING itself also reads env names, where `PASSWORD_HASH=…` stays a secret. Round 3: a pattern's, a hasher's, a validator's or a rule's too (`PASSWORD_PATTERN`, Django's `PASSWORD_HASHERS`).
+const SFX_SETTING = new RegExp(String.raw`^(?:${SETTING.source.slice(4, -2)}|MANAGER|STORE|STORAGE|SOURCE|STATUS|METHOD|SCANNING|ROTATION|RESET|CHANGE|HASH|HASHING|BUDGET|WINDOW|BUCKET|REFRESH|RING|COST|USAGE|ATTEMPTS|RETRIES|MIN|MAX|MINLENGTH|MAXLENGTH|PATTERN|REGEX|HASHER|HASHERS|VALIDATOR|VALIDATORS|RULE|RULES)$`);
+// 1.8.2 release review C: under a suffixed or hyphenated label (`token-v2: 3f2a1b9`, `secret-leaks: 1b2cd3e`, `pin_code is 1.4.2`) four shapes are prose, not a secret: a commit's short sha (7 to 12 lowercase hex with
+// a letter in it, so a digit-only PIN is none), a version (`1.4.2`), an `N-word` (`4-digit`) and an absolute path of plain segments (`/reset/v2`). A bare label keeps its own rules; a symbol, a capital or a long value is a secret's.
+// Round 2: each shape had kept real passwords (`password-db: deadbeef42`, `secret-prod = 9-letmein`, `password_db is /Hunt3r/x9q`), so each is narrow now. The sha is git's short one, EXACTLY 7, and
+// never under a password's name (a PIN's is no sha either: digits). The `N-word` counts something (`4-digit`, `5-star`, `3-steps`), lowercase, and is no password's (a PIN's `4-digit` is kept: the
+// PIN rules want 4 to 8 digits). The path is read only when the label's last part names a place (`password_reset_link`, `token_ref`, `secret-dir`). The version is any label's.
+// `label` is the secret's word (`password`, `token`, `kennwort`), `sfx` the suffix after it (`_reset_link`, `-v2`, `Db`).
+const PW_WORD = /(?:pass(?:word|wd|phrase|code)?|pwd|psw|pw|passwort|kennwort|mot[ _]de[ _]passe|contrase[nñ]a|wachtwoord|senha|has[lł]o|heslo|salasana|jelsz[oó]|[sş]ifre|пароль|l[öo]senord|adgangskode|kodeord|パスワード|密码|密碼|비밀번호)$/i;
+const sfxProse = (v, label, sfx) => {
+  const pw = PW_WORD.test(label), pin = /pin$/i.test(label);
+  if (/^v?\d{1,4}(?:\.\d{1,4}){1,3}$/.test(v)) return true;
+  if (!pw && !pin && /^(?=\d*[a-f])[0-9a-f]{7}$/.test(v)) return true;
+  if (!pw && /^\d{1,3}-(?:digits?|chars?|characters?|letters?|words?|stars?|steps?|bytes?|bits?)$/.test(v)) return true;
+  return /^(?:LINK|URL|PATH|ROUTE|DIR|FILE|REF)$/.test(sfx.replace(/([a-z\d])([A-Z])/g, '$1_$2').toUpperCase().split(/[_-]/).filter(Boolean).at(-1) ?? '')
+    && /^\/[\w.-]{1,30}(?:\/[\w.-]{1,30}){1,6}\/?$/.test(v);
+};
+const sfxOk = (pre, v) => {
+  const m = LABEL_SFX_RE.exec(pre), sfx = m?.[2];
+  if (!sfx || /^\d{1,3}$/.test(sfx)) return true;
+  if (sfxProse(v, m[1], sfx)) return false;
+  if (!/^[_-]/.test(sfx) && !(/^[A-Z]/.test(sfx) && /[a-z0-9]$/.test(m[1]))) return false;
+  if (/^\d+$/.test(v) && !/^(?:password|passwd|passphrase|passcode|pwd|pw|pin|pass)$/i.test(m[1])) return false;
+  return !SFX_SETTING.test((m[1] + sfx).replace(/ /g, '_').replace(/([a-z\d])([A-Z])/g, '$1_$2').toUpperCase().split(/[_-]/).filter(Boolean).at(-1));
+};
+// Release review: a value that is prose after `pass is` (a measure, a complexity, a version, a digest) or after a name (`pass v1.8.2!`, a package), and after `pin` (a version or a GPIO name).
+const passProse = (v) => /^v?\d+(?:\.\d+)+(?:-(?:rc|alpha|beta|dev|pre|snapshot|next|canary)[\w.]*)?$/i.test(v) || /^\d[\d.,]*(?:ms|s|m|h|x|%|[kmg]i?b)$/i.test(v) || /^O\(.{1,40}\)$/.test(v) || /^(?:sha-?\d{1,3}|md5):\w{1,128}$/i.test(v);
+// Fix round 2: a package's name is lowercase letters (`foo@1.2!`, `@types/node@22`); a capital or a digit in it is a password's (`Spring@2.0!`, `Pa55@1.2.3!`). shortcut: `d3@7.0.0!` is cut.
+const passPkg = (v) => /^v?\d+(?:\.\d+)+[!?]*$/.test(v) || /^(?:@[a-z][a-z.-]*\/[a-z][a-z.-]*@v?\d[\w.-]*|[a-z][a-z._-]*@v?\d+(?:\.\d+)+[\w.-]*)[!?]*$/.test(v);
+const pinNoPin = (pre, v) => /(?<![A-Za-z0-9])pin(?:[ _-]?(?:code|number))?(?:['’]s)?\s{1,5}(?:\w+\s{1,5}){0,3}(?:to|as|is|was):?\s{1,5}["']?$/i.test(pre) && (/^v?\d+(?:\.\d+){1,3}$/.test(v) || /^(?:GPIO|GP|IO)\d{1,2}$/i.test(v));
+// Fix round 2: only the word RIGHT before `pin` counts (`delivery pincode`, `GPIO pin number`), no board or address word further back (`LED panel PIN 4821`, `my city bank pin code`), and a file only
+// for `pin_number=N` in a firmware source. shortcut: `Arduino pin number 1000` and a glued `pincode 560001 Bangalore` are cut (no city list; a leaked PIN costs more than a held note).
+const postalOrHw = (pre, v, before, after) => /\bgpio[ \t]+$/i.test(before) && !/code/i.test(pre)
+  || v.length === 6 && /\b(?:postal|delivery|shipping|mailing|zip[ \t]?code|post[ \t]?office)[ \t]+$/i.test(before)
+  || /^pin_?num(?:ber)?[ \t]{0,3}=["']?$/i.test(pre) && /^[ \t]+in[ \t]+[\w./-]+\.(?:h|hpp|c|cpp|ino)\b/i.test(after);
+// Round 2 (3b): a named secret's hyphenated suffix (`password-db: X`, new in 1.8.2) is a setting's when its last part is one (`secret-name`, `password-reset`), or when the value has no digit or symbol (`password-less: enabled`).
+// Round 2: `pre` (the label and what follows it) gives sfxProse the secret's word: the text before the suffix.
+const hyphened = (sx, v, pre) => sx.includes('-') && (SFX_SETTING.test(sx.toUpperCase().split(/[_-]/).filter(Boolean).at(-1) ?? '') || !/[\d!@#$%^&*]/.test(v)
+  || sfxProse(v, pre.slice(0, pre.toLowerCase().indexOf(sx.toLowerCase())), sx));
+// Round 2: a Markdown table read cell by cell (tableRow, tableHead in SECRETS). A label cell is a secret's word (a suffix read by sfxOk), after up to 4 words that are no function word (`Admin DB root password`,
+// not `Reset the password`), bold, in backticks or with a colon. A cell is split at a `|` that is not `\|` (a pipe inside a value). A value cell's FIRST token is judged by cellVal; when it is a value, every
+// token of that cell that is one is cut (`X (prod)`, `X<br>old: Y`). Skipped as no value: a schema type (`varchar(255)`), a grouped number, a hash or algorithm's name, a lowercase `a/b` (`k8s/db-creds`,
+// `4k/min`), acronyms joined by `+` (`2FA+SSO`), a duration (`12m34s`), `15m-rolling`, a k8s secret's name. shortcut: a password of one of those shapes (`abc123/xyz`, `HUNT3R+X9Q`) is kept, unless it ends in `!` or `?`.
+const LABEL_CELL = new RegExp(String.raw`^((?:[A-Za-z][A-Za-z0-9]{0,19}[ _-]){0,4})(${PLACEHOLDER_LABEL}(?:${LABEL_SFX})?)$`, 'i');
+const PH_CELL = /^`?<(?:[\w-]{1,40}|[A-Za-z][A-Za-z _-]{0,40})>`?$/;
+const TTYPE = /^[A-Za-z]+\(\d+(?:,\s?\d+)?\)$/;
+const TSKIP = /^(?:\d{1,3}(?:,\d{3})+|[a-z0-9.-]+\/[a-z0-9.-]+|[A-Z0-9]{2,10}(?:\+[A-Z0-9]{2,10})+|\d+(?:\.\d+)?(?:ms|[smhd])(?:\d+(?:ms|[smhd]))*|\d{1,3}[A-Za-z]{0,3}-\p{L}+|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:secret|credentials?|token|key)s?)$/u;
+const THASH = /^(?:md5|sha-?\d{1,3}|sha3-\d{3}|bcrypt|scrypt|argon2(?:id|i|d)?|pbkdf2(?:-sha\d{1,3})?|blake2[bs]?|crc32|hmac-sha\d{1,3}|[hre]s\d{3}|ed25519|x25519)$/i;
+// The label in a cell (marks and a closing colon off), or null. At the first cell any label; in a later one (a row's label after a name: `| user | password | X |`) not `pass` or `pw`, a CI table's words.
+const cellText = (c) => c.trim().replace(/^[*_`]{1,3}|[*_`]{1,3}$/g, '').replace(/:$/, '').replace(/[*_`]{1,3}$/, '');
+const cellLabel = (c, later) => {
+  if (c.length > 100) return null;
+  const k = LABEL_CELL.exec(cellText(c));
+  if (!k || k[1].split(/[ _-]/).some((w) => FUNC.has(w.toLowerCase())) || !sfxOk(k[2], '') || (later && /^(?:pass|pw)$/i.test(k[2]))) return null;
+  return k[2];
+};
+// Round 2 (3): what a label cell's column may hold besides a secret. A bare `Token` or `Design token` column is a design-token table's ('design': cellVal's NAME_DESIGN shapes are names); an
+// `Input token`/`Output token` column counts tokens ('count': a price, `$15.00/MTok`, is no secret). Any other label (Secret, API key, Access token, Bot token) is a secret's: only an env name is kept.
+// A bare `Secret` column is 'secret': a k8s Secret's name there is kept (cellVal); under `Client secret` it is a value.
+const cellKind = (c) => { const t = cellText(c); return /^(?:design[ _-])?token$/i.test(t) ? 'design' : /^(?:input|output|prompt|completion|cached?)[ _-]tokens?$/i.test(t) ? 'count' : /^(?:(?:k8s|kubernetes)[ _-])?secret$/i.test(t) ? 'secret' : ''; };
+// Round 3: digits only under a token's, a secret's or an API key's name are a count (`| Max token | 200000 |`), as `token: 200000` is in text and sfxOk has it for a suffixed name; under a password's or a PIN's they are one.
+// 1.8.2 release review A: under a token's, a secret's or an API key's name a value shaped like a NAME is no secret (a design-token table: `| Token | Dark | Light |` / `--brand-2` / `#16E0FF`): a CSS custom property,
+// a hex colour, lowercase words joined by `-` or `.` with a number (`color-primary-500`, `navy-950`), an env-var name (`GH_TOKEN_2`, `JWT-HS256`), a price (`$15.00/MTok`). Every shape is letters, digits and its own
+// separators only (no `!@%^&*`), and a mixed-case or random value is none of them. Not under a password's or a PIN's name: a password of such a shape (`HUNT3R_X9Q`, `#16E0FF`) is still cut.
+// Round 2: an env name's groups are letters only, and only the last may be a number, V + a number or letters + digits (`GH_TOKEN_2`, `DB_PASSWORD_V2`, `JWT-HS256`): a random key of capitals
+// and digits in groups (`ABCD1234-EFGH5678`, `VK7JG-NPHTM-C97JM-9MPGT-3V66T`, `HUNT3R_X9Q`) is none. shortcut: an all-letters name with a year (`ADMIN-2024`) is still kept.
+// Round 2 (3): the env name under any of those labels; the design shapes (a CSS property, a hex colour, lowercase words with a number part) and a price only in a column cellKind calls 'design',
+// a price in a 'count' one too. Under `API key` a `--brand-2` or a `hunter-2` is a value. shortcut: under a bare Token a password shaped like a design name (`hunter-2`, `summer-2024`) is still kept.
+const NAME_ENV = /^[A-Z]{2,15}(?:[_-][A-Z]{2,15}){0,5}[_-](?:[A-Z]{2,15}|V?\d{1,4}|[A-Z]{2,5}\d{1,4})$/;
+const NAME_DESIGN = /^(?:--[a-z][a-z0-9]*(?:-[a-z0-9]+){0,8}|#(?:[0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})|(?=[a-z.-]{0,100}\d)[a-z]{1,15}(?:[-.](?:[a-z]{1,15}|\d{1,4})){1,6})$/;
+const NAME_PRICE = /^\$\d[\d,]{0,9}(?:\.\d{1,4})?(?:\/[A-Za-z]{1,12})?$/;
+const nameish = (n, kind) => NAME_ENV.test(n) || (kind === 'design' && NAME_DESIGN.test(n)) || (/^(?:design|count)$/.test(kind) && NAME_PRICE.test(n));
+const cellVal = (label, w, kind = '') => {
+  if (w.length > 200 || /^\*{6,}$/.test(w)) return false;
+  if (!/^(?:password|passwd|passphrase|passcode|pwd|pw|pin|pass)/i.test(label) && nameish(w.replace(/^[(*_~]+/, '').replace(/[*_~.,;:)]+$/, ''), kind)) return false;
+  const v = w.replace(/^[(*_~]+/, '').replace(/[*_~.,;:!?)]+$/, ''), bang = w.replace(/^[(*_~]+/, '').replace(/[*_~.,;:)]+$/, '');
+  if (/^\d+$/.test(v) && !/^(?:password|passwd|passphrase|passcode|pwd|pw|pin|pass)/i.test(label)) return false;
+  // `bang` keeps a closing `!` or `?`: it is a password's, so `p4ss/w0rd!` is no `a/b` shape and `hunt3r-x9q!` no k8s name (a closing stop, comma or bracket is still prose's).
+  // Under a bare `secret` (a k8s Secret's column) a lowercase DNS name of hyphenated parts, one of them a word of 2 letters or more, is the Secret's name (`postgres-creds-v2`, `redis-2`; not a code
+  // or a key's piece, `1234-5678`, `4f9a-8b2c`). shortcut: `hunter-22` there is kept. Round 2 (3): the cell's column is a bare `Secret` (cellKind), not `Client secret`.
+  if (kind === 'secret' && /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(bang) && /(?:^|-)[a-z]{2,}(?=-|$)/.test(bang)) return false;
+  return (v.length >= 6 || (/^pin(?:[_-]|\d|$)/i.test(label) && /^\d{4,8}$/.test(v))) && /[\d!@#$%^&*]/.test(v) && sfxOk(label, v) && !arg(v) && !code(v) && !LONENO.test(v) && !plain(v)
+    && !TTYPE.test(v) && !TSKIP.test(bang) && !THASH.test(v) && !prose(v, '');
+};
+// A cell with its value tokens cut, or null when its first token is no value (a type over the whole cell, `decimal(10, 2)`, too).
+const cutCell = (label, c, kind = '') => {
+  const first = /[^\s`]+/.exec(c.split(/<br\s*\/?>/i)[0]);
+  if (TTYPE.test(c.trim()) || !first || !cellVal(label, first[0], kind)) return null;
+  return c.split(/(<br\s*\/?>)/i).map((seg, i) => (i % 2 ? seg : seg.replace(/[^\s`]+/g, (w) => {
+    if (!cellVal(label, w, kind)) return w;
+    const a = /^[(*_~]*/.exec(w)[0], z = /[*_~.,;:)]*$/.exec(w.slice(a.length))[0];   // round 3: a closing `!` or `?` is the value's, cut with it
+    return `${a}[redacted]${z}`;
+  }))).join('');
+};
+// A row (in a list or a quote too): the label in one of its first 4 cells (the cells before it short), the value in a later cell after placeholders and cells of 1 to 3 plain words (`| password | note | X |`), at most 8 read.
+const tableRow = (m, lead, row) => {
+  const cells = row.split(/(?<!\\)\|/);
+  let label = null, i = 1;
+  for (; i < Math.min(cells.length, 5) && !label; i++) { label = cellLabel(cells[i], i > 1); if (!label && cells[i].trim().length > 40) return m; }
+  if (!label) return m;
+  for (let j = i; j < Math.min(cells.length, i + 8); j++) {
+    const t = cells[j].trim();
+    if (!t || PH_CELL.test(t) || /^[A-Za-z]+(?: [A-Za-z]+){0,2}$/.test(t)) continue;
+    const out = cutCell(label, cells[j], cellKind(cells[i - 1]));
+    if (out === null) return m;
+    cells[j] = out; return lead + cells.join('|');
+  }
+  return m;
+};
+// A header row naming a secret in column k, a separator, then every row to the table's end: each row's column k is judged as a row's value cell is (`| user | password |` / `|---|---|` / `| kire | X |`). A schema table
+// (`| Column | Type |`) names none.
+// Round 3: every column (a row is read to its own last cell), and a GFM table with no leading pipe too (`user | password` / `---|---` / `kire | X`): its own rule reads the separator strictly, and wants as many
+// cells in it as in the header. A column is counted from each line's first cell, after a leading pipe or none; a row with no leading pipe is read for its own label too, as tableRow reads one (the row rule
+// wants the pipe). A piped header's rows are piped lines; a pipe-less header's are lines with a `|` (FREE_ROW).
+const TLEAD = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8}/, QLEAD = /^[ \t]*(?:>[ \t]*){0,8}/;
+// A pipe-less table's row: a line with a `|`, but not one that starts a list item, a heading or a fence (a new block, its cells counted from the marker). The marker test is a lookahead, so the line is scanned once.
+const FREE_ROW = /^(?![ \t]*(?:>[ \t]*){0,8}(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)|`{3}|~{3}))[^|]*\|/my;   // sticky: tested at a line's start, lastIndex reset in tableScan; `m`: `$` ends the line as it did in the one regex
+const PIPED_ROW = /^[ \t]*(?:>[ \t]*){0,8}\|/;
+const lineCells = (line, lead) => { const l = lead.exec(line)[0], b = line.slice(l.length); return [l, b, b.startsWith('|') ? 1 : 0]; };
+const ncells = (b) => b.trimEnd().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).length;
+const tableHead = (head, rows) => {
+  const [h, sep] = head.split(/\r?\n/), [, hb, ho] = lineCells(h, TLEAD), hc = hb.split(/(?<!\\)\|/), cols = [];
+  if (!ho && ncells(hb) !== ncells(lineCells(sep, QLEAD)[1])) return head + rows;
+  for (let k = ho; k < hc.length; k++) { const l = cellLabel(hc[k], true); if (l) cols.push([k - ho, l, cellKind(hc[k])]); }
+  if (!cols.length && ho) return head + rows;   // a piped table's rows the row rule has read
+  return head + rows.replace(/[^\n]+/g, (line) => {
+    let [l, b, o] = lineCells(line, QLEAD);
+    if (!o) { const r = tableRow(null, '', `|${b}`); if (r !== null) b = r.slice(1); }
+    if (!cols.length) return l + b;
+    const cells = b.split(/(?<!\\)\|/);
+    for (const [k, lb, kd] of cols) { if (k + o >= cells.length) break; if (!PH_CELL.test(cells[k + o].trim())) cells[k + o] = cutCell(lb, cells[k + o], kd) ?? cells[k + o]; }   // a row is read to its own last cell: linear
+    return l + cells.join('|');
+  });
+};
+// 1.8.2 release review B: the table's rows were a regex group repeated once per row (`(?:row)+`), so a 4 MB table of short rows overflowed the regex stack and redact() / holdsSecret() threw RangeError.
+// The header and separator stay one regex; the rows are walked line by line here (a line is read once: linear, any length, no row left unread). The object stands in a SECRETS entry's regex (String.replace calls its Symbol.replace).
+const tableScan = (headRe, rowRe) => ({
+  [Symbol.replace](s) {
+    let out = '', pos = 0;
+    headRe.lastIndex = 0;
+    for (let m; (m = headRe.exec(s));) {
+      const from = m.index + m[0].length;
+      let end = from;
+      while (end < s.length) { const nl = s.indexOf('\n', end), stop = nl < 0 ? s.length : nl; rowRe.lastIndex = 0; if (!rowRe.test(s.slice(end, stop))) break; end = nl < 0 ? s.length : nl + 1; }
+      if (end === from) { headRe.lastIndex = m.index + 1; continue; }   // no row: no table here (the next line may head one)
+      out += s.slice(pos, m.index) + tableHead(m[1], s.slice(from, end));
+      pos = headRe.lastIndex = end;
+    }
+    return pos ? out + s.slice(pos) : s;
+  },
+});
 // A placeholder `<pw>` and what may follow it: blanks, or a line break (the value on the next line).
-const PLACEHOLDER_TAIL = String.raw`["']?<(?:[\w-]{1,40}|[A-Za-z][A-Za-z _-]{0,40})>["']?(?:[ \t]+|[ \t]*\r?\n[ \t]*)`;
+// Round 2 (item 5): in backticks too (`` pin: `<pin>` 4821 ``), and a colon may close it (`pin is <your pin>: 4821`).
+const PLACEHOLDER_TAIL = String.raw`["'\`]?<(?:[\w-]{1,40}|[A-Za-z][A-Za-z _-]{0,40})>["'\`]?:?(?:[ \t]+|[ \t]*\r?\n[ \t]*)`;
 // The value after a placeholder is no value: a path or code, a lone date, version or IP (LONENO), and on the NEXT line (a line break after the placeholder) only a whole line of its own that is not a note (`**Note:**`, `[link](u)`, `(step2)`), a version or an email.
 const placeholderSkip = (pre, v, rest) => arg(v) || code(v) || LONENO.test(edge(v)) || (/\n[ \t]*$/.test(pre) && (/^[*_[(]/.test(v) || !/^[ \t]*(?:\r?\n|$)/.test(rest.slice(0, 1000)) || /^v?\d+(?:\.\d+)+(?:[-+][\w.]+){0,2}$/.test(v) || /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(v)));
 const angled = (v, rest) => { const m = /^(?:[A-Za-z]{1,20}[_-]){0,5}<[A-Za-z][A-Za-z _-]{0,40}>(?=$|[\r\n.,;:)\]'"`]|[ \t]+(?:#|$|[\r\n]|([A-Za-z]+)(?:[\s.,;:)\]'"`]|$)))/.exec(v + rest.slice(0, 200)); return !!m && (m[1] === undefined || /^[a-z]+$/.test(m[1]) || FUNC.has(m[1].toLowerCase())); };
@@ -386,18 +544,39 @@ const SECRETS = [
   // "the password is hashed" names none.
   // Also "the password for the prod db is IT", "the api key is IT", and
   // "password IT" with no verb, when IT has a letter and a digit.
-  [/\b((?:password|passwd|passphrase|api[ _-]?key|token|secret)(?:\s{1,5}(?:for|of|to)\s{1,5}[^.,;:\n]{1,40}?)?\s{1,5}(?:is|was):?\s{1,5})["']?(?=\S*[0-9!@#$%^&*_+=-])([^\s"',;]{3,}[^\s"',;.])/gi,
+  // 1.8.2 L3: the label may carry a suffix (`password_root is X`, `passwordDb was X`, `token-prod is X`), read by sfxOk.
+  // Round 2 (3a): a prefix before the label (`db_password is X`) is read too; a number under a count's name (`max_token is 4096`) is no secret, nor a lifetime (`access_token is 1h-lived`, as in a table cell).
+  [new RegExp(String.raw`(?<![A-Za-z0-9])((?:password|passwd|passphrase|api[ _-]?key|token|secret)(?:${LABEL_SFX})?(?:\s{1,5}(?:for|of|to)\s{1,5}[^.,;:\n]{1,40}?)?\s{1,5}(?:is|was):?\s{1,5})["']?(?=\S*[0-9!@#$%^&*_+=-])([^\s"',;]{3,}[^\s"',;.])`, 'gi'),
     // One word of letters and a closing `!*+` is prose only when the word is (`is expired!`, `is wrong!`); `is letmein!` is a password.
-    (m, pre, v) => (/^[A-Za-z]+[!*+]+$/.test(v) && ((w) => FUNC.has(w) || /^(?:wrong|out|valid|bad|empty|missing|weak|short|correct|ok|set|none)$/.test(w))(v.replace(/[!*+]+$/, '').toLowerCase()) ? m : `${pre}[redacted]`)],
+    (m, pre, v, at, all) => (!sfxOk(pre, v) || counted(/[A-Za-z0-9_]{0,40}$/.exec(all.slice(Math.max(0, at - 40), at))[0] + pre.replace(/\s[^]*$/, ''), v) || /^\d{1,3}[A-Za-z]{0,3}-\p{L}+$/u.test(v) || /^[A-Za-z]+[!*+]+$/.test(v) && ((w) => FUNC.has(w) || /^(?:wrong|out|valid|bad|empty|missing|weak|short|correct|ok|set|none)$/.test(w))(v.replace(/[!*+]+$/, '').toLowerCase()) ? m : `${pre}[redacted]`)],
   [/\b((?:password|passwd)\s{1,3}(?:(?:=>|-)\s{1,3}["']?)?)(?=[^\s"',;]{0,200}\d)(?=[^\s"',;]{0,200}[A-Za-z])[^\s"',;:]{6,}/gi, '$1[redacted]'],
   // 1.4.1 H: prose and chat (redaction-corpus-39, secret-paths-7). Each value has a digit or a symbol, as a password has.
   // "set the password to X", "change my pw to X", "the PIN is X".
-  [/((?:\b(?:set|change|reset|update)\b[^\n.;:]{0,30}?\b(?:password|passwd|passphrase|passcode|pwd|pw|pin)\s{1,5}(?:to|as)|(?<![A-Za-z0-9])(?:pw|pin|passcode)(?:\*{1,3}|_{1,2})?\s{1,5}(?:is|was))\s{1,5}["']?)(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{3,200}[^\s"',;.])/gi, (m, pre, v, at, all) => (arg(v) || code(v) || plain(v, lineBefore(all, at, pre.length)) ? m : pre + '[redacted]')],
+  // Round 2 (3c): the word may carry a suffix (`pin_number is 4821`), read by sfxOk (`pin_attempts is 10000` is a setting).
+  // 1.8.2 S1: the verb may be past or -ing (`I changed my password to X`, `updating password to X`), and may follow the word (`password changed to X`, `password was reset to X`); S2: `pin code` and `pin number` read as `pin`.
+  // 1.8.2 release review 6: `changed my password from X to Y` hides both values (each judged as a lone value is: a digit or a symbol in it, no flag, no code).
+  [new RegExp(String.raw`(\b(?:set(?:ting)?|chang(?:e|ed|ing)|reset(?:ting)?|updat(?:e|ed|ing))\b[^\n.;:]{0,30}?\b(?:password|passwd|passphrase|passcode|pwd|pw|pin(?:[ _-]?(?:code|number))?)\s{1,5}from\s{1,5}["']?)([^\s"',;]{0,199}[^\s"',;.]|[^\n.;:"']{1,40}?)(["']?\s{1,5}to:?\s{1,5}["']?)([^\s"',;]{0,199}[^\s"',;.])`, 'gi'),
+    // Fix round 2: either side may be short (`from abc to X`) or a phrase (`from the default to X`, `from X to the usual`); a phrase (a blank in it) is no secret.
+    (m, pre, a, mid, b) => { const cut = (x) => !/\s/.test(x) && !/^\d{1,3}$/.test(x) && /[\d!@#$%^&*]/.test(x) && !arg(x) && !code(x) && !/^v?\d+(?:\.\d+){1,3}$/.test(x); return cut(a) || cut(b) ? pre + (cut(a) ? '[redacted]' : a) + mid + (cut(b) ? '[redacted]' : b) : m; }],
+  // Release review 3: after `pin` a version (`3.12.1`) or a GPIO name (`GPIO17`) is no PIN (`the python pin was updated to 3.12.1`); digits only still are. Release review 5: `pincode`/`pinnumber` glued is read as `pin` by sfxOk.
+  [new RegExp(String.raw`((?:\b(?:set(?:ting)?|chang(?:e|ed|ing)|reset(?:ting)?|updat(?:e|ed|ing))\b[^\n.;:]{0,30}?\b(?:password|passwd|passphrase|passcode|pwd|pw|pin(?:[ _-]?(?:code|number))?)(?:\s{1,5}for\s{1,5}[\w.@-]{1,40})?\s{1,5}(?:to|as):?|\b(?:password|passwd|passphrase|passcode|pwd|pw|pin(?:[ _-]?(?:code|number))?)(?:['’]s)?(?:\s{1,5}for\s{1,5}[\w.@-]{1,40})?\s{1,5}(?:(?:was|got|has[ ]been|has|been|is)\s{1,5})?(?:changed|updated|reset|set)(?:\s{1,5}(?:to|as):?|:)|(?<![A-Za-z0-9])(?:pw|pin|passcode)(?:${LABEL_SFX})?(?:\*{1,3}|_{1,2})?\s{1,5}(?:is|was))\s{1,5}["']?)(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{3,200}[^\s"',;.])`, 'gi'), (m, pre, v, at, all) => (!sfxOk(/\s(?:is|was)\s{1,5}["']?$/i.test(pre) ? pre : pre.replace(/^pin(?:code|number)/i, 'pin'), v) || arg(v) || code(v) || plain(v, lineBefore(all, at, pre.length)) || pinNoPin(pre, v) ? m : pre + '[redacted]')],
   // `pin: 4821`: 4 to 8 digits (rule 323 wants 6 characters); a word after it is prose (`pin: ctrl-click`).
   [/((?<![\w-])pin(?:\*{1,3}|__)?[ \t]{0,3}[:=](?:(?:\*{1,3}|__)(?=\s))?[ \t]{0,3}["']?)\d{4,8}(?![\w-])/gi, '$1[redacted]'],
+  // 1.8.2 S2: `PIN code: 482193`, `pin number is 4821`, `pin_code = 4821`, `ATM PIN number 4821`: the same 4 to 8 digits (the verb forms `set the pin code to X` are rule 546's).
+  // Release review 8/9: `no`, `no.`, `num`, `#` too, and a colon after `is`. A postal pincode and a hardware pin number are kept (postalOrHw). shortcut: a bare `Pincode: 110001` is the spec's `pincode: 482193` and is cut (a leaked PIN costs more than a held note).
+  // Fix round 2: glued after `#` or `no.` too (`PIN #4821`, `PIN no.4821`), and a bare `PIN 4821` (`LED panel PIN 4821`); the 4-digit floor keeps `pin #13`, `pin 13`.
+  [/((?<![A-Za-z0-9])pin(?:[ _-]?(?:code|number|no\.?|num|#))?(?:\*{1,3}|__)?(?:["']?[ \t]{0,3}[:=](?:(?:\*{1,3}|__)(?=\s))?[ \t]{0,3}|[ \t]{1,5}(?:(?:is|was):?[ \t]{1,5})?|(?<=[#.]))["']?)(\d{4,8})(?![\w-]|[.,;:!?)]*\d)/gi, (m, pre, v, at, all) => (postalOrHw(pre, v, all.slice(Math.max(0, at - 40), at), all.slice(at + m.length, at + m.length + 40)) ? m : pre + '[redacted]')],
   // "PW X" in capitals; "and pass X", "with pwd X".
   [/(\bPW[ \t]{1,5})(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{5,200}[^\s"',;.])/g, (m, pre, v) => (arg(v) || code(v) ? m : pre + '[redacted]')],
+  // Release review 10: a bare lowercase `pw X` (the capital `PW` rule above wants only 5 characters and a digit or symbol), needing a letter, a digit AND a symbol.
+  [/((?<![\w.-])pw[ \t]{1,5}["']?)(?=[^\s"',;]{0,200}\d)(?=[^\s"',;]{0,200}[!@#$%^&*])(?=[^\s"',;]{0,200}[A-Za-z])([^\s"',;]{6,200}[^\s"',;.])/g, (m, pre, v) => (arg(v) || code(v) ? m : pre + '[redacted]')],
   [/(\b(?:and|with|plus)\s{1,5}(?:pass|pwd|pw)\s{1,5}["']?)(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{4,200}[^\s"',;.])/gi, (m, pre, v) => (arg(v) || code(v) ? m : pre + '[redacted]')],
+  // 1.8.2 S7: a bare `pass` is a password after `is`/`was` (`wifi pass is X`) when the value is mixed (a letter, and a digit or a symbol; not a version), or right after a name (`user bob pass X`, `root pw X`)
+  // when it has a letter, a digit AND a symbol (`pass 3 args`, `tests pass v1.2.3` are prose). shortcut: prose that reads so (`will pass test2!x`) is cut; a name-form password of letters and digits only (`root pw Hunter2`) is kept.
+  // Release review 2: `pass is X` keeps a measure (`1500ms`, `2.5GiB`, `90%`), a complexity (`O(n^2)`), a version (`v1.2.3-rc1`) and a digest (`sha256:abc123`); `pass X` after a name keeps a version or a package (`v1.8.2!`, `@types/node@22`, `foo@1.2!`).
+  // Release review 6/10: `wifi_pass is X` (`_`/`-` before pass), `pass is: X`, `user bob, pass X`, `root pwd X`.
+  [/((?<![A-Za-z0-9.])pass[ \t]{1,5}(?:is|was):?[ \t]{1,5}["']?)(?=[^\s"',;]{0,200}[\d!@#$%^&*])(?=[^\s"',;]{0,200}[A-Za-z])([^\s"',;]{5,200}[^\s"',;.])/gi, (m, pre, v) => (arg(v) || code(v) || passProse(v) ? m : pre + '[redacted]')],
+  [/((?<![\w.-])[A-Za-z][\w.-]{0,40},?[ \t]{1,5}(?:pass|pwd|pw)[ \t]{1,5}["']?)(?=[^\s"',;]{0,200}\d)(?=[^\s"',;]{0,200}[!@#$%^&*])(?=[^\s"',;]{0,200}[A-Za-z])([^\s"',;]{6,200}[^\s"',;.])/g, (m, pre, v) => (arg(v) || code(v) || passPkg(v) ? m : pre + '[redacted]')],
   // "login with me / X", "creds: bob / X", "the credentials are me:X"; then "credential=X". Not a URL (`login: http://h`).
   [/(\b(?:creds?|credentials?|logins?|log[ -]?in|sign[ -]?in)\b(?:[ \t:]{1,3}(?:with|are|is|as|for))?[ \t:]{1,3}[^\s/:"']{1,40}[ \t]{0,3}[/:][ \t]{0,3}["']?)(?![/\\])(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{5,200}[^\s"',;.])/gi, (m, pre, v) => (arg(v) || code(v) || /^[\w./-]+\.[A-Za-z]{1,5}(?::\d+)*`?$/.test(v) || (/`[^\s`:]*$/.test(pre) && /^[A-Za-z_]+(?:[-_.][A-Za-z_]+)*(?:[-_]\d+(?:\.\d+)+)?(?:\/[A-Za-z_]+(?:[-_.][A-Za-z_]+)*(?:[-_]\d+(?:\.\d+)+)?)*\/?`$/.test(v)) ? m : pre + '[redacted]')],   // a backticked folder: words, digits only as a closing dotted version (`hunt-1.6.4`), so not `Hunter2.0` or `Pa55/word`
   [/(\b(?:creds?|credentials?)[ \t]{0,3}[:=][ \t]{0,3}["']?)(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{5,200}[^\s"',;.])/gi, (m, pre, v) => (arg(v) || code(v) || /^[\w./-]+\.[A-Za-z]{1,5}(?::\d+)*$/.test(v) ? m : pre + '[redacted]')],
@@ -450,15 +629,26 @@ const SECRETS = [
   // 1.8.0 step 7 round 2 (L1): `password=<a> Hunt3r!x9q`: the placeholder's own word is prose, a token of 6 or more characters with a digit or symbol after it is the value.
   // 1.8.1 J: the label set is PLACEHOLDER_LABEL (the `is`/`was` rule's: password, passwd, passphrase, api key, token, secret; plus passcode, pw, pin, and review S7: pwd, pass), for both forms.
   // 1.8.1: up to 5 blanks may stand before the sign (`secret = <x> S3cr3t!val`, a config line's spacing); without them that leaked.
-  [new RegExp(String.raw`((?<![A-Za-z0-9])${PLACEHOLDER_LABEL}(?:\*{1,3}|_{1,2})?["']?[ \t]{0,20}(?::=|[:=|])(?:(?:\*{1,3}|__)(?=\s))?\s{0,20}${PLACEHOLDER_TAIL})(?=\S{0,200}[\d!@#$%^&*])(\S{6,200})`, 'gi'), (m, pre, v, at, all) => (placeholderSkip(pre, v, all.slice(at + m.length)) ? m : `${pre}[redacted]`)],
+  [new RegExp(String.raw`((?<![A-Za-z0-9])${PLACEHOLDER_LABEL}(?:${LABEL_SFX})?(?:\*{1,3}|_{1,2})?["']?[ \t]{0,20}(?::=|[:=|])(?:(?:\*{1,3}|__)(?=\s))?\s{0,20}${PLACEHOLDER_TAIL})(?=\S{0,200}[\d!@#$%^&*])(\S{6,200})`, 'gi'), (m, pre, v, at, all) => (placeholderSkip(pre, v, all.slice(at + m.length)) || !sfxOk(pre, v) ? m : `${pre}[redacted]`)],
   // 1.8.1: the same without a colon, `password is <my pass> Hunt3r!x9q` (a rule for `is`/`was`, not a wider one).
-  [new RegExp(String.raw`((?<![A-Za-z0-9])${PLACEHOLDER_LABEL}(?:\*{1,3}|_{1,2})?\s{1,5}(?:is|was)\s{1,5}${PLACEHOLDER_TAIL})(?=\S{0,200}[\d!@#$%^&*])(\S{6,200})`, 'gi'), (m, pre, v, at, all) => (placeholderSkip(pre, v, all.slice(at + m.length)) ? m : `${pre}[redacted]`)],
+  [new RegExp(String.raw`((?<![A-Za-z0-9])${PLACEHOLDER_LABEL}(?:${LABEL_SFX})?(?:\*{1,3}|_{1,2})?\s{1,5}(?:is|was)\s{1,5}${PLACEHOLDER_TAIL})(?=\S{0,200}[\d!@#$%^&*])(\S{6,200})`, 'gi'), (m, pre, v, at, all) => (placeholderSkip(pre, v, all.slice(at + m.length)) || !sfxOk(pre, v) ? m : `${pre}[redacted]`)],
+  // 1.8.2 L1: a PIN is 4 to 8 digits, so `pin: <your pin> 4821` (a value under the 6 characters those two rules want) is the value too. A year after it is redacted as well
+  // (`pin: <x> 2024 rollout`): a 4-digit year and a PIN look alike, and a leaked PIN costs more than a note held. A date, a version or an IP (`2024-05-01`, `2024.5.1`) never matches: a digit run must end at a blank or a stop.
+  [new RegExp(String.raw`((?<![A-Za-z0-9])pin(?:${LABEL_SFX})?(?:\*{1,3}|_{1,2})?(?:["']?[ \t]{0,20}(?::=|[:=|])(?:(?:\*{1,3}|__)(?=\s))?\s{0,20}|\s{1,5}(?:is|was)\s{1,5})${PLACEHOLDER_TAIL})(\d{4,8})(?![\w-]|[.,;:!?)]*\d)`, 'gi'), (m, pre, v, at, all) => (placeholderSkip(pre, v, all.slice(at + m.length)) || !sfxOk(pre, v) ? m : `${pre}[redacted]`)],
+  // 1.8.2 L2, round 2: a Markdown table row whose label cell names a secret, its value in a later cell (tableRow); then a header row naming one, its column read in the rows below it (tableHead). A row in a list or a quote too.
+  [/^([ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8})(\|[^\n]*)/gm, tableRow],
+  // Round 3: every row to the table's end, a long one too: one pass, each line read at most twice (as a header, then as a separator). The header may open a list item (`- | user | password |`, the row
+  // rule's lead), the lines under it indented or quoted. Its rows are piped: a line under it with no leading pipe is prose (shortcut: a piped table's pipe-less row, valid GFM, is not read).
+  [tableScan(/^([ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8}\|[^\n]*\r?\n[ \t]*(?:>[ \t]*){0,8}(?:\|[ \t]*)?:?-[-:| \t]*\r?\n)/gm, PIPED_ROW)],
+  // Round 3: a header with no leading pipe (`user | password`), under a real separator only: a run of `-` in each cell, a `|` between cells (`---` alone is a heading's underline).
+  [tableScan(/^((?![ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8}\|)[^\n|]*\|[^\n]*\r?\n[ \t]*(?:>[ \t]*){0,8}(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*){1,64}(?:\|[ \t]*)?\r?\n)/gm, FREE_ROW)],
   // Named secrets (1.6.5): signing_key / signingKey, githubToken, dbPass, GITHUB_PAT. A named list, not every `*_key` (`sort_key`, `cache_key`).
-  [/((?:password|passwd|passphrase|passcode|secret|(?:signing|encryption|decryption|hmac|jwt|master|deploy|license|webhook|cipher)[ _-]?key|(?:github|gitlab|npm|slack|discord|bot|oauth|bearer|jwt|csrf|xsrf|deploy)[_-]?token|(?:github|gitlab|gh)[_-]?pat(?![a-z])|(?:db|database|admin|root|user|mysql|redis|smtp|mail|ftp|ssh|app|sql|pg)[_-]?pass(?![a-z])|(?:access|auth|refresh|api|session)[_-]?token|(?<!origin)(?:j|php|asp\.net_)?sess(?:ion)?[_-]?id|connect\.sid|(?:api|account|private|secret|preshared)[ _-]?key|identitytoken|registrytoken|access[ _-]key|(?:access|auth|subscription)key(?!name)|(?:auth|subscription)[ _-]key|sharedaccesskey(?!name)|key-data|(?<![A-Za-z0-9])pwd|(?<![A-Za-z0-9])(?:psw|salt)(?![a-z])|pw(?![a-z])|passwort|kennwort|mot[ _]de[ _]passe|contrase[nñ]a|wachtwoord|senha|has[lł]o|heslo|salasana|jelsz[oó]|[sş]ifre|пароль|токен|ключ|l[öo]senord|adgangskode|kodeord|パスワード|密码|密碼|비밀번호|(?<![A-Za-z0-9])(?<!(?:first|second|third|last|final|next|prev|previous|single|multi|one|two|each|every|proxy|by|over)_)pass(?![a-z]))[A-Za-z0-9_]{0,40}(?:\[[\w.-]{0,40}\])*\\*["']?\]?(?:\*{1,3}|__)?\s{0,20}(?::=|[:=\uFF1A])(?:(?:\*{1,3}|__)(?=\s))?\s{0,20}(?:[|>][+-]?[ \t]*\r?\n[ \t]*|&\w{1,40}[ \t]+|\[[ \t]*(?=["']))?(?:(?:\\*["']){1,2}|\$'|\{)?)((?<=\\")(?:(?!\\")[^\n]){6,2000}(?=\\")|(?<=")(?![\r\n])(?:[^"\\]|\\.){6,2000}(?:"[ \t]*\+[ \t]*"(?:[^"\\]|\\.){0,2000})*(?=")|(?<=')[^'\n]{6,2000}(?=')|(?<=\{)[^}\n"':{]{6,500}(?=\})|`(?![\s`])[^`\n]{6,2000}`|(?![\w.-]{1,40}:(?:[ \t]+\S|[ \t]*\r?\n[ \t]+[\w.-]))(?:[^\s"',;]|[,;](?=[^\s"',;])){6,})/gi, (m, pre, v, at, all) => (pointer(v, /["'`{]$/.test(pre), all.slice(Math.max(0, at - 200), at), all.slice(at + m.length, at + m.length + 8)) || placeholder(v) || code(v, /["']\s*:\s*["']$/.test(pre) || /\b(?:self|this)\.$/.test(all.slice(Math.max(0, at - 5), at))) || cmdsub(v, all.slice(at + m.length)) || prose(v, all.slice(at + m.length)) || passNoun(all.slice(Math.max(0, at - 40), at + pre.length), v) || angled(v, all.slice(at + m.length, at + m.length + 200)) || (/(?<![\w-])pwd["']?\s*[:=]\s*$/i.test(pre) && /^(?:\/|~\/|[A-Za-z]:[\\/])(?:[A-Za-z_.-]+\d{0,3}|\d{1,6})(?:[\\/](?:[A-Za-z_.-]+\d{0,3}|\d{1,6}))+$/.test(v)) || ((/:\s*["']*$/.test(pre) || /(?:name|ref)["']?\]?\s*[:=]/i.test(pre)) && /^[a-z]+(?:-[a-z]+)*-(?:secret|credentials?|token|key)s?$/.test(v)) || (/токен|ключ/i.test(pre) && (/[а-яё]/i.test(v) || /^v?\d+(?:[./-]\d+)+$/.test(v))) ? m : `${pre}[redacted]`)],
+  [/((?:password|passwd|passphrase|passcode|secret|(?:signing|encryption|decryption|hmac|jwt|master|deploy|license|webhook|cipher)[ _-]?key|(?:github|gitlab|npm|slack|discord|bot|oauth|bearer|jwt|csrf|xsrf|deploy)[_-]?token|(?:github|gitlab|gh)[_-]?pat(?![a-z])|(?:db|database|admin|root|user|mysql|redis|smtp|mail|ftp|ssh|app|sql|pg)[_-]?pass(?![a-z])|(?:access|auth|refresh|api|session)[_-]?token|(?<!origin)(?:j|php|asp\.net_)?sess(?:ion)?[_-]?id|connect\.sid|(?:api|account|private|secret|preshared)[ _-]?key|identitytoken|registrytoken|access[ _-]key|(?:access|auth|subscription)key(?!name)|(?:auth|subscription)[ _-]key|sharedaccesskey(?!name)|key-data|(?<![A-Za-z0-9])pwd|(?<![A-Za-z0-9])(?:psw|salt)(?![a-z])|pw(?![a-z])|passwort|kennwort|mot[ _]de[ _]passe|contrase[nñ]a|wachtwoord|senha|has[lł]o|heslo|salasana|jelsz[oó]|[sş]ifre|пароль|токен|ключ|l[öo]senord|adgangskode|kodeord|パスワード|密码|密碼|비밀번호|(?<![A-Za-z0-9])(?<!(?:first|second|third|last|final|next|prev|previous|single|multi|one|two|each|every|proxy|by|over)_)pass(?![a-z]))([A-Za-z0-9_-]{0,40})(?:\[[\w.-]{0,40}\])*\\*["']?\]?(?:\*{1,3}|__)?\s{0,20}(?::=|[:=\uFF1A])(?:(?:\*{1,3}|__)(?=\s))?\s{0,20}(?:[|>][+-]?[ \t]*\r?\n[ \t]*|&\w{1,40}[ \t]+|\[[ \t]*(?=["']))?(?:(?:\\*["']){1,2}|\$'|\{)?)((?<=\\")(?:(?!\\")[^\n]){6,2000}(?=\\")|(?<=")(?![\r\n])(?:[^"\\]|\\.){6,2000}(?:"[ \t]*\+[ \t]*"(?:[^"\\]|\\.){0,2000})*(?=")|(?<=')[^'\n]{6,2000}(?=')|(?<=\{)[^}\n"':{]{6,500}(?=\})|`(?![\s`])[^`\n]{6,2000}`|(?![\w.-]{1,40}:(?:[ \t]+\S|[ \t]*\r?\n[ \t]+[\w.-]))(?:[^\s"',;]|[,;](?=[^\s"',;])){6,})/gi, (m, pre, sx, v, at, all) => (hyphened(sx, v, pre) || pointer(v,/["'`{]$/.test(pre), all.slice(Math.max(0, at - 200), at), all.slice(at + m.length, at + m.length + 8)) || placeholder(v) || code(v, /["']\s*:\s*["']$/.test(pre) || /\b(?:self|this)\.$/.test(all.slice(Math.max(0, at - 5), at))) || cmdsub(v, all.slice(at + m.length)) || prose(v, all.slice(at + m.length)) || passNoun(all.slice(Math.max(0, at - 40), at + pre.length), v) || angled(v, all.slice(at + m.length, at + m.length + 200)) || (/(?<![\w-])pwd["']?\s*[:=]\s*$/i.test(pre) && /^(?:\/|~\/|[A-Za-z]:[\\/])(?:[A-Za-z_.-]+\d{0,3}|\d{1,6})(?:[\\/](?:[A-Za-z_.-]+\d{0,3}|\d{1,6}))+$/.test(v)) || ((/:\s*["']*$/.test(pre) || /(?:name|ref)["']?\]?\s*[:=]/i.test(pre)) && /^[a-z]+(?:-[a-z]+)*-(?:secret|credentials?|token|key)s?$/.test(v)) || (/токен|ключ/i.test(pre) && (/[а-яё]/i.test(v) || /^v?\d+(?:[./-]\d+)+$/.test(v))) ? m : `${pre}[redacted]`)],
   // A passphrase of plain words after `password:` or `password =` (item 31): the whole run of words after the label, first word included, unless a function word makes it a sentence.
   [/(\b(?:pass(?:word|phrase|code)|passwd)\w{0,40}[ \t]{0,20}[:=][ \t]{0,20})((?:\[redacted\]|[A-Za-z]{2,})(?:[ \t,]+[A-Za-z0-9]+){1,11})(?=\.?[ \t]*(?:\r?\n|$))/gi, (m, pre, run) => (run.split(/[\s,]+/).some((w) => FUNC.has(w.toLowerCase()) || /^pass(?:word|wd|phrase|code)$/i.test(w)) ? m : `${pre}[redacted]`)],
   // A bare `token=` or `token:` whose value has a letter: a key, not a count.
-  [/((?<![A-Za-z0-9])tokens?\\*["']?(?:\*{1,3}|__)?[ \t]{0,20}[:=\uFF1A](?:(?:\*{1,3}|__)(?=\s))?\s{0,20}(?:\\*["'])?)(?![\w.-]{1,40}:(?:[ \t]+\S|[ \t]*\r?\n[ \t]+[\w.-]))(?=[^\s"',;]{0,200}[A-Za-z])((?<=\\")(?:(?!\\")[^\n]){6,2000}(?=\\")|`(?![\s`])[^`\n]{6,2000}`|[^\s"',;]{6,})/gi, (m, pre, v, at, all) => (code(v) || cmdsub(v, all.slice(at + m.length)) || (/tokens\W*$/i.test(pre) && /^[a-z]+$/.test(v)) || prose(v, all.slice(at + m.length)) ? m : `${pre}[redacted]`)],   // "the login tokens: restore": prose
+  // Round 2 (item 5): a suffix too (`token_prod: X`), read by sfxOk (`tokenizer:`, `token_type:` stay); its value has a digit or symbol (`tokenSecretRef: github-token-secret` names a k8s secret).
+  [new RegExp(String.raw`((?<![A-Za-z0-9])token(?:s|(${LABEL_SFX}))?\\*["']?(?:\*{1,3}|__)?[ \t]{0,20}[:=\uFF1A](?:(?:\*{1,3}|__)(?=\s))?\s{0,20}(?:\\*["'])?)(?![\w.-]{1,40}:(?:[ \t]+\S|[ \t]*\r?\n[ \t]+[\w.-]))(?=[^\s"',;]{0,200}[A-Za-z])((?<=\\")(?:(?!\\")[^\n]){6,2000}(?=\\")|\`(?![\s\`])[^\`\n]{6,2000}\`|[^\s"',;]{6,})`, 'gi'), (m, pre, sx, v, at, all) => ((sx && (!sfxOk('token' + sx, v) || !/[\d!@#$%^&*]/.test(v))) || code(v) || cmdsub(v, all.slice(at + m.length)) || (/tokens\W*$/i.test(pre) && /^[a-z]+$/.test(v)) || prose(v, all.slice(at + m.length)) ? m : `${pre}[redacted]`)],   // "the login tokens: restore": prose
   // 1.4.1 F: databases, brokers, mail and file protocols, Windows tools, Wi-Fi and VPN, config files, password hashes (redaction-corpus-24, -25, -27, -28, -29, -32, -33, -37).
   // A hash first, whole (`$6$salt$hash`, with a `\$` as a shell escape shows it): 25 characters or more, so `$1$2$3` stays.
   [/(?<![\w$])\$(?:apr1|2[abxy]|argon2(?:id|i|d)|[156y])(?:\\?\$[\w./,=+-]{1,100}){2,6}/g, (m) => (m.length >= 25 ? '[redacted]' : m)],
@@ -512,6 +702,8 @@ const SECRETS = [
   after(String.raw`\bNew value:[ \t]+`, 'g', true),
   after(String.raw`\b(?:useradd|usermod)\b[^\n|;&]{0,200}?\s(?:-p|--password)[ \t]+`, 'g'),
   after(String.raw`\bmkpasswd\b(?:\s+-{1,2}[\w-]+(?:=\S+|\s+[A-Za-z0-9][A-Za-z0-9-]{1,11}(?=\s+[^\s-]))?){0,6}\s+`, 'g'),
+  // 1.8.2 S3: a Telegram bot token by its shape, whatever stands before it: the bot's number (8 to 10 digits), a colon, 34 or 35 of A-Z a-z 0-9 _ - with a letter and a digit in them (the label rules cut only a labelled one). Release review: also right after `bot` (the Bot API URL `https://api.telegram.org/bot<token>/sendMessage`, `bot<token>`), where the `t` is a word character; `x<token>` stays.
+  [/(?:(?<=bot)|(?<![\w:]))\d{8,10}:(?=[A-Za-z0-9_-]{0,34}\d)(?=[A-Za-z0-9_-]{0,34}[A-Za-z])[A-Za-z0-9_-]{34,35}(?![\w-])/g, '[redacted]'],
 ];
 const redactRaw = (s) => SECRETS.reduce((t, [re, to]) => t.replace(re, to), s);
 // A backslash line wrap is joined first (it cuts a secret in two), then the raw rules run (on the original when the join finds none: it can glue a NAME_KEY= line onto the one above), then the same rules on a folded copy of that:
