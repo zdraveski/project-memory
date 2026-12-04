@@ -62,10 +62,12 @@ export const rel = (p, cwd) => {
   return c && p.length > c.length + 1 && /[\\/]/.test(p[c.length]) && foldCase(p.slice(0, c.length)) === foldCase(c) ? p.slice(c.length + 1) : p;
 };
 
-// All the text, redacted whole first; past the cap the start goes, so the final answer stays, and a lead says how much went.
+// All the text, redacted whole first; past the cap the start and the end stay (the start holds the summary, the end the result), and a mark says how much of the middle went.
 const answer = (text) => {
   const all = clip(text, Infinity);
-  return all.length <= J_TEXT ? clip(all, J_TEXT) : clip(`… (${all.length - (J_TEXT - 40)} chars before) ${all.slice(-(J_TEXT - 40))}`, J_TEXT);
+  if (all.length <= J_TEXT) return clip(all, J_TEXT);
+  const head = 20000, tail = J_TEXT - 60 - head;
+  return clip(`${all.slice(0, head)} … (${all.length - head - tail} chars cut) … ${all.slice(-tail)}`, J_TEXT);
 };
 // `when`: the time of a turn whose own won't parse (a transcript another tool
 // wrote): NaN-NaN-Na.md was its day file, which nothing lists or sweeps.

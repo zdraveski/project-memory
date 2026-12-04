@@ -48,8 +48,12 @@ const day = (at = '2026-10-28') => readFileSync(dayFile(dir, at), 'utf8');
     ok(r.at(-1) === 'git push' && /^\[\d+ earlier commands not kept\]$/.test(r[0]) && r.join(' · ').length < 51000, `past the cap the newest commands stay, with a count line (got ${r[0]})`);
     ok(entryOf(turn({ ran: ['a', 'b'] }), T).ran.join() === 'a,b', 'under the cap no line is added'); }
   ok(entryOf(turn({ did: 'last', said: 'first lines. last' }), T).answered === 'first lines. last', 'the whole text of a turn is saved');
-  { const e = entryOf(turn({ said: 'S'.repeat(10000) + 'E'.repeat(50000) }), T); ok(e.answered.length <= 50000 && /^… \(\d+ chars before\) E{100}/.test(e.answered) && e.answered.endsWith('E'.repeat(100)), `a reply over 50 KB says how much of its start went (got ${e.answered.slice(0, 40)})`); }
-  { const e = entryOf(turn({ said: 'S'.repeat(40000) + 'E'.repeat(40000) }), T); ok(e.answered.endsWith('E'.repeat(100)) && !e.answered.startsWith('SSSS' + 'E'), 'past the cap the start is cut, the final answer stays'); }
+  // G40: past the cap the start and the end both stay (the start holds the TL;DR, the end the result), with an exact count of the middle.
+  // (Whitespace runs are one space in a saved entry, so the lines are split by a space here.)
+  { const said = 'FIRST line ' + 'm'.repeat(60000) + ' LAST line', e = entryOf(turn({ said }), T), m = /^([^]*?) … \((\d+) chars cut\) … ([^]*)$/.exec(e.answered);
+    ok(e.answered.length <= 50000 && m && m[1].startsWith('FIRST line ') && m[3].endsWith(' LAST line'), `a reply over 50 KB keeps its first and last lines (got ${e.answered.slice(0, 40)})`);
+    ok(m && m[1].length + Number(m[2]) + m[3].length === said.length, `and says exactly how many chars were cut (got ${m?.[2]}, kept ${m && m[1].length + m[3].length} of ${said.length})`); }
+  { const e = entryOf(turn({ said: 'a'.repeat(50000) }), T); ok(e.answered === 'a'.repeat(50000), 'a reply of exactly 50 KB is kept whole'); }
   { const e = entryOf(turn({ picked: ['Vermilion'] }), T); ok(/^a question Picked: Vermilion$/.test(e.asked), `a pick is in Asked (got ${e.asked})`);
     ok(holds(e, 'vermilion'), 'and a search or forget finds the entry by a word only in the pick'); }
   // 1.5.1 2b: a pick in a private turn is not saved.
@@ -2192,7 +2196,7 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
   const exact = 'S'.repeat(50000);
   ok(said(exact).answered === exact, 'a reply of exactly 50,000 characters is kept whole');
   const long = 'S'.repeat(10000) + 'E'.repeat(50000);
-  ok(said(long).answered === `… (10040 chars before) ${'E'.repeat(49960)}`, `past the cap the end stays and the lead counts what went (got ${said(long).answered.slice(0, 40)})`);
+  ok(said(long).answered === `${'S'.repeat(10000)}${'E'.repeat(10000)} … (10060 chars cut) … ${'E'.repeat(29940)}`, `past the cap the start and the end stay and the mark counts the middle (got ${said(long).answered.length})`);
   const cmd = (n) => 'c'.repeat(n);
   ok(said('r', [cmd(10000), cmd(10000), cmd(10000), cmd(10000), cmd(10000)]).ran.length === 5, 'five 10,000-character commands fill the 50,000 room exactly and are all kept');
   const two = said('r', [cmd(5), cmd(5), cmd(20000), cmd(20000), cmd(10000)]).ran;
