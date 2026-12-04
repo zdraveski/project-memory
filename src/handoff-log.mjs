@@ -31,7 +31,7 @@ const TURNS = 10;         // how many exchanges to keep, per session
 const SESSIONS = 3;       // how many sessions: parallel work keeps the depth one session had alone
 // The startup briefing prints these exchanges whole, a line each under fit()'s
 // 1,000 at startup: detail over tokens (KIRE, 2026-10-31; were 240 and 400).
-const ASK = 500;          // chars kept of what was asked
+export const ASK = 500;   // chars kept of what was asked
 const DID = 900;          // chars kept of the answer
 const CHANGED = 8;        // files an entry names: the turn's last
 export const GRACE = 60000;   // the Stop hook runs seconds after a turn ends
