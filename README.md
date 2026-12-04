@@ -36,8 +36,8 @@ to install it for you (user scope), then restart Claude Code:
 ```
 
 It needs [Node.js](https://nodejs.org) 22 or newer, and no account or API key.
-A new conversation starts with a short briefing (it names your last session
-if it was in the last 30 days) of about 900 tokens, never
+A new conversation starts with a short briefing (it names your last session,
+however long ago it was) of about 900 tokens, never
 more than about 2,400. Its work runs after each reply, with a time limit on
 every step, so a stuck step can't hold Claude up
 ([details](docs/faq.md#does-it-slow-claude-down-or-fill-the-conversation)).
