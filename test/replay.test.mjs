@@ -1,7 +1,7 @@
 // Self-check for replay.mjs (1.7.0 step 6, spec H6): what each lesson trigger would have done over a made-up journal, with only what
 // existed before each exchange. The numbers here are the ones the gate (step 7) reads, so the blind cut is tested hardest.
 // Run: node test/replay.test.mjs
-import { mkdirSync, writeFileSync, readdirSync, statSync, utimesSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert';
 import { tempHome } from './harness.mjs';
@@ -9,7 +9,8 @@ import { tempHome } from './harness.mjs';
 const { home } = tempHome('replay-');
 const { replayRun, blindSet, assertBlind, lessonsList } = await import('../src/replay.mjs');
 const { recent, render } = await import('../src/journal.mjs');
-const { wilson } = await import('../src/lessons.mjs');
+const { wilson, revOf } = await import('../src/lessons.mjs');
+const { lessonOf, ruleOf } = await import('../src/enforce.mjs');
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
 const eq = (got, want, msg) => { assert.deepStrictEqual(got, want, msg); checks++; };
@@ -21,6 +22,8 @@ const note = (d, file, keys, name, desc, when) => {
   writeFileSync(join(d, file), `---\nname: ${name}\ndescription: ${desc}\ntype: feedback\n${keys}---\n\nbody\n`);
   if (when) utimesSync(join(d, file), when, when);
 };
+// The rev counters earn for a note as it is on disk now.
+const revNow = (d, file) => { const t = readFileSync(join(d, file), 'utf8'); return revOf(lessonOf(t).lesson, ruleOf(t)?.rule); };
 const E = (key, atText, s, asked, o = {}) => ({ key, at: atText, s, t: `proj/${s}-full`, branch: '', asked, answered: o.answered ?? 'done', changed: o.changed ?? [], ran: o.ran ?? [] });
 // Every entry on its day file, in the order given.
 const journal = (d, es) => {
@@ -194,12 +197,15 @@ const shareJournal = (name, corrected) => {
   note(H, 'good.md', 'applies_to: [g.mjs]\n', 'Good lesson', 'Read g.mjs first.', at(20, 8));
   note(H, 'secret.md', 'applies_to: [s.mjs]\n', 'Secret <private> lesson', 'Do not show this.', at(20, 8));
   note(H, 'retired.md', 'applies_to: [r.mjs]\n', 'Retired lesson', 'Read r.mjs first.', at(20, 8));
-  writeFileSync(join(H, '.lessons.json'), JSON.stringify({ v: 1, notes: { 'retired.md': { rev: 'ab', shown: 4, followed: 0, broken: 3, na: 0, unknown: 1, sessions: [], last: '2026-11-20', retired: 'broken 3', told: true } }, errors: {} }));
-  journal(H, [E('h1', '2026-11-26 09:00', 'c1', 'go', { changed: ['s.mjs', 'g.mjs', 'r.mjs'] })]);
+  // G62: a lesson retired under an older text of its note (another rev) is live again, as lessonsFor has it.
+  note(H, 'edited.md', 'applies_to: [e.mjs]\n', 'Edited lesson', 'Read e.mjs first.', at(20, 8));
+  const gone = (rev) => ({ rev, shown: 4, followed: 0, broken: 3, na: 0, unknown: 1, sessions: [], last: '2026-11-20', retired: 'broken 3', told: true });
+  writeFileSync(join(H, '.lessons.json'), JSON.stringify({ v: 1, notes: { 'retired.md': gone(revNow(H, 'retired.md')), 'edited.md': gone('ab') }, errors: {} }));
+  journal(H, [E('h1', '2026-11-26 09:00', 'c1', 'go', { changed: ['s.mjs', 'g.mjs', 'r.mjs', 'e.mjs'] })]);
   const r = run(H, { show: true });
-  ok(r.lines.some((l) => l === 'L17 scan: hides 1 of 3 notes.'), `the scan's count (${r.lines.join(' | ')})`);
-  ok(/ 2 lessons existed at some point; 1 could fire\. /.test(r.lines[0]), `a retired lesson existed and cannot fire (${r.lines[0]})`);
-  eq(r.lines.filter((l) => /\] edit /.test(l)).length, 1, 'only the lesson that shows and is not retired fires');
+  ok(r.lines.some((l) => l === 'L17 scan: hides 1 of 4 notes.'), `the scan's count (${r.lines.join(' | ')})`);
+  ok(/ 3 lessons existed at some point; 2 could fire\. /.test(r.lines[0]), `a retired lesson existed and cannot fire (${r.lines[0]})`);
+  eq(r.lines.filter((l) => /\] edit /.test(l)).length, 2, 'the lesson that shows and the one edited since its retirement fire; the retired one does not');
   ok(!/Secret|private/.test(r.lines.join('\n')), 'and nothing of the hidden one is printed');
 }
 
@@ -345,13 +351,16 @@ const shareJournal = (name, corrected) => {
   const C = store('C--replay-list');
   note(C, 'a-lesson.md', 'applies_to: [a.mjs]\n', 'Lesson A', 'Mind A.');
   note(C, 'b-lesson.md', 'applies_when: [push]\n', 'Lesson B', 'Mind B.');
+  note(C, 'd-lesson.md', 'applies_to: [d.mjs]\n', 'Lesson D', 'Mind D, edited since it was retired.');
   note(C, 'c-hidden.md', 'applies_to: [c.mjs]\n', 'Hidden <private> one', 'Never shown.');
   writeFileSync(join(C, '.lessons.json'), JSON.stringify({ v: 1, notes: {
     'a-lesson.md': { rev: 'deadbeef', shown: 9, followed: 6, broken: 1, na: 1, unknown: 1, sessions: [], last: '2026-11-26', retired: '', told: false },
-    'b-lesson.md': { rev: 'deadbeef', shown: 4, followed: 0, broken: 3, na: 0, unknown: 1, sessions: [], last: '2026-11-20', retired: 'broken 3', told: true } }, errors: {} }));
+    'b-lesson.md': { rev: revNow(C, 'b-lesson.md'), shown: 4, followed: 0, broken: 3, na: 0, unknown: 1, sessions: [], last: '2026-11-20', retired: 'broken 3', told: true },
+    'd-lesson.md': { rev: 'deadbeef', shown: 4, followed: 0, broken: 3, na: 0, unknown: 1, sessions: [], last: '2026-11-20', retired: 'broken 3', told: true } }, errors: {} }));
   const lines = lessonsList(C, NOW);
-  eq(lines.slice(0, 2), ['a-lesson.md   shown 9, followed 6, broken 1, not applicable 1, unknown 1; last 2026-11-26',
-    'b-lesson.md   shown 4, followed 0, broken 3, not applicable 0, unknown 1; last 2026-11-20; retired: broken 3'], 'a lesson line, and a retired one with its reason');
+  eq(lines.slice(0, 3), ['a-lesson.md   shown 9, followed 6, broken 1, not applicable 1, unknown 1; last 2026-11-26',
+    'b-lesson.md   shown 4, followed 0, broken 3, not applicable 0, unknown 1; last 2026-11-20; retired: broken 3',
+    'd-lesson.md   shown 4, followed 0, broken 3, not applicable 0, unknown 1; last 2026-11-20'], 'a lesson line, a retired one with its reason, and one edited since its retirement with none');
   ok(lines.includes('Lessons the scan hides:') && lines.includes('c-hidden.md   holds <private>'), `the hidden ones, with their reason (${lines.join(' | ')})`);
   eq(snap(C).filter((x) => /\.enforce\.json/.test(x)), [], 'listing writes no cache');
   const none = lessonsList(store('C--replay-nolessons'), NOW);

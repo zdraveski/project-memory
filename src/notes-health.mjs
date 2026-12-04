@@ -8,7 +8,7 @@ import { POINTER, ARCHIVE, indexLines, opener, frontEnd, front, foldCase, budget
 import { notesOf } from './enforce.mjs';
 import { prose, proseAt, findings } from './note-checks.mjs';
 import { redact } from './secrets.mjs';
-import { readCounters, topOf } from './lessons.mjs';
+import { readCounters, topOf, isRetired } from './lessons.mjs';
 import { isHelper, cleanPath } from './recall.mjs';
 
 // The plugin's own files in a store: not notes, and no note's rules apply to them. Matched by foldCase, as the write barrier does: case-blind on Windows and macOS, exact on Linux, where Journal.md is an ordinary note.
@@ -90,7 +90,7 @@ export function structure(dir, { errorIds = null, shared = [], all = false } = {
     const l = n.l;
     if (l?.bad) { add('N07', 'note', `${n.file} has a lesson key that is not read: ${l.bad}`); continue; }
     if (!l?.lesson) continue;
-    const { hidden, resolves, to, when, named, type } = l.lesson, retired = counters[n.file]?.retired;
+    const { hidden, resolves, to, when, named, type } = l.lesson, retired = isRetired(counters[n.file], l.lesson, n.r?.rule) && counters[n.file].retired;
     if (hidden || retired) { add('N10', 'note', `the lesson ${n.file} is not shown: ${hidden || `retired (${retired})`}`); continue; }
     if (ids) for (const id of resolves) if (!ids.has(id)) add('N08', 'note', `${n.file} resolves ${id}, which no recorded error has: fix the id, or remove the line`);
     if (type === 'feedback' && !n.r && !to.length && !when.length && !named.paths.length && !named.files.length && !named.families.length) bare.push(n.file);
