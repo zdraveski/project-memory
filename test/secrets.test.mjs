@@ -3,6 +3,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { redact, holdsSecret, BARE } from '../src/secrets.mjs';
+import { fastest } from './harness.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -294,8 +295,9 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   ok(redact('MY_TOKEN="Zq9 x7Lm 4Nv6"') === 'MY_TOKEN="[redacted]"', 'a .env quoted value is cut whole, blanks included');
   ok(redact('$env:STRIPE_KEY = Zq8Xk2Lm4Nv6Bt1Rw3') === '$env:STRIPE_KEY = [redacted]', "PowerShell's $env: secret is cut");
   // An option value never starts with `=`: two readings of each ` =y` made a 30-option line take about a minute.
-  const t0 = performance.now(); redact('redis-cli' + ' -x =y'.repeat(30) + ' ;');
-  ok(performance.now() - t0 < 2000, `redis-cli options read once each (${Math.round(performance.now() - t0)} ms)`);
+  // redact() keeps its result by exact text, so each run gets a text of its own (i trailing blanks): the fastest run is then never a cache hit.
+  const ms = fastest((_, i) => redact('redis-cli' + ' -x =y'.repeat(30) + ' ;' + ' '.repeat(i)), { lim: 2000 });
+  ok(ms < 2000, `redis-cli options read once each (${Math.round(ms)} ms)`);
 }
 
 // 1.7.1 item 17: a single-quoted value is literal (the shell never expands it), so a `$` or `~` start makes it no reference; a
@@ -489,8 +491,8 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
 // 1.7.3: the sshpass option walk let one `-fx` match two ways, so a run of them backtracked without end. The walk is now capped at 10 options.
 {
   for (const s of ['sshpass ' + '-fx '.repeat(3000), 'sshpass ' + '-f x '.repeat(3000) + '-p', 'sshpass ' + '-vx '.repeat(3000) + '-p']) {
-    const a = Date.now(); redact(s); const ms = Date.now() - a;
-    ok(ms < 2000, `a long run of sshpass options is redacted in time: ${ms} ms for ${s.slice(0, 24)}...`);
+    const ms = fastest((_, i) => redact(s + ' '.repeat(i)), { lim: 2000 });
+    ok(ms < 2000, `a long run of sshpass options is redacted in time: ${ms.toFixed(0)} ms for ${s.slice(0, 24)}...`);
   }
 }
 
@@ -506,8 +508,8 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   }
   for (const s of ["printf 'password=%s\\n' Hunter2xSecret!", "printf 'password=%s\\n' letmein"]) ok(!redact(s).includes('Hunter2xSecret!') && !redact(s).includes('letmein'), `printf secret still cut: ${s} -> ${redact(s)}`);
   const s = "printf 'password=%s\\n' " + 'x '.repeat(10000);
-  const a = Date.now(); redact(s); const ms = Date.now() - a;
-  ok(ms < 2000, `a long printf is redacted in time: ${ms} ms`);
+  const ms = fastest((_, i) => redact(s + ' '.repeat(i)), { lim: 2000 });
+  ok(ms < 2000, `a long printf is redacted in time: ${ms.toFixed(0)} ms`);
 }
 
 // 1.7.3 fix1 F2/F3/F7: each narrowing (docker's own -u, sshpass's wrapped -p, a `$(...)` after mysql's -p) keeps the harmless text and cuts every password.
@@ -639,8 +641,8 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   // printf stays linear: 64 KB of statements is a pass over the text, not a pass of every rule per argument.
   redact('warm');
   for (const unit of [" printf 'password=%s' x", " printf 'pass=%s' hunter2", " printf 'password=%s' word", " printf 'token: %s' \"$(echo x)\"", " printf 'password=%s%s%s' a b c"]) {
-    const s = unit.repeat(Math.ceil(65536 / unit.length)); const a = Date.now(); redact(s); const ms = Date.now() - a;
-    ok(ms < 200, `printf in a 64 KB text: ${ms} ms for ${unit}`);
+    const s = unit.repeat(Math.ceil(65536 / unit.length)); const ms = fastest((_, i) => redact(s + ' '.repeat(i)), { lim: 200 });
+    ok(ms < 200, `printf in a 64 KB text: ${ms.toFixed(0)} ms for ${unit}`);
   }
   // Hostile input, 3000 repeats of each new or changed shape: under 200 ms each.
   for (const s of [
@@ -668,8 +670,8 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     '**x '.repeat(20000) + 'the pin is a**', 'the pin is x** '.repeat(8000), 'identified by x** '.repeat(8000), '** '.repeat(30000) + 'identified by ' + '*'.repeat(30000),
     'the pin is ' + '*'.repeat(40000), 'identified by '+'**a'.repeat(20000), 'the pin is ' + 'a*'.repeat(30000), 'identified by ' + '*'.repeat(40000) + 'x', 'pin is **' + 'a'.repeat(40000),
   ]) {
-    const a = Date.now(); redact(s); const ms = Date.now() - a;
-    ok(ms < 200, `hostile input is redacted in time: ${ms} ms for ${s.slice(0, 30)}...`);
+    const ms = fastest((_, i) => redact(s + ' '.repeat(i)), { lim: 200 });
+    ok(ms < 200, `hostile input is redacted in time: ${ms.toFixed(0)} ms for ${s.slice(0, 30)}...`);
   }
 }
 
@@ -783,7 +785,7 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
     ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
   }
   // Many rows (a long table) read in time too: one line each, 20000 rows.
-  const rows = '| password | <pw> | x |\n'.repeat(20000), a = performance.now(); redact(rows + 'zq'); holdsSecret(rows + 'zq'); const ms = performance.now() - a;
+  const rows = '| password | <pw> | x |\n'.repeat(20000), ms = fastest((_, i) => { const t = rows + 'zq' + ' '.repeat(i); redact(t); holdsSecret(t); }, { lim: 1000 });
   ok(ms < 1000, `a 20000-row table is read in time: ${ms.toFixed(0)} ms`);
 }
 
@@ -838,12 +840,12 @@ const V2 = 'Hunt3r!x9q';
 
 // Round 2: the row and header scans stay linear (list-prefixed rows, a 20000-row header table, a 200k-character hostile line).
 {
-  const t0 = performance.now(), h = '| user | password |\n|---|---|\n' + '| kire | x |\n'.repeat(20000); redact(h + 'zq1'); holdsSecret(h + 'zq1'); const a = performance.now() - t0;
+  const h = '| user | password |\n|---|---|\n' + '| kire | x |\n'.repeat(20000), a = fastest((_, i) => { const t = h + 'zq1' + ' '.repeat(i); redact(t); holdsSecret(t); }, { lim: 1000 });
   ok(a < 1000, `a 20000-row header table is read in time: ${a.toFixed(0)} ms`);
-  const t1 = performance.now(), l = '> - 1. | user | password | <pw> | x |\n'.repeat(20000); redact(l + 'zq2'); holdsSecret(l + 'zq2'); const b = performance.now() - t1;
+  const l = '> - 1. | user | password | <pw> | x |\n'.repeat(20000), b = fastest((_, i) => { const t = l + 'zq2' + ' '.repeat(i); redact(t); holdsSecret(t); }, { lim: 1000 });
   ok(b < 1000, `20000 list-prefixed rows are read in time: ${b.toFixed(0)} ms`);
   for (const unit of ['> - ', '| a | b | password: ', '| password |' + ' x |'.repeat(3), 'a\\|', '| user | password |\n|---|---|\n', '|-|', '<br>']) {
-    const s = unit.repeat(Math.ceil(200000 / unit.length)), t2 = performance.now(); redact(s + 'zq3'); holdsSecret(s + 'zq3'); const c = performance.now() - t2;
+    const s = unit.repeat(Math.ceil(200000 / unit.length)), c = fastest((_, i) => { const t = s + 'zq3' + ' '.repeat(i); redact(t); holdsSecret(t); }, { lim: 1000 });
     ok(c < 1000, `a hostile 200k line of ${JSON.stringify(unit)} is read in time: ${c.toFixed(0)} ms`);
   }
 }
@@ -882,12 +884,13 @@ const V2 = 'Hunt3r!x9q';
   ok((redact(t30).match(/Hunt3r/g) ?? []).length === 0 && (redact(t30).match(/\[redacted\]/g) ?? []).length === 30 && holdsSecret(t30), `a 30-row header table keeps no value: ${JSON.stringify(redact(t30).slice(-80))}`);
   const tl = `| user | password |\n|---|---|\n| a | Hunt3r!x1q |\n| note | ${'see the vault '.repeat(80)}|\n| b | Hunt3r!x2q |`;
   ok(!redact(tl).includes('Hunt3r') && holdsSecret(tl), `a row of over 1000 characters does not end the header table: ${JSON.stringify(redact(tl).slice(-40))}`);
-  const big = '| user | password |\n|---|---|\n' + '| kire | Hunt3r!x9q |\n'.repeat(Math.ceil((1 << 20) / 22)) + 'zq4', t0 = performance.now(), r = redact(big), ms = performance.now() - t0;
+  const big = '| user | password |\n|---|---|\n' + '| kire | Hunt3r!x9q |\n'.repeat(Math.ceil((1 << 20) / 22)) + 'zq4';
+  let r; const ms = fastest((_, i) => { const x = redact(big + ' '.repeat(i)); if (i === 0) r = x; }, { lim: 2000 });
   ok(ms < 2000 && !r.includes('Hunt3r') && holdsSecret(big), `a 1 MB header table is read whole in time: ${ms.toFixed(0)} ms, ${(r.match(/Hunt3r/g) ?? []).length} values left`);
   // Every column too (the 21st), and a header of 20000 secret columns over 20000 short rows is read in time (a row is read to its own last cell).
   const wide = `| ${'abcdefghijklmnopqrst'.split('').join(' | ')} | password |\n${'|---'.repeat(21)}|\n${'| 1 '.repeat(20)}| ${V2} |`;
   cut2(wide, V2, 'a header table\'s 21st column');
-  const many = `${'| password '.repeat(20000)}|\n${'|---'.repeat(20000)}|\n${'| a |\n'.repeat(20000)}zq5`, t1 = performance.now(); redact(many); holdsSecret(many + 'h'); const ms1 = performance.now() - t1;
+  const many = `${'| password '.repeat(20000)}|\n${'|---'.repeat(20000)}|\n${'| a |\n'.repeat(20000)}zq5`, ms1 = fastest((_, i) => { const pad = ' '.repeat(i); redact(many + pad); holdsSecret(many + 'h' + pad); }, { lim: 1000 });
   ok(ms1 < 1000, `20000 secret columns over 20000 short rows are read in time: ${ms1.toFixed(0)} ms`);
 }
 
@@ -955,9 +958,8 @@ for (const [name, head, row, tailRow] of [['piped', '| a | password |\n|---|---|
   const body = row.repeat((4 << 20) / row.length);
   for (const [what, t, secret] of [['empty rows', head + body, false], ['empty rows, then a real one', head + body + tailRow, true]]) {
     let r, h, err = '';
-    const t0 = performance.now();
-    try { r = redact(t); h = holdsSecret(t); } catch (e) { err = String(e); }
-    const ms = performance.now() - t0;
+    // Run 0 is the text itself, and its answer is the one checked; a slow run 0 is retried on texts with i blanks after them (redact() keeps its result by exact text).
+    const ms = fastest((_, i) => { try { const x = redact(t + ' '.repeat(i)), y = holdsSecret(t + ' '.repeat(i)); if (i === 0) { r = x; h = y; } } catch (e) { err = String(e); } }, { lim: 20000 });
     ok(!err && h === (r !== t) && h === secret && (!secret || (r.endsWith('[redacted] |\n') || r.endsWith('[redacted]\n')) && !r.includes('Hunt3r')) && ms < 20000,`release review B: a 4 MB ${name} table of ${what} returns and agrees with holdsSecret (${err || `${ms.toFixed(0)} ms, held ${h}`})`);
   }
 }

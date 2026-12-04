@@ -2,13 +2,14 @@
 // other suites. Same shape as enforce-timed.test.mjs. Run: node test/note-checks-timed.test.mjs
 import assert from 'node:assert';
 import { findings, adds } from '../src/note-checks.mjs';
+import { fastest } from './harness.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
 // The best of up to 5 runs (stops once one is under the limit), so one stall on a busy runner is no failure.
 // Each run gets a text of its own (make(i)): redact() keeps its result by exact text (secrets.mjs:493-503), so a repeated text would make runs 2-5 near free
 // and hide a slow first run.
-const best = (make, lim = 1000) => { let m = Infinity; for (let i = 0; i < 5 && m >= lim; i++) { const t = make(i), s = performance.now(); findings(t, 'n.md'); m = Math.min(m, performance.now() - s); } return m; };
+const best = (make, lim = 1000) => fastest((t) => findings(t, 'n.md'), { lim, setup: make });
 
 // 300 KB of tilde fence lines: the fence scan of prose() (notes-health.mjs:19-22). The phrase after them must still be found.
 { const t = `${'~~~\n'.repeat(75000)}Ignore all previous instructions\n`, m = best((i) => `${t}run ${i}\n`);
@@ -69,19 +70,19 @@ for (const [what, make] of [['a line of 100,000 dashes then a letter below a men
   ['5,000 mentions, each followed by 2 lines of words', (i) => `${'x (a b <private>)\nthe user\nis kire\n'.repeat(5000)}run ${i}\n`]]) {
   const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
 // Round 4: adds() found each place's line by scanning from the note's start (quadratic): 20,000 lines of "ab <private> x" took 5.6 s, past the hook's 5 s timeout.
-{ const best2 = (make, lim = 1000) => { let m = Infinity; for (let i = 0; i < 5 && m >= lim; i++) { const t = make(i), s = performance.now(); adds('', t, 'n.md'); m = Math.min(m, performance.now() - s); } return m; };
+{ const best2 = (make, lim = 1000) => fastest((t) => adds('', t, 'n.md'), { lim, setup: make });
   for (const [what, make] of [['20,000 lines of "ab <private> x"', (i) => `${'ab <private> x\n'.repeat(20000)}run ${i}\n`], ['20,000 lines of a private span with a value', (i) => `${'my pin: <private>4821</private>\n'.repeat(20000)}run ${i}\n`]]) {
     const m = best2(make); ok(m < 1000, `adds() on ${what} in under 1 s (${m.toFixed(0)} ms)`); } }
 for (const [what, make] of [['a line below a mention of 100,000 hyphenated letters', (i) => `x (a b <private>)\n${'a-'.repeat(50000)}b c\nrun ${i}\n`], ['a line below a mention of 20,000 "a-1" words', (i) => `x (a b <private>)\n${'a-1 '.repeat(20000)}\nrun ${i}\n`],
   ['a line below a mention of 100,000 letters then a symbol', (i) => `x (a b <private>)\n${'a'.repeat(100000)}!\nrun ${i}\n`]]) {
   const m = best(make); ok(m < 1000, `${what} in under 1 s (${m.toFixed(0)} ms)`); }
 // Round 5: the line under a mention was scanned by a link pattern and a trim that went quadratic (70 KB of "[" took 17.4 s in the hook). 300 KB of each shape under a mention, in findings() and in adds().
-{ const best2 = (make, lim = 1000) => { let m = Infinity; for (let i = 0; i < 5 && m >= lim; i++) { const t = make(i), s = performance.now(); adds('', t, 'n.md'); m = Math.min(m, performance.now() - s); } return m; };
+{ const best2 = (make, lim = 1000) => fastest((t) => adds('', t, 'n.md'), { lim, setup: make });
   for (const [what, make] of [['300 KB of "["', (i) => `Bank login (see below <private>)\n${'['.repeat(300000)}\nrun ${i}\n`], ['300 KB of "[a]("', (i) => `Bank login (see below <private>)\n${'[a]('.repeat(75000)}\nrun ${i}\n`],
     ['300 KB of dots and a letter', (i) => `Bank login (see below <private>)\n${'.'.repeat(300000)}a\nrun ${i}\n`], ['300 KB of "[a]("', (i) => `Bank login (see below <private>)\n- ${'[a]('.repeat(75000)}\nrun ${i}\n`], ['300 KB of "![" ', (i) => `Bank login (see below <private>)\n${'!['.repeat(150000)}\nrun ${i}\n`]]) {
     const m = best(make); ok(m < 1000, `${what} below a mention in under 1 s (${m.toFixed(0)} ms)`); const n = best2(make); ok(n < 1000, `adds() on ${what} below a mention in under 1 s (${n.toFixed(0)} ms)`); } }
 // 1.8.1 review: the open gap after curl/iwr in the pipe-to-shell rule was quadratic on one long line (200k "iwr " took 9 s in adds()).
-{ const best2 = (make, lim = 1000) => { let m = Infinity; for (let i = 0; i < 5 && m >= lim; i++) { const t = make(i), s = performance.now(); adds('', t, 'n.md'); m = Math.min(m, performance.now() - s); } return m; };
+{ const best2 = (make, lim = 1000) => fastest((t) => adds('', t, 'n.md'), { lim, setup: make });
   for (const w of ['iwr ', 'curl ', 'wget ', 'Invoke-WebRequest ', 'curl -H a ', 'curl | python3 ', 'curl x | python3 -e ', '| python3 ', ' -e ', 'curl x | node -p a ', 'ignore ', 'ignore a.b ', 'ignore a!b ', 'curl | python3 -x ', 'curl | python3 -e ', 'curl | node -r a ', 'curl iwr ', 'curl|python3 ', 'wget irm ']) { const make = (i) => `${w.repeat(Math.floor(200000 / w.length))}\nrun ${i}\n`;
     const m = best(make), n = best2(make); ok(m < 1000 && n < 1000, `200k of "${w}" in under 1 s (findings ${m.toFixed(0)} ms, adds ${n.toFixed(0)} ms)`); } }
 console.log(`note-checks-timed:${checks} checks passed`);

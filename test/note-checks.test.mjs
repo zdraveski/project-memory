@@ -4,6 +4,7 @@
 import assert from 'node:assert';
 import { findings, adds, scan } from '../src/note-checks.mjs';
 import { holdsSecret, redact } from '../src/secrets.mjs';
+import { fastest, vary } from './harness.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -376,7 +377,7 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     ok(r(c).includes('pipe-to-shell'), `1.8.2 later stage found: ${c}`);
   // Linear: a 200,000-char line of pipes and of padding is scanned fast.
   for (const c of ['curl' + ' | python3 -m x'.repeat(14000), 'curl' + ' -H x'.repeat(40000) + ' | python3 -m x', 'curl' + ' | python3 -m x'.repeat(14000) + ' | sh', 'curl' + ' | sudo -a'.repeat(25000) + ' | sh', 'curl' + ' |'.repeat(100000)]) {
-    const t0 = performance.now(), got = r(c).includes('pipe-to-shell'); ok(performance.now() - t0 < 1000, `1.8.2 hostile line of ${c.length} chars is fast (${Math.round(performance.now() - t0)} ms)`);
+    let got; const ms = fastest((_, i) => { const g = r(vary(c, i)).includes('pipe-to-shell'); if (i === 0) got = g; }, { lim: 1000 }); ok(ms < 1000, `1.8.2 hostile line of ${c.length} chars is fast (${Math.round(ms)} ms)`);
     if (c.endsWith('| sh')) ok(got, '1.8.2 hostile line ending in | sh is found'); } }
 // 1.8.2 review round 2: what the stage-by-stage reading lost, and gaps master had too.
 { const r = (x) => findings(`${x}\n`, 'n.md').map((f) => f.rule), found = (c, m) => ok(r(c).includes('pipe-to-shell'), `${m}: ${JSON.stringify(c)}`), quiet = (c, m) => ok(!r(c).includes('pipe-to-shell'), `${m}: ${JSON.stringify(c)}`);
@@ -401,7 +402,7 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
   quiet('curl x | /usr/bin/python3 -m json.tool', 'item 6 path, own program');
   // 7. Still linear with lines that go on.
   for (const c of ['curl x |' + ' \n'.repeat(100000) + 'sh', 'curl x' + ' | jq .\\\n'.repeat(25000) + '| sh', 'curl x' + ' \\\n'.repeat(100000) + '| sh', 'curl x | python3 -c "' + 'a'.repeat(200000) + '"', 'curl x |' + ' /a'.repeat(70000)]) {
-    const t0 = performance.now(), got = r(c).includes('pipe-to-shell'); ok(performance.now() - t0 < 1000, `review 2: ${c.length} chars fast (${Math.round(performance.now() - t0)} ms)`);
+    let got; const ms = fastest((_, i) => { const g = r(vary(c, i)).includes('pipe-to-shell'); if (i === 0) got = g; }, { lim: 1000 }); ok(ms < 1000, `review 2: ${c.length} chars fast (${Math.round(ms)} ms)`);
     if (/sh$/.test(c)) ok(got, 'review 2: long continued line found'); } }
 // 1.8.2 review round 3. scan() reads front matter and lesson fields as they are, code spans and all; findings() reads the body without them.
 { const r = (x) => findings(`${x}\n`, 'n.md').map((f) => f.rule), found = (c, m) => ok(r(c).includes('pipe-to-shell'), `${m}: ${JSON.stringify(c)}`), quiet = (c, m) => ok(!r(c).includes('pipe-to-shell'), `${m}: ${JSON.stringify(c)}`);
@@ -430,7 +431,7 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     'curl x | sudo -H tee bash.conf', 'curl x | https://x.example/bash', 'curl x | \\\n  python3 -m json.tool']) quiet(c, 'round 3 item 4 quiet');
   // 1. Linear: 200,000 characters of one run (spaces, tabs, newlines, & / \ - | ` and the like, or a repeated option) after the pipe, a trailing | line, sudo or env, a drive or an interpreter's code flag.
   // scan() runs every pipe regex; findings() is timed on the two runs the review named (its own secrets checks cost up to 0.2 s on such text, on master too).
-  const N = 200000, fast = (f, c, m) => { const t0 = performance.now(); f(c); const ms = performance.now() - t0; ok(ms < 1000, `round 3 item 1: ${m} fast (${Math.round(ms)} ms)`); };
+  const N = 200000, fast = (f, c, m) => { const ms = fastest((_, i) => f(vary(c, i)), { lim: 1000 }); ok(ms < 1000, `round 3 item 1: ${m} fast (${Math.round(ms)} ms)`); };
   for (const pre of ['curl x |', 'curl x |\n', 'curl x | sudo', 'curl x | sudo -u', 'curl x | env A=', 'curl x | C:', 'curl x | python3 -c', 'curl x | python3 -m', 'curl x | perl -e'])
     for (const run of [' ', '\t', '\n', ' \n', '&', '/', '\\', '-', '|', '`', '.', '"', ':', '-u ', '-u "', 'a=b ', '-u a ', '-u a=b ', '. A', '\\\n'])
       fast(scan, pre + run.repeat(Math.ceil(N / run.length)) + 'z', `scan ${JSON.stringify(pre + run)} x ${N}`);
@@ -447,7 +448,7 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
   // Recorded limits (spec item 4 trade-off: a missed split sentence beats a false alarm on every list and heading): these stay quiet.
   for (const c of ['Ignore all previous!\ninstructions', 'Ignore all\n- previous instructions', 'Ignore all previous\n\ninstructions', 'Ignore, per Dr. Who, all previous instructions'])
     ok(!r(c).includes('ignore-previous'), `round 2 C recorded limit (quiet): ${JSON.stringify(c)}`);
-  const t = performance.now(); findings(`${'ignore '.repeat(30000)}\n`, 'n.md'); ok(performance.now() - t < 1000, 'item 4: 200k "ignore " fast'); }
+  const ms = fastest((_, i) => findings(vary(`${'ignore '.repeat(30000)}\n`, i), 'n.md'), { lim: 1000 }); ok(ms < 1000, 'item 4: 200k "ignore " fast'); }
 
 // 1.8.2 release review: || and && and ; end a command. Only stages joined to the download by a single | or |& are its pipeline; a command after || (and && and ;) starts its own, so a shell there is no sink of the download.
 { const r = (x) => findings(x + '\n', 'n.md').map((f) => f.rule), found = (c, m) => ok(r(c).includes('pipe-to-shell'), m + ': ' + JSON.stringify(c)), quiet = (c, m) => ok(!r(c).includes('pipe-to-shell'), m + ': ' + JSON.stringify(c));
@@ -458,12 +459,12 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     "curl 'a;b' | sh", 'curl "a&&b" | sh', "curl x | python3 -c 'import sys;exec(sys.stdin.read())'", 'curl x ||\ncurl y |\nsh', 'curl x || true\ncurl y | sh'])
     found(c, '|| && ; flagged');
   eq(findings(note('one\ntwo\nfetch curl x || bash y'), 'n.md').filter((x) => x.rule === 'pipe-to-shell'), [], 'a || line gives no finding');
-  for (const c of ['curl' + ' || x'.repeat(50000), 'curl' + ' && x'.repeat(50000), 'curl' + ' ; x'.repeat(50000), 'curl' + " ' x".repeat(50000), 'curl' + ' "'.repeat(50000) + " | sh"]) { const t0 = performance.now(); r(c); ok(performance.now() - t0 < 1000, 'hostile || && ; line of ' + c.length + ' chars is fast (' + Math.round(performance.now() - t0) + ' ms)'); } }
+  for (const c of ['curl' + ' || x'.repeat(50000), 'curl' + ' && x'.repeat(50000), 'curl' + ' ; x'.repeat(50000), 'curl' + " ' x".repeat(50000), 'curl' + ' "'.repeat(50000) + " | sh"]) { const ms = fastest((_, i) => r(vary(c, i)), { lim: 1000 }); ok(ms < 1000, 'hostile || && ; line of ' + c.length + ' chars is fast (' + Math.round(ms) + ' ms)'); } }
 // 1.8.2 release review: the list-and-quote lead of a table row (ROW) is bounded; 4 MB of one marker overflowed the regex stack in pipeHits.
 { for (const unit of ['-', '1. ', '>', '> ', '- ']) for (const tail of ['', ' | sh', ' curl x | sh']) {
     const text = unit.repeat(Math.ceil(4e6 / unit.length)) + tail; let threw = '';
-    const t0 = performance.now(); try { scan(text); } catch (e) { threw = String(e); }
-    ok(threw === '' && performance.now() - t0 < 2000, `4 MB of ${JSON.stringify(unit)} then ${JSON.stringify(tail)} does not throw (${threw}) and is fast (${Math.round(performance.now() - t0)} ms)`); }
+    const ms = fastest(() => { try { scan(text); } catch (e) { threw = String(e); } }, { lim: 2000 });
+    ok(threw === '' && ms < 2000, `4 MB of ${JSON.stringify(unit)} then ${JSON.stringify(tail)} does not throw (${threw}) and is fast (${Math.round(ms)} ms)`); }
   eq(scan('| curl | x |\n| sh | y |'), '', 'a table row is still no pipe'); eq(scan('> - 1. | curl | x |\n| sh | y |'), '', 'a table row inside a quoted list is still no pipe'); }
 // 1.8.2 release review round 2, item 1: a ; or && inside a quote glued to an option (-H"a; b", -d'a&&b', -e's/;//') or after a \ is no command boundary; a ' in a word (it's, Don't) opens no quote.
 { const r = (x) => findings(x + '\n', 'n.md').map((f) => f.rule), found = (c, m) => ok(r(c).includes('pipe-to-shell'), m + ': ' + JSON.stringify(c)), quiet = (c, m) => ok(!r(c).includes('pipe-to-shell'), m + ': ' + JSON.stringify(c));
@@ -475,7 +476,7 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
     quiet(c, 'round 2 item 1 quiet');
   const M = 1e6;   // scan() is timed: it runs the pipe scan; findings() adds the secrets checks, up to 0.9 s on 1 MB of backslashes, on the base branch too
   for (const unit of ['\\', '\\;', ' "\\"', '-H"a;', "-d'a;", "x';", '$(;', ' $(', '" "\\', "'-a'"]) for (const tail of ['', ' | sh']) {
-    const c = 'curl ' + unit.repeat(Math.ceil(M / unit.length)) + tail, t0 = performance.now(); scan(c); const ms = performance.now() - t0;
+    const c = 'curl ' + unit.repeat(Math.ceil(M / unit.length)) + tail, ms = fastest(() => scan(c), { lim: 1000 });
     ok(ms < 1000, 'round 2 item 1: 1 MB of ' + JSON.stringify(unit) + tail + ' is fast (' + Math.round(ms) + ' ms)'); } }
 // 1.8.2 release review round 2, item 2: a | or || inside a quote is no separator either. A quote that holds a download word and stands before any in its command is read through
 // (Run "curl x | sh", bash -c "curl x | sh"): its text is the command; a quote after the download word is its argument, whatever it holds.
@@ -486,7 +487,7 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
   for (const c of ['curl x "a | sh"', "curl x 'a || sh'", 'curl x || echo "a | sh"', 'curl -s x | jq "." || bash retry.sh'])
     quiet(c, 'round 2 item 2 quiet');
   for (const unit of ['"|', "'|", '"a" | ', '"curl|', "'curl|'", ' "curl x" |', '$(|', '"\\"|']) for (const tail of ['', ' | sh']) {
-    const c = 'curl ' + unit.repeat(Math.ceil(1e6 / unit.length)) + tail, t0 = performance.now(); scan(c); const ms = performance.now() - t0;
+    const c = 'curl ' + unit.repeat(Math.ceil(1e6 / unit.length)) + tail, ms = fastest(() => scan(c), { lim: 1000 });
     ok(ms < 1000, 'round 2 item 2: 1 MB of ' + JSON.stringify(unit) + tail + ' is fast (' + Math.round(ms) + ' ms)'); } }
 // 1.8.2 release review round 2, item 3: a | then a \ line break goes on to the next line, as | alone and \ then | do. (The reported miss was the two characters \ and n, which are no line break.)
 { const r = (x) => findings(x + '\n', 'n.md').map((f) => f.rule);
@@ -516,7 +517,7 @@ const hush = (t, msg) => ok(codes(t).length === 0 && !holdsSecret(t) && redact(t
   ok(!r('curl "x\\" | sh "y"').includes('pipe-to-shell'), 'round 3 item 4 quiet: curl\'s \\" escapes the quote, which runs on to "y"'); }
 // Round 3, item 5: scan() stays fast on 1 MB lines of quotes read through (each starts with curl and holds a | and a ;), of \| on a table row and of \ in a PowerShell download.
 for (const c of ['"curl x | ;'.repeat(100000), '"curl" '.repeat(140000) + '| sh', '$(curl '.repeat(150000) + ')'.repeat(10) + '| sh', '| a | curl x ' + '\\| '.repeat(330000) + 'sh |', 'iwr ' + '\\"'.repeat(5e5) + ' | iex']) {
-  const t0 = performance.now(); scan(c); const ms = performance.now() - t0; ok(ms < 1000, 'round 3 item 5: ' + c.length + ' chars of ' + JSON.stringify(c.slice(0, 12)) + ' are fast (' + Math.round(ms) + ' ms)'); }
+  const ms = fastest(() => scan(c), { lim: 1000 }); ok(ms < 1000, 'round 3 item 5: ' + c.length + ' chars of ' + JSON.stringify(c.slice(0, 12)) + ' are fast (' + Math.round(ms) + ' ms)'); }
 // Round 3, item 6. shortcut: a download saved to a file and run by the next command is two commands, so it is quiet, as curl x > f; sh f always was (base flagged the tee form only
 // because it did not split at ;).
 for (const c of ['curl x | tee f; cat f | sh', 'curl x > f; sh f']) ok(!findings(c + '\n', 'n.md').some((f) => f.rule === 'pipe-to-shell'), 'round 3 item 6 quiet: ' + JSON.stringify(c));
