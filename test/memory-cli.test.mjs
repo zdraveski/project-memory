@@ -629,6 +629,8 @@ rmSync(join(root, '.stop-ran'), { force: true });
     [['forget', '--key'], '--key needs a value after it'],
     [['search', 'x', '--file', ''], '--file needs a value after it'],
     [['page', '--project='], '--project needs a value after it'],
+    [['status', '--store', ''], '--store needs a value after it'],
+    [['--store=', 'search', 'a'], '--store needs a value after it'],
     [['search', 'x', '--rev', 'R'], 'search does not take --rev; help lists the options'],
     [['search', 'x', '--conversation', 'abc'], '--conversation needs at least 4 characters of the id'],
     [['search', 'x', '--limit', 'ten'], '--limit takes a number, not ten'],
