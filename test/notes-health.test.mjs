@@ -217,6 +217,11 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   const w = store([['alpha', 'Edit the hooks carefully', 'applies_to: [src/hook-*.mjs]\n'], ['beta', 'Edit the others carefully', 'applies_to: [src/hook-*.json]\n'], ['gamma', 'Edit a bare glob carefully', 'applies_to: [hook-*.mjs]\n']]);
   old(w, 10);
   ok(stale(w, repo).map((x) => `${x.code} ${x.text.split(' ')[0]}`).join() === 'S01 alpha.md,S01 gamma.md', `src/hook-*.mjs matches src/hook-a.mjs, not src/other.mjs or src/hook-*.json (got ${JSON.stringify(stale(w, repo))})`);
+  // B28: a path the lesson matcher accepts ('./src/x', 'src\x', '**' at zero depth) is checked for staleness too, and a gone one is S02.
+  const only = (p) => { const x = store([['alpha', 'Edit three carefully', `applies_to: [${p}]\n`]]); old(x, 10); return stale(x, repo).map((v) => `${v.code} ${v.text.split(' ')[0]}`).join(); };
+  for (const p of ['src/three.js', './src/three.js', String.raw`src\three.js`, 'src/**/*.js', '**/three.js', 'src/**/three.js']) ok(only(p) === 'S01 alpha.md', `applies_to ${p} reads the history (got ${only(p)})`);
+  ok(only('src/**/nomatch*.js') === '' && only('./src/two.js') === '', 'a ** glob or a ./ path that names no file with 3 commits stays quiet');
+  ok(only(String.raw`src\zz-gone.js`) === 'S02 alpha.md' && only('./src/zz-gone.js') === 'S02 alpha.md', 'a gone path written with \\ or ./ is S02 too');
   rmSync(join(repo, 'src'), { recursive: true });
 }
 // The runner: the one git call, its arguments, the 365-day cap, and the skipped lines
