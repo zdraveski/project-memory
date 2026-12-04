@@ -19,7 +19,7 @@ A bug-fix release for the startup briefing and for search: the briefing names th
 - **`queries`, `entries`, `stories` and `replies` find `query`, `entry`, `story` and `reply`** (B6).
 - **A Chinese or Japanese prompt without spaces is read as words** (B31), so pointers can fire and search no longer needs the exact sentence.
 - **Pieces of contractions (`didn`, `isn`, `ve`, `ll`) are not search words** (B32).
-- **A cut ending no longer makes a prefix match** (B33): `supply` does not find `support`, `really` does not find `realm`, `texture` does not find `text`; `failures` still finds `fail`, `failed` and `failing`.
+- **A cut ending no longer makes a prefix match** (B33): `supply` does not find `support`, `really` does not find `realm`, `texture` does not find `textbook`; `failures` still finds `fail`, `failed` and `failing`.
 
 ### Project folders
 
