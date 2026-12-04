@@ -861,7 +861,10 @@ ok(gitWhy({ code: 'ENOENT', syscall: 'unlink', message: "ENOENT: no such file or
 // folder with the same start, or none, leaves the whole name, as before; a store already under the whole name stays.
 {
   const mk = (d, cwd) => { mkdirSync(join(root, d, 'memory'), { recursive: true }); writeFileSync(join(root, d, 'c.jsonl'), JSON.stringify({ type: 'user', cwd, message: { content: 'q' } }) + '\n'); };
-  const deep = join(home, 'xnw2', ...Array.from({ length: 6 }, (_, i) => `a-rather-long-folder-name-number-${i}`)), other = join(deep, 'other');
+  // Built from the home's length, so it is past 255 on every OS: slug(deep) = home + '/xnw2' + parts, and the parts hold 262 - (home + '/xnw2') characters
+  // in names of up to 100 (a /tmp home of 22: 262 - 27 = 235 of them, 235 + 3 separators + 27 = 265 > 255).
+  const pad = 262 - join(home, 'xnw2').length, parts = Array.from({ length: Math.ceil(pad / 100) }, (_, i) => 'x'.repeat(Math.min(100, pad - 100 * i)));
+  const deep = join(home, 'xnw2', ...parts), other = join(deep, 'other');
   const start = slug(deep).slice(0, 200);
   ok(slug(deep).length > 255, 'the long path is past what a folder name can hold');
   ok(storeOf({ cwd: deep }) === join(root, slug(deep), 'memory'), 'no folder made for it: the whole name, as before');
@@ -869,6 +872,10 @@ ok(gitWhy({ code: 'ENOENT', syscall: 'unlink', message: "ENOENT: no such file or
   ok(storeOf({ cwd: deep }) === join(root, slug(deep), 'memory'), 'a folder with the same start for another path is not taken');
   mk(`${start}-1a2b3c`, deep);
   ok(storeOf({ cwd: deep }) === join(root, `${start}-1a2b3c`, 'memory'), `the folder whose conversation started in this path is found (got ${storeOf({ cwd: deep })})`);
+  // A stray file sharing the 200-character start (a folder that cannot be listed is the same) is no folder to look in: it does not end the search.
+  const stray = join(root, `${start}-stray`); writeFileSync(stray, 'not a folder');
+  ok(storeOf({ cwd: deep }) === join(root, `${start}-1a2b3c`, 'memory'), `a stray file with the same start does not stop the search (got ${storeOf({ cwd: deep })})`);
+  rmSync(stray);
   mkdirSync(join(deep, '.git'), { recursive: true }); mkdirSync(join(deep, 'web'), { recursive: true });
   ok(storeOf({ cwd: join(deep, 'web') }) === join(root, `${start}-1a2b3c`, 'memory'), 'so is the one of the repository a subfolder is in');
   const mid = join(home, 'xnw2m', 'm'.repeat(200 - slug(join(home, 'xnw2m')).length + 20)), ms = slug(mid);
@@ -1078,6 +1085,23 @@ ok(tag('abcdefghij') === 'abcdefgh' && tag('abcdefgh') === 'abcdefgh' && tag('ab
     ok(dropPage() === true && readdirSync(dirname(pagePath())).length === 0, 'dropPage takes every claim, its own and another run\'s');
     ok(claimPage() === mine && dropPage() === false && readdirSync(dirname(pagePath())).length === 0, 'and with no page it takes them too, and says no page was there');
   } finally { if (here === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = here; }
+}
+
+// Whether the disk ignores case is asked once a process per projects folder, an answer of "cannot tell" too (no folder, or no name
+// with a letter in it): foldCase is called for every path compared, and each call listed the folder again.
+{
+  const here = process.env.CLAUDE_CONFIG_DIR, cfg = join(home, 'cfg-fold'), proj = join(cfg, 'projects'), real = fs.readdirSync;
+  let reads = 0;
+  fs.readdirSync = function (p, ...a) { if (String(p) === proj) reads++; return real.call(this, p, ...a); }; syncBuiltinESMExports();
+  process.env.CLAUDE_CONFIG_DIR = cfg;
+  try {
+    pathKey('A'); pathKey('B');                          // no projects folder
+    const none = reads;
+    mkdirSync(join(proj, '12345'), { recursive: true }); // a folder with no name that has a letter
+    pathKey('A'); pathKey('B');
+    ok(none === 1 && reads === 1, `a "cannot tell" answer is kept: the folder is listed once, not on every call (listed ${none}, then ${reads})`);
+    ok(pathKey('A') === (process.platform === 'win32' || process.platform === 'darwin' ? 'a' : 'A'), 'and the platform habit answers');
+  } finally { fs.readdirSync = real; syncBuiltinESMExports(); if (here === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = here; }
 }
 
 console.log(`store: ${checks} checks passed`);
