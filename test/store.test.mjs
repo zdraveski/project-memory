@@ -667,6 +667,8 @@ ok(gitWhy({ code: 'ENOENT', syscall: 'unlink', message: "ENOENT: no such file or
   const patch = (name, make) => { const real = fs[name]; fs[name] = make(real); syncBuiltinESMExports(); return () => { fs[name] = real; syncBuiltinESMExports(); }; };
   const err = (code) => Object.assign(new Error(code), { code });
   const rep = (c, n) => Array(n).fill(c);
+  // The platform's habit is what these three go by when the projects folder cannot say (X-NW6): a config folder with no projects in it.
+  process.env.CLAUDE_CONFIG_DIR = join(home, 'no-projects');
   // Outside Windows another letter case is another folder.
   const was = process.platform, setPlatform = (v) => Object.defineProperty(process, 'platform', { value: v, configurable: true });
   setPlatform('linux');
@@ -682,6 +684,16 @@ ok(gitWhy({ code: 'ENOENT', syscall: 'unlink', message: "ENOENT: no such file or
       ok((pathKey('-Users-Foo-proj/sess') === pathKey('-Users-foo-proj/sess')) === folds, `${plat}: two spellings of one folder are ${folds ? 'one key' : 'two keys'}`);
       ok(pathKey('-Users-Foo-proj/sess') === (folds ? '-users-foo-proj/sess' : '-Users-Foo-proj/sess'), `${plat}: a mixed-case key`);
       ok(pathKey('-users-foo-proj/sess') === '-users-foo-proj/sess', `${plat}: a lower-case key (as 1.8.1 holds it) is unchanged`);
+    } finally { setPlatform(was); }
+  }
+  delete process.env.CLAUDE_CONFIG_DIR;
+  // X-NW6: the file system decides, the platform's habit only when the projects folder cannot say. Here the platform is set to the
+  // opposite of what this disk does with the projects folder's own names (this machine's, so it holds on a case-sensitive volume too).
+  {
+    const entry = readdirSync(root).find((n) => n !== n.toLowerCase()), sensitive = !existsSync(join(root, entry.toLowerCase()));
+    setPlatform(sensitive ? 'win32' : 'linux');
+    try {
+      ok(pathKey('Ab-C') === (sensitive ? 'Ab-C' : 'ab-c') && same(join(home, 'Aa'), join(home, 'aA')) === !sensitive, `${sensitive ? 'a case-sensitive' : 'a case-insensitive'} projects folder: ${sensitive ? 'two cases are two folders' : 'two cases are one folder'} whatever the platform`);
     } finally { setPlatform(was); }
   }
 
@@ -843,6 +855,28 @@ ok(gitWhy({ code: 'ENOENT', syscall: 'unlink', message: "ENOENT: no such file or
   ok(slug(at200).length === 200 && storeOf({ transcript_path: t2 }) === join(root, slug(at200), 'memory'), `one of exactly 200 is (got ${storeOf({ transcript_path: t2 })})`);
   for (const p of [tl, t2]) rmSync(dirname(p), { recursive: true, force: true });
   rmSync(join(home, 'r'), { recursive: true, force: true }); rmSync(join(home, 'q'), { recursive: true, force: true });
+}
+// X-NW2: with no transcript, a folder past 200 characters finds the store Claude Code made for it (the first 200 and a hash of the path,
+// a hash made here would be a guess): the folder with that start whose conversation says it started in this very path. Another
+// folder with the same start, or none, leaves the whole name, as before; a store already under the whole name stays.
+{
+  const mk = (d, cwd) => { mkdirSync(join(root, d, 'memory'), { recursive: true }); writeFileSync(join(root, d, 'c.jsonl'), JSON.stringify({ type: 'user', cwd, message: { content: 'q' } }) + '\n'); };
+  const deep = join(home, 'xnw2', ...Array.from({ length: 6 }, (_, i) => `a-rather-long-folder-name-number-${i}`)), other = join(deep, 'other');
+  const start = slug(deep).slice(0, 200);
+  ok(slug(deep).length > 255, 'the long path is past what a folder name can hold');
+  ok(storeOf({ cwd: deep }) === join(root, slug(deep), 'memory'), 'no folder made for it: the whole name, as before');
+  mk(`${start}-ffffff`, other);
+  ok(storeOf({ cwd: deep }) === join(root, slug(deep), 'memory'), 'a folder with the same start for another path is not taken');
+  mk(`${start}-1a2b3c`, deep);
+  ok(storeOf({ cwd: deep }) === join(root, `${start}-1a2b3c`, 'memory'), `the folder whose conversation started in this path is found (got ${storeOf({ cwd: deep })})`);
+  mkdirSync(join(deep, '.git'), { recursive: true }); mkdirSync(join(deep, 'web'), { recursive: true });
+  ok(storeOf({ cwd: join(deep, 'web') }) === join(root, `${start}-1a2b3c`, 'memory'), 'so is the one of the repository a subfolder is in');
+  const mid = join(home, 'xnw2m', 'm'.repeat(200 - slug(join(home, 'xnw2m')).length + 20)), ms = slug(mid);
+  ok(ms.length > 200 && ms.length < 255, 'a path of 201 to 254 characters');
+  mk(`${ms.slice(0, 200)}-9z9z9z`, mid); mk(ms, mid);
+  ok(storeOf({ cwd: mid }) === join(root, ms, 'memory'), 'a store already under the whole name stays');
+  for (const d of readdirSync(root)) if (d.startsWith(start) || d.startsWith(ms.slice(0, 200))) rmSync(join(root, d), { recursive: true, force: true });
+  rmSync(join(home, 'xnw2'), { recursive: true, force: true });
 }
 // A temp copy a killed hook left (`<file>.tmp<pid>`) goes: its writer is gone, or it is older than a held lock can be. It
 // can hold text forget then removed (audit H-F3). One a live writer may still rename stays.
