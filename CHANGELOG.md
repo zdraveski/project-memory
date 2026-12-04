@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.8.4 (2026-12-04)
+
 ## 1.8.3 (2026-12-04)
 
 A bug-fix release for what gets saved: long helper reports and replies keep their middle and their opening, a helper that was stopped or killed still gets its report saved, a turn that ends in an API error is no longer lost, and scripted `claude -p` runs stay out of your history.
