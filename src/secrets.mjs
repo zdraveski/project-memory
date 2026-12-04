@@ -153,7 +153,7 @@ const sfxOk = (pre, v) => {
 const passProse = (v) => /^v?\d+(?:\.\d+)+(?:-(?:rc|alpha|beta|dev|pre|snapshot|next|canary)[\w.]*)?$/i.test(v) || /^\d[\d.,]*(?:ms|s|m|h|x|%|[kmg]i?b)$/i.test(v) || /^O\(.{1,40}\)$/.test(v) || /^(?:sha-?\d{1,3}|md5):\w{1,128}$/i.test(v);
 const passPkg = (v) => /^v?\d+(?:\.\d+)+[!?]*$/.test(v) || /^(?:@[\w.-]+\/[\w.-]+@v?\d[\w.-]*|[A-Za-z][\w.-]*@v?\d+(?:\.\d+)+[\w.-]*)[!?]*$/.test(v);
 const pinNoPin = (pre, v) => /(?<![A-Za-z0-9])pin(?:[ _-]?(?:code|number))?(?:['’]s)?\s{1,5}(?:\w+\s{1,5}){0,3}(?:to|as|is|was):?\s{1,5}["']?$/i.test(pre) && (/^v?\d+(?:\.\d+){1,3}$/.test(v) || /^(?:GPIO|GP|IO)\d{1,2}$/i.test(v));
-const postalOrHw = (pre, v, before, after) => /\b(?:gpio|adc|pwm|i2c|spi|uart|arduino|esp\d*|stm\d+|raspberry|board|header|mcu|chip|led|sensor|relay)\b[\w ]{0,20}$/i.test(before)
+const postalOrHw = (pre, v, before, after) => /\b(?:gpio|adc|pwm|i2c|spi|uart|arduino|esp\d*|stm\d+|raspberry|mcu|led|sensor|relay)\b[\w ]{0,20}$/i.test(before)
   || v.length === 6 && (/\b(?:delivery|postal|post|area|shipping|billing|zip|mailing|city|district)\b[\w ,]{0,20}$/i.test(before) || /^pincode[ \t]+$/i.test(pre) && /^[ \t]+[A-Z][a-z]{2,}/.test(after))
   || /=["']?$/.test(pre) && /^[ \t]+in[ \t]+[\w./-]+\.(?:h|hpp|c|cpp|ino|py|m?js|json|ya?ml|toml|ini|cfg|conf|env|properties)\b/i.test(after);
 // Round 2 (3b): a named secret's hyphenated suffix (`password-db: X`, new in 1.8.2) is a setting's when its last part is one (`secret-name`, `password-reset`), or when the value has no digit or symbol (`password-less: enabled`).

@@ -1064,6 +1064,8 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   const cuts = (list, leak, why) => { for (const t of list) { ok(!leak.test(redact(t)) && /\[redacted\]/.test(redact(t)), `${why} is redacted: ${JSON.stringify(t)}`); ok(holdsSecret(t), `${why} is a secret: ${JSON.stringify(t)}`); } };
   const stays = (list, why) => { for (const t of list) ok(redact(t) === t && !holdsSecret(t), `${why} stays: ${JSON.stringify(t)}`); };
 
+  // Lead review: a bank card's chip-and-PIN is no hardware pin.
+  cuts(['chip and PIN number 4821', 'my card chip pin code: 4821', 'board pin code 4821'], /4821/, 'a card PIN after chip or board');
   // 1: a Telegram token inside the Bot API URL (after `bot`).
   cuts([`https://api.telegram.org/bot${id}:${tok}/sendMessage`, `TELEGRAM_URL=https://api.telegram.org/bot${id}:${tok}/getMe`, `fetch("https://api.telegram.org/bot${id}:${tok}/sendMessage")`,
     `https://api.telegram.org/file/bot${id}:${tok}/x.jpg`, `bot${id}:${tok}`], new RegExp(tok), 'a Telegram token in a Bot API URL');
