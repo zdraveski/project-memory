@@ -2042,11 +2042,16 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
   ok(forget(sd, ['marmoset']).matched.length === 1, 'forget finds it by a word only in the report');
   subagent(input);
   ok(entries([sd]).filter((x) => /marmoset/.test((x.e ?? x).answered)).length === 1, 'the same agent saved twice is one entry');
-  // No handback call: last_assistant_message. No type (an internal agent): nothing. A long report is capped at 8,000.
+  // No handback call: last_assistant_message. No type (an internal agent): nothing. A long report is capped at 50,000.
   ok(subagent({ ...input, agent_id: 'a2', agent_transcript_path: join(dirname(sd), 'none.jsonl'), last_assistant_message: 'plain fallback walrus' }) === true && entries([sd]).some((x) => /walrus/.test((x.e ?? x).answered)), 'without a handback call the last message is saved');
   ok(subagent({ ...input, agent_id: 'a3', agent_type: '' }) === false, 'an agent with no type is not saved');
-  subagent({ ...input, agent_id: 'a4', agent_transcript_path: undefined, last_assistant_message: 'z'.repeat(20000) + ' end' });
-  ok(entries([sd]).some((x) => /^z{100}/.test((x.e ?? x).answered) && (x.e ?? x).answered.length <= 8001), 'a report is cut at 8,000 characters');
+  // G39: a report is saved whole up to the 50,000 cap of a reply; past it the start and the end stay, with the middle counted.
+  subagent({ ...input, agent_id: 'a4', agent_transcript_path: undefined, last_assistant_message: 'z'.repeat(30000 - 4) + ' end' });
+  ok(entries([sd]).some((x) => (x.e ?? x).answered === 'z'.repeat(30000 - 4) + ' end'), 'a 30,000-character report is saved whole');
+  { const rep = 'HEAD ' + 'y'.repeat(60000) + ' TAIL';
+    subagent({ ...input, agent_id: 'a4g', agent_transcript_path: undefined, last_assistant_message: rep });
+    const a = entries([sd]).map((x) => (x.e ?? x).answered).find((x) => /^HEAD y/.test(x)), m = a && /^([^]*?) … \((\d+) chars cut\) … ([^]*)$/.exec(a);
+    ok(m && a.length <= 50000 && m[3].endsWith(' TAIL') && m[1].length + Number(m[2]) + m[3].length === rep.length, `a 60,000-character report keeps its start and end, and counts the cut exactly (got ${a?.length}, ${m?.[2]})`); }
   // No agent_id: two reports are two entries. A newline in the type stays on one line.
   subagent({ ...input, agent_id: undefined, agent_type: 'a\nb', agent_transcript_path: undefined, last_assistant_message: 'first okapi' });
   subagent({ ...input, agent_id: undefined, agent_transcript_path: undefined, last_assistant_message: 'second okapi' });
@@ -2098,8 +2103,8 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
   writeFileSync(priv, prompt('<private>my PIN is 4821, ask an agent to check the vault</private>', 'p1') + '\n');
   const pin = { ...input, agent_id: 'p1', transcript_path: priv, agent_transcript_path: undefined, last_assistant_message: 'The vault PIN is 4821 quokka' };
   // 1.5.1 PR 4 (finding 14): a report past the cap keeps its start and its end, where the result usually is.
-  subagent({ ...input, agent_id: 'a5', agent_transcript_path: undefined, last_assistant_message: 'Start of the quagga report. ' + 'y'.repeat(20000) + ' The final verdict is pangolin.' });
-  ok(entries([sd]).some((x) => /quagga/.test((x.e ?? x).answered) && (x.e ?? x).answered.endsWith('The final verdict is pangolin.') && (x.e ?? x).answered.length <= 8000), 'a long report keeps its start and its last sentence');
+  subagent({ ...input, agent_id: 'a5', agent_transcript_path: undefined, last_assistant_message: 'Start of the quagga report. ' + 'y'.repeat(60000) + ' The final verdict is pangolin.' });
+  ok(entries([sd]).some((x) => /quagga/.test((x.e ?? x).answered) && (x.e ?? x).answered.endsWith('The final verdict is pangolin.') && (x.e ?? x).answered.length <= 50000), 'a long report keeps its start and its last sentence');
   // 1.5.1 PR 4 (finding 10): a report that finds the store's lock busy says so in the journal's failure file, and is not silently lost.
   {
     const lock = join(sd, '.lock'); mkdirSync(lock, { recursive: true });
@@ -2248,12 +2253,15 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
   run('k6', [rec('assistant', [{ type: 'tool_use', name: 'SubagentHandback', input: {} }, { type: 'tool_use', name: 'SubagentHandback', input: { report: 'second block' } }])]);
   ok(got('k6') === 'second block', `an empty handback call does not hide the next one in its line (got ${got('k6')})`);
   ok(subagent({ ...base, agent_id: 'e1', last_assistant_message: '  ' }) === false && got('e1') === undefined, 'an agent with an empty report is not saved');
-  const w8 = 'abcd '.repeat(1599) + 'abcde';
+  const w8 = 'abcd '.repeat(9999) + 'abcde';
   subagent({ ...base, agent_id: 'c8', last_assistant_message: w8 });
-  ok(got('c8') === w8, 'a report of exactly 8,000 characters is kept whole');
-  const w9 = Array.from({ length: 1800 }, (_, i) => `w${i}`).join(' ');
+  ok(got('c8') === w8, 'a report of exactly 50,000 characters is kept whole');
+  const w9 = Array.from({ length: 12000 }, (_, i) => `w${i}`).join(' ');
   subagent({ ...base, agent_id: 'c9', last_assistant_message: w9 });
-  ok(got('c9') === `${w9.slice(0, 5000)} … (${w9.length - 7900} chars cut) … ${w9.slice(-2900)}`, `a long report is its first 5,000, the count, and its last 2,900 (got ${got('c9')?.slice(4990, 5040)})`);
+  // The first 30,000 and last 19,900 (a blank at a cut edge goes with the middle), and the count is exact either way.
+  { const m = /^([^]*?) … \((\d+) chars cut\) … ([^]*)$/.exec(got('c9') ?? '');
+    ok(m && w9.startsWith(m[1]) && w9.endsWith(m[3]) && m[1].length >= 29999 && m[1].length <= 30000 && m[3].length >= 19899 && m[3].length <= 19900 && m[1].length + Number(m[2]) + m[3].length === w9.length,
+      `a long report is its first 30,000, the count, and its last 19,900 (got ${got('c9')?.slice(29990, 30040)})`); }
   subagent({ ...base, agent_id: 'a'.repeat(70) });
   ok(entries([sd]).map((x) => (x.e ?? x).key).includes(`subagent-${'a'.repeat(64)}`), 'an agent id is cut at 64 characters');
   ok(subagent({ ...base, agent_id: 'tw' }) === true && subagent({ ...base, agent_id: 'tw' }) === false, 'the same report saved again changes nothing and says so');
