@@ -5,6 +5,7 @@ import assert from 'node:assert';
 import { mkdtempSync, writeFileSync, rmSync, openSync, closeSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fastest } from './harness.mjs';
 
 process.env.TZ = 'UTC';   // the expected values hold the turns' clock times
 let checks = 0;
@@ -912,7 +913,7 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   const N = 20000, calls = Array.from({ length: N }, (_, i) => use(`c${i}`, 'Bash', { command: i === 7 ? 'npm test' : i === 9 ? 'npm test' : `echo ${i}` }));
   const results = calls.map((c, i) => res(c.id, i === 5 ? 'The user doesn\'t want to proceed with this tool use' : i === 7 ? 'fail one' : 'ok', i === 5 || i === 7));
   const lines = [u('run many'), a(calls, 'tool_use'), u(results), a('done')].map((r) => JSON.stringify(r)).join('\n');
-  const t0 = performance.now(), t = turns(lines).at(-1), ms = performance.now() - t0;
+  let t; const ms = fastest(() => { t = turns(lines).at(-1); }, { lim: 1500 });
   ok(t.ran.length === N - 1 && !t.ran.includes('echo 5') && t.ran.includes('echo 6') && t.ran.filter((c) => c === 'npm test').length === 2 && t.ran.every((c) => !c.includes('failed')),
     `refused call gone, an earlier try's failure dropped once a later one of the same command had a result (got ${t.ran.length}; ${t.ran.filter((c) => /npm/.test(c))})`);
   ok(ms < 1500, `20000 calls in one turn read in ${Math.round(ms)} ms`);
@@ -925,6 +926,29 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(endedOf(u('go'), a([use('t1', 'Bash', { command: 'ls' })], 'tool_use')) === false, 'a turn whose last record is a tool call has ended: false');
   ok(endedOf(u('go'), a('done'), a([use('t2', 'Bash', { command: 'ls' })], 'tool_use')) === false, 'a later tool call takes it back');
   ok(endedOf(u('go'), a('done'), queued('<private></private>'), a([use('t3', 'Bash', { command: 'ls' })], 'tool_use')) === true, 'a frozen turn keeps what it had');
+}
+
+// 1.8.3 G02: a turn that only ended in an API error (a <synthetic> record) is kept, ask and all, though it ran and changed nothing.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const err = (msg) => ({ type: 'assistant', uuid: 'err', timestamp: stamp(), isApiErrorMessage: true, message: { role: 'assistant', model: '<synthetic>', content: [txt(msg)], stop_reason: 'stop_sequence' } });
+  let got = turns(text(u('what is a kumquat?'), err('API Error: rate limit')));
+  ok(got.length === 1 && got[0].ask === 'what is a kumquat?' && got[0].did === '[stopped before a reply]' && !/API Error/.test(got[0].said + got[0].did), `a question-only turn that ends in an API error is kept (got ${JSON.stringify(got)})`);
+  got = turns(text(u('first'), a('first reply'), u('second'), err('API Error: overloaded')));
+  ok(got.length === 2 && got[1].ask === 'second' && got[1].did === '[stopped before a reply]', 'and so is the turn after a finished one');
+  got = turns(text(u('hello'), a('hi'), err('API Error: late')));
+  ok(got.length === 1 && got[0].did === 'hi', 'a turn with its reply is listed once, with the reply');
+  got = turns(text(u('stop me'), u('[Request interrupted by user]')));
+  ok(got.length === 0, 'an interrupt with no work is still not saved');
+}
+
+// 1.8.3 G42: a turn of a `claude -p` session (entrypoint "sdk-cli" on its records) is flagged headless; an interactive one is not.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const sdk = turns(text(u('scripted ask', { entrypoint: 'sdk-cli' }), a('scripted reply', 'end_turn', { entrypoint: 'sdk-cli' })));
+  ok(sdk.length === 1 && sdk[0].headless === true, `a turn from an sdk-cli session is headless (got ${JSON.stringify(sdk[0])})`);
+  const cli = turns(text(u('typed ask', { entrypoint: 'cli' }), a('typed reply')));
+  ok(cli.length === 1 && !('headless' in cli[0]), 'an interactive turn is not');
 }
 
 rmSync(home, { recursive: true, force: true });

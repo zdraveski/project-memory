@@ -3,6 +3,7 @@
 // Run: node test/enforce-timed.test.mjs
 import assert from 'node:assert';
 import { ruleOf, segments, hits } from '../src/enforce.mjs';
+import { fastest } from './harness.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -10,7 +11,7 @@ const note = (rule, extra = '') => `---\nname: Stage files by name\ndescription:
 const A = (c) => hits({ on: 'add', has: ['-A', '--all'], unless: [] }, c);
 
 // The best of up to 5 runs (runs stop once one is under the limit), so one stall on a busy runner is no failure.
-const best = (f, lim = 2500) => { let m = Infinity; for (let i = 0; i < 5 && m >= lim; i++) { const t = performance.now(); f(); m = Math.min(m, performance.now() - t); } return m; };
+const best = (f, lim = 2500) => fastest(f, { lim });
 // Under 1 ms on a 2026 PC; the quadratic lazy `(.*?)[ \t]*$` it replaced takes 4 s here.
 { const m = best(() => ruleOf(note('enforce:\n  on: git add\n  has: [-A]\n  unless: x' + ' '.repeat(60000) + 'y\n')), 1000);
   ok(m < 1000, `ruleOf is not quadratic on a long run of blanks (${m.toFixed(0)} ms)`); }

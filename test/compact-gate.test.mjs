@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, rmSync,
 import { execFileSync, spawnSync, spawn } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import assert from 'node:assert';
-import { tool, tempHome, tempDir, storeFor } from './harness.mjs';
+import { tool, tempHome, tempDir, storeFor, fastest } from './harness.mjs';
 
 const GATE = tool('src/compact-gate.mjs'), STOP = [tool('src/memory-tier.mjs'), '--stop'], BRIEFING = tool('src/briefing.mjs');
 const { home, env } = tempHome('cg-test-');
@@ -119,6 +119,14 @@ ok(/edited this turn:\*\* a\.py/.test(doc) && !/C:\\repo/.test(doc), 'files edit
 ok(/last said:\*\* running the suites/.test(doc), 'the last words said are kept');
 ok(doc.indexOf('cut mid-turn') < doc.indexOf('<!-- auto:end -->'), 'the note sits inside the auto section, so the next Stop drops it');
 ok(!/<\n- \*\*cut mid-turn/.test(doc) && /edited this turn:\*\* a\.py\n<!-- auto:end -->\n$/.test(doc), 'the note is spliced in whole: nothing of the end marker is carried before it');
+// G82: the cut turn's ask is kept to the handoff's own cap (500), not clipped to 240: a 450-char ask survives whole.
+{
+  const long = `build ${'the long thing '.repeat(30)}`.slice(0, 449) + 'Z';
+  writeFileSync(join(dir, 'handoff.md'), '---\nname: handoff\n---\n\n<!-- auto:start -->\n<!-- auto:end -->\n');
+  write(user(long), asst('editing', 965_000, 'tool_use'), result('ok'));
+  ok(gate().code === 0, 'over the ceiling the compaction runs (long ask)');
+  ok(readFileSync(join(dir, 'handoff.md'), 'utf8').split('**cut mid-turn**')[1].includes(`: ${long}\n`),'a 450-char ask is kept whole in the cut-turn note');
+}
 // 1.5.0: the edited list leaves out an edit whose result is an error (refused, or not applied), as the handoff's Changed does.
 {
   const e = (id, file) => rec('assistant', [{ type: 'tool_use', id, name: 'Edit', input: { file_path: file } }]);
@@ -414,8 +422,8 @@ rmSync(nudgeDir, { force: true });
 {
   // The gate on the transcript before the 40,000 launches is the baseline, a machine's own cost of starting Node and the gate (audit #18):
   // only the time past it counts. 100 times the baseline let a gate that read every launch to the end pass.
-  // Each the best of up to 3 runs (the second stops once under the bound): one spawn of each failed on busy runners.
-  const gate = (lim = 0) => { let m = Infinity; for (let i = 0; i < 3 && m >= lim; i++) { const t = performance.now(); execFileSync(process.execPath, [GATE, '--state', transcript], { env, stdio: 'ignore' }); m = Math.min(m, performance.now() - t); } return m; };
+  // Each the fastest of up to 5 runs (the second stops once under the bound): one spawn of each failed on busy runners.
+  const gate = (lim = 0) => fastest(() => execFileSync(process.execPath, [GATE, '--state', transcript], { env, stdio: 'ignore' }), { lim });
   const base = gate();
   write(user('scan the logs'), result('agentId: abc\n'.repeat(40_000)), asst('', 300_000, 'tool_use'));
   const took = gate(base + 2000);

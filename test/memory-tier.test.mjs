@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert';
 import { createHash } from 'node:crypto';
-import { tool, tempDir, tempHome, pointers, capture } from './harness.mjs';
+import { tool, tempDir, tempHome, pointers, capture, fastestAsync } from './harness.mjs';
 
 const TOOL = tool('src/memory-tier.mjs');
 let checks = 0;
@@ -2324,13 +2324,13 @@ require('node:module').syncBuiltinESMExports();
   writeFileSync(join(root, 'proj-wait', 'session.jsonl'), '');
   writeFileSync(join(shared, 'wait.md'), '---\nname: wait\ndescription: "wait"\n---\nbody\n');
   mkdirSync(join(d, '.lock')); mkdirSync(join(shared, '.lock'));
-  // The best of up to 3 Stops (they stop once one is under 6 s): one took 6.4 s on a busy Windows runner (2026-11-24); the bug
+  // The fastest of up to 5 Stops (they stop once one is under 6 s): one took 6.4 s on a busy Windows runner (2026-11-24); the bug
   // waits 8 s every time.
-  let ms = Infinity;
-  try { for (let i = 0; i < 3 && ms >= 6000; i++) { const t0 = Date.now(); await stop('proj-wait'); ms = Math.min(ms, Date.now() - t0); } }
+  let ms;
+  try { ms = await fastestAsync(() => stop('proj-wait'), { lim: 6000 }); }
   finally { rmdirSync(join(d, '.lock')); rmdirSync(join(shared, '.lock')); }
   // 6 s, not 3.5: a busy Windows runner took 4.1 s (1.3.1); the bug waited 8 s.
-  ok(ms < 6000, `--stop: with its locks held it waits about 2 s in all (took ${ms} ms)`);
+  ok(ms < 6000, `--stop: with its locks held it waits about 2 s in all (took ${ms.toFixed(0)} ms)`);
   rmSync(join(shared, 'wait.md'));
 }
 // A note written while a pass runs is not in that pass's stamp, so the next turn takes it up: stamped from a look after the

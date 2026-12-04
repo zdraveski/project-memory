@@ -304,8 +304,8 @@ run, or instructions placed in a later briefing.
   file is followed only when the main repository names it back.
 - Broken lines, half-written lines, odd encodings and huge replies are
   read without failing; the fuzzer sends all of them. Text saved in
-  `handoff.md` is cut to fixed sizes; a journal reply keeps its last 50,000
-  characters and a request its first 50,000, a command at 20,000 and
+  `handoff.md` is cut to fixed sizes; a journal reply over 50,000 keeps its first 20,000 and its end,
+  and a request its first 50,000, a command at 20,000 and
   a turn's commands at 50,000. The briefing is held to 9,500 characters, and the last
   conversation's exchanges at startup to a briefing of 3,500 (at most five, each a headline with 160 characters of its answer, and a reserve of 1,000 for them when the shared lessons fill it).
 
@@ -379,3 +379,9 @@ encrypted. What Claude Code sends to Anthropic is Claude Code's.
   ([SECURITY.md](../SECURITY.md#code-scanning)).
 - This page is reviewed at each release, and updated with any change to
   what the plugin reads, saves or sends.
+- 2026-12-04 (1.8.3): the journal's import now also reads a conversation's
+  helper files (`<conversation>/subagents/agent-<id>.jsonl` and its
+  `.meta.json`), for a conversation it is already reading, to save the report
+  of a helper that was killed. Same reads, same cleaning and privacy checks as
+  a finished helper's report; nothing is sent anywhere. Turns of a `claude -p`
+  session (entrypoint `sdk-cli`) are no longer saved.

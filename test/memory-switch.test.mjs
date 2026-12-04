@@ -587,6 +587,7 @@ See [[nonexist-${GH}]]
   const t0 = Date.now(), r = await run(['forget', word, '--yes', '--purge', '--store', ld]);
   ok(/purged the journal of 2020-03-04/.test(r.stdout) && !hold() && count() === before, `forget --purge cleans every commit of a long history and keeps the commits (got ${r.stdout})`);
   ok(spawnSync('git', ['-C', root, 'log', '--all', '--format=', '--name-only', '--', keep], { encoding: 'utf8' }).stdout.trim().split('\n').length >= N, 'the other files keep their history');
+  // One run, not the fastest of 5: the purge rewrites the repo, so a second run would not be the same work.
   ok(Date.now() - t0 < 30_000, `${N} commits are purged in one pass, not one git rm each (took ${Date.now() - t0} ms)`);
 }
 

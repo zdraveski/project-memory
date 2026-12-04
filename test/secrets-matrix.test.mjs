@@ -5,6 +5,7 @@
 // leave alone, and HOSTILE the inputs each rule must finish fast on. Run: node secrets-matrix.test.mjs
 import assert from 'node:assert';
 import { redact } from '../src/secrets.mjs';
+import { fastest } from './harness.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -79,6 +80,6 @@ const HOSTILE = ['sshpass ' + '-fx '.repeat(3000), 'sshpass ' + '-f x '.repeat(3
   'docker exec ' + '-it '.repeat(3000) + '-u', 'docker run ' + '--x=y '.repeat(3000) + '--user', 'mysql -p' + '$(x)'.repeat(3000),
   'mysql -p' + '`x`'.repeat(3000), "printf '" + 'password=%s\\n'.repeat(3000) + "'", "printf '" + '\\n'.repeat(3000), 'usermod ' + '-a '.repeat(3000) + '-u',
   'curl ' + '-u '.repeat(3000), 'x' + ' -u a:b'.repeat(3000), 'curl -' + 's'.repeat(3000) + 'u', 'vault login ' + 'x '.repeat(3000)];
-for (const h of HOSTILE) { const t0 = performance.now(); redact(h); const ms = performance.now() - t0; ok(ms < 200, `fast on ${h.slice(0, 30)}…: ${ms.toFixed(0)} ms`); }
+for (const h of HOSTILE) { const ms = fastest((_, i) => redact(h + ' '.repeat(i)), { lim: 200 }); ok(ms < 200, `fast on ${h.slice(0, 30)}…: ${ms.toFixed(0)} ms`); }
 
 console.log(`secrets-matrix: ${checks} checks pass (${lines} lines)`);

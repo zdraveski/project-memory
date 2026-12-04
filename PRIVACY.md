@@ -17,7 +17,7 @@ This page says what it reads, what it saves, and how to remove it.
   every folder whose name is this project's folder name followed by `-`,
   and in the folder of a worktree of the project once a reply there was
   saved. One that belongs to another project is listed in `.imported` as
-  `other` and not read further.
+  `other` and not read further. Helpers' files (`<conversation>/subagents/`) are listed there too.
   If you set `CLAUDE_CONFIG_DIR`, that folder's `projects` instead.
 - The notes Claude Code's built-in memory writes in the same folder.
 - The git information of the folder a conversation starts in (its `.git`
@@ -72,7 +72,7 @@ The stuck-streak hook (a PostToolUseFailure hook for `Bash` and `PowerShell`, of
 
 Sessions that see each other: the prompt hook and the file-change hook also read the session files of the other conversations open on this project (only those changed in the last 30 minutes) and tell Claude what such a session asked, its title and the files it changed. Only `asked`, `title` and `file` lines are ever shown to another session; a private conversation or turn writes none of them. The prompt hook reads the end of this conversation's own record for the title you gave it with `/rename`. The SessionEnd hook, when a conversation ends, writes one `end` line with Claude Code's reason (a word such as `clear` or `logout`) to that conversation's session file, if it has one. None of them sends anything anywhere. `PROJECT_MEMORY_RECALL=0` turns them off.
 
-When a subagent finishes, the plugin reads the end of that subagent's own conversation record and saves its final report, the first line of its task and the files it changed in the journal. The report is cleaned of secrets, and `forget` removes it. A report over 8,000 characters keeps its first 5,000 and last 2,900, with a note of how many characters were cut between them.
+When a subagent finishes, the plugin reads the end of that subagent's own conversation record and saves its final report, the first line of its task and the files it changed in the journal. The report is cleaned of secrets, and `forget` removes it. A report is saved whole up to 50,000 characters; past that it keeps its first 30,000 and last 19,900, with a note of how many characters were cut between them. A helper killed or interrupted never finishes, so a later look at the journal's import reads its own conversation file in `<conversation>/subagents/` (only for a conversation it is reading, and only a helper with a type named in its `.meta.json`) and saves its last report or last text the same way, once; a private conversation's helpers are left out. Sessions run with `claude -p` (a record with entrypoint `sdk-cli`) are saved nowhere.
 
 ## What it saves
 
@@ -192,7 +192,9 @@ All of it stays in `~/.claude/projects` on your computer:
   and the git branch. When you answer one of Claude's multiple-choice
   questions, your pick is saved with your message, as `Picked: ...`. A turn
   you stop with Escape, or one that ends in an API error, still keeps what
-  it changed and ran.
+  it changed and ran; an API-error turn that ran and changed nothing keeps
+  your message and `[stopped before a reply]`. Sessions run with `claude -p`
+  (entrypoint `sdk-cli`) are not saved.
   A command you refused or a hook blocked is not listed, and an edit that
   failed is not listed as changed. When a command failed and no later try
   of it worked, the last 300 characters of its error are saved after it,

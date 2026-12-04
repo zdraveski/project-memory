@@ -14,6 +14,31 @@ export function fastClock(fn) {
   try { return fn(); } finally { Date.now = clock; }
 }
 
+// The fastest of up to 5 runs of fn(input, i), in ms: one stall on a busy CI runner is no failure (master went
+// red after 1.8.2 on a single slow run), and code that is really too slow is slow in every run. Runs stop once one
+// is under lim (default: all runs). setup(i), if given, is not timed; its result is fn's input. fn must not cache by its input.
+export function fastest(fn, { lim = 0, runs = 5, setup = () => undefined } = {}) {
+  let best = Infinity;
+  for (let i = 0; i < runs && best >= lim; i++) {
+    const input = setup(i), t = performance.now();
+    fn(input, i);
+    best = Math.min(best, performance.now() - t);
+  }
+  return best;
+}
+// fastest() for an async fn (an in-process main() that is awaited).
+export async function fastestAsync(fn, { lim = 0, runs = 5, setup = () => undefined } = {}) {
+  let best = Infinity;
+  for (let i = 0; i < runs && best >= lim; i++) {
+    const input = setup(i), t = performance.now();
+    await fn(input, i);
+    best = Math.min(best, performance.now() - t);
+  }
+  return best;
+}
+// The text of run i for fastest(): run 0 is s itself, the others differ at the front. redact() and clip() keep a result by
+// exact text, and clip() first cuts a long text to its first 64 KB (blanks squeezed), so a change anywhere later is still a hit.
+export const vary = (s, i) => (i === 0 ? s : `z${i} ${s}`);
 // A tool's main() run in this process, its console.log lines as its stdout:
 // a process a call cost ~0.2 s. Through util.format, as console.log writes,
 // and then through UTF-8, as a process's output reaches the reader: half an
