@@ -8,7 +8,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { join, dirname, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert';
-import { ROOT, tool, tempHome, tempDir, storeFor, fastClock, fastest } from './harness.mjs';
+import { ROOT, tool, tempHome, tempDir, storeFor, fastClock, fastest, vary } from './harness.mjs';
 
 // A Stop is run as the hook runs it, memory-tier.mjs --stop (its tidy-up inline: harness.mjs); LOG is the module, for its exports.
 const LOG = tool('src/handoff-log.mjs'), BRIEFING = tool('src/briefing.mjs'), TIER = tool('src/memory-tier.mjs'), STOP = [TIER, '--stop'];
@@ -3364,7 +3364,7 @@ process.exit(s.code || 0);
   // clip() cuts its input before the rules: 3 MB of hostile text costs as much as 64 KB of it.
   // Also what regex-speed-7's openers cost: one redact() pass on them is 2 to 9 times prose, so the cap is what contains them (the
   // enforce replay line now goes through clip too).
-  const ms = fastest(() => { for (const s of ['curl -u ' + '='.repeat(3e6), 'redis-cli -'.repeat(3e5), '?key=a'.repeat(5e5), '--token=\\'.repeat(4e5), '_auth=\\'.repeat(4e5), '?key=;'.repeat(5e5), 'curl -'.repeat(5e5)]) clip(s, 2000); }, { lim: 15000 });
+  const ms = fastest((_, i) => { for (const s of ['curl -u ' + '='.repeat(3e6), 'redis-cli -'.repeat(3e5), '?key=a'.repeat(5e5), '--token=\\'.repeat(4e5), '_auth=\\'.repeat(4e5), '?key=;'.repeat(5e5), 'curl -'.repeat(5e5)]) clip(vary(s, i), 2000); }, { lim: 15000 });
   ok(ms < 15000, `clip caps hostile input first: ${ms.toFixed(0)} ms for 20 MB`);
   const big = clip('😀'.repeat(40000) + ' ' + 'x'.repeat(100000), 400);
   ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(big) && big.length <= 400, 'a clip of a long text has no lone surrogate');
@@ -3647,7 +3647,7 @@ process.exit(s.code || 0);
     `reg add HKLM\S /v Passphrase /d ${V} /f`]);
   // No ReDoS: hostile 1 MB inputs for the new rules stay in seconds (measured: under 3 s each).
   for (const unit of ['7z -p ', 'docker --a ', 'echo "a" | ', 'htpasswd -b ', 'reg add /v Key ', 'ssh-keygen -P ', "echo 'a", 'sqlcmd -P ']) {
-    const big = unit.repeat(Math.ceil(1e6 / unit.length)), ms = fastest((_, i) => { const x = big + ' '.repeat(i); redact(x); clip(x, 2000); }, { lim: 3000 });
+    const big = unit.repeat(Math.ceil(1e6 / unit.length)), ms = fastest((_, i) => { const x = vary(big, i); redact(x); clip(x, 2000); }, { lim: 3000 });
     ok(ms < 3000, `redact and clip of 1 MB of "${unit}" are fast (${ms.toFixed(0)} ms)`);
   }
 }
@@ -3676,7 +3676,7 @@ process.exit(s.code || 0);
     'openssl x509 -in c.pem', 'New value: 5', 'user = root', 'host.example.com:5432:db', 'New value: the default', 'a1 LOGIN fails with timeout', '12 LOGIN attempts failed for admin']) ok(redact(k) === k, `kept: ${k}`);
   // No ReDoS: hostile 1 MB inputs for the new rules stay in seconds.
   for (const unit of ['sqlplus a ', 'sqlplus ', 'net user a ', 'mkpasswd -a b ', 'nmcli a ', '$6$', 'a:5432:b:c:', '<auth-user-pass>', 'lftp -u ']) {
-    const big = unit.repeat(Math.ceil(1e6 / unit.length)), ms = fastest((_, i) => { const x = big + ' '.repeat(i); redact(x); clip(x, 2000); }, { lim: 20000 });
+    const big = unit.repeat(Math.ceil(1e6 / unit.length)), ms = fastest((_, i) => { const x = vary(big, i); redact(x); clip(x, 2000); }, { lim: 20000 });
     ok(ms < 20000, `redact and clip of 1 MB of "${unit}" are fast (${ms.toFixed(0)} ms)`);
   }
 }
@@ -3716,7 +3716,7 @@ process.exit(s.code || 0);
   ok(!bad.length, `1.4.1 H review: prose, other-language and quoted passwords are redacted (leaked: ${bad.join(' | ')})`);
   for (const k of ['The reset key is held by the bastion host 2 days after rotation.', 'the verification code is sent by email in 5 minutes.', 'Use the reset code: sent to user within 24h', 'creds: foo/bar.js:42', 'creds: src/v2/auth.js']) ok(clip(k, 2000) === k, `1.4.1 H review: kept: ${k}`);
   for (const unit of ['recovery codes: ', 'reset code is ']) {
-    const big = unit.repeat(Math.ceil(1e6 / unit.length)), ms = fastest(() => clip(big, 2000), { lim: 3000 });
+    const big = unit.repeat(Math.ceil(1e6 / unit.length)), ms = fastest((_, i) => clip(vary(big, i), 2000), { lim: 3000 });
     ok(ms < 3000, `1.4.1 H review: clip of 1 MB of "${unit}" is fast (${ms.toFixed(0)} ms)`);
   }
   const turnsOf = (q, a) => turns([q, user(a), asst('ok')].join('\n'));

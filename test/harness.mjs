@@ -26,6 +26,19 @@ export function fastest(fn, { lim = 0, runs = 5, setup = () => undefined } = {})
   }
   return best;
 }
+// fastest() for an async fn (an in-process main() that is awaited).
+export async function fastestAsync(fn, { lim = 0, runs = 5, setup = () => undefined } = {}) {
+  let best = Infinity;
+  for (let i = 0; i < runs && best >= lim; i++) {
+    const input = setup(i), t = performance.now();
+    await fn(input, i);
+    best = Math.min(best, performance.now() - t);
+  }
+  return best;
+}
+// The text of run i for fastest(): run 0 is s itself, the others differ at the front. redact() and clip() keep a result by
+// exact text, and clip() first cuts a long text to its first 64 KB (blanks squeezed), so a change anywhere later is still a hit.
+export const vary = (s, i) => (i === 0 ? s : `z${i} ${s}`);
 // A tool's main() run in this process, its console.log lines as its stdout:
 // a process a call cost ~0.2 s. Through util.format, as console.log writes,
 // and then through UTF-8, as a process's output reaches the reader: half an
