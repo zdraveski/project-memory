@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert';
 import { tempHome, storeFor } from './harness.mjs';
-import { TRIGGERS, DEFAULTS, lessonsOn, lessonsOff, lessonsFor, relPath, matchPath, matchFamily, order, blockText, deadEnds, wilson, onEdit, readCounters, lessonLine, parseLesson, whyPath, atStop, revOf, retiredLines, updateCounters } from '../src/lessons.mjs';
+import { TRIGGERS, DEFAULTS, lessonsOn, lessonsOff, lessonsFor, relPath, matchPath, matchFamily, order, blockText, deadEnds, wilson, onEdit, readCounters, lessonLine, parseLesson, whyPath, atStop, revOf, retiredLines, updateCounters, isRetired } from '../src/lessons.mjs';
 import { sessionsOf, sessionLine, dropSessions } from '../src/sessions.mjs';
 import { PROJECT_OFF, QUIET } from '../src/privacy.mjs';
 import { lessonOf, ruleOf } from '../src/enforce.mjs';
@@ -410,6 +410,27 @@ ok(wilson(0, 0).join() === '0,0' && wilson(0, 5)[0] === 0 && wilson(5, 5)[1] ===
     { const x = prep(); writeFileSync(join(x.store, MISTAKES), '{ broken'); ok((await say(x, x.turn(END))).say === '', 'cochange: a mistakes file that will not read'); }
   });
   { const q = proj(); q.put(ASK()); ok((await say(q, q.turn(RED))).say === '' && !kinds(q, 'claim').length, 'claim and cochange are off by default: nothing said'); }
+  // Fix G62: one revision-aware isRetired. A lesson retired under an old text is not retired once its note changed.
+  { const q = proj({ 'a.md': AK }), c = blank({ shown: 4, broken: 3, retired: 'broken 3 of 4' }), me = lessonOf(note(AK)).lesson, edited = lessonOf(note(AK, { desc: 'A new description.' })).lesson;
+    ok(isRetired(c, me) === true && isRetired(c, edited) === false && isRetired({ ...c, rev: undefined }, edited) === true && isRetired(blank(), me) === false && isRetired(undefined, me) === false, 'isRetired: retired for the rev it was earned by, not for another');
+    const ranked = order([{ lesson: { name: 'a.md', mtime: NOW, l: edited }, how: 1 }, { lesson: { name: 'b.md', mtime: NOW, l: me }, how: 1 }], { v: 1, notes: { 'a.md': blank({ followed: 9 }), 'b.md': blank({ followed: 1 }) } }, NOW);
+    ok(ranked.map((x) => x.lesson.name).join() === 'b.md,a.md', 'order: the counters of an older text of the note do not rank the edited one'); }
+  // Fix G63: a note that cannot be read right now keeps its counters; only a note that is gone loses them.
+  { const q = proj({ 'a.md': AK }); q.counters({ 'a.md': blank({ shown: 4, broken: 3, retired: 'broken 3 of 4' }), 'gone.md': blank({ shown: 1 }) });
+    const real = fs.openSync; fs.openSync = (f, ...a) => { if (String(f).endsWith('a.md')) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); return real(f, ...a); }; syncBuiltinESMExports();
+    try { ok(updateCounters(q.store, (c) => { c.notes['a.md'].shown++; }) === true, 'a write goes through'); } finally { fs.openSync = real; syncBuiltinESMExports(); }
+    ok(q.c()?.retired === 'broken 3 of 4' && q.c().shown === 5 && !q.c('gone.md'), `a note that failed to read keeps its counters, a gone one loses them (got ${JSON.stringify(readCounters(q.store).notes)})`); }
+  // Fix X-UC1: a counters file of another (newer) version is read as empty but never overwritten.
+  { const q = proj({ 'a.md': AK }), file = join(q.store, '.lessons.json'), v2 = JSON.stringify({ v: 2, notes: { 'a.md': { shown: 9 } }, kept: true });
+    writeFileSync(file, v2); ok(updateCounters(q.store, (c) => { c.notes['a.md'] = blank({ shown: 1 }); }) === false && readFileSync(file, 'utf8') === v2, 'a v2 counters file is left as it is');
+    q.put(ASK(), L('a.md', 'edit:src/a.mjs')); await q.stop(); ok(readFileSync(file, 'utf8') === v2 && judged(q).length === 0, 'a Stop does not overwrite a v2 counters file');
+    writeFileSync(file, '{ broken'); ok(updateCounters(q.store, (c) => { c.notes['a.md'] = blank({ shown: 1 }); }) === true && readCounters(q.store).notes['a.md'].shown === 1, 'a broken file is still replaced'); }
+  // Fix B24: a correction moves the verdicts of every judged line of the turn before it (a blocked Stop makes two).
+  { const q = proj({ 'a.md': 'applies_when: [push]\n', 'b.md': 'applies_when: [destroy]\n' }), RAN = ['git push origin main'];
+    q.put(ASK('ship it'), L('a.md', 'cmd:push')); await q.stop(q.turn({ changed: [], ran: RAN, raw: 'ship it', ask: 'ship it' }));
+    q.put(L('b.md', 'cmd:destroy')); await atStop({ ...q.payload, stop_hook_active: true }, { got: [q.turn({ changed: [], ran: [...RAN, 'git push --force'], raw: 'ship it', ask: 'ship it' })], quiet: false }, { now: NOW });
+    const corr = 'No, I said never push before the checks pass. Always run them first.'; q.put(ASK(corr)); await q.stop(q.turn({ changed: [], ran: [], raw: corr, ask: corr }));
+    ok(['a.md', 'b.md'].every((n) => q.c(n).shown === 1 && q.c(n).unknown === 0 && q.c(n).broken === 1), `both lessons of the corrected turn move to broken (got ${JSON.stringify(readCounters(q.store).notes)})`); }
 }
 
 console.log(`lessons: ${checks} checks passed`);

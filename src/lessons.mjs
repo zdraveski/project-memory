@@ -32,14 +32,17 @@ export function readCounters(store) {
 
 // F3's writer for the startup briefing (`listed`, `told`): `edit` changes the counters in place, under the store's lock, written only if
 // the file is as it was read. true when written; false when nothing changed, the lock stayed busy or the write failed (the briefing says
-// the same again next time). Each write drops the counters of a note that is gone (a co-change pair has no note and stays).
+// the same again next time). A file of a version this code does not know (v above 1) is left as it is: it reads as empty, and writing
+// would wipe what a newer version kept. Each write drops the counters of a note whose file is gone (a failed read is no proof of that;
+// a co-change pair has no note and stays).
 export function updateCounters(store, edit) {
   try {
     return withLock(store, () => {
       const file = join(store, '.lessons.json'), c = readCounters(store);
       edit(c);
-      const alive = new Set([...notesOf(store, { write: false }).map((x) => x.file), ...(sharedStore() === store ? [] : notesOf(sharedStore(), { write: false }).map((x) => `_shared/${x.file}`))]);
-      for (const name of Object.keys(c.notes)) if (!alive.has(name) && !name.startsWith('cochange:')) delete c.notes[name];
+      try { if (JSON.parse(raw(file).replace(/^﻿/, ''))?.v > 1) return false; } catch {}
+      const gone = (name) => { const sh = name.startsWith('_shared/'); return sh && sharedStore() === store ? true : !existsSync(join(sh ? sharedStore() : store, sh ? name.slice(8) : name)); };
+      for (const name of Object.keys(c.notes)) if (!name.startsWith('cochange:') && gone(name)) delete c.notes[name];
       return replaceIfUnchanged(file, raw(file), `${JSON.stringify(c)}\n`) === true;
     }) ?? false;
   } catch { return false; }
@@ -62,12 +65,14 @@ export function retiredLines(store, opts) {
   const { notes } = readCounters(store), due = Object.entries(notes).filter(([, c]) => c?.retired && !c.told);
   if (!due.length) return { names: [], lines: [] };
   const alive = new Map([[store, ''], [sharedStore(), '_shared/']].flatMap(([d, pre]) => (d === store && pre ? [] : notesOf(d, opts).filter((x) => x.l?.lesson && !x.l.lesson.hidden).map((x) => [`${pre}${x.file}`, [x.l.lesson, x.r?.rule]]))));
-  const told = due.filter(([name, c]) => name.startsWith('cochange:') || (alive.has(name) && (c.rev === undefined || c.rev === revOf(...alive.get(name)))));
+  const told = due.filter(([name, c]) => name.startsWith('cochange:') || (alive.has(name) && isRetired(c, ...alive.get(name))));
   return { names: told.map(([name]) => name), lines: told.map(([name, c]) => `project-memory: the lesson ${name} is no longer shown (shown ${c.shown || 0}, broken ${c.broken || 0}). Fix the note or add resolved-by: to it. See: memory skill, lessons`) };
 }
 
 // F3's `rev`: what a counter was earned by. Another description, path or rule makes another lesson, with counters of its own.
 export const revOf = (l, rule) => keyed(JSON.stringify([l.to, l.when, l.instead, l.resolves, l.desc, rule ?? null]), 8);
+// Whether counters `c` retire the lesson `l` (with its enforce rule): only for the rev they were earned by, so a note edited since is live again.
+export const isRetired = (c, l, rule) => !!(c?.retired && (c.rev === undefined || c.rev === revOf(l, rule)));
 
 // The project's lessons, then the shared store's (named `_shared/<file>`, `shared: true`): [{ name, l, mtime, r }]. Left out: a note that
 // is no lesson, a bad or hidden one, and one the counters say is retired (unless the note changed since: another rev).
@@ -76,7 +81,7 @@ export function lessonsFor(store, opts) {
   const out = notesOf(store, opts).filter(keep).map((x) => ({ name: x.file, l: x.l.lesson, mtime: x.mtime, r: x.r }));
   if (sharedStore() !== store) out.push(...notesOf(sharedStore(), opts).filter(keep).map((x) => ({ name: `_shared/${x.file}`, l: x.l.lesson, mtime: x.mtime, r: x.r, shared: true })));
   const { notes } = readCounters(store);
-  return out.filter((x) => { const c = notes[x.name]; return !(c?.retired && (c.rev === undefined || c.rev === revOf(x.l, x.r?.rule))); });
+  return out.filter((x) => !isRetired(notes[x.name], x.l, x.r?.rule));
 }
 
 // The folder a lesson's paths are relative to: the nearest one at or above `cwd` that holds a `.git` (a folder, or the file of a worktree
@@ -148,7 +153,7 @@ export function matchFamily(lessons, family) {
 
 // By group (how) first; inside one by (followed - 2 * broken) halved every 45 days since the note changed, highest first, then by name.
 export function order(matches, counters, now = Date.now()) {
-  const score = ({ lesson }) => { const c = counters?.notes?.[lesson.name] ?? {}; return ((c.followed || 0) - 2 * (c.broken || 0)) * 0.5 ** (Math.max(0, now - lesson.mtime) / 864e5 / 45); };
+  const score = ({ lesson }) => { const n = counters?.notes?.[lesson.name], c = n && (n.rev === undefined || !lesson.l || n.rev === revOf(lesson.l, lesson.r?.rule)) ? n : {}; return ((c.followed || 0) - 2 * (c.broken || 0)) * 0.5 ** (Math.max(0, now - lesson.mtime) / 864e5 / 45); };
   return [...matches].sort((a, b) => a.how - b.how || score(b) - score(a) || (a.lesson.name < b.lesson.name ? -1 : a.lesson.name > b.lesson.name ? 1 : 0));
 }
 
@@ -415,13 +420,13 @@ export async function atStop(payload, seen, { now = Date.now(), feedback = false
     const a = lines.findLastIndex(prompt), j = lines.findLastIndex((l) => l.kind === 'judged');
     if (lines[a]?.kind === 'quiet') return none;
     const mine = lines.slice(Math.max(a, j) + 1).filter((l) => l.kind === 'lesson' && !l.by).flatMap((l) => parseLesson(l.rest) ?? []);
-    // The turn before, when this request is a correction of it: its verdicts move to b (one already b moves nowhere). A turn Esc ended has
+    // The turn before, when this request is a correction of it: its verdicts (a Stop a hook blocked leaves several judged lines) move to b (one already b moves nowhere). A turn Esc ended has
     // no judged line (Esc runs no Stop): its lessons were never counted, so they count now, as shown and broken (`cut`).
     let moves = [], cut = [];
     if (j < a) {
-      const prior = lines.slice(lines.findLastIndex((l, i) => i < a && prompt(l)) + 1, a), before = prior.findLast((l) => l.kind === 'judged');
-      moves = (before?.rest ?? '').split(',').flatMap((x) => { const [n, v] = x.split(':'); try { return COUNT[v] ? [[decodeURIComponent(n), v]] : []; } catch { return []; } });
-      if (!before) cut = [...new Set(prior.filter((l) => l.kind === 'lesson' && !l.by).flatMap((l) => parseLesson(l.rest)?.name ?? []))];
+      const prior = lines.slice(lines.findLastIndex((l, i) => i < a && prompt(l)) + 1, a), before = prior.filter((l) => l.kind === 'judged');
+      moves = before.flatMap((l) => l.rest.split(',')).flatMap((x) => { const [n, v] = x.split(':'); try { return COUNT[v] ? [[decodeURIComponent(n), v]] : []; } catch { return []; } });
+      if (!before.length) cut = [...new Set(prior.filter((l) => l.kind === 'lesson' && !l.by).flatMap((l) => parseLesson(l.rest)?.name ?? []))];
       if ((moves.length || cut.length) && !(await import('./correction.mjs')).correction(own(turn.raw ?? turn.ask ?? ''), { first: false, helper: false }).fire) moves = cut = [];
     }
     const cwd = String(payload.cwd ?? '').replaceAll('\\', '/'), talk = () => (feedback && payload.stop_hook_active !== true ? { say: stopSays(lines, a, turn, cwd, store, at, now) } : none);

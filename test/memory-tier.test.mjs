@@ -465,6 +465,11 @@ ok(sh().failures === 0 && sh().lastOk, 'and a good one resets the count');
     { const old = new Date(Date.now() - 40_000); utimesSync(join(mem, '.tidy-running'), old, old); }
     r = await swap('node:child_process', 'spawn', fake, () => stopAs('Stop'));
     ok(r.status === 0 && spawned.length === 1, `a child marker 40 s old still blocks a second child (got ${spawned.length})`);
+    // 1.8.5 (B15): a marker dated in the future (the clock was set back) is a killed child's too, as staleLock and busy() read it.
+    { const fut = new Date(Date.now() + 3600_000); utimesSync(join(mem, '.tidy-running'), fut, fut); }
+    r = await swap('node:child_process', 'spawn', fake, () => stopAs('Stop'));
+    ok(r.status === 0 && spawned.length === 2 && readFileSync(join(mem, '.tidy-running'), 'utf8') === spawned[1][2].env.PROJECT_MEMORY_TIDY_ID,
+      `a marker dated 1 h in the future is replaced and the next Stop starts a child (got ${spawned.length})`);
     r = await call(['--tidy', mem]);
     ok(!existsSync(join(mem, '.tidy-running')), 'the child removes its marker when it ends');
     ok(r.status === 0 && commits() === n + 1 && tracked().includes('proj-one/memory/bg-one.md') && readFileSync(join(mem, 'MEMORY.md'), 'utf8').includes('bg-one.md') &&
@@ -2144,8 +2149,14 @@ require('node:module').syncBuiltinESMExports();
   {
     // Nothing staged but changes unstaged: another session took what this one staged. Busy, not a failure.
     const g = await gitHome();
-    const out = await snapshotWith(g, (a) => a.includes('commit') && Object.assign(new Error('Command failed: git commit'), { status: 1, stdout: 'no changes added to commit (use "git add" and/or "git commit -a")\n', stderr: '' }));
-    ok(/memory snapshot: busy/.test(out) && !/snapshot failed/.test(out), `a commit with nothing staged is busy (got ${out.trim()})`);
+    const none = () => Object.assign(new Error('Command failed: git commit'), { status: 1, stdout: 'no changes added to commit (use "git add" and/or "git commit -a")\n', stderr: '' });
+    // the other session's write lands on a tracked note between this add and this commit: a change really is unstaged
+    const out = await snapshotWith(g, (a) => { if (!a.includes('commit')) return false; writeFileSync(join(g.s, 'a.md'), readFileSync(join(g.s, 'a.md'), 'utf8') + '\nchanged by another session\n'); return none(); });
+    ok(/memory snapshot: busy/.test(out) && !/snapshot failed/.test(out), `a commit with nothing staged but a tracked note changed is busy (got ${out.trim()})`);
+    // nothing unstaged either: nothing is owed, so quiet, not busy
+    const g2 = await gitHome();
+    const out2 = await snapshotWith(g2, (a) => a.includes('commit') && none());
+    ok(!/busy/.test(out2) && !/snapshot failed/.test(out2), `a commit with nothing staged and nothing unstaged is quiet (got ${out2.trim()})`);
   }
   {
     // A missing file that is not git's spawn is a failure, never "git is not installed".

@@ -8,8 +8,8 @@ import { POINTER, ARCHIVE, indexLines, opener, frontEnd, front, foldCase, budget
 import { notesOf } from './enforce.mjs';
 import { prose, proseAt, findings } from './note-checks.mjs';
 import { redact } from './secrets.mjs';
-import { readCounters, topOf } from './lessons.mjs';
-import { isHelper } from './recall.mjs';
+import { readCounters, topOf, isRetired } from './lessons.mjs';
+import { isHelper, cleanPath } from './recall.mjs';
 
 // The plugin's own files in a store: not notes, and no note's rules apply to them. Matched by foldCase, as the write barrier does: case-blind on Windows and macOS, exact on Linux, where Journal.md is an ordinary note.
 const OWN = ['handoff.md', 'journal.md'], RESERVED = ['MEMORY.md', ARCHIVE, ...OWN];
@@ -90,7 +90,7 @@ export function structure(dir, { errorIds = null, shared = [], all = false } = {
     const l = n.l;
     if (l?.bad) { add('N07', 'note', `${n.file} has a lesson key that is not read: ${l.bad}`); continue; }
     if (!l?.lesson) continue;
-    const { hidden, resolves, to, when, named, type } = l.lesson, retired = counters[n.file]?.retired;
+    const { hidden, resolves, to, when, named, type } = l.lesson, retired = isRetired(counters[n.file], l.lesson, n.r?.rule) && counters[n.file].retired;
     if (hidden || retired) { add('N10', 'note', `the lesson ${n.file} is not shown: ${hidden || `retired (${retired})`}`); continue; }
     if (ids) for (const id of resolves) if (!ids.has(id)) add('N08', 'note', `${n.file} resolves ${id}, which no recorded error has: fix the id, or remove the line`);
     if (type === 'feedback' && !n.r && !to.length && !when.length && !named.paths.length && !named.files.length && !named.families.length) bare.push(n.file);
@@ -112,11 +112,15 @@ const defaultGit = (args, opts) => execFileSync('git', args, { timeout: GIT_WAIT
 const outside = (p) => /^(?:~|[A-Za-z]:|[\\/]|:)/.test(p) || p.split(/[\\/]/).includes('..');
 // A changed file against a name a note gives: a path (a folder counts), a glob (`*` any run inside one name, `?` one character), or a
 // bare file name (in any folder).
+// p is read as the lesson matcher reads it (B28): cleanPath (recall.mjs) turns `\` into `/` and drops a leading `./`, and `**/` is any number of folders, none too.
+// stale() hands over p already slashed, so `src\a` and `./src/a` are `src/a` everywhere below.
+const slashed = (p) => p.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
 const touches = (file, p) => {
-  const f = foldCase(file), q = foldCase(p.replace(/[\\/]+$/, ''));
+  const f = foldCase(file), q = cleanPath(p);
   if (q === '') return false;
   if (!/[*?]/.test(q)) return f === q || f.startsWith(`${q}/`) || (!p.includes('/') && f.endsWith(`/${q}`));
-  const re = q.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*+/g, (m) => (m.length > 1 ? '.*' : '[^/]*')).replace(/\?/g, '[^/]');
+  const esc = (s) => s.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\?/g, '[^/]');
+  const re = q.split('**/').map((a) => a.split(/\*{2,}/).map((b) => b.split('*').map(esc).join('[^/]*')).join('.*')).join('(?:.*/)?');
   return new RegExp(`^${p.includes('/') ? '' : '(?:.*/)?'}${re}(?:/.*)?$`).test(f);
 };
 
@@ -127,7 +131,7 @@ export function stale(dir, repo, { run = defaultGit, now = Date.now() } = {}) {
   const of = notesOf(dir, { write: false }).flatMap((n) => {
     const l = n.l?.lesson;
     const paths = !l || l.hidden ? [] : l.to.length ? l.to : [...l.named.paths, ...l.named.files];
-    const own = paths.filter((p) => !outside(p));
+    const own = paths.filter((p) => !outside(p)).map(slashed);   // `src\a` and `./src/a` are `src/a`, as the lesson matcher reads them (B28)
     return own.length ? [{ file: n.file, mtime: n.mtime, paths: own }] : [];
   });
   if (!of.length) return found;
@@ -136,7 +140,8 @@ export function stale(dir, repo, { run = defaultGit, now = Date.now() } = {}) {
   const since = Math.max(Math.min(...of.map((n) => n.mtime)), now - 365 * DAY);
   let log;
   // Only the notes' paths, in any case (touches() is the judge of case): a folder and a glob as written, a bare file name in any folder. shortcut: past 200 names the log is not narrowed.
-  const specs = [...new Set(of.flatMap((n) => n.paths).map((p) => `:(icase)${p.includes('/') ? p : `*${p}`}`))];
+  // A pathspec `*` crosses folders, so `**/` is `*` there (`src/**/*.js` would need a subfolder otherwise).
+  const specs = [...new Set(of.flatMap((n) => n.paths).map((p) => `:(icase)${p.includes('/') ? p.replaceAll('**/', '*') : `*${p}`}`))];
   try { log = run(['-c', 'core.quotepath=off', 'log', `--since=@${Math.floor(since / 1000)}`, '--name-only', '--format=@@%ct', ...(specs.length <= 200 ? ['--', ...specs] : [])], { cwd: repo }); } catch (e) {
     return skip(e?.code === 'ENOENT' ? 'git was not found' : e?.code === 'ETIMEDOUT' ? `git took more than ${GIT_WAIT / 1000} seconds` : 'git could not read the history');
   }

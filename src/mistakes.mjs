@@ -27,6 +27,22 @@ const SETUP = new Set(['cd', 'sleep', 'export', 'set', 'pushd', 'echo', 'source'
 const LEAD = new Set(['env', 'command', 'sudo', 'time', 'rtk', 'exec', 'nohup']);
 const WITH_SUB = new Set(['git', 'npm', 'pnpm', 'yarn', 'gh', 'docker', 'cargo', 'go', 'pip', 'kubectl', 'dotnet']);
 const INTERPRETERS = new Set(['node', 'python', 'bash', 'sh', 'pwsh', 'powershell', 'ruby', 'deno', 'bun']);
+// Options that take their value in the next word, before the subcommand (`pnpm --filter web build`); `--opt=value` is one word.
+const SUB_VALUE = {
+  git: ['-C', '-c'], npm: ['--prefix', '-C', '--workspace', '-w', '--registry', '--cache', '--userconfig'], pnpm: ['--filter', '--filter-prod', '-F', '-C', '--dir', '--workspace-dir'], yarn: ['--cwd'],
+  gh: ['-R', '--repo'], docker: ['-H', '--host', '--context', '-c', '--config', '-l', '--log-level'], cargo: ['--manifest-path', '-C', '--config', '--target-dir'], go: ['-C'], pip: ['--python', '--proxy', '--cache-dir'],
+  kubectl: ['-n', '--namespace', '--context', '--kubeconfig', '-s', '--server'],
+};
+// A wrapper that runs the command behind it: `uv run [opts] X`, `poetry run X`, `timeout [opts] N X`. The index of X in t, or -1.
+const UV_VALUE = ['--with', '--with-requirements', '--python', '-p', '--project', '--directory', '--package', '--env-file', '--group', '--extra'], TIMEOUT_VALUE = ['-s', '--signal', '-k', '--kill-after'];
+function wrapped(t, i) {
+  const prog = (t[i] ?? '').split(/[\\/]/).pop().replace(/\.exe$/i, '').toLowerCase();
+  let j = i + 1;
+  if ((prog === 'uv' || prog === 'poetry') && t[j] === 'run') { for (j++; t[j]?.startsWith('-'); j += prog === 'uv' && UV_VALUE.includes(t[j]) ? 2 : 1); }
+  else if (prog === 'timeout' && /^(?:-|\d)/.test(t[j] ?? '')) { for (; t[j]?.startsWith('-'); j += TIMEOUT_VALUE.includes(t[j]) ? 2 : 1); j++; } // the duration; only GNU's: an option or a number comes next (Windows' `timeout /t 5` is a pause)
+  else return -1;
+  return j < t.length ? j : -1;
+}
 const INLINE = new Set(['-c', '-e', '--eval']);
 // Inline code: the flag of any interpreter above, a shell's joined flags (`-lc`), and pwsh's `-Command`.
 const inline = (prog, w) => INLINE.has(w) || (/^(?:ba|z|da|k)?sh$/.test(prog) && /^-[a-z]*c$/.test(w)) || (/^(?:pwsh|powershell)$/.test(prog) && /^-(?:c|command|encodedcommand)$/i.test(w));
@@ -35,10 +51,11 @@ const inline = (prog, w) => INLINE.has(w) || (/^(?:ba|z|da|k)?sh$/.test(prog) &&
 export function targetOf(command) {
   for (const seg of segments(command)) {
     const t = tokens(seg);
-    let i = 0;
+    let i = 0, w;
     for (;;) {
       if (/^[A-Za-z_]\w*=/.test(t[i] ?? '')) i++;
       else if (LEAD.has(t[i])) { i++; while (t[i]?.startsWith('-')) i++; if (t[i - 1] === 'rtk' && ['bypass', 'proxy'].includes(t[i])) i++; }
+      else if ((w = wrapped(t, i)) !== -1) i = w; // the target is the command behind the wrapper
       else break;
     }
     const prog = (t[i] ?? '').split(/[\\/]/).pop().replace(/\.exe$/i, '').replace(/^(python|pip)\d[\d.]*$/i, '$1').toLowerCase();
@@ -54,7 +71,7 @@ export function targetOf(command) {
     if (runs) { const pkg = rest.slice(runs === 'npx' ? 0 : 1).find((w) => !w.startsWith('-')); return pkg ? `${runs} ${pkg}` : runs; }
     if (!WITH_SUB.has(prog)) return prog;
     let j = 0;
-    while (rest[j]?.startsWith('-')) j += prog === 'git' && ['-C', '-c'].includes(rest[j]) ? 2 : 1;
+    while (rest[j]?.startsWith('-')) j += SUB_VALUE[prog]?.includes(rest[j]) ? 2 : 1;
     const sub = rest[j];
     if (sub === undefined) return prog;
     const script = ['run', 'run-script'].includes(sub) ? rest.slice(j + 1).find((w) => !w.startsWith('-')) : undefined;

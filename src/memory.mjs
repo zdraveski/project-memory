@@ -656,13 +656,20 @@ export function restore(dir, file, { rev, force = false } = {}) {
     // Already that version: "restored" here told the model a bad version was gone.
     if (cur !== null && (curB[0] === 0xEF && curB[1] === 0xBB && curB[2] === 0xBF ? curB.subarray(3) : curB).equals(bytes)) return `${path} already matches ${from}: nothing to restore; history lists older versions, --rev <commit> picks one`;
     // What --force replaces is kept in the repo, not lost: no snapshot may hold it yet.
-    let kept = '';
+    let kept = '', fresh = null;   // fresh: the ref this restore made for the replaced text, dropped again if the write is refused
     // No copy, no replace: the text it would overwrite was gone for good (1.3.1 audit D-8).
-    if (cur !== null) { try { const sha = keepReplaced(curB); kept = `; what it replaced is kept: git -C "${real(projectsRoot())}" cat-file -p ${sha}`; } catch { return `${path} could not be copied into the snapshots first; nothing restored`; } }
+    if (cur !== null) {
+      try {
+        const had = git('for-each-ref', '--format=%(refname)', 'refs/project-memory/replaced/').split('\n'), sha = keepReplaced(curB);
+        if (!had.includes(`refs/project-memory/replaced/${sha}`)) fresh = `refs/project-memory/replaced/${sha}`;
+        kept = `; what it replaced is kept: git -C "${real(projectsRoot())}" cat-file -p ${sha}`;
+      } catch { return `${path} could not be copied into the snapshots first; nothing restored`; }
+    }
     // Or one the disk refuses (a name Windows cannot hold, from a store synced from Linux).
     const w = put(path, cur, bytes);
-    if (failed(w)) return `${path} could not be written (${w.slice(8)}); nothing restored`;
-    if (w === 'conflict') return `${path} changed meanwhile; nothing written`;
+    const refused = (say) => { if (fresh) try { git('update-ref', '-d', fresh); } catch {} return say; };
+    if (failed(w)) return refused(`${path} could not be written (${w.slice(8)}); nothing restored`);
+    if (w === 'conflict') return refused(`${path} changed meanwhile; nothing written`);
     if (isIndex(file)) return `restored ${path} from ${from}${kept}`;
     const idx = join(dir, 'MEMORY.md'), main = raw(idx);
     if ([main, raw(join(dir, ARCHIVE))].some((t) => targets(t).some((x) => x === file || same(join(dir, x), path)))) return `restored ${path} from ${from}; its index line is still there${kept}`;

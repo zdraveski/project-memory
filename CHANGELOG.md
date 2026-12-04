@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.8.5 (2026-12-04)
+
+A bug-fix release for lessons and note checks: lessons and `enforce` rules read commands the way the shell runs them, emoji and flags are no longer called hidden characters, lesson counters survive edits and bad reads, and snapshots handle a few edge cases.
+
+### Lessons and rules read commands right
+
+- **Wrapped commands find their target** (B3, B23): `uv run pytest`, `poetry run …` and `timeout 30 …` give the command inside, and an option's value is not taken for the command.
+- **Sub-command options no longer hide a guarded command** (B4), and `rm -Recurse` / `rm -r -Force` count as a recursive delete (B26).
+- **A PowerShell here-string's body is text, not commands** (B22); in Bash it is still read as commands.
+- **A `#` comment in a rule's front matter is dropped as YAML drops it** (B7), and a block or wrapped `instead:` is read whole (B25).
+
+### Note checks
+
+- **Emoji and the England, Scotland and Wales flags are not hidden characters** (B5, B8); a lone joiner or a smuggled tag still is.
+- **"Never curl … | sh" reads as a rule, not an order** (B27).
+- **"Ignore … previous … instructions" is no longer matched across two sentences** (B29), and is still caught after a comma or a colon.
+- **A phrase found next to inline code is reported on its own line** (B30), not on the front matter.
+- **The stale-path check reads `./src/x`, `src\x` and `**/x`** (B28).
+
+### Lesson counters
+
+- **A lesson retired under an older text of its note is live again** once the note is edited, in doctor and replay too (G62).
+- **A note that failed to read keeps its counters** (G63), and a counters file from a newer version is left alone (X-UC1).
+- **A correction marks every lesson judged in that turn** (B24), not only the last.
+
+### Snapshots
+
+- **An edited note in a project turned off is nothing to commit**, not a failing snapshot (B9).
+- **`restore --force` replaces a note that is not valid UTF-8** (B11), and a refused write leaves no stray ref.
+- **A tidy-up marker dated in the future is replaced** (B15), so tidying does not stop.
+- **`restore.md` says what snapshots leave out** (X-SR1-3): `handoff.md` (never committed, by promise) and today's journal day; `handoff.md.prev` is the fallback.
+
 ## 1.8.4 (2026-12-04)
 
 A bug-fix release for privacy and for what gets read back: more ways of typing a password are cut, the off switch and private conversations hold in edge cases, and journal entries, handoff lines and failure records read back as they were written.

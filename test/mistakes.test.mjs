@@ -315,4 +315,30 @@ ok(!existsSync(`${file}.tmp4242`), 'the temp copy is gone');
 { const d = join(home, 'a-file'); writeFileSync(d, 'x');
   ok(dropMistakes(join(d, 'sub')) === false, 'a store that is a file path: no throw'); }
 
+// 1.8.5 B3: an option's value is no subcommand
+eq(targetOf('pnpm --filter web build'), 'pnpm build', 'B3: pnpm --filter web build');
+eq(targetOf('pnpm -C x test'), 'pnpm test', 'B3: pnpm -C x test');
+eq(targetOf('npm --prefix web test'), 'npm test', 'B3: npm --prefix web test');
+eq(targetOf('pnpm --filter web run build'), 'pnpm run build', 'B3: a script after run');
+eq(targetOf('pnpm --filter=web build'), 'pnpm build', 'B3: --opt=value is one word');
+{ const m = mistakes([E('k', '2026-12-01 10:00', 'a', ['pnpm --filter web build → failed: error: TS2304 cannot find name', 'pnpm --filter web test'])], Date.parse('2026-12-01T12:00:00'));
+  eq(Object.values(m.errors)[0].fix, '', 'B3: a failed build is not fixed by a later test run'); }
+ok(claimed('Tests pass.', ['pnpm --filter app test → failed: AssertionError']) !== null, 'B3: a tests-pass claim over a failed pnpm --filter test is flagged');
+// 1.8.5 B23: uv run, poetry run and timeout N are the command behind them
+eq(targetOf('uv run pytest'), 'pytest', 'B23: uv run pytest');
+ok(targetOf('uv run pytest') !== targetOf('uv run ruff check .'), 'B23: two uv commands are two targets');
+eq(targetOf('uv run python scripts/x.py'), 'python scripts/x.py', 'B23: uv run python x.py');
+eq(targetOf('uv run --with requests pytest'), 'pytest', 'B23: uv run option with a value');
+eq(targetOf('poetry run mypy .'), 'mypy', 'B23: poetry run mypy');
+eq(targetOf('timeout 60 npm test'), 'npm test', 'B23: timeout N npm test');
+eq(targetOf('timeout -s KILL 60 npm run build'), 'npm run build', 'B23: timeout -s SIG N cmd');
+eq(targetOf('uv sync'), 'uv', 'B23: uv alone, no run, stays uv');
+// release review: Windows' timeout (a pause, `/t 5`) and a bare timeout are no wrapper: only a number or an option comes next in GNU's
+eq(targetOf('timeout /t 5'), 'timeout', 'B23: Windows timeout /t 5 stays timeout');
+eq(targetOf('timeout 5'), 'timeout', 'B23: timeout N alone stays timeout');
+eq(targetOf('timeout 5s npm test'), 'npm test', 'B23: a duration with a suffix');
+eq(targetOf('timeout --foreground 60 npm test'), 'npm test', 'B23: timeout --option N cmd');
+ok(claimed('All tests pass.', ['uv run pytest → failed: FAILED x']) !== null, 'B23: claim over a failed uv run pytest');
+ok(claimed('All tests pass.', ['timeout 300 npm test → failed: npm ERR! Test failed']) !== null, 'B23: claim over a failed timeout npm test');
+
 console.log(`mistakes: ${checks} checks passed`);

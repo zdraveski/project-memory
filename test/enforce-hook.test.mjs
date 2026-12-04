@@ -311,6 +311,10 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   ok(said(r) === `${HEAD(1, 'push')}\n- [lesson, 12d] Never push to main by hand. (note: push.md)`, `the pinned block (got ${said(r)})`);
   ok(q.session().length === 1 && /^lesson \d{4}-\d\d-\d\dT[\d:.]+Z push\.md cmd:push$/.test(q.session()[0]), `one lesson line with cmd:push (got ${JSON.stringify(q.session())})`);
   r = run(q.payload('git push origin main', { tool_use_id: 'toolu_2' }), CMD); quiet(r, 'the same lesson again in the same context'); ok(q.session().length === 1, 'and no second line');
+  // 1.8.5 B22, release review: a `@'` line is a PowerShell here-string, no bash one. The push after it runs under bash and is told; under PowerShell it is text and is not.
+  { const hereCmd = "git commit -m @'\nDon't\ngit push\n'@";
+    q = cp({ 'push.md': ['Never push to main by hand.', W('push')] }); r = run(q.payload(hereCmd), CMD); ok(said(r).includes('push.md'), `Bash: the push after an @' line is told (got ${r.stdout})`);
+    q = cp({ 'push.md': ['Never push to main by hand.', W('push')] }); quiet(run(q.payload(hereCmd, { tool_name: 'PowerShell' }), CMD), 'PowerShell: the here-string body is text'); }
   // The default is on: no variable at all still tells; -command and 0 do not, and load nothing.
   q = cp({ 'push.md': ['Never push to main by hand.', W('push')] });
   ok(said(run(q.payload('git push'), OFFENV)).includes('push.md'), 'PROJECT_MEMORY_LESSONS unset: commands are on by default');
@@ -544,9 +548,9 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   q = bp({ allow: false }); ok(said(run(q.payload('git add -A'), { ...process.env, PROJECT_MEMORY_LESSONS: 'edit' })) === SAID(), 'another value of PROJECT_MEMORY_LESSONS leaves the said line');
   // Fix round A: with the command lessons off, familyOf is not even run (the switch is checked first).
   { const copy = join(home, 'src-copy-family'), mark = join(home, 'family-ran'); cpSync(tool('src'), copy, { recursive: true });
-    const code = readFileSync(join(copy, 'enforce.mjs'), 'utf8'); ok(code.includes('export function familyOf(command) {'), 'the copy has familyOf');
+    const code = readFileSync(join(copy, 'enforce.mjs'), 'utf8'); ok(code.includes("export function familyOf(command, tool = '') {"), 'the copy has familyOf');
     writeFileSync(join(copy, 'enforce.mjs'), `import { writeFileSync as __mark } from 'node:fs';
-` + code.replace('export function familyOf(command) {', `export function familyOf(command) { __mark(${JSON.stringify(mark)}, '');`));
+` + code.replace("export function familyOf(command, tool = '') {", `export function familyOf(command, tool = '') { __mark(${JSON.stringify(mark)}, '');`));
     const via = (e) => { rmSync(mark, { force: true }); q = bp({ allow: false }); return spawnSync(process.execPath, [join(copy, 'enforce-hook.mjs')], { input: JSON.stringify(q.payload('git push')), encoding: 'utf8', env: { ...process.env, ...e } }); };
     via({ PROJECT_MEMORY_LESSONS: '-command' }); ok(!existsSync(mark), 'command lessons off: familyOf is not run');
     via({ PROJECT_MEMORY_LESSONS: '' }); ok(existsSync(mark), 'command lessons on: familyOf is run'); }
