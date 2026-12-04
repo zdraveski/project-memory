@@ -8,11 +8,13 @@
 //                 A minor or major (Z is 0) needs --headline: it goes into the heading, `## X.Y.0 (date): Headline`,
 //                 and from there into the release's title (title(), which publish.yml calls too).
 //   ready X.Y.Z --validated
-//                 the version's changelog section has text; it leaves draft (which starts the one full test run), waits for
+//                 the version's changelog section (the pull request head's, not the local file's) has text; it leaves draft (which starts the one full test run), waits for
 //                 every check of the pull request (not only the required ones), and merges. `claude plugin validate . --strict` is run by hand first (--validated says so):
 //                 nothing in this repository runs the claude command (CONTRIBUTING).
-//   after X.Y.Z   waits for master's test run; red: re-runs a failed publish or assets job, names a failed test or lint,
-//                 and stops. Green: checks the release has its three files and prints the deploy command.
+//   after X.Y.Z   waits for master's test run; red: a job that never started ("not acquired by Runner") is re-run once and
+//                 watched, a failed publish or assets job is re-run, a failed test or lint is named, and it stops; a newer green
+//                 master run (a fix pull request's) passes the old red one. No master run: the pull request's green run counts when
+//                 master's tree is the head's tree. Green: checks the release has its three files and prints the deploy command.
 // Run: node tools/release.mjs start|ready|after X.Y.Z [--headline "..."] [--validated]
 import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -85,6 +87,78 @@ export const annotationsOr = (read) => { try { return read(); } catch { return [
 export const pickRun = (runs, before) => runs.find((r) => !before.includes(r.databaseId) && r.conclusion !== 'skipped');
 // What `start` prints for group pull requests: auto-merge fails on patch-* (no protection rules there).
 export const groupMerge = (v) => `Group pull requests (into patch-${v}) run dco only; merge each with:  gh pr checks N --watch && gh pr merge N --merge   (not --auto: patch-${v} has no protection rules)`;
+// `ready` and `after` take their gh and git calls in io ({ run, show, sleep, err, out }), so a test can fake them; each returns the exit code.
+// run returns a command's output, show lets it print; both throw when the command fails.
+export const releaseReady = (v, validated, io) => {
+  const { run, show, sleep, err } = io, branch = `patch-${v}`;
+  // The changelog of the pull request head, which is what merges: the local checkout may be another branch, or unpushed text.
+  const head = run('gh', 'pr', 'view', branch, '--json', 'headRefOid', '--jq', '.headRefOid');
+  const changelog = run('gh', 'api', `repos/{owner}/{repo}/contents/CHANGELOG.md?ref=${head}`, '-H', 'Accept: application/vnd.github.raw'), notes = section(changelog, v);
+  if (!notes) { err(`CHANGELOG.md has no text under ## ${v}`); return 1; }
+  // publish.yml titles the release the same way after the merge: a lost headline stops here, not on master.
+  try { title(v, changelog); } catch (e) { err(e.message); return 1; }
+  const lacks = unedited(notes);
+  if (lacks.length) { err(`CHANGELOG.md ## ${v} is not edited for users yet (see ## 1.6.5): it lacks ${lacks.join(', ')}`); return 1; }
+  if (!validated) { err('run `claude plugin validate . --strict` (it should exit 0), then: node tools/release.mjs ready ' + v + ' --validated'); return 1; }
+  // The test matrix skips a draft: leaving draft starts the release's one full run. Then every check, not only the
+  // required ones (auto-merge waits for those alone); a red one stops here, the pull request left open and out of draft.
+  const runsOf = () => JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--commit', head, '--event', 'pull_request', '--json', 'databaseId,conclusion') || '[]');
+  const before = runsOf().map((r) => r.databaseId);
+  show('gh', 'pr', 'ready', branch);
+  let started;
+  for (let i = 0; i < 18 && !started; i++) {
+    started = pickRun(runsOf(), before);
+    if (!started) sleep(5000);
+  }
+  if (!started) { err(`${branch}: no test run started after leaving draft: see the Actions tab, then rerun`); return 1; }
+  try { show('gh', 'run', 'watch', String(started.databaseId), '--exit-status'); show('gh', 'pr', 'checks', branch, '--watch', '--fail-fast'); } catch { err(`${branch}: a check failed: see above, fix and rerun`); return 1; }
+  show('gh', 'pr', 'merge', branch, '--merge');
+  return 0;
+};
+export const releaseAfter = (v, io) => {
+  const { run, show, sleep, err, out } = io, branch = `patch-${v}`, tag = `v${v}`;
+  const pr = JSON.parse(run('gh', 'pr', 'view', branch, '--json', 'mergeCommit,headRefOid')), sha = pr.mergeCommit?.oid;
+  if (!sha) { err(`${branch} is not merged yet`); return 1; }
+  const files = () => { try { return JSON.parse(run('gh', 'release', 'view', tag, '--json', 'assets')).assets.map((a) => a.name); } catch { return []; } };
+  // Master's test runs, newest first: the merge commit's own, and those after it (a fix pull request's, G118).
+  const masterRuns = () => JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--branch', 'master', '--event', 'push', '--limit', '30', '--json', 'databaseId,conclusion,headSha') || '[]');
+  const own = masterRuns().find((r) => r.headSha === sha);
+  if (!own) {
+    // No run on master (R2): the release pull request's own green run stands in when master's tree is the head's tree, so the same files were tested.
+    const green = JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--commit', pr.headRefOid, '--event', 'pull_request', '--json', 'databaseId,conclusion') || '[]').some((r) => r.conclusion === 'success');
+    const treeOf = (c) => run('gh', 'api', `repos/{owner}/{repo}/commits/${c}`, '--jq', '.commit.tree.sha');
+    if (!green || treeOf(sha) !== treeOf(pr.headRefOid)) { err(`no test run on master for ${sha} yet: try again in a minute`); return 1; }
+    err(`no test run on master: the release pull request's green run tested the same tree, accepting it`);
+  } else {
+    let reran = false;
+    for (;;) {
+      try { show('gh', 'run', 'watch', String(own.databaseId), '--exit-status'); break; } catch {
+        const newer = masterRuns(); newer.splice(newer.findIndex((r) => r.headSha === sha));
+        const fixed = newer.find((r) => r.conclusion === 'success');
+        if (fixed) { err(`the master run for ${sha.slice(0, 7)} is red, but a newer one (${fixed.databaseId}, ${fixed.headSha.slice(0, 7)}) is green: carrying on`); break; }
+        const jobs = JSON.parse(run('gh', 'run', 'view', String(own.databaseId), '--json', 'jobs')).jobs;
+        const notStarted = jobs.filter((j) => j.conclusion === 'cancelled' && notAcquired(annotationsOr(() => JSON.parse(run('gh', 'api', `repos/{owner}/{repo}/check-runs/${j.databaseId}/annotations`) || '[]')))).map((j) => j.databaseId);
+        const { rerun, red, lost } = toRerun(jobs, notStarted);
+        if (red.length) err(`the master run failed in ${red.join(', ')}: fix it in a new pull request (never re-run a red test)`);
+        if (!red.length && lost.length && !reran) {
+          // R1: those jobs never started, so no test failed: re-run them once and watch the re-run.
+          reran = true;
+          err(`${lost.join(', ')} never started (cancelled: "not acquired by Runner"), not a red test; re-running once`);
+          show('gh', 'run', 'rerun', String(own.databaseId), '--failed');
+          for (let i = 0; i < 12 && JSON.parse(run('gh', 'run', 'view', String(own.databaseId), '--json', 'status')).status === 'completed'; i++) sleep(5000);
+          continue;
+        }
+        if (lost.length) err(`${lost.join(', ')} never started again after the re-run: run: gh run rerun ${own.databaseId} --failed`);
+        if (!red.length && !lost.length) for (const j of rerun) { err(`re-running ${j.name}`); show('gh', 'run', 'rerun', '--job', String(j.databaseId)); }
+        err('no deploy while master is red'); return 1;
+      }
+    }
+  }
+  const missing = missingAssets(files(), tag);
+  if (missing.length) { err(`${tag} lacks ${missing.join(', ')}, though master is green`); return 1; }
+  out(`${tag} has its three files. Deploy: claude plugin update project-memory@project-memory, then check the installed commit is ${sha.slice(0, 7)}`);
+  return 0;
+};
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 // The command line read and checked: { cmd, v, headline } or { error }. A missing value never takes the next flag
@@ -106,7 +180,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   if (error) { console.error(error); process.exit(2); }
   const run = (bin, ...a) => execFileSync(bin, a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
   const show = (bin, ...a) => execFileSync(bin, a, { cwd: repo, stdio: 'inherit' });
-  const branch = `patch-${v}`, tag = `v${v}`;
+  const branch = `patch-${v}`;
   if (cmd === 'start') {
     // git switch -c carries uncommitted changes along, into the release: commit.
     if (run('git', 'status', '--porcelain')) { console.error('the working tree has changes: commit or stash them first'); process.exit(1); }
@@ -125,47 +199,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     show('git', 'push', '-u', 'origin', branch);
     show('gh', 'pr', 'create', '--draft', '--base', 'master', '--head', branch, '--title', name, '--body', `${isPatch(v) ? 'Patch' : 'Release'} ${v}: the changes are listed under ## ${v} in CHANGELOG.md.`);
     console.log(groupMerge(v));
-  } else if (cmd === 'ready') {
-    const changelog = readFileSync(join(repo, 'CHANGELOG.md'), 'utf8'), notes = section(changelog, v);
-    if (!notes) { console.error(`CHANGELOG.md has no text under ## ${v}`); process.exit(1); }
-    // publish.yml titles the release the same way after the merge: a lost headline stops here, not on master.
-    try { title(v, changelog); } catch (e) { console.error(e.message); process.exit(1); }
-    const lacks = unedited(notes);
-    if (lacks.length) { console.error(`CHANGELOG.md ## ${v} is not edited for users yet (see ## 1.6.5): it lacks ${lacks.join(', ')}`); process.exit(1); }
-    if (!process.argv.includes('--validated')) { console.error('run `claude plugin validate . --strict` (it should exit 0), then: node tools/release.mjs ready ' + v + ' --validated'); process.exit(1); }
-    // The test matrix skips a draft: leaving draft starts the release's one full run. Then every check, not only the
-    // required ones (auto-merge waits for those alone); a red one stops here, the pull request left open and out of draft.
-    const head = run('gh', 'pr', 'view', branch, '--json', 'headRefOid', '--jq', '.headRefOid');
-    const runsOf = () => JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--commit', head, '--event', 'pull_request', '--json', 'databaseId,conclusion') || '[]');
-    const before = runsOf().map((r) => r.databaseId);
-    show('gh', 'pr', 'ready', branch);
-    let started;
-    for (let i = 0; i < 18 && !started; i++) {
-      started = pickRun(runsOf(), before);
-      if (!started) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
-    }
-    if (!started) { console.error(`${branch}: no test run started after leaving draft: see the Actions tab, then rerun`); process.exit(1); }
-    try { show('gh', 'run', 'watch', String(started.databaseId), '--exit-status'); show('gh', 'pr', 'checks', branch, '--watch', '--fail-fast'); } catch { console.error(`${branch}: a check failed: see above, fix and rerun`); process.exit(1); }
-    show('gh', 'pr', 'merge', branch, '--merge');
   } else {
-    const sha = run('gh', 'pr', 'view', branch, '--json', 'mergeCommit', '--jq', '.mergeCommit.oid');
-    if (!sha) { console.error(`${branch} is not merged yet`); process.exit(1); }
-    const files = () => { try { return JSON.parse(run('gh', 'release', 'view', tag, '--json', 'assets')).assets.map((a) => a.name); } catch { return []; } };
-    {
-      const [r] = JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--commit', sha, '--event', 'push', '--json', 'databaseId') || '[]');
-      if (!r) { console.error(`no test run on master for ${sha} yet: try again in a minute`); process.exit(1); }
-      try { show('gh', 'run', 'watch', String(r.databaseId), '--exit-status'); } catch {
-        const jobs = JSON.parse(run('gh', 'run', 'view', String(r.databaseId), '--json', 'jobs')).jobs;
-        const notStarted = jobs.filter((j) => j.conclusion === 'cancelled' && notAcquired(annotationsOr(() => JSON.parse(run('gh', 'api', `repos/{owner}/{repo}/check-runs/${j.databaseId}/annotations`) || '[]')))).map((j) => j.databaseId);
-        const { rerun, red, lost } = toRerun(jobs, notStarted);
-        if (red.length) console.error(`the master run failed in ${red.join(', ')}: fix it in a new pull request (never re-run a red test)`);
-        if (lost.length) console.error(`${lost.join(', ')} never started (cancelled: "not acquired by Runner"), not a red test; run: gh run rerun ${r.databaseId} --failed`);
-        if (!red.length && !lost.length) for (const j of rerun) { console.error(`re-running ${j.name}`); show('gh', 'run', 'rerun', '--job', String(j.databaseId)); }
-        console.error('no deploy while master is red'); process.exit(1);
-      }
-    }
-    const missing = missingAssets(files(), tag);
-    if (missing.length) { console.error(`${tag} lacks ${missing.join(', ')}, though master is green`); process.exit(1); }
-    console.log(`${tag} has its three files. Deploy: claude plugin update project-memory@project-memory, then check the installed commit is ${sha.slice(0, 7)}`);
+    const io = { run, show, sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), err: (m) => console.error(m), out: (m) => console.log(m) };
+    process.exit(cmd === 'ready' ? releaseReady(v, process.argv.includes('--validated'), io) : releaseAfter(v, io));
   }
 }
