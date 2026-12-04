@@ -4376,5 +4376,26 @@ process.exit(s.code || 0);
   mkdirSync(other, { recursive: true }); writeFileSync(join(other, 'unrelated-plan.md'), 'x');
   ok(!moved(ru).length, 'a slug whose last two segments are empty matches nothing');
 }
+// X-UC5: an entry that does not match the entry shape (a hand edit inside the auto block) is kept at the next write, not lost.
+{
+  const cwdS = 'C:\\strays-selftest', dirS = storeFor(home, cwdS), file = join(dirS, 'handoff.md'), tS = join(dirS, 's.jsonl');
+  mkdirSync(dirS, { recursive: true });
+  const turn = (ask, ts) => writeFileSync(tS, [user(ask, { ts }), asst('ok')].join('\n') + '\n', { flag: 'a' });
+  turn('first ask', '2026-10-27T12:00:00Z');
+  ok(handoff({ cwd: cwdS, transcript_path: tS, session_id: 'ssssssss-1' }) === true, 'the first entry is written');
+  // No did line; a tag in brackets; a time with no colon after it; and a note the gate left, which is no entry.
+  const odd = '- **asked** 2026-10-27 11:00 [oooooooo]: ask with no answer line\n- **asked** 2026-10-27 11:30 hand edited, no colon\n  **did:** kept answer\n';
+  writeFileSync(file, readFileSync(file, 'utf8').replace('<!-- auto:end -->', odd + '<!-- auto:end -->'));
+  turn('second ask', '2026-10-27T12:05:00Z');
+  ok(handoff({ cwd: cwdS, transcript_path: tS, session_id: 'ssssssss-1' }) === true, 'the next turn is written');
+  const d = readFileSync(file, 'utf8');
+  ok(/second ask/.test(d) && /first ask/.test(d), 'the real entries are there');
+  ok(/ask with no answer line/.test(d) && /hand edited, no colon[^]*kept answer/.test(d), 'off-shape entries stay in the section');
+  handoff({ cwd: cwdS, transcript_path: tS, session_id: 'ssssssss-1' });
+  ok(readFileSync(file, 'utf8') === d, 'and a write that adds nothing leaves the file as it is');
+  const { unsay } = await import('../src/handoff-log.mjs');
+  unsay(dirS, (t) => t.s === 'oooooooo');
+  ok(!/ask with no answer line/.test(readFileSync(file, 'utf8')) && /hand edited, no colon/.test(readFileSync(file, 'utf8')), 'a private conversation sweep removes an off-shape entry by its tag');
+}
 rmSync(home, { recursive: true, force: true });
 console.log(`handoff-log: ${checks} checks passed`);
