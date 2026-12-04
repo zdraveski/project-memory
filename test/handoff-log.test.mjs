@@ -4400,5 +4400,22 @@ process.exit(s.code || 0);
   unsay(dirS, (t) => t.s === 'oooooooo');
   ok(!/ask with no answer line/.test(readFileSync(file, 'utf8')) && /hand edited, no colon/.test(readFileSync(file, 'utf8')), 'a private conversation sweep removes an off-shape entry by its tag');
 }
+// Release review r1 (X-UC5): off-shape bullets are kept, but only the newest 20 of them: they are rewritten at every write, so a hand-edited block must not grow without end.
+{
+  const cwdS = 'C:\\strays-cap-selftest', dirS = storeFor(home, cwdS), file = join(dirS, 'handoff.md'), tS = join(dirS, 's.jsonl');
+  mkdirSync(dirS, { recursive: true });
+  const turn = (ask, ts) => writeFileSync(tS, [user(ask, { ts }), asst('ok')].join('\n') + '\n', { flag: 'a' });
+  turn('first ask', '2026-10-27T12:00:00Z');
+  handoff({ cwd: cwdS, transcript_path: tS, session_id: 'ssssssss-2' });
+  const odd = Array.from({ length: 30 }, (_, i) => `- **asked** 2026-10-27 11:${String(i).padStart(2, '0')} stray number ${i} has no colon\n  **did:** answer ${i}\n`).join('');
+  writeFileSync(file, readFileSync(file, 'utf8').replace('<!-- auto:end -->', odd + '<!-- auto:end -->'));
+  turn('second ask', '2026-10-27T12:05:00Z');
+  handoff({ cwd: cwdS, transcript_path: tS, session_id: 'ssssssss-2' });
+  const d = readFileSync(file, 'utf8'), kept = [...d.matchAll(/stray number (\d+) has no colon/g)].map((m) => +m[1]);
+  ok(kept.length === 20 && kept[0] === 10 && kept[19] === 29 && /answer 29/.test(d) && !/answer 9\b/.test(d), `only the newest 20 off-shape entries stay (kept ${JSON.stringify(kept)})`);
+  ok(/first ask/.test(d) && /second ask/.test(d), 'the real entries are there');
+  handoff({ cwd: cwdS, transcript_path: tS, session_id: 'ssssssss-2' });
+  ok(readFileSync(file, 'utf8') === d, 'and a write that adds nothing leaves the file as it is');
+}
 rmSync(home, { recursive: true, force: true });
 console.log(`handoff-log: ${checks} checks passed`);
