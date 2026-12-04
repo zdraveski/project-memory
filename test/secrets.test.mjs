@@ -1094,7 +1094,8 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
     'my_pass is v2.0.1', 'bypass is Hunt3r!x9q', 'pass-through is Hunt3r!x9q'], 'a password variant neighbour');
 
   // 8: a postal pincode or a hardware pin number is no PIN; a bare 6-digit `Pincode: 110001` is the spec's `pincode: 482193` and stays cut (a leaked PIN costs more than a held note).
-  stays(['delivery pincode is 560034', 'pincode 560001 Bangalore', 'GPIO pin number 1000 is reserved', 'pin_number=1024 in config.h', 'the postal pin code is 110001', 'shipping PIN code: 400001', 'Arduino pin number 1000'], 'a postal or hardware pin number');
+  // Fix round 2 flips `pincode 560001 Bangalore` and `Arduino pin number 1000` to cut (see the round-2 block below).
+  stays(['delivery pincode is 560034', 'GPIO pin number 1000 is reserved', 'pin_number=1024 in config.h', 'the postal pin code is 110001', 'shipping PIN code: 400001'], 'a postal or hardware pin number');
   cuts(['pincode: 482193', 'Pincode: 110001', 'delivery PIN code: 4821', 'my pincode is 560034', 'pin number 4821 Bangalore'], /\b(?:482193|110001|4821|560034)\b/, 'a PIN code or number');
 
   // 9: `no`, `no.`, `num`, `#` forms and a colon after is.
@@ -1109,6 +1110,47 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   let uniq = 0;
   const timeOf = (h) => { const r = []; for (let i = 0; i < 3; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, r.sort((x, y) => x - y)[1]); };
   for (const unit of ['pincode changed to ', "password's been ", 'password has changed ', 'password for bob ', 'changed my password from a ', 'changed my password from a to ', 'a, pwd ', 'a pw ', 'pw ', 'wifi_pass is: ', 'pin no. ', 'pin # ', 'pin no: ', 'delivery pincode is ', 'bot', 'bot123456789:' + 'A1'.repeat(17), 'a pass is 1500', 'pass is O(', 'x pass @a/b@']) {
+    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
+  }
+}
+
+// 1.8.2 release review, fix round 2 (rr2-secrets): round 1's keep rules were too broad. A leaked PIN or password costs more than a held note.
+{
+  const cuts = (list, leak, why) => { for (const t of list) { ok(!leak.test(redact(t)) && /\[redacted\]/.test(redact(t)), `${why} is redacted: ${JSON.stringify(t)}`); ok(holdsSecret(t), `${why} is a secret: ${JSON.stringify(t)}`); } };
+  const stays = (list, why) => { for (const t of list) ok(redact(t) === t && !holdsSecret(t), `${why} stays: ${JSON.stringify(t)}`); };
+
+  // 1: `changed my password from X to Y` where X is short or a phrase; the old secret when Y is a phrase.
+  cuts(['changed my password from the default to Zz9!xq77', 'changed my password from abc to Zz9!xq77', 'changed the wifi password from the old one to Zz9!xq77', 'changed my password from Zz9!xq77 to the usual',
+    'changed my password from 1234 to Zz9!xq77'], /Zz9!xq77/, 'a password change from a short or phrase value');
+  stays(['changed the password from 8 to 12 characters', 'changed the minimum password from 8 to 12', 'changed my password from the old one to a new one', 'changed the password from admin to hunter', 'changed the password from 1.2.3 to 1.2.4', 'changed my password from abc to xyz', 'set the password from now on to expire'], 'a password change of no secret');
+
+  // 2: a board or address word before the PIN is no longer a reason to keep it; only a postal word right before it (6 digits), or GPIO right before `pin`.
+  cuts(['LED panel PIN 4821', 'LED panel PIN code 4821', 'my ESP32 alarm panel pin code 4821', 'the relay box pin code 4821', 'the sensor alarm pin number 7731', 'sensor pin number 4821', 'Arduino pin number 1000'], /\b(?:4821|7731|1000)\b/, 'a PIN after a board word');
+  cuts(["I'll post my pin code 482193 here", 'my city bank pin code 482193', 'billing PIN code 482193', 'the area manager said pin code 482193', 'zip it, pin code 482193'], /482193/, 'a PIN after an address-like word');
+  stays(['delivery pincode is 560034', 'the postal pin code is 110001', 'shipping PIN code: 400001', 'mailing pincode 560001', 'zip code pin 560001', 'GPIO pin number 1000 is reserved'], 'a postal or GPIO pin number');
+
+  // 3: `NAME=digits in <file>` is kept only for pin_number/pin_num in a firmware source.
+  cuts(['PIN_CODE=4821 in config.py', 'pin_code=4821 in settings.json', 'pin_code=4821 in prod.env', 'PIN_NUMBER=482193 in secrets.yaml', 'pin_code=4821 in .env', 'pin_code=4821 in main.c'], /\b(?:4821|482193)\b/, 'a PIN assignment in a config file');
+  stays(['pin_number=1024 in config.h', 'PIN_NUM=1024 in board.ino'], 'a pin number in a firmware source');
+
+  // 4: glued `#` and `no.`.
+  cuts(['PIN #4821', 'PIN no.4821', 'PIN#4821', 'pin no.482193'], /\b(?:4821|482193)\b/, 'a glued PIN #/no.');
+  stays(['pin #13', 'pin #13 on the arduino', 'pin no.12', 'pin 13', 'the pin 2 header'], 'a short pin number');
+  cuts(['PIN 4821', 'my bank pin 482193'], /\b(?:4821|482193)\b/, 'a bare PIN');
+
+  // 5: a glued `pincode N Word` is cut (no city list: `pincode 560001 Bangalore` is cut too).
+  cuts(['pincode 482193 Remember it', 'pincode 482193 Bob knows', 'pincode 560001 Bangalore'], /\b(?:482193|560001)\b/, 'a glued pincode before a capital word');
+
+  // 6: after a name, `Word@version` with a capital is a password; a lowercase package name is not.
+  cuts(['user bob pass Spring@2.0!', 'user bob pass Pa55@1.2.3!', 'user bob pass Spring@2024!'], /Spring@|Pa55@/, 'a name-form password shaped like a package');
+  stays(['All checks pass v1.8.2!', 'e2e tests pass @types/node@22', 'make it pass foo@1.2!', 'tests pass lodash@4.17.21', 'all checks pass v1.8.2?'], 'a package or version after pass');
+
+  // linear on hostile lines (each regex changed in round 2)
+  let uniq = 0;
+  const timeOf = (h) => { const r = []; for (let i = 0; i < 3; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, r.sort((x, y) => x - y)[1]); };
+  for (const unit of ['changed my password from ', 'changed my password from the old ', 'changed my password from a b c d e f g h i j k l m n o p q r s t u v w x y z ', 'changed my password from ' + 'a'.repeat(300) + ' to ', 'set pw from x to ',
+    'pin ', 'pin 1 ', 'pin #', 'PIN no.', 'pin no.1', 'pin #12', 'delivery pin code ', 'gpio pin number 1 ', 'pin_number=1 in a.h ', 'pin_number=1024 in ', 'pincode 482193 ', 'x pass Aa@1.2', 'x pass aa@1.2.', 'x pass @a/b@1']) {
     const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
     ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
   }
