@@ -172,7 +172,7 @@ Windows device names such as `con` and `nul`.
 | `…/memory/.tiered`, `.health` | a fingerprint of the last tidy-up, and problems for the startup briefing |
 | `…/memory/.facts` | what the tidy-up read at the top of each note (its type, its `tier:` and its date), with the note's size and time, so a note is read again only once it changes |
 | `…/memory/.enforce-log`, `.enforce.json`, `.enforce-block` | the git-rule watcher's log (note name, conversation tag, sub-agent type, tool-call id and what it did, never the command), the rules you allowed to block (note names and rule hashes) and its cache of the rules (see [Checked lessons](#checked-lessons-experimental)) |
-| `…/memory/.private-sessions` | the tags of conversations marked private (each one whose transcript is still on disk, and the newest 1,000 besides) |
+| `…/memory/.private-sessions` | the tags of conversations marked private (the newest 999, and every one whose transcript is still on disk, up to 10,000) |
 | `…/memory/.project-off`, `.off-periods` | the marker while `memory off` holds, and the times it was off before, whose turns are never written |
 | `~/.claude/projects/_shared/memory/` | the shared notebook, same layout |
 | `~/.claude/projects/.git`, `.gitignore` | the snapshot repository, and what it ignores |
@@ -463,7 +463,7 @@ Code quotes, such as an agent's report or a task's result, are not the
 user's and mark nothing, and neither do they in any other tool's output (a
 file read, a command's output) or in a compaction summary that mentions
 them. The mark is kept by the conversation's tag in
-`.private-sessions` (each tag whose transcript is still on disk, and the newest 999 besides), because only the turn that typed it
+`.private-sessions` (the newest 999 tags, and every one whose transcript is still on disk, up to 10,000), because only the turn that typed it
 sees it in the transcript. `handoff.md` is not in the snapshots.
 
 ## The journal
