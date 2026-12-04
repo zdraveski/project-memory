@@ -71,7 +71,7 @@ a compaction still carries; it exits 1 if one is lost) on every pull request int
 and on every push to `master`, in four test jobs (and Linux once more in New York time). CI runs no fuzz or lints: those tools are for a bug hunt by hand.
 Linux with Node 22, Windows with Node 22 and 24, and macOS with Node 26. A draft pull request, and one into another
 branch (a group pull request into `patch-X.Y.Z`), runs only the `dco` check, so the matrix, macOS included,
-runs once per release. A pull request
+runs once per release. A pull request moved from `patch-X.Y.Z` to `master` starts no run until a push or a close and reopen. A pull request
 can't merge until the Linux 22, Windows 24 and macOS 26 jobs and the dco check pass (Windows 22, the oldest Node the README promises, is not required). Each job's log on GitHub shows the same lines as a run here.
 
 Beyond the suites:
@@ -281,10 +281,7 @@ A release, patch or minor or major, is one pull request, and merging it is the r
    the GitHub Pages site. A red test job on `master`, when the tree was not
    pretested, publishes nothing: fix it in a new pull request, and the release
    follows that merge.
-5. `node tools/release.mjs after X.Y.Z` first asks `tools/pretested.mjs` whether the pull request's green run covers the merge
-   (the merge's tree is the tested tree); if so and the release already has its three files
-   (`PUBLISH_EARLY` is `true`), it prints the deploy command without waiting for the `master` run. Otherwise it
-   waits for the `master` run. A job cancelled with "not acquired by Runner" never started: it is not called a red test,
+5. `node tools/release.mjs after X.Y.Z` waits for the `master` run. A job cancelled with "not acquired by Runner" never started: it is not called a red test,
    and the command `gh run rerun <id> --failed` is printed. If the run is
    red, it re-runs only a failed `publish` or `assets` job (re-running finds the
    tag already made and skips it) and names any failed test or lint job, which
