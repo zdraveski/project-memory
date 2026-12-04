@@ -312,8 +312,9 @@ function take(gitWait, batch) {
         // Another session's commit took what this one staged, and a file changed
         // again since: busy, and the next turn commits it. Read as a failure, it
         // counted against the history's health.
-        // A held note alone is nothing to commit, not another session's commit.
-        if (/no changes added to commit/.test(String(e.stdout))) { if (held.length) { let n = 1; try { n = owed(); } catch {} if (!n) return said({}); } return said({ busy: true }); }
+        // A held note alone is nothing to commit, not another session's commit; nor is a tracked note of a project turned off (the add
+        // skips it, so it stays modified): owed() leaves both out, whether or not anything was held.
+        if (/no changes added to commit/.test(String(e.stdout))) { let n = 1; try { n = owed(); } catch {} if (!n) return said({}); return said({ busy: true }); }
         throw e;
       }
       // git's clean-up, once a commit is made, in this process and waited for: with gc.auto=0 above it never runs on its own. 6700 loose
