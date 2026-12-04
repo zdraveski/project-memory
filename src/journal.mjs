@@ -241,7 +241,8 @@ const lastText = (path) => {
   for (const r of records(readTail(path, 8_000_000).text, { sidechain: true, types: ['assistant'] })) { const t = text(r).trim(); if (t) last = t; }
   return last;
 };
-// `held`: the caller (a backfill) holds the store's lock already, so there is no lock to take and no second try. `at`: the entry's time.
+// `held`: the caller (a backfill) holds the store's lock already, so there is no lock to take and no second try; it is told null when
+// something would not read (a privacy list, the parent's transcript, the helper's file), so it tries again at a later look. `at`: the entry's time.
 export function subagent(input, { held = false, at: when } = {}) {
   try {
     const { agent_type: type, agent_id: id, agent_transcript_path: ap, transcript_path: tp } = input;
@@ -251,9 +252,9 @@ export function subagent(input, { held = false, at: when } = {}) {
     // `project-memory:recall` (Claude Code docs, hooks reference); the bare name too, should a version drop the prefix.
     if (/^(project-memory:)?recall$/.test(type)) return false;
     let report = '', ask = '', start = NaN, changed = [];
-    if (typeof ap === 'string') { try { report = handback(ap); } catch {} try { ({ ask, ms: start } = taskLine(ap)); } catch {} try { changed = helperFiles(ap); } catch {} }
+    if (typeof ap === 'string') { try { report = handback(ap); } catch { if (held) return null; } try { ({ ask, ms: start } = taskLine(ap)); } catch {} try { changed = helperFiles(ap); } catch {} }
     if (!report.trim() && typeof input.last_assistant_message === 'string') report = input.last_assistant_message;
-    if (!report.trim() && typeof ap === 'string') { try { report = lastText(ap); } catch {} }
+    if (!report.trim() && typeof ap === 'string') { try { report = lastText(ap); } catch { if (held) return null; } }
     if (!report.trim()) return false;
     const dir = storeOf(input), s = tag(basename(tp, '.jsonl'));
     if (!existsSync(dir)) { if (!inProjects(tp)) return false; mkdirSync(dir, { recursive: true, mode: 0o700 }); }
@@ -263,11 +264,13 @@ export function subagent(input, { held = false, at: when } = {}) {
     // typed anywhere in the tail hushes it. A start older than the tail's first turn gets the look back too (`cut`), so a private prompt
     // scrolled out of the tail is still found; only when the look back finds nothing does the open turn stand.
     const pick = (all, cut) => { hush ||= all.hush === true; return (Number.isFinite(start) && all.opened.filter((x) => x.ms <= start).pop()) || (cut && Number.isFinite(start) ? null : all.open); };
-    try { const r = readTail(tp, TAIL), a = turns(r.text); t = pick(a, !r.whole); if (!t && !r.whole) { const p = promptBefore(tp, TAIL); t = (p ? pick(turns(`${p}\n${r.text}`)) : null) ?? a.open; } } catch (e) { if (e?.code !== 'ENOENT') return false; }   // unknown is private; a parent file that is not there holds no conversation
+    try { const r = readTail(tp, TAIL), a = turns(r.text); t = pick(a, !r.whole); if (!t && !r.whole) { const p = promptBefore(tp, TAIL); t = (p ? pick(turns(`${p}\n${r.text}`)) : null) ?? a.open; } } catch (e) { if (e?.code !== 'ENOENT') return held ? null : false; }   // unknown is private; a parent file that is not there holds no conversation
     T.mark('read');
+    let unknown = false;
     const save = () => {
       T.mark('lock');   // from the read (or the last try) to the lock taken
       // Private or memory-off conversation (or a list that won't read): nothing saved; the conversation's own Stop sweeps.
+      if (held && (hushed(dir, s) === null || hushed(projectsRoot(), s, false, OFF) === null)) { unknown = true; return false; }
       if (isQuiet(dir, s)) return false;
       // The parent's open turn is private: so is its subagent's report. So is a scripted `claude -p` turn's (1.8.3 G42).
       if (hush || t && (t.frozen === true || t.headless === true || PRIVATE.test(userText(t)))) return false;
@@ -285,7 +288,7 @@ export function subagent(input, { held = false, at: when } = {}) {
     if (saved === null && !held) { sleep(200 + Math.random() * 600); lockBudget(true); saved = put(); }
     // Still busy: the report is lost, and the failure file says so.
     if (saved === null) fault(dir, new Error('a subagent report was not saved: the store was busy'));
-    return saved ?? false;
+    return unknown ? null : saved ?? false;
   } catch { return false; }
 }
 
@@ -678,23 +681,31 @@ function candidates(dir, skip) {
       const p = join(root, f, n), k = transcriptKey(p);
       out.seen?.add(pathKey(k));
       if (!theirs.has(k)) out.mine.add(pathKey(f));
-      // 1.8.3 G38: the conversation's helpers (<session>/subagents/agent-<id>.jsonl) that stopped being written: one killed or
-      // interrupted never ran its SubagentStop. Listed by `<folder>/<session>/subagents/agent-<id>`, as a conversation is.
-      let helpers = []; if (!theirs.has(k)) try { helpers = readdirSync(join(root, f, basename(n, '.jsonl'), 'subagents')).filter((h) => /^agent-[\w-]+\.jsonl$/.test(h)); } catch {}
-      for (const h of helpers) {
-        const hp = join(root, f, basename(n, '.jsonl'), 'subagents', h), hk = `${f}/${basename(n, '.jsonl')}/subagents/${basename(h, '.jsonl')}`;
-        out.seen?.add(pathKey(hk));
-        let hs; try { hs = statSync(hp); } catch { continue; }
-        if (Math.abs(Date.now() - hs.mtimeMs) < ACTIVE || hs.size <= (done.get(hk)?.upto ?? -1)) continue;
-        out.push({ p: hp, k: hk, size: hs.size, m: hs.mtimeMs, from: 0, looked: 0, of: p });
-      }
       if (typeof skip === 'string' && same(p, skip)) continue;
       let st; try { st = statSync(p); } catch { continue; }
       const was = done.get(k) ?? { upto: -1, from: 0, looked: 0 };
       if (Math.abs(Date.now() - st.mtimeMs) < ACTIVE || st.size <= was.upto) continue;
       out.push({ p, k, size: st.size, m: st.mtimeMs, from: was.from, looked: was.looked });
+      // 1.8.3 G38: the helpers (<session>/subagents/agent-<id>.jsonl) of a conversation that is itself a candidate and that
+      // stopped being written: one killed or interrupted never ran its SubagentStop, and its conversation grew by the interrupt
+      // record. Listed by `<folder>/<session>/subagents/agent-<id>`, as a conversation is. No other conversation's folder is
+      // looked at: 5,000 files cost ~150 ms a look, before the budget.
+      // shortcut: a helper killed with the whole process while its conversation sat idle (no record after it) is not found until
+      // the conversation grows; scan every conversation's subagents/ if that is ever missed.
+      if (theirs.has(k)) continue;
+      const sub = join(root, f, basename(n, '.jsonl'), 'subagents');
+      let helpers = []; try { helpers = readdirSync(sub).filter((h) => /^agent-[\w-]+\.jsonl$/.test(h)); } catch {}
+      for (const h of helpers) {
+        const hk = `${f}/${basename(n, '.jsonl')}/subagents/${basename(h, '.jsonl')}`;
+        out.seen?.add(pathKey(hk));
+        let hs; try { hs = statSync(join(sub, h)); } catch { continue; }
+        if (Math.abs(Date.now() - hs.mtimeMs) < ACTIVE || hs.size <= (done.get(hk)?.upto ?? -1)) continue;
+        out.push({ p: join(sub, h), k: hk, size: hs.size, m: hs.mtimeMs, from: 0, looked: 0, of: p });
+      }
     }
   }
+  // A helper's line stays while its conversation's transcript is on disk (its folder is looked at only when that grows).
+  if (out.seen) for (const hk of done.keys()) { const m = /^(.+?\/[^/]+)\/subagents\//.exec(hk); if (m && out.seen.has(pathKey(m[1]))) out.seen.add(pathKey(hk)); }
   return out.sort((a, b) => a.m - b.m);
 }
 const ours = (dir, p) => same(storeOf({ transcript_path: p }), dir);
@@ -807,9 +818,11 @@ export function due(dir, t0 = Date.now()) {
 // at the time the file was last written, unless an entry under its key is already kept on that day or beside it (the live path's).
 function helperOne(dir, c) {
   const id = basename(c.p, '.jsonl').slice('agent-'.length).slice(0, 64), key = `subagent-${id}`;
-  for (const k of [0, -1, 1]) { try { if (keptUnder(dir, new Date(c.m + k * 864e5).toISOString().slice(0, 10), key) !== null) return; } catch {} }
-  let type = ''; try { type = JSON.parse(raw(join(dirname(c.p), `${basename(c.p, '.jsonl')}.meta.json`)) ?? '{}').agentType; } catch {}
-  subagent({ agent_type: typeof type === 'string' && type.trim() ? type : 'agent', agent_id: id, agent_transcript_path: c.p, transcript_path: c.of }, { held: true, at: local(c.m) });
+  for (const k of [0, -1, 1]) { try { if (keptUnder(dir, new Date(c.m + k * 864e5).toISOString().slice(0, 10), key) !== null) return true; } catch {} }
+  // The type from its meta file; none is an internal agent (a compaction, a prompt suggestion), whose report subagent() never saves.
+  let type = '', meta = null; try { meta = raw(join(dirname(c.p), `${basename(c.p, '.jsonl')}.meta.json`)); } catch { return null; }
+  try { type = JSON.parse(meta ?? '{}').agentType; } catch {}
+  return subagent({ agent_type: typeof type === 'string' ? type : '', agent_id: id, agent_transcript_path: c.p, transcript_path: c.of }, { held: true, at: local(c.m) });
 }
 
 // The conversations still on disk, into the journal: a new install starts with
@@ -838,7 +851,8 @@ export function backfill(dir, { budgetMs = IMPORT_BUDGET_MS, skip = null, segmen
       // before the first import, a home folder's month took ~1 s.
       if (!ours(dir, c.of ?? c.p)) { other.push(`${c.k} ${c.size} other`); continue; }
       // A helper's file: its report saved once, as the live path saves it, unless that did (same key).
-      if (c.of) { try { helperOne(dir, c); mark(dir, [`${c.k} ${c.size}`]); n++; done++; } catch (e) { err = e; } continue; }
+      // null: something would not read, so it is tried again at a later look, not listed.
+      if (c.of) { try { if (helperOne(dir, c) !== null) { mark(dir, [`${c.k} ${c.size}`]); n++; done++; } } catch (e) { err = e; } continue; }
       try {
         // One that won't open is listed as failed, read again once it grows:
         // retried at every look, it failed at every look.

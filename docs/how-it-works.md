@@ -493,7 +493,10 @@ limits at the end of this section: the journal is the detailed record, and
   and the code Claude sent to context-mode's `ctx_execute` and `ctx_batch`.
   A command that Claude Code refused or a hook blocked never ran, so it is
   not listed. A turn that ends with Escape or an API error is saved too, with
-  what it changed and ran.
+  what it changed and ran; one that ran and changed nothing and ended in an
+  API error is saved with its ask and `[stopped before a reply]`. Sessions
+  run with `claude -p` (entrypoint `sdk-cli`) are not saved, here or in the
+  handoff.
 
 - The time is local, as in the handoff. The branch is the one Claude Code
   recorded with the message (`gitBranch`): the branch at the time of the
@@ -604,10 +607,18 @@ repositories' transcripts, is dropped from the list. Each candidate is
 confirmed to belong to this repository by reading its start, oldest first.
 One of another repository is listed as `other` and not read again. One
 changed in the last 30 minutes is left to its own Stop. A subagent's own
-transcript is no candidate: today's Claude Code keeps them in
-`<conversation>/subagents/`, which no look lists, and one named
-`agent-<id>.jsonl` beside the conversations, where a version kept them, is
-passed over. A subagent's records inside a conversation's transcript
+transcript is no conversation: one named `agent-<id>.jsonl` beside the
+conversations, where a version kept them, is passed over. Today's Claude
+Code keeps them in `<conversation>/subagents/`; a look reads that folder
+only for a conversation it is reading (new, or grown since), for helpers
+not written to in the last 30 minutes. A helper killed or interrupted never
+ran its SubagentStop, so its last handback, else its last text, is saved
+like a finished helper's report, once (not when its Stop already saved it),
+and only for a helper whose `.meta.json` names a type: an internal agent
+(a compaction, a prompt suggestion) is never saved. A look that cannot tell
+whether it may (a list or file that won't read) tries again at a later look.
+A helper killed with the whole process while its conversation sat idle is
+not found until the conversation grows. A subagent's records inside a conversation's transcript
 (`isSidechain`) are read by no writer: they are neither your words nor the
 conversation's reply.
 
@@ -622,7 +633,8 @@ of it not yet looked at is searched for a `<private-session>` mark; that
 look keeps to the budget too, and goes on at the next Stop.
 
 `journal/.imported` lists each transcript: `<folder>/<session> <bytes>`
-once it is through, `<bytes looked at> at <offset>` while an import is under
+once it is through (a helper's file the same way, as
+`<folder>/<session>/subagents/agent-<id> <bytes>`), `<bytes looked at> at <offset>` while an import is under
 way, `other`, or `failed <time>` when it wouldn't open (it is tried again a
 day later, grown or not). One that has grown since and been quiet for 30
 minutes is read on from where the last read ended (keys keep a repeat
