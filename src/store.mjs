@@ -548,7 +548,8 @@ export function appendCapped(file, text, max, keep, stat = statSync) {
 export function replaceIfUnchanged(path, expected, next) {
   const read = () => raw(path);
   if (read() === next) return false;
-  utf8Only(path, expected);
+  // Only text is written back from a decoded read; bytes (restore's snapshot) were never decoded, and the old ones are already kept.
+  if (typeof next === 'string') utf8Only(path, expected);
   const tmp = `${path}.tmp${process.pid}`;
   try {
     // Inside the try: a write cut short (a full disk) left its half-copy of
