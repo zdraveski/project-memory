@@ -1,6 +1,6 @@
 // Self-check for timing.mjs, the one line of numbers every hook run appends to <projects root>/.timing.
 // Run: node timing.test.mjs
-import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, readdirSync, rmSync, cpSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import assert from 'node:assert';
@@ -124,6 +124,16 @@ ok(!existsSync(file), 'PROJECT_MEMORY_TIMING=0: no file');
 // a manual run of memory-tier.mjs without --stop writes no line
 run('memory-tier.mjs', ['--dry-run'], {});
 ok(!existsSync(file), 'a manual run writes no line');
+
+// B19: a start with the briefing switched off did nothing, so it leaves no line (timing.mjs: a run that did nothing leaves no line)
+rmSync(file, { force: true });
+{ const r = run('brief.mjs', ['--print'], { ...base, hook_event_name: 'SessionStart', source: 'startup' }, { PROJECT_MEMORY_BRIEFING: '0' });
+  ok(r.stdout === '' && !existsSync(file), `PROJECT_MEMORY_BRIEFING=0: nothing printed and no timing line (got ${existsSync(file) ? readFileSync(file, 'utf8') : 'no file'})`); }
+
+// B18: a missing timing.mjs stops the briefing (briefing.mjs and the other hooks import it statically), and brief.mjs says so in one line and exits 0
+{ const copy = join(home, 'src-copy'); cpSync(tool('src'), copy, { recursive: true }); rmSync(join(copy, 'timing.mjs'));
+  const r = spawnSync(process.execPath, [join(copy, 'brief.mjs'), '--print'], { input: JSON.stringify({ ...base, hook_event_name: 'SessionStart', source: 'startup' }), encoding: 'utf8', env: { ...process.env } });
+  ok(r.status === 0 && /^Memory briefing failed \(.*timing\.mjs/.test(r.stdout) && /reinstall/.test(r.stdout), `no timing.mjs: the failure line, exit 0 (got ${r.status} ${r.stdout})`); }
 
 // a root that takes no file: .timing is a folder; then a projects root that is missing
 mkdirSync(file);
