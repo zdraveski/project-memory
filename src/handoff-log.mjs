@@ -103,6 +103,8 @@ export const render = (t) => {
   return `- **asked** ${t.at}${t.s ? ` [${t.s}]` : ''}: ${ask}\n  **did:** ${hid ? '[private]' : clip(t.did, DID)}`
     + (t.changed && !hid ? `\n  **changed:** ${clip(t.changed, DID)}` : '');
 };
+// The most off-shape bullets (see strays) one write carries on: the newest.
+const STRAYS = 20;
 // The newest n of a list, and how many older ones it leaves out.
 export const newest = (xs, n, older = 'more') => (xs.length > n ? `${xs.slice(-n).join(', ')}, and ${xs.length - n} ${older}` : xs.join(', '));
 // \r-tolerant: an editor that saves this file CRLF must not make every entry
@@ -193,8 +195,8 @@ function build(before, fresh, drop = null, me = fresh[0]?.s, whole = false, note
   const { a, b } = sectionOf(doc);
   const has = a !== -1;                       // a START before the last END
   const have = has ? parse(doc.slice(a, b)) : [];
-  // Off-shape entries ride along after the others, redacted and bounded as any text shown here.
-  const stray = has ? strays(doc.slice(a, b)) : [], text = (t) => clip(t.raw, ASK + DID), odd = stray.filter((t) => !drop?.(t)).map(text);
+  // Off-shape entries ride along after the others, redacted and bounded as any text shown here, and the newest STRAYS of them: they are rewritten at every write, so a hand-edited block does not grow without end.
+  const stray = has ? strays(doc.slice(a, b)) : [], text = (t) => clip(t.raw, ASK + DID), odd = stray.filter((t) => !drop?.(t)).slice(-STRAYS).map(text);
   // Merge, keyed by session + time + ask: a turn seen again replaces its own
   // line, a new one is added, and two sessions on the same project interleave
   // by time. Without the session in the key, "continue" typed into two

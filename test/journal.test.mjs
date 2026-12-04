@@ -1865,7 +1865,7 @@ const NOW = Math.floor(Date.now() / 1000) * 1000;
 // An exchange longer than a segment is read in several, rebuilt from what the earlier ones held: a private message queued meanwhile
 // (or a nudge's memory update) still freezes the answer, so the reply to it is not journaled (F17, R40).
 for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.stringify({ type: 'attachment', timestamp: '2026-09-01T10:00:40Z', attachment: { type: 'queued_command', prompt: '<private>ZQXSEG</private>' } }), 'p'],
-  ['a nudge', (id, r) => rec('user', id, '2026-09-01T10:00:40Z', `${NUDGE_TAG} update the memory`, r) + '\n' + JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'memory updated' }], stop_reason: 'end_turn' } }), 'q']]) {
+  ['a nudge', (id, r) => rec('user', id, '2026-09-01T10:00:40Z', `${NUDGE_TAG} Context is at 90% of the compaction window: update the memory`, r) + '\n' + JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'memory updated' }], stop_reason: 'end_turn' } }), 'q']]) {
   const [r, d] = repo(`segfreeze${c}`), S = sid(c), p = join(projects, slug(r), `${S}.jsonl`);
   const head = [rec('user', S, '2026-09-01T10:00:00Z', 'the question', r), rec('assistant', S, '2026-09-01T10:00:30Z', 'public answer', r), freeze(S, r),
     JSON.stringify({ type: 'attachment', attachment: { type: 'hook_success', content: 'F'.repeat(20_000) } })].join('\n') + '\n';
@@ -2550,6 +2550,21 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
   const plain = entryOf(turn({ changed: ['a.js', 'b.js'], ran: ['x', 'y'] }), T);
   ok(render(plain).includes('**Changed:** a.js, b.js') && render(plain).includes('**Ran:** x · y'), 'an entry with no separator in an item is written as before');
   ok(parseDay('<!-- j:k t:t d:2026-10-28 -->\n**Changed:** a, b\n**Ran:** x · y').entries[0].changed.join('|') === 'a|b', 'a day written before reads as before');
+  // Release review r1: separators that overlap (` · ·`, `, ,`) read back as written. Every list of 1 or 2 items of up to 3 characters of `a , blank · \`, and 3000 longer lists (about 13,000 lists) (a fixed pseudo-random run).
+  const alpha = ['a', ',', ' ', '·', '\\'], single = [];
+  const grow = (s, n) => { if (s && s === s.trim()) single.push(s); if (n) for (const c of alpha) grow(s + c, n - 1); };
+  grow('', 3);
+  const raw = (xs) => ({ key: 'k', t: 't', at: '2026-12-04 10:00', s: 's', asked: 'q', answered: 'a', changed: xs, ran: xs });
+  let bad = null, tried = 0;
+  const check = (xs) => { tried++; const b = parseDay(render(raw(xs))).entries[0]; if (!bad && (JSON.stringify(b.changed) !== JSON.stringify(xs) || JSON.stringify(b.ran) !== JSON.stringify(xs))) bad = { xs, changed: b.changed, ran: b.ran }; };
+  check(['a · ·', '\\']);
+  for (const x of single) { check([x]); for (const y of single) check([x, y]); }
+  let seed = 12345; const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  for (let i = 0; i < 3000; i++) {
+    const xs = Array.from({ length: 2 + rnd(3) }, () => { let s = ''; for (let k = 0, n = 1 + rnd(6); k < n; k++) s += alpha[rnd(5)]; return s.trim(); }).filter(Boolean);
+    if (xs.length) check(xs);
+  }
+  ok(!bad && tried > 10000, `every list of items with overlapping separators reads back as written (${tried} tried, first bad ${JSON.stringify(bad)})`);
 }
 
 // 1.8.4 B10: a helper's report is the model's text: quoting the <private> tag in it does not hide it. The user's own prompt still does.
