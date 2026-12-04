@@ -2,7 +2,7 @@
 // off, project switched off, off period, forgotten exchange), each with its file absent, present and unreadable (a folder where
 // the file should be), the rule "unreadable means private", the tag patterns, the compaction note's wider check, and the pruning
 // of the two lists. Run: node privacy.test.mjs
-import fs, { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import fs, { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import assert from 'node:assert';
@@ -94,6 +94,18 @@ for (const [what, list, dirOf] of [['private conversation', QUIET, () => store('
     off({ session_id: 'last0000-dddd' });
     const kept = readFileSync(join(root, OFF), 'utf8').trim().split('\n');
     ok(kept.length === 10_001 && kept[0] === big[50] && kept.at(-1) === 'last0000', `.memory-off holds at most 10,000 before the new tag (got ${kept.length}, first ${kept[0]})`);
+  }
+  // The projects root's lock held by a live process for the whole wait: the tag is not saved, and off() says so (it throws, so the
+  // Stop records it) rather than answering false as for a tag that is not there.
+  {
+    const lock = join(root, '.lock'), before = readFileSync(join(root, OFF), 'utf8');
+    mkdirSync(lock); writeFileSync(join(lock, 'owner'), String(process.pid));
+    try {
+      assert.throws(() => off({ session_id: 'busy0000-ffff' }), /busy/);
+      checks++;
+      ok(readFileSync(join(root, OFF), 'utf8') === before, 'a busy projects lock writes nothing');
+    } finally { rmSync(lock, { recursive: true, force: true }); }
+    ok(off({ session_id: 'busy0000-ffff' }) === true && readFileSync(join(root, OFF), 'utf8').trim().split('\n').at(-1) === 'busy0000', 'with the lock free, the tag is marked');
   }
   // A list that will not read: off() throws, after writing nothing, so the Stop records it.
   const bad = tempDir('privacy-off-');

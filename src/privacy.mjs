@@ -133,14 +133,17 @@ function onDisk(root) {
 const OFF_NEW = 100, OFF_MOST = 10_000;
 export function off(input) {
   const root = projectsRoot(), s = tag(input.session_id || basename(String(input.transcript_path || ''), '.jsonl'));
-  return withLock(root, () => {
+  const done = withLock(root, () => {
     const r = hushed(root, s, true, OFF, (have) => {
       const live = onDisk(root);
       return have.filter((t, i) => !live || live.has(t) || i >= have.length - OFF_NEW).slice(-OFF_MOST);
     });
     if (r === null) throw unreadable(root, OFF);
     return r;
-  }) === true;
+  });
+  // null: the lock stayed busy and nothing was written. Said, as an unreadable list is, so the Stop records it.
+  if (done === null) throw new Error(`${join(root, OFF)} not written: the projects lock is busy`);
+  return done === true;
 }
 
 // The exchanges forget took out, `<key>\t<folder>/<session>\t<time>` a line
