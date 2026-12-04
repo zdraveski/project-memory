@@ -951,5 +951,30 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(cli.length === 1 && !('headless' in cli[0]), 'an interactive turn is not');
 }
 
+// 1.8.4 B13: a prompt the user typed that quotes the compaction-gate tag is an ask; the plugin's own wrapped Stop feedback is not.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const got = turns(text(u('fix the login bug'), a('Fixed it in auth.ts'),
+    u('Stop hook feedback: [project-memory: compaction gate] what does this message mean?'), a('It is the plugin asking me to save notes.'),
+    u('ok thanks, now run the tests'), a('Tests pass.')));
+  ok(got.map((x) => x.ask).join('|') === 'fix the login bug|Stop hook feedback: [project-memory: compaction gate] what does this message mean?|ok thanks, now run the tests' && got[1].did === 'It is the plugin asking me to save notes.',
+    `a typed question that quotes the tag is kept with its answer (got ${JSON.stringify(got.map((x) => [x.ask, x.did]))})`);
+  const wrapped = turns(text(u('fix the login bug'), a('Fixed it in auth.ts'),
+    u('Stop hook feedback:\n[project-memory: compaction gate] Context is at 86% of the compaction window: this session compacts within a turn or two.'), a('Memory updated.')));
+  ok(wrapped.length === 1 && wrapped[0].did === 'Fixed it in auth.ts' && !/compaction gate/.test(wrapped[0].ask), `the plugin's own wrapped feedback is still no ask, its answer no part of the turn (got ${JSON.stringify(wrapped)})`);
+}
+
+// 1.8.4 B14: a bare secret typed as a message queued while Claude works is redacted, as the same answer typed after a reply is.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const PW = 'Hx7#qLp2vR!9', Q = 'What is the database password? Please paste it.';
+  const typed = turns(text(a(Q), u(PW), a('Thanks.')));
+  ok(typed.length === 1 && typed[0].ask === '[redacted]', `control: a typed answer is redacted (got ${JSON.stringify(typed.map((x) => x.ask))})`);
+  const mid = turns(text(u('start'), a([txt(Q), use('t1', 'Bash', { command: 'echo hi' })], 'tool_use'), queued(PW), a('Got it.')));
+  ok(mid.at(-1).ask === '[redacted]' && !JSON.stringify(mid).includes(PW), `the same answer queued meanwhile is redacted (got ${JSON.stringify(mid.map((x) => x.ask))})`);
+  const plain = turns(text(u('start'), a([txt('Working.'), use('t2', 'Bash', { command: 'echo hi' })], 'tool_use'), queued('also run the lint'), a('Will do.')));
+  ok(plain.at(-1).ask === 'also run the lint', 'an ordinary queued message is kept as typed');
+}
+
 rmSync(home, { recursive: true, force: true });
 console.log(`transcript.test.mjs: ${checks} checks passed`);

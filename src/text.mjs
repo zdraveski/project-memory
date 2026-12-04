@@ -45,6 +45,12 @@ export const clip = (s, n) => {
   if (k !== null) { if ((clippedSize += k.length) > 8e6) { clipped.clear(); clippedSize = k.length; } clipped.set(k, out); }
   return out;
 };
+// clip for exact text (a path, a command): a line break (and the blanks round it) is made one blank, a run of blanks stays as typed. Text a secret rule
+// changes, or past n, goes through clip whole, as before: the redaction reads blanks squeezed, so it is never judged on other text.
+export const keep = (s, n) => {
+  const one = defuse(s.split(/[\r\n\u2028\u2029\u0085]+/).map((l) => l.trim()).filter(Boolean).join(' ')).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD').trim();
+  return one.length <= n && clip(s, Infinity) === one.replace(/\s+/g, ' ') ? one : clip(s, n);
+};
 const cut = (s, n, extra = 0) => {
   // Redacted before the blanks are squeezed and after. After only, a bare flag that ends a line took the next line's keyword as its value,
   // and that line's own secret was kept whole (F23, R59); before only, a secret after two blanks or a tab was redacted only when the entry

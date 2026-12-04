@@ -3998,8 +3998,11 @@ process.exit(s.code || 0);
   // text(): a record with no message, a message with no content, a null block among the blocks.
   ok(text(null) === '' && text({}) === '' && text({ message: null }) === '' && text({ message: { content: 5 } }) === '', 'text() of a record with no words is empty');
   ok(text({ message: { content: [null, { type: 'image' }, P('a'), P('b')] } }) === 'a b', 'text() joins the text blocks only, and a null block is no block');
-  // The nudge tag is looked for in the first 200 characters only: whole inside them, it is a nudge; ending at the 201st, it is not.
-  ok(asked({}, 'x'.repeat(200 - NUDGE_TAG.length) + NUDGE_TAG) === false && asked({}, 'x'.repeat(201 - NUDGE_TAG.length) + NUDGE_TAG) === true, 'a nudge tag ending at the 200th character marks the record, one ending at the 201st does not');
+  // The nudge tag is looked for in the first 200 characters only: whole inside them, with the nudge's own sentence after it, it is a nudge; ending at the 201st, it is not.
+  // 1.8.4 B13: a tag with something else before it and no such sentence after it is a person's quote, and an ask.
+  const gate = ' Context is at 86% of the compaction window.';
+  ok(asked({}, 'x'.repeat(200 - NUDGE_TAG.length) + NUDGE_TAG + gate) === false && asked({}, 'x'.repeat(201 - NUDGE_TAG.length) + NUDGE_TAG + gate) === true, 'a nudge tag ending at the 200th character marks the record, one ending at the 201st does not');
+  ok(asked({}, 'Stop hook feedback: ' + NUDGE_TAG + ' what does this mean?') === true && asked({}, 'Stop hook feedback: ' + NUDGE_TAG + gate) === false && asked({}, NUDGE_TAG + ' go') === false, 'a typed question that quotes the tag is an ask; the wrapped nudge and a bare tag are not');
   // A slash command's record: its name, its arguments; none when the name is missing, too long or holds a tag.
   const cmd = (s) => prompt(U([P(s)]), s);
   ok(cmd('<command-name>/foo</command-name><command-args> a b </command-args>') === '/foo a b' && cmd('<command-name>bar</command-name>') === '/bar', 'a slash command reads as its name and arguments');
@@ -4231,7 +4234,7 @@ process.exit(s.code || 0);
   {
     const r = { type: 'user' };
     ok(asked(r, 'x'.repeat(168) + NUDGE_TAG) === true, 'a tag past 200 chars is an ordinary ask');
-    ok(asked(r, 'x'.repeat(167) + NUDGE_TAG) === false, 'a tag ending at 200 is a nudge');
+    ok(asked(r, 'x'.repeat(167) + NUDGE_TAG + ' Context is at 86% of the compaction window.') === false, 'a tag ending at 200, with the nudge sentence after it, is a nudge (1.8.4 B13: a quote without it is an ask)');
   }
   {
     ok(FORGETS.test('node memory.mjs search x') === false, 'a search is not a forget');
