@@ -182,6 +182,9 @@ const rmFile = (p) => rmSync(p, { recursive: true, force: true });
   ok(R.failures(d).length === 2 && R.notes(d).length === 1 && R.notes(d)[0].endsWith(': crlf'), 'CRLF line ends split, and a BOM is stripped for the briefing');
   writeFileSync(j, 'not json\n');
   ok(R.notes(d).length === 0, 'bad JSON: nothing said');
+  // X-UC7: one bad line does not hide the older records after it.
+  writeFileSync(j, `not json\nnull\n${JSON.stringify({ at, error: 'older' })}\n`);
+  ok(R.notes(d).length === 1 && R.notes(d)[0].endsWith(': older'), 'a bad line hides no older record after it');
   rmFile(j);
   // A journal folder that takes nothing: a live failure is kept beside the projects, a backfill's is not.
   const e = fresh('jf2'), ename = e.split(/[\\/]/).at(-2), easide = join(root, `${R.JOURNAL_FAILED}${ename}`);
