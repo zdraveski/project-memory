@@ -11,8 +11,8 @@ import { redact } from './secrets.mjs';
 import { readCounters, topOf } from './lessons.mjs';
 import { isHelper } from './recall.mjs';
 
-// The plugin's own files in a store: not notes, and no note's rules apply to them.
-const OWN = ['handoff.md', 'journal.md'], RESERVED = ['MEMORY.md', ARCHIVE, 'handoff.md'];
+// The plugin's own files in a store: not notes, and no note's rules apply to them. Matched by foldCase, as the write barrier does: case-blind on Windows and macOS, exact on Linux, where Journal.md is an ordinary note.
+const OWN = ['handoff.md', 'journal.md'], RESERVED = ['MEMORY.md', ARCHIVE, ...OWN];
 // A folder named like a note reads as empty on Windows and throws elsewhere: it is no file, and holds no text, on every platform.
 const isFile = (p) => { try { return statSync(p).isFile(); } catch { return false; } };
 const text = (p) => { try { return isFile(p) ? readFileSync(p, 'utf8').replace(/^﻿/, '') : ''; } catch { return ''; } };
@@ -63,7 +63,7 @@ export function structure(dir, { errorIds = null, shared = [], all = false } = {
   const out = [], count = new Map(), add = (code, level, t) => { const c = (count.get(code)?.k ?? 0) + 1; count.set(code, { level, k: c }); if (c <= PER_CODE) out.push({ code, level, text: t }); };
   let listed; try { listed = readdirSync(dir); } catch { return out; }
   for (const t of clashes(listed.filter((n) => /\.md$/i.test(n)))) add('N04', 'PROBLEM', t);
-  const notes = notesOf(dir, { write: false }).filter((x) => !OWN.includes(x.file));
+  const notes = notesOf(dir, { write: false }).filter((x) => !OWN.includes(foldCase(x.file)));
   const opens = opener(dir, listed), has = new Set(listed.filter((n) => isFile(join(dir, n))));
   const indexed = new Set(), bare = [];
   // N01 and N11 are also found by tiering (.health); shown here with their codes.
@@ -228,7 +228,7 @@ export function audit(dir, { entries } = {}) {
   let listed; try { listed = readdirSync(dir).sort(); } catch { add('A00', 'note', `${dir} could not be read, so it was not checked`); return done(); }
   for (const f of listed) {
     const p = join(dir, f);
-    if (!/\.md$/i.test(f) || OWN.includes(f.toLowerCase()) || !isFile(p)) continue;
+    if (!/\.md$/i.test(f) || OWN.includes(foldCase(f)) || !isFile(p)) continue;
     tally.notes++;
     // The name is printed redacted: a secret in a file name must not come back through the audit. One with hidden characters is not printed at all.
     const hidden = findings(f.replace(/[\r\n\t]/g, '\x01'), '').some((x) => x.code === 'A02'), shown = hidden ? '<name with hidden characters>' : redact(f);
