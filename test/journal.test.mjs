@@ -1865,7 +1865,7 @@ const NOW = Math.floor(Date.now() / 1000) * 1000;
 // An exchange longer than a segment is read in several, rebuilt from what the earlier ones held: a private message queued meanwhile
 // (or a nudge's memory update) still freezes the answer, so the reply to it is not journaled (F17, R40).
 for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.stringify({ type: 'attachment', timestamp: '2026-09-01T10:00:40Z', attachment: { type: 'queued_command', prompt: '<private>ZQXSEG</private>' } }), 'p'],
-  ['a nudge', (id, r) => rec('user', id, '2026-09-01T10:00:40Z', `${NUDGE_TAG} update the memory`, r) + '\n' + JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'memory updated' }], stop_reason: 'end_turn' } }), 'q']]) {
+  ['a nudge', (id, r) => rec('user', id, '2026-09-01T10:00:40Z', `${NUDGE_TAG} Context is at 90% of the compaction window: update the memory`, r) + '\n' + JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'memory updated' }], stop_reason: 'end_turn' } }), 'q']]) {
   const [r, d] = repo(`segfreeze${c}`), S = sid(c), p = join(projects, slug(r), `${S}.jsonl`);
   const head = [rec('user', S, '2026-09-01T10:00:00Z', 'the question', r), rec('assistant', S, '2026-09-01T10:00:30Z', 'public answer', r), freeze(S, r),
     JSON.stringify({ type: 'attachment', attachment: { type: 'hook_success', content: 'F'.repeat(20_000) } })].join('\n') + '\n';

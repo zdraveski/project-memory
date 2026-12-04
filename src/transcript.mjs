@@ -177,11 +177,11 @@ export const text = (r) => {
 // Claude Code may hand a Stop reason back wrapped ("Stop hook feedback: ..."),
 // and no real nudge record survives to show which: look near the start, not
 // only at it. `typed`: the text of a user record, which a person can have typed with
-// the tag quoted in a question: then the tag must open it, or the nudge's own sentence
+// the tag quoted or opening a question: then the text must be the bare tag, or the nudge's own sentence
 // (compact-gate.mjs, "Context is at N% ...") must follow it.
 const nudged = (s, typed = false) => NUDGE_TAGS.some((n) => {
   const i = s.slice(0, 200).indexOf(n);
-  return i !== -1 && (!typed || !s.slice(0, i).trim() || /^\s*Context is at \d+%/.test(s.slice(i + n.length, i + n.length + 40)));
+  return i !== -1 && (!typed || s.trim() === n || /^\s*Context is at \d+%/.test(s.slice(i + n.length, i + n.length + 40)));
 });
 
 // A user record can also be a tool result, a slash-command echo, or something

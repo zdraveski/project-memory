@@ -88,7 +88,7 @@ const FIXTURES = {
     a('after the task'),
     u('second ask'),
     a('second reply'),
-    u('[SYSTEM: compaction gate] save again'),
+    u('[SYSTEM: compaction gate] Context is at 90% of the compaction window: save again'),
     a('saved again'),
   ],
   // What the harness adds: none of it is an ask.
@@ -962,6 +962,16 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   const wrapped = turns(text(u('fix the login bug'), a('Fixed it in auth.ts'),
     u('Stop hook feedback:\n[project-memory: compaction gate] Context is at 86% of the compaction window: this session compacts within a turn or two.'), a('Memory updated.')));
   ok(wrapped.length === 1 && wrapped[0].did === 'Fixed it in auth.ts' && !/compaction gate/.test(wrapped[0].ask), `the plugin's own wrapped feedback is still no ask, its answer no part of the turn (got ${JSON.stringify(wrapped)})`);
+  // Release review r1: a typed prompt that BEGINS with the tag and asks something is an ask too; the bare tag and the tag with the nudge's own sentence are nudges.
+  for (const tag of ['[project-memory: compaction gate]', '[SYSTEM: compaction gate]']) {
+    // (A prompt that starts with `[SYSTEM:` is no ask whatever follows: asked() reads it so, since 1.3.2 B4.)
+    const q = turns(text(u('fix the login bug'), a('Fixed it in auth.ts'), u(`${tag} what is this?`), a('It is the plugin asking me to save notes.')));
+    if (tag.startsWith('[project-memory')) ok(q.length === 2 && q[1].ask === `${tag} what is this?` && q[1].did === 'It is the plugin asking me to save notes.', `a typed prompt that begins with ${tag} is an ask (got ${JSON.stringify(q.map((x) => [x.ask, x.did]))})`);
+    for (const nudge of [tag, `  ${tag}\n`, `${tag} Context is at 90% of the compaction window.`]) {
+      const n = turns(text(u('fix the login bug'), a('Fixed it in auth.ts'), u(nudge), a('Memory updated.')));
+      ok(n.length === 1 && n[0].did === 'Fixed it in auth.ts', `${JSON.stringify(nudge)} is a nudge, no ask (got ${JSON.stringify(n.map((x) => [x.ask, x.did]))})`);
+    }
+  }
 }
 
 // 1.8.4 B14: a bare secret typed as a message queued while Claude works is redacted, as the same answer typed after a reply is.
