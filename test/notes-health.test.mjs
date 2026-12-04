@@ -82,6 +82,20 @@ ok(codes(store([A, B], { files: { 'handoff.md': 'no front matter here', 'journal
   writeFileSync(join(d, 'Handoff.md'), 'x');
   const f = structure(d);
   ok(f.some((x) => x.code === 'N04' && x.level === 'PROBLEM' && /^Handoff\.md is named like handoff\.md/.test(x.text)), `N04 from the disk is a PROBLEM (got ${JSON.stringify(f)})`);
+  // journal.md is reserved like handoff.md: its own name is fine, another case is named like it. The barrier and the audit exempt the
+  // name case-blind on Windows and macOS, case-exact on Linux (foldCase), where Journal.md is an ordinary note.
+  ok(clashes(['journal.md']).length === 0, 'journal.md by its own name is fine');
+  ok(clashes(['Journal.md']).join() === 'Journal.md is named like journal.md, a file the plugin keeps: rename it', 'Journal.md is named like journal.md');
+  ok(clashes(['JOURNAL.md', 'x.md']).length === 1, 'JOURNAL.md is named like journal.md');
+  const j = store([A]); writeFileSync(join(j, 'Journal.md'), 'x');
+  const fj = structure(j);
+  ok(fj.some((x) => x.code === 'N04' && /^Journal\.md is named like journal\.md/.test(x.text)), `N04 for Journal.md on disk (got ${JSON.stringify(fj)})`);
+  // Linux: an ordinary note, so it is judged like one (no front matter). Windows and macOS: the plugin's own file, no note rules.
+  ok(fj.some((x) => x.code === 'N05' && /^Journal\.md /.test(x.text)) === (foldCase('Journal.md') === 'Journal.md'), `Journal.md is a note only where the barrier says so (got ${JSON.stringify(fj)})`);
+  const h = store([A]); writeFileSync(join(h, 'Handoff.md'), 'x');
+  ok(structure(h).some((x) => x.code === 'N05' && /^Handoff\.md /.test(x.text)) === (foldCase('Handoff.md') === 'Handoff.md'), 'Handoff.md follows the same rule');
+  const own = store([A]); writeFileSync(join(own, 'journal.md'), 'x'); writeFileSync(join(own, 'handoff.md'), 'x');
+  ok(structure(own).length === 0, `journal.md and handoff.md by their own names: no finding (got ${JSON.stringify(structure(own))})`);
 }
 // N05: no front matter, or never closed
 {
