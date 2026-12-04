@@ -146,11 +146,16 @@ function folderOf(path) {
   const root = projectsRoot(), start = `${s.slice(0, CC_NAME)}-`;
   try {
     if (existsSync(join(root, s))) return s;
-    const found = readdirSync(root).filter((d) => d.startsWith(start) && readdirSync(join(root, d)).some((f) => {
-      if (!f.endsWith('.jsonl')) return false;
-      const cwd = startCwd(join(root, d, f));
-      return cwd && slugOf(cwd) === s;
-    }));
+    const found = readdirSync(root).filter((d) => d.startsWith(start) && (() => {
+      // A stray file, or a folder that cannot be listed, is no match: it must not end the search for the others.
+      try {
+        return readdirSync(join(root, d)).some((f) => {
+          if (!f.endsWith('.jsonl')) return false;
+          const cwd = startCwd(join(root, d, f));
+          return cwd && slugOf(cwd) === s;
+        });
+      } catch { return false; }
+    })());
     if (found.length === 1) return found[0];
   } catch {}
   return s;
@@ -337,6 +342,7 @@ const folding = new Map();
 function diskFolds() {
   const root = projectsRoot();
   if (!folding.has(root)) {
+    folding.set(root, null);   // "cannot tell" is an answer too: kept, so the folder is not listed again on every call
     try {
       for (const n of readdirSync(root)) {
         const o = n === n.toLowerCase() ? n.toUpperCase() : n.toLowerCase();

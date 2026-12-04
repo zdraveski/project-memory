@@ -88,6 +88,12 @@ for (const [q, text] of [['supply', 'add support for it'], ['really', 'the realm
 ok(hits('the supply chain', 'supply')[0][0] && hits('the supplies', 'supply')[0][0] && hits('a family', 'family')[0][0] && hits('a migration plan', 'migrating')[0][0], 'the word itself and long roots still match');
 // B33 does not cost -ure: failure(s) still finds fail, failed and failing
 ok(hits('the build failed', 'failures')[0][0] && hits('tests failing', 'failures')[0][0] && hits('a fail', 'failure')[0][0], 'failure finds fail, failed, failing');
+// and a 4-letter root cut from -ure(s) is no word start either: texture is not text-anything, posture not postgres, capture not caption,
+// feature not feather, closure not closet. (The root as a whole word stays a hit, as fail is for failure.)
+for (const [q, text] of [['texture', 'the textbook'], ['textures', 'a textual note'], ['posture', 'the postgres db'], ['capture', 'the caption'], ['feature', 'a feather'], ['closure', 'the closet']]) {
+  ok(!hits(text, q)[0][0], `${q} does not find "${text}"`);
+}
+ok(hits('a texture', 'texture')[0][0] && hits('two textures', 'texture')[0][0] && hits('the failure', 'failures')[0][0] && hits('two failures', 'failure')[0][0], 'the word and its ure/ures forms still match');
 // 1.8.6 (B32): a contraction is its words, not a word and a fragment
 for (const q of ["isn't", 'isn’t', "didn't", "doesn't", "we've", "you're", "they'll", 'we’ve', 'you’re', 'they’ll']) {
   ok(words(`the webhook ${q} firing`).join(' ') === 'webhook fir', `${q} adds no search word`);

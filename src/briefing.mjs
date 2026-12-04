@@ -15,7 +15,7 @@ import { OFF, PRIVATE, PRIVATE_SESSION, isOff, isQuiet, hushed, off, offLine, fo
 import { readHealth, MISSED, HELD } from './snapshot.mjs';
 import { tag, storeOf, projectsRoot, sharedStore, SHARED_BUDGET, local, POINTER, ARCHIVE, indexLines, emptyArchive, memoryOff, autoMemory } from './store.mjs';
 import { notes, edited, movedOnce, moved, movedText } from './run-records.mjs';
-import { START, render, parse, sectionOf, stalled } from './handoff-log.mjs';
+import { START, render, parse, sectionOf, stalled, SUBSTANTIAL } from './handoff-log.mjs';
 import { firstDay, rel } from './journal.mjs';
 import { byWords, sharesBlock, DEADLINE, doing, about, near } from './recall.mjs';
 import { readSession, sessionLine, sessionsOf, others as liveOthers, ACTIVE } from './sessions.mjs';
@@ -23,8 +23,7 @@ import { recover } from './compact-gate.mjs';
 import { lessonsOn, lessonsOff, readCounters, deadEnds, retiredLines, updateCounters } from './lessons.mjs';
 import { recurringLines } from './mistakes.mjs';
 
-// A session is substantial, and so may be "the last session", when it changed a file or had this many exchanges (G17).
-const SUBSTANTIAL = 3;
+// A session is substantial (handoff-log.mjs's SUBSTANTIAL), and so may be "the last session", when it changed a file or had that many exchanges (G17).
 
 // E2. The git line of a startup: the branch, how far it is from its remote, and the uncommitted files. The status is read first and the
 // diff's counts only when files are uncommitted, each held to 1.5 s by `run(args, { cwd, timeout })`, which gives git's output or throws.
@@ -196,7 +195,11 @@ async function print(input, { dry = false, run, info } = {}) {
     // The last session: a finished one (not this conversation, not one working now, after /clear not the conversation just
     // cleared, the newest transcript) and the newest of those that did real work, a file changed or SUBSTANTIAL exchanges: a
     // doctor run or a one-question session does not push it out (G17). With none that did, the newest finished one.
-    const clear = input.source === 'clear', skip = new Set([me, ...working.map((t) => t.s), ...elsewhere.map((o) => o.s), ...(clear && live[0] ? [live[0].s] : [])]);
+    // The cleared conversation is the one whose session file ends `end clear` (SessionEnd wrote it), the newest of those; with two windows
+    // the newest transcript may be the other window's. None says so: the newest transcript, as before (G13).
+    const clear = input.source === 'clear', ended = (t) => { const e = readSession(join(sessionsOf(dir), t.s))?.at(-1); return e?.kind === 'end' && e.rest === 'clear'; };
+    const cleared = clear ? live.find(ended) ?? live[0] : null;
+    const skip = new Set([me, ...working.map((t) => t.s), ...elsewhere.map((o) => o.s), ...(cleared ? [cleared.s] : [])]);
     const done = told.filter((t) => !skip.has(t.s));
     const real = (s) => { const e = done.filter((t) => t.s === s); return e.length >= SUBSTANTIAL || e.some((t) => t.changed); };
     const last = done.findLast((t) => real(t.s)) ?? done.at(-1);
