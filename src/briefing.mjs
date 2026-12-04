@@ -196,7 +196,11 @@ async function print(input, { dry = false, run, info } = {}) {
     // The last session: a finished one (not this conversation, not one working now, after /clear not the conversation just
     // cleared, the newest transcript) and the newest of those that did real work, a file changed or SUBSTANTIAL exchanges: a
     // doctor run or a one-question session does not push it out (G17). With none that did, the newest finished one.
-    const clear = input.source === 'clear', skip = new Set([me, ...working.map((t) => t.s), ...elsewhere.map((o) => o.s), ...(clear && live[0] ? [live[0].s] : [])]);
+    // The cleared conversation is the one whose session file ends `end clear` (SessionEnd wrote it), the newest of those; with two windows
+    // the newest transcript may be the other window's. None says so: the newest transcript, as before (G13).
+    const clear = input.source === 'clear', ended = (t) => { const e = readSession(join(sessionsOf(dir), t.s))?.at(-1); return e?.kind === 'end' && e.rest === 'clear'; };
+    const cleared = clear ? live.find(ended) ?? live[0] : null;
+    const skip = new Set([me, ...working.map((t) => t.s), ...elsewhere.map((o) => o.s), ...(cleared ? [cleared.s] : [])]);
     const done = told.filter((t) => !skip.has(t.s));
     const real = (s) => { const e = done.filter((t) => t.s === s); return e.length >= SUBSTANTIAL || e.some((t) => t.changed); };
     const last = done.findLast((t) => real(t.s)) ?? done.at(-1);

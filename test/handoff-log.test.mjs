@@ -252,7 +252,7 @@ const clearL = () => briefIn({ cwd: cwdL, session_id: 'gggggggg-7', source: 'cle
 // After /clear, the conversation just cleared is the newest transcript and the
 // last entry: neither is named, or the cleared ask comes back.
 writeFileSync(join(dirname(dirL), 'ffffffff-1.jsonl'), user('the cleared ask', { ts: nowIso(1) }) + '\n');
-ok(/Another session is working/.test(await startup()) && !/Another session|Last session here/.test(await clearL()), 'a /clear names neither the conversation it cleared nor its ask');
+{ const c = await clearL(); ok(/Another session is working/.test(await startup()) && !/Another session|[Ll]ast session here/.test(c) && !/the cleared ask|the old question/.test(c), 'a /clear names neither the conversation it cleared nor its ask'); }
 rmSync(join(dirname(dirL), 'ffffffff-1.jsonl'));
 // The newest entry is this conversation's own (a startup of a session that already has entries): the line names the last OTHER session (1.5.3 holes).
 writeFileSync(join(dirL, 'handoff.md'),
@@ -285,6 +285,20 @@ writeFileSync(join(dirname(dirL), 'ffffffff-1.jsonl'), user('the cleared ask', {
 { const g = await clearL();
   ok(/^Before the conversation just cleared, the last session here ended \S+ \S+ on: the work before/m.test(g) && /\*\*asked\*\*[^\n]*the work before/.test(g) && !/the cleared ask/.test(g), `after /clear the conversation before the cleared one is shown as earlier, the cleared ask is not (got ${g.slice(0, 500)})`); }
 rmSync(join(dirname(dirL), 'ffffffff-1.jsonl'));
+// G13 with two windows: B replied after A, so B's transcript is the newest. /clear in A cleared A's conversation, the one whose session file
+// ends `end clear` (SessionEnd wrote it), not the newest transcript: B is still named, A's cleared ask is not.
+{
+  const { sessionsOf, sessionLine } = await import('../src/sessions.mjs');
+  writeFileSync(join(dirL, 'handoff.md'), docL(entryL(3, 'ssssssss', 'the work before', 'src/a.mjs'), entryL(0.2, 'ffffffff', 'the cleared ask', 'src/b.mjs'), entryL(0.1, 'bbbbbbbb', 'the other window ask', 'src/c.mjs')));
+  const tA = join(dirname(dirL), 'ffffffff-1.jsonl'), tB = join(dirname(dirL), 'bbbbbbbb-1.jsonl'), hoursAgo = (h) => new Date(Date.now() - h * 3600e3);
+  writeFileSync(tA, user('the cleared ask', { ts: nowIso(180) }) + '\n'); writeFileSync(tB, user('the other window ask', { ts: nowIso(60) }) + '\n');
+  utimesSync(tA, hoursAgo(3), hoursAgo(3)); utimesSync(tB, hoursAgo(1), hoursAgo(1));   // both idle (past ACTIVE); B the newer
+  mkdirSync(sessionsOf(dirL), { recursive: true });
+  writeFileSync(join(sessionsOf(dirL), 'ffffffff'), sessionLine('file', 'src/b.mjs') + sessionLine('end', 'clear'));
+  const g = await clearL();
+  ok(!/the cleared ask/.test(g) && /^Before the conversation just cleared, the last session here ended \S+ \S+ on: the other window ask/m.test(g), `a /clear in one window shows the other window's session, not the ask it cleared (got ${g.slice(0, 500)})`);
+  rmSync(join(sessionsOf(dirL), 'ffffffff')); rmSync(tA); rmSync(tB);
+}
 writeFileSync(join(dirL, '.health'), 'over budget: 9000B > 7000B\n');
 writeFileSync(join(home, '.claude', 'projects', '.snapshot-health'), JSON.stringify({ lastOk: '2026-10-01T00:00:00Z', failures: 3, error: 'git not found' }));
 mkdirSync(join(dirL, 'journal'), { recursive: true });
