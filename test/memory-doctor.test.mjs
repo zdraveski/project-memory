@@ -2189,6 +2189,7 @@ After the log: narwhalqq stays.
     process.chdir(outside);
     const fromOut = await run(['status', '--store', mine]);
     ok(!/S02|no longer exists/.test(fromOut.stdout), `--store a project, run from a non-repo folder: no S02 (got ${s02(fromOut)})`);
+    ok(/stale check skipped: no repository/.test(fromOut.stdout) && !/another project.s store/.test(fromOut.stdout), "run from a non-repo folder, the skip says no repository");
   } finally { process.chdir(cwd0); }
   rmSync(join(root, 'C--other-project'), { recursive: true });
 }

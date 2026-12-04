@@ -457,7 +457,7 @@ function sessionStore() {
 // The repository the stale check reads for a store: the cwd's own, when the store is the one the cwd's repository belongs to (storeOf of the
 // cwd is the repository's store at every depth, the main repository's for a worktree: a worktree run with --store of it is checked against
 // this worktree, 1.7.1 audit item 6). Any other store holds another project's paths: { skip } says why, and the check is skipped (1.8.2 S6).
-function repoOf(dir) { return same(dir, storeOf({ cwd: process.cwd() })) ? workRoot(process.cwd()) : { skip: "another project's store" }; }
+function repoOf(dir) { const root = workRoot(process.cwd()); return !root ? null : same(dir, storeOf({ cwd: process.cwd() })) ? root : { skip: "another project's store" }; }
 // The store of the folder this runs in (or the nearest folder above it with one).
 function cwdStore() {
   for (let d = process.cwd(); ; d = dirname(d)) {
