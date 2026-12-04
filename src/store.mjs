@@ -88,7 +88,9 @@ export const keyed = (text, n) => {
   const f = join(projectsRoot(), '.hash-salt');
   let salt = ''; try { salt = readFileSync(f, 'utf8'); } catch {}
   if (salt.length < 32) { salt = randomBytes(32).toString('hex'); try { mkdirSync(projectsRoot(), { recursive: true, mode: 0o700 }); writeFileSync(f, salt, { mode: 0o600, flag: 'wx' }); } catch {
-    let there = ''; try { there = readFileSync(f, 'utf8'); } catch {}
+    // A file another session made and has not written yet reads empty: wait for it (5 reads, 10 ms apart) before taking it for a
+    // cut-short one, so the first writer's salt is the one kept.
+    let there = ''; for (let i = 0; i < 5 && there.length < 32; i++) { if (i) sleep(10); try { there = readFileSync(f, 'utf8'); } catch {} }
     // 'wx' never repairs an empty or cut-short file (a crash between create and write): replace it, atomically.
     if (there.length >= 32) salt = there;
     else { const tmp = `${f}.tmp${process.pid}`; try { writeFileSync(tmp, salt, { mode: 0o600 }); renameSync(tmp, f); } catch { try { unlinkSync(tmp); } catch {} } }

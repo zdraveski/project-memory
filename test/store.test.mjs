@@ -919,6 +919,17 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join(''), PW = [
     rmSync(f); mkdirSync(f);
     ok(keyed('x', 16).length === 16 && !readdirSync(dirname(f)).some((n) => n.startsWith('.hash-salt.tmp')), 'a failed salt repair leaves no temp file');
     rmdirSync(f);
+    // Another session has made the file and not written it yet (empty when we read it): it is that session's salt once
+    // written, never replaced by ours. The other session's write lands during our second read of the file.
+    const theirs = 's'.repeat(64), read = fs.readFileSync;
+    let reads = 0;
+    writeFileSync(f, '');
+    fs.readFileSync = (p, ...r) => { const got = read(p, ...r); if (p === f && ++reads === 2) writeFileSync(f, theirs); return got; };
+    syncBuiltinESMExports();
+    try { var mine = keyed('x', 16); } finally { fs.readFileSync = read; syncBuiltinESMExports(); }
+    ok(mine === hmac(theirs, 'x', 16) && readFileSync(f, 'utf8') === theirs, 'a salt file another session is still writing is waited for, not written over');
+    rmSync(f);
+    ok(keyed('x', 16) === hmac(readFileSync(f, 'utf8'), 'x', 16) && readFileSync(f, 'utf8').length === 64, 'with no salt file, the first fingerprint still makes it');
   } finally { if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = was; }
 }
 
