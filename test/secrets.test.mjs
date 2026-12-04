@@ -1058,4 +1058,60 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   }
 }
 
+// 1.8.2 release review (rr-secrets): findings 1, 2, 3, 5, 6, 8, 9, 10.
+{
+  const V = 'Hunt3r!x9q', tok = 'AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw', id = '123456789';
+  const cuts = (list, leak, why) => { for (const t of list) { ok(!leak.test(redact(t)) && /\[redacted\]/.test(redact(t)), `${why} is redacted: ${JSON.stringify(t)}`); ok(holdsSecret(t), `${why} is a secret: ${JSON.stringify(t)}`); } };
+  const stays = (list, why) => { for (const t of list) ok(redact(t) === t && !holdsSecret(t), `${why} stays: ${JSON.stringify(t)}`); };
+
+  // Lead review: a bank card's chip-and-PIN is no hardware pin.
+  cuts(['chip and PIN number 4821', 'my card chip pin code: 4821', 'board pin code 4821'], /4821/, 'a card PIN after chip or board');
+  // 1: a Telegram token inside the Bot API URL (after `bot`).
+  cuts([`https://api.telegram.org/bot${id}:${tok}/sendMessage`, `TELEGRAM_URL=https://api.telegram.org/bot${id}:${tok}/getMe`, `fetch("https://api.telegram.org/bot${id}:${tok}/sendMessage")`,
+    `https://api.telegram.org/file/bot${id}:${tok}/x.jpg`, `bot${id}:${tok}`], new RegExp(tok), 'a Telegram token in a Bot API URL');
+  stays([`x${id}:${tok}`, '12:30', 'bot12:30', '2026-12-04T10:45:12', `bot${id}:short`], 'Telegram neighbour (round 2)');
+
+  // 2: `pass is/was X` and `... pass X`: a measure, a complexity, a version, a digest, a package is prose.
+  stays(['The cold pass was 1500ms, the warm pass 200ms.', 'first pass is O(n^2)', 'my pass was 10000ms', 'this pass is v1.2.3-rc1', 'the pass is sha256:abc123', 'the pass is 2.5GiB', 'my pass is 90%',
+    'All checks pass v1.8.2!', 'e2e tests pass @types/node@22', 'make it pass foo@1.2!', 'all checks pass v1.8.2?'], 'pass prose');
+  cuts([`wifi pass is ${V}`, 'my pass was 15ms!Hunt3r', 'user bob pass Hunter2!', 'make it pass Pa55w0rd!x', 'root pass admin@2024!', 'the pass is 10s!Pa55w0rd'], /Hunt3r!x9q|Hunt3r$|Hunter2!|Pa55w0rd|admin@2024|10s!/, 'a pass with a secret');
+
+  // 3: a version or a GPIO name after "pin" is no PIN; digits only still is.
+  stays(['The python pin was updated to 3.12.1', 'node pin changed to 22.11.0', 'updated the pin to 3.12.1', 'Pin changed to v2.0.1 after the CVE.', 'the version pin set to 1.4.2', 'pin was changed to GPIO17', 'LED pin set to GPIO2'], 'a pin change that is no PIN');
+  cuts(['pin changed to 4821', 'set the pin to 4821', 'updated the pin to 482193', 'The PIN was changed to 0937.'], /\b(?:4821|482193|0937)\b/, 'a PIN change');
+
+  // 5: pincode / pinnumber, glued, as the label of a change.
+  cuts(['pincode changed to 4821', 'pincode was changed to 482193', 'pinnumber reset to 4821', 'PINcode changed to 4821', 'pin_code changed to 4821'], /\b(?:4821|482193)\b/, 'a glued PIN code change');
+
+  // 6: close variants of a password change and a bare pass.
+  cuts(['password has changed to Hunt3r!x9q', "password's been changed to Hunt3r!x9q", 'changed my password to: Hunt3r!x9q', 'password changed: Hunt3r!x9q', 'reset the password for bob to Hunt3r!x9q',
+    'password for bob was changed to Hunt3r!x9q', 'wifi_pass is Hunt3r!x9q', 'wifi-pass is Hunt3r!x9q', 'the wifi pass is: Hunt3r!x9q', 'user bob, pass Hunt3r!x9q'], /Hunt3r!x9q/, 'a password variant');
+  for (const t of ['changed my password from OldP@ss1! to Hunt3r!x9q', 'I changed my password from Old-Pa55! to Hunt3r!x9q']) {
+    ok(!/Hunt3r!x9q|OldP@ss1|Old-Pa55/.test(redact(t)) && /\[redacted\]/.test(redact(t)), `both passwords of a change are redacted: ${JSON.stringify(t)}`);
+    ok(holdsSecret(t), `both passwords of a change are a secret: ${JSON.stringify(t)}`);
+  }
+  stays(['password has changed to a new one', 'password changed: yes', 'password reset: done', 'changed my password from the old one to a new one', 'reset the password for bob to default', 'changed the password from admin to hunter', 'wifi_pass is great',
+    'my_pass is v2.0.1', 'bypass is Hunt3r!x9q', 'pass-through is Hunt3r!x9q'], 'a password variant neighbour');
+
+  // 8: a postal pincode or a hardware pin number is no PIN; a bare 6-digit `Pincode: 110001` is the spec's `pincode: 482193` and stays cut (a leaked PIN costs more than a held note).
+  stays(['delivery pincode is 560034', 'pincode 560001 Bangalore', 'GPIO pin number 1000 is reserved', 'pin_number=1024 in config.h', 'the postal pin code is 110001', 'shipping PIN code: 400001', 'Arduino pin number 1000'], 'a postal or hardware pin number');
+  cuts(['pincode: 482193', 'Pincode: 110001', 'delivery PIN code: 4821', 'my pincode is 560034', 'pin number 4821 Bangalore'], /\b(?:482193|110001|4821|560034)\b/, 'a PIN code or number');
+
+  // 9: `no`, `no.`, `num`, `#` forms and a colon after is.
+  cuts(['PIN no: 4821', 'PIN no. 4821', 'pin num 4821', 'PIN #: 4821', 'my PIN code is: 4821', 'PIN No: 482193', 'pin num: 4821'], /\b(?:4821|482193)\b/, 'a PIN no/num/#');
+  stays(['pin no: none', 'pin num 5', 'pin no 2024-05-01', 'PIN # is required', 'pin no. 123456789', 'the pin no longer works', 'pin num 4821x'], 'PIN no/num neighbour');
+
+  // 10: `pwd` after a name, and a bare lowercase `pw` with a digit and a symbol.
+  cuts(['root pwd Hunt3r!x9q', 'user admin pwd Hunt3r!x9q', 'pw Hunt3r!x9q', 'the pw Hunt3r!x9q'], /Hunt3r!x9q/, 'a pwd or pw');
+  stays(['pw Hunter2', 'pw reset', 'pw 3 args', 'pwd /tmp/x1', 'the pwd command', 'root pwd reset', 'pw v1.2.3'], 'pwd/pw neighbour');
+
+  // linear on hostile lines
+  let uniq = 0;
+  const timeOf = (h) => { const r = []; for (let i = 0; i < 3; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, r.sort((x, y) => x - y)[1]); };
+  for (const unit of ['pincode changed to ', "password's been ", 'password has changed ', 'password for bob ', 'changed my password from a ', 'changed my password from a to ', 'a, pwd ', 'a pw ', 'pw ', 'wifi_pass is: ', 'pin no. ', 'pin # ', 'pin no: ', 'delivery pincode is ', 'bot', 'bot123456789:' + 'A1'.repeat(17), 'a pass is 1500', 'pass is O(', 'x pass @a/b@']) {
+    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
+  }
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
