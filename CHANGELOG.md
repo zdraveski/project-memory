@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.8.5 (2026-12-04)
+
 ## 1.8.4 (2026-12-04)
 
 A bug-fix release for privacy and for what gets read back: more ways of typing a password are cut, the off switch and private conversations hold in edge cases, and journal entries, handoff lines and failure records read back as they were written.
