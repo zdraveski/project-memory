@@ -12,7 +12,7 @@ A bug-fix release for the startup briefing and for search: the briefing names th
 - **A project idle more than 30 days still gets its last-session line** (G09); the line carries the date.
 - **The shared lessons are no longer pushed off the end by the last exchanges** (B16).
 - **The briefing says how many earlier exchanges it left out** (G29), at startup and after a compaction (G06), and how to find them with `search --conversation`.
-- **A missing or broken timing file no longer stops the briefing** (B18), and `PROJECT_MEMORY_BRIEFING=0` writes no timing line (B19).
+- **`PROJECT_MEMORY_BRIEFING=0` writes no timing line** (B19), so doctor's briefing timings are not skewed; a missing or broken timing file is reported in the briefing's failure line, as the code comment now says (B18).
 
 ### Search and pointers
 
