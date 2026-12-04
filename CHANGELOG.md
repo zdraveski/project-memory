@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.8.3 (2026-12-04)
+
 ## 1.8.2 (2026-12-04)
 
 A bug-fix release for the note checks: a common health-check command is no longer taken for an order to run downloaded code, more ways of writing a password, PIN or token are caught, without refusing ordinary tables, design tokens and settings, and turning memory off is never silently lost.
