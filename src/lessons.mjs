@@ -43,8 +43,7 @@ export function updateCounters(store, edit) {
       try { if (JSON.parse(raw(file).replace(/^﻿/, ''))?.v > 1) return false; } catch {}
       const gone = (name) => { const sh = name.startsWith('_shared/'); return sh && sharedStore() === store ? true : !existsSync(join(sh ? sharedStore() : store, sh ? name.slice(8) : name)); };
       for (const name of Object.keys(c.notes)) if (!name.startsWith('cochange:') && gone(name)) delete c.notes[name];
-      return replaceIfUnchanged(file, raw(file), `${JSON.stringify(c)}
-`) === true;
+      return replaceIfUnchanged(file, raw(file), `${JSON.stringify(c)}\n`) === true;
     }) ?? false;
   } catch { return false; }
 }
@@ -66,7 +65,7 @@ export function retiredLines(store, opts) {
   const { notes } = readCounters(store), due = Object.entries(notes).filter(([, c]) => c?.retired && !c.told);
   if (!due.length) return { names: [], lines: [] };
   const alive = new Map([[store, ''], [sharedStore(), '_shared/']].flatMap(([d, pre]) => (d === store && pre ? [] : notesOf(d, opts).filter((x) => x.l?.lesson && !x.l.lesson.hidden).map((x) => [`${pre}${x.file}`, [x.l.lesson, x.r?.rule]]))));
-  const told = due.filter(([name, c]) => name.startsWith('cochange:') || (alive.has(name) && (c.rev === undefined || c.rev === revOf(...alive.get(name)))));
+  const told = due.filter(([name, c]) => name.startsWith('cochange:') || (alive.has(name) && isRetired(c, ...alive.get(name))));
   return { names: told.map(([name]) => name), lines: told.map(([name, c]) => `project-memory: the lesson ${name} is no longer shown (shown ${c.shown || 0}, broken ${c.broken || 0}). Fix the note or add resolved-by: to it. See: memory skill, lessons`) };
 }
 

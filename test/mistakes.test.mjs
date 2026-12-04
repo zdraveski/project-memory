@@ -333,6 +333,11 @@ eq(targetOf('poetry run mypy .'), 'mypy', 'B23: poetry run mypy');
 eq(targetOf('timeout 60 npm test'), 'npm test', 'B23: timeout N npm test');
 eq(targetOf('timeout -s KILL 60 npm run build'), 'npm run build', 'B23: timeout -s SIG N cmd');
 eq(targetOf('uv sync'), 'uv', 'B23: uv alone, no run, stays uv');
+// release review: Windows' timeout (a pause, `/t 5`) and a bare timeout are no wrapper: only a number or an option comes next in GNU's
+eq(targetOf('timeout /t 5'), 'timeout', 'B23: Windows timeout /t 5 stays timeout');
+eq(targetOf('timeout 5'), 'timeout', 'B23: timeout N alone stays timeout');
+eq(targetOf('timeout 5s npm test'), 'npm test', 'B23: a duration with a suffix');
+eq(targetOf('timeout --foreground 60 npm test'), 'npm test', 'B23: timeout --option N cmd');
 ok(claimed('All tests pass.', ['uv run pytest → failed: FAILED x']) !== null, 'B23: claim over a failed uv run pytest');
 ok(claimed('All tests pass.', ['timeout 300 npm test → failed: npm ERR! Test failed']) !== null, 'B23: claim over a failed timeout npm test');
 

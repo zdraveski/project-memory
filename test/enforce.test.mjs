@@ -559,14 +559,19 @@ ok(familyOf('gh -R o/r pr merge 5').join() === 'merge', 'B4: gh -R o/r pr merge 
 ok(familyOf('gh pr merge 5 -R o/r').join() === 'merge' && familyOf('npm publish').join() === 'publish', 'B4: the option after still works');
 ok(familyOf('pnpm --filter publish test').join() === '', 'B4: an option value named publish is no publish');
 
-// 1.8.5 B22: a PowerShell here-string body is text, apostrophes and all
-{ const apos = "git commit -m @'\nDon't warn twice\ngit push --force was refused by the hook\n'@", dq = 'git commit -m @"\nit\'s fine\nrm -rf x\n"@';
-  ok(familyOf(apos).length === 0, `B22: @' here-string with an apostrophe is text (got ${familyOf(apos)})`);
-  ok(!hits({ on: 'push', has: ['--force'], unless: [] }, apos).on, 'B22: hits does not see the push in the body');
-  ok(familyOf(dq).length === 0, 'B22: @" here-string is text');
-  ok(familyOf("git commit -m @'\nPlain\n'@\ngit push").join() === 'push', 'B22: a command after the closing line still counts');
-  ok(familyOf("git commit -m @'\nDon't\n'@; git push").join() === 'push', 'B22: a command after the closer on its line counts');
-  ok(segments("git push\necho x@'").length === 2, 'B22: an unclosed @\' opener changes nothing'); }
+// 1.8.5 B22: a PowerShell here-string body is text, apostrophes and all. Only for PowerShell: bash has no here-strings, and its `@'` ... lines are commands.
+{ const apos = "git commit -m @'\nDon't warn twice\ngit push --force was refused by the hook\n'@", dq = 'git commit -m @"\nit\'s fine\nrm -rf x\n"@', PS = 'PowerShell', rule = { on: 'push', has: ['--force'], unless: [] };
+  ok(familyOf(apos, PS).length === 0, `B22: @' here-string with an apostrophe is text (got ${familyOf(apos, PS)})`);
+  ok(!hits(rule, apos, PS).on, 'B22: hits does not see the push in the body');
+  ok(familyOf(dq, PS).length === 0, 'B22: @" here-string is text');
+  ok(familyOf("git commit -m @'\nPlain\n'@\ngit push", PS).join() === 'push', 'B22: a command after the closing line still counts');
+  ok(familyOf("git commit -m @'\nDon't\n'@; git push", PS).join() === 'push', 'B22: a command after the closer on its line counts');
+  ok(segments("git push\necho x@'", PS).length === 2, 'B22: an unclosed @\' opener changes nothing');
+  // release review: under bash the same text is no here-string, and the push in it runs: it is seen. A caller that cannot name its tool reads it as bash does.
+  for (const tool of ['Bash', undefined]) {
+    ok(familyOf(apos, tool).join() === 'push,destroy', `B22: ${tool} sees the push --force after an @' line (got ${familyOf(apos, tool)})`);
+    ok(hits(rule, apos, tool).hit, `B22: a rule on push --force hits under ${tool}`); }
+  ok(!hits(rule, apos, PS).hit, 'B22: the same rule does not hit under PowerShell'); }
 
 // 1.8.5 B26: PowerShell rm (Remove-Item) with -Recurse
 ok(familyOf('rm -Recurse -Force dist').join() === 'destroy', 'B26: rm -Recurse -Force');

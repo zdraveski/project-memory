@@ -39,7 +39,7 @@ function wrapped(t, i) {
   const prog = (t[i] ?? '').split(/[\\/]/).pop().replace(/\.exe$/i, '').toLowerCase();
   let j = i + 1;
   if ((prog === 'uv' || prog === 'poetry') && t[j] === 'run') { for (j++; t[j]?.startsWith('-'); j += prog === 'uv' && UV_VALUE.includes(t[j]) ? 2 : 1); }
-  else if (prog === 'timeout') { for (; t[j]?.startsWith('-'); j += TIMEOUT_VALUE.includes(t[j]) ? 2 : 1); j++; } // the duration
+  else if (prog === 'timeout' && /^(?:-|\d)/.test(t[j] ?? '')) { for (; t[j]?.startsWith('-'); j += TIMEOUT_VALUE.includes(t[j]) ? 2 : 1); j++; } // the duration; only GNU's: an option or a number comes next (Windows' `timeout /t 5` is a pause)
   else return -1;
   return j < t.length ? j : -1;
 }

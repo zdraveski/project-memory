@@ -358,9 +358,13 @@ const shareJournal = (name, corrected) => {
     'b-lesson.md': { rev: revNow(C, 'b-lesson.md'), shown: 4, followed: 0, broken: 3, na: 0, unknown: 1, sessions: [], last: '2026-11-20', retired: 'broken 3', told: true },
     'd-lesson.md': { rev: 'deadbeef', shown: 4, followed: 0, broken: 3, na: 0, unknown: 1, sessions: [], last: '2026-11-20', retired: 'broken 3', told: true } }, errors: {} }));
   const lines = lessonsList(C, NOW);
-  eq(lines.slice(0, 3), ['a-lesson.md   shown 9, followed 6, broken 1, not applicable 1, unknown 1; last 2026-11-26',
+  // a counter is for the text it was earned by (revOf): a note edited since (a-lesson, d-lesson: rev deadbeef) shows the counts of its current text, none yet, as order() reads them
+  const none0 = 'shown 0, followed 0, broken 0, not applicable 0, unknown 0; last never';
+  eq(lines.slice(0, 3), [`a-lesson.md   ${none0}`,
     'b-lesson.md   shown 4, followed 0, broken 3, not applicable 0, unknown 1; last 2026-11-20; retired: broken 3',
-    'd-lesson.md   shown 4, followed 0, broken 3, not applicable 0, unknown 1; last 2026-11-20'], 'a lesson line, a retired one with its reason, and one edited since its retirement with none');
+    `d-lesson.md   ${none0}`], 'a lesson line, a retired one with its reason, and one edited since its counters were earned with none and no old counts');
+  writeFileSync(join(C, '.lessons.json'), JSON.stringify({ v: 1, notes: { 'a-lesson.md': { rev: revNow(C, 'a-lesson.md'), shown: 9, followed: 6, broken: 1, na: 1, unknown: 1, sessions: [], last: '2026-11-26', retired: '', told: false } }, errors: {} }));
+  eq(lessonsList(C, NOW)[0], 'a-lesson.md   shown 9, followed 6, broken 1, not applicable 1, unknown 1; last 2026-11-26', 'a lesson whose counters match its text shows them');
   ok(lines.includes('Lessons the scan hides:') && lines.includes('c-hidden.md   holds <private>'), `the hidden ones, with their reason (${lines.join(' | ')})`);
   eq(snap(C).filter((x) => /\.enforce\.json/.test(x)), [], 'listing writes no cache');
   const none = lessonsList(store('C--replay-nolessons'), NOW);

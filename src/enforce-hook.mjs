@@ -126,7 +126,7 @@ try {
     if (typeof command === 'string' && command.includes('git')) {
       const { store, rules, off } = ruleSet(input);
       let priv, first; // priv: the transcript is read once a run, not once a rule; first: whether this start of the call may say its lines
-      if (!off) for (const { file, rule, l } of rules) if (hits(rule, command).hit && !(priv ??= privateTurn(input))) {
+      if (!off) for (const { file, rule, l } of rules) if (hits(rule, command, input.tool_name).hit && !(priv ??= privateTurn(input))) {
         const s = String(input.session_id || '').slice(0, 8), id = String(input.tool_use_id || '').slice(0, 64), instead = l?.lesson && !l.lesson.hidden ? l.lesson.instead : '';
         let did = 'watched';
         try {
@@ -140,7 +140,7 @@ try {
     }
     T.mark('rules');
     // H2 (1.7.0): lessons for the command's families, on unless `-command`; a command with no family or the trigger off loads nothing more.
-    const families = (await import('./switches.mjs')).lessonsOn('command') && typeof command === 'string' ? familyOf(command) : [];
+    const families = (await import('./switches.mjs')).lessonsOn('command') && typeof command === 'string' ? familyOf(command, input.tool_name) : [];
     if (families.length) {
       T.name('lesson');
       const { onCommand, EDIT_MS } = await import('./lessons.mjs');

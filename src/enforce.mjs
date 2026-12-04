@@ -76,14 +76,15 @@ export function rulesOf(dir) {
 
 // A command's segments: split at && || ; | { } ( ) and newlines outside quotes, heredoc bodies dropped (a commit
 // message that says "git add -A" is no command), a line ending in \ or ` joined to the next. Outside single quotes a
-// backslash escapes the next character; elsewhere it is a character (Windows paths).
-export function segments(command) {
+// backslash escapes the next character; elsewhere it is a character (Windows paths). A PowerShell here-string (@' or @" ending a line, closed by a line starting '@ or "@)
+// is a body of text, for the PowerShell tool only (`tool`): under bash those lines are commands, and an unnamed tool is read as bash.
+export function segments(command, tool = '') {
   const lines = String(command).split(/\r?\n/), last = new Map(), HD = /<<-?[ \t]*(["']?)([A-Za-z_]\w*)\1/y;
   lines.forEach((l, j) => last.set(l.trim(), j)); // the closing word's last line: an unclosed opener costs O(1), not a scan
   const out = []; let cur = '', q = '';
   const cut = () => { if (cur.trim()) out.push(cur.trim()); cur = ''; };
   const HS = { "'": /^'@/, '"': /^"@/ }, hsLast = { "'": -1, '"': -1 }; // PowerShell here-strings: @' or @" ending a line, closed by a line starting '@ or "@
-  lines.forEach((l, j) => { if (HS["'"].test(l)) hsLast["'"] = j; if (HS['"'].test(l)) hsLast['"'] = j; });
+  if (tool === 'PowerShell') lines.forEach((l, j) => { if (HS["'"].test(l)) hsLast["'"] = j; if (HS['"'].test(l)) hsLast['"'] = j; });
   for (let n = 0; n < lines.length; n++) {
     const l = lines[n], docs = []; let join = false, m, here = '';
     for (let i = 0; i < l.length; i++) {
@@ -100,8 +101,10 @@ export function segments(command) {
     }
     if (n === lines.length - 1) break;
     if (q) cur += '\n'; else if (join) cur += ' '; else cut();
-    if (here) { const j = lines.findIndex((x, k) => k > n && HS[here].test(x)); lines[j] = lines[j].slice(2); n = j - 1; continue; } // the body is text; what follows the closer on its line is read
-    if (!q && !join) for (const w of docs) { const j = last.get(w) > n ? lines.findIndex((x, k) => k > n && x.trim() === w) : -1; if (j !== -1) n = j; }
+    // The closer is looked for after the opener's line: from line 0 every opener rescanned the lines above it (40,000 here-strings took 2 s).
+    const next = (ok) => { for (let k = n + 1; k < lines.length; k++) if (ok(lines[k])) return k; return -1; };
+    if (here) { const j = next((x) => HS[here].test(x)); lines[j] = lines[j].slice(2); n = j - 1; continue; } // the body is text; what follows the closer on its line is read
+    if (!q && !join) for (const w of docs) { const j = last.get(w) > n ? next((x) => x.trim() === w) : -1; if (j !== -1) n = j; }
   }
   cut();
   return out;
@@ -141,12 +144,12 @@ const shellCmd = (args, shell = '') => {
 };
 // Whether `command` is the rule's git subcommand (`on`), and whether it also holds a word of `has` and none of `unless`.
 // A command wrapped in quotes for a shell (`cmd /c "git add -A"`, `bash -c "..."`) is read on its own. shortcut: `$(...)`, aliases and anything after `--` are not seen (said in the README).
-export function hits(rule, command) {
-  const segs = segments(command).map(tokens), all = segs.flat().flatMap((w) => [w, ...w.split(/[\\/]/)]); // `unless` also sees each part of a path; `has` stays whole words
+export function hits(rule, command, tool = '') {
+  const segs = segments(command, tool).map(tokens), all = segs.flat().flatMap((w) => [w, ...w.split(/[\\/]/)]); // `unless` also sees each part of a path; `has` stays whole words
   let on = false, hit = false;
   for (const toks of segs) {
     let i = afterLead(toks);
-    if (!/^(?:.*[\\/])?git(?:\.exe)?$/i.test(toks[i++] ?? '')) { const q = /\s/.test(toks[i - 1] ?? '') ? toks[i - 1] : SHELL.test(toks[i - 1] ?? '') ? shellCmd(toks.slice(i), toks[i - 1]) : ''; if (q) { const n = hits(rule, q); on ||= n.on; hit ||= n.hit; } continue; }
+    if (!/^(?:.*[\\/])?git(?:\.exe)?$/i.test(toks[i++] ?? '')) { const q = /\s/.test(toks[i - 1] ?? '') ? toks[i - 1] : SHELL.test(toks[i - 1] ?? '') ? shellCmd(toks.slice(i), toks[i - 1]) : ''; if (q) { const n = hits(rule, q, tool); on ||= n.on; hit ||= n.hit; } continue; }
     while (toks[i]?.startsWith('-')) i += OPTS_WITH_VALUE.includes(toks[i]) ? 2 : 1;
     if (toks[i] !== rule.on) continue;
     on = true;
@@ -265,14 +268,14 @@ const INTERPRETER = /^(?:node(?:js)?|(?:ba|z|da)?sh|python3?|pwsh|powershell|rub
 // Which of FAMILIES a command is about (spec H2), in that order. Command words only: a heredoc body or a word in an argument is
 // no command. A command in a shell's quotes is read on its own, as hits() reads it. shortcut: `$(...)`, aliases and
 // `npm run deploy` are not seen; upgrade if a user shows it matters.
-export function familyOf(command) {
+export function familyOf(command, tool = '') {
   const out = new Set();
   try {
-    for (const toks of segments(command).map(tokens)) {
+    for (const toks of segments(command, tool).map(tokens)) {
       const i = afterLead(toks), word = toks[i] ?? '', cmd = word.replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
       // A spaced path to git (`"C:\Program Files\Git\bin\git.exe" push`) is git, not a command line for a shell.
       const q = /\s/.test(word) && !/^(?:[A-Za-z]:|[\\/]|\.{1,2}[\\/]|~)[^]*[\\/]git(?:\.exe)?$/i.test(word) ? word : SHELL.test(word) ? shellCmd(toks.slice(i + 1), word) : '';
-      if (q) { familyOf(q).forEach((x) => out.add(x)); continue; }
+      if (q) { familyOf(q, tool).forEach((x) => out.add(x)); continue; }
       let args = toks.slice(i + 1); const stop = args.indexOf('--'); if (stop !== -1) args = args.slice(0, stop);
       let a = 0; if (cmd === 'git') while (args[a]?.startsWith('-')) a += OPTS_WITH_VALUE.includes(args[a]) ? 2 : 1;
       const skip = SUB_OPTS[cmd] ?? [], plain = []; // the words that are no option, and no value of one that takes a value (`kubectl -n x delete`)
