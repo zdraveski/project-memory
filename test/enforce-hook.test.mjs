@@ -686,6 +686,21 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   r = run(q.write(q.file('l.md'), key), LESS); refused(r, 'edit lessons on, a denied write'); ok(!r.stdout.includes('lesson'), 'the deny alone, no lesson text');
   quiet(run(q.write(q.file('l2.md'), 'plain\n'), LESS), 'edit lessons on, an allowed note write prints what 1.7.3 prints (nothing)');
   r = run(q.edit(), LESS); ok(said(r).includes('edit-a.md'), 'edit lessons on: an edit of src/a.mjs still gets its lessons');
+  // 1.8.2 S8: a note reached through a link whose name is not `memory` (junction on Windows) gets the barrier; other paths keep their result.
+  { const lk = join(home, 'links-s8'); mkdirSync(lk, { recursive: true }); mkdirSync(join(lk, 'plain'), { recursive: true });
+    writeFileSync(q.file('real-s8.md'), 'old\n'); let linked = true;
+    try { fs.symlinkSync(q.store, join(lk, 'lnk'), 'junction'); fs.symlinkSync(join(lk, 'plain'), join(lk, 'plainlnk'), 'junction'); fs.symlinkSync(q.file('real-s8.md'), join(lk, 'file-s8.md'), 'file'); } catch { linked = false; }
+    if (!linked) console.log('enforce-hook: S8 link tests skipped (cannot create links here)');
+    else {
+      refused(run(q.write(join(lk, 'lnk', 'new-s8.md'), key), NO_LESSONS), 'S8: a new note through a link to the store');
+      refused(run(q.write(join(lk, 'lnk', 'real-s8.md'), key), NO_LESSONS), 'S8: an existing note through a link to the store');
+      refused(run(q.write(join(lk, 'file-s8.md'), key), NO_LESSONS), 'S8: a file link to a note');
+      quiet(run(q.write(join(lk, 'lnk', 'handoff.md'), key), NO_LESSONS), 'S8: handoff.md through a link stays exempt');
+      quiet(run(q.write(join(lk, 'lnk', 'clean-s8.md'), 'plain\n'), NO_LESSONS), 'S8: clean text through a link goes on');
+      quiet(run(q.write(join(lk, 'plainlnk', 'x.md'), key), NO_LESSONS), 'S8: a non-note reached through a link goes on');
+      quiet(run(q.write(join(lk, 'nodir', 'x.md'), key), NO_LESSONS), 'S8: a path whose folder does not exist goes on');
+      refused(run(q.write(q.file('direct-s8.md'), key), NO_LESSONS), 'S8: a direct note path is still refused');
+    } }
 }
 
 console.log(`enforce-hook: ${checks} checks passed`);
