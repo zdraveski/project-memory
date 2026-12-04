@@ -234,7 +234,8 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   const p = project();
   env('0');
   mkdirSync(join(p.dir, 'journal'), { recursive: true });
-  writeFileSync(join(p.dir, 'journal', '.failed'), Array.from({ length: 30 }, (_, i) => JSON.stringify({ at: Date.now() - i * 60000, error: `EPERM: operation not permitted, open journal day file number ${i}` })).join('\n') + '\n');
+  // Each health line names the store: its error is padded to the same length with any temp path (macOS's is ~45 longer than /tmp).
+  writeFileSync(join(p.dir, 'journal', '.failed'), Array.from({ length: 27 }, (_, i) => JSON.stringify({ at: Date.now() - i * 60000, error: `EPERM: operation not permitted, open journal day file number ${i} ${'x'.repeat(Math.max(0, 128 - p.dir.length))}` })).join('\n') + '\n');
   const sh = sharedStore(); mkdirSync(sh, { recursive: true });
   writeFileSync(join(sh, 'MEMORY.md'), Array.from({ length: 10 }, (_, i) => `- [Lesson ${i}](lesson-${i}.md) — a lesson that holds in every project number ${i}`).join('\n') + '\n- [LAST-SHARED](last.md) — the final shared lesson\n');
   const stamp = (m) => new Date(Date.now() - 3600e3 + m * 60000).toLocaleString('sv-SE').slice(0, 16);
@@ -246,6 +247,35 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   ok(out.includes('LAST-SHARED') && !out.includes('the rest cut'), `the exchanges do not cost the shared lessons (len ${out.length}, left ${info.left}, tail ${JSON.stringify(out.slice(-80))})`);
   // G29: Claude is told how many older exchanges were left out, and where they are.
   ok(info.left >= 1 && out.includes(`${info.left} earlier exchange`) && out.includes('search'), `the briefing says it left out ${info.left} earlier exchange(s) (got ${JSON.stringify(out.slice(0, 700))})`);
+  env(undefined);
+}
+
+// 6b. B16 at any path length: when the rest alone fits but the "left out" line would push it past SAY (macOS's longer
+// temp path did it in CI), that line goes, not the shared lessons. The shared index is padded to land the rest just under SAY.
+{
+  const p = project();
+  env('0');
+  mkdirSync(join(p.dir, 'journal'), { recursive: true });
+  writeFileSync(join(p.dir, 'journal', '.failed'), Array.from({ length: 27 }, (_, i) => JSON.stringify({ at: Date.now() - i * 60000, error: `EPERM: operation not permitted, open journal day file number ${i} ${'x'.repeat(Math.max(0, 128 - p.dir.length))}` })).join('\n') + '\n');
+  const sh = sharedStore(); mkdirSync(sh, { recursive: true });
+  // `pad` characters more, as lines of at most 250 (a line is held to 299), within the shared index's 3,000 B.
+  const index = (pad) => {
+    const ls = [];
+    for (let i = 0; pad > 0; i++) { const head = `- [Pad ${i}](pad-${i}.md) — `, body = Math.max(1, Math.min(250 - head.length, pad - head.length - 1)); ls.push(head + 'p'.repeat(body)); pad -= head.length + body + 1; }
+    writeFileSync(join(sh, 'MEMORY.md'), [...ls, '- [LAST-SHARED](last.md) — the final shared lesson'].join('\n') + '\n');
+  };
+  index(0);
+  const stamp = (m) => new Date(Date.now() - 3600e3 + m * 60000).toLocaleString('sv-SE').slice(0, 16);
+  writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${[0, 1, 2].map((i) => `- **asked** ${stamp(i)} [cccccccc]: request number ${i}\n  **did:** did it`).join('\n')}\n<!-- auto:end -->\n`);
+  // What there is without the exchanges: the briefing with them all shown, less their block.
+  const all = {}, shownAll = await start(p, 'startup', { info: all, dry: true });
+  const block = shownAll.match(/Its last exchanges, oldest first:\n(?:.*request number.*\n|.*did it.*\n)+/)?.[0] ?? '';
+  ok(all.left === 0 && block.includes('request number 2'), `with room, all three show (left ${all.left})`);
+  const pad = 9500 - 30 - (shownAll.length - block.length);
+  ok(pad > 0 && pad < 2400, `the fixture can be padded to the cap (${pad})`);
+  index(pad);
+  const info = {}, out = await start(p, 'startup', { info });
+  ok(out.includes('LAST-SHARED') && !out.includes('the rest cut') && info.left === 3, `the left-out line does not cost the shared lessons (len ${out.length}, left ${info.left}, tail ${JSON.stringify(out.slice(-80))})`);
   env(undefined);
 }
 
