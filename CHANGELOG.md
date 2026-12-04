@@ -2,6 +2,31 @@
 
 ## 1.8.6 (2026-12-05)
 
+A bug-fix release for the startup briefing and for search: the briefing names the last session that did real work, says what it left out, and keeps the shared lessons; search finds more word forms and fewer wrong ones; project folders with long names or on a case-sensitive disk are found.
+
+### Startup briefing
+
+- **"The last session" is the last one that did real work** (G17): one that changed a file or had 3 exchanges, not a quick check-in, and it stays named after later check-ins.
+- **Another session working now no longer hides where the last one stopped** (G12).
+- **After /clear, the session before the cleared one is shown** (G13), marked as earlier; the conversation just cleared is not.
+- **A project idle more than 30 days still gets its last-session line** (G09); the line carries the date.
+- **The shared lessons are no longer pushed off the end by the last exchanges** (B16).
+- **The briefing says how many earlier exchanges it left out** (G29), at startup and after a compaction (G06), and how to find them with `search --conversation`.
+- **`PROJECT_MEMORY_BRIEFING=0` writes no timing line** (B19), so doctor's briefing timings are not skewed; a missing or broken timing file is reported in the briefing's failure line, as the code comment now says (B18).
+
+### Search and pointers
+
+- **`queries`, `entries`, `stories` and `replies` find `query`, `entry`, `story` and `reply`** (B6).
+- **A Chinese or Japanese prompt without spaces is read as words** (B31), so pointers can fire and search no longer needs the exact sentence.
+- **Pieces of contractions (`didn`, `isn`, `ve`, `ll`) are not search words** (B32).
+- **A cut ending no longer makes a prefix match** (B33): `supply` does not find `support`, `really` does not find `realm`, `texture` does not find `textbook`; `failures` still finds `fail`, `failed` and `failing`.
+
+### Project folders
+
+- **A project path over 200 characters finds the folder Claude Code made for it** (X-NW2).
+- **Whether letter case matters is asked of the disk**, not guessed from the OS (X-NW6).
+- **Old session files are swept again** (B17): one stray file in `.sessions` stopped the sweep in every project.
+
 ## 1.8.5 (2026-12-04)
 
 A bug-fix release for lessons and note checks: lessons and `enforce` rules read commands the way the shell runs them, emoji and flags are no longer called hidden characters, lesson counters survive edits and bad reads, and snapshots handle a few edge cases.
