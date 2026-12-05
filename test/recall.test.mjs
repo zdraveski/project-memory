@@ -135,6 +135,8 @@ ok(hit('we tried the fix', 'try') && hit('it tries again', 'try') && hit('it fli
 ok(hit('try again', 'tries') && hit('try again', 'tried') && hit('trying', 'tried') && hit('it will fly', 'flies') && hit('dry', 'dried'), 'tries and tried find try and trying');
 ok(hit('the reply', 'replying') && hit('replying to it', 'replies') && hit('replied', 'replying') && hit('copying it', 'copies') && hit('copying', 'copied') && hit('applying', 'applied') && hit('retrying', 'retries'), 'a root cut from -ying, -ies or -ied finds the y word and its -ying form');
 ok(!hit('a tree', 'try') && !hit('a trip', 'tries') && !hit('the trial', 'try') && !hit('country', 'try') && !hit('a fish', 'flies') && !hit('flyer', 'fly') && !hit('dryer', 'dry'), 'a short y word does not over-match');
+// skied is ski's past too: a 3-letter root cut from -ed also finds itself whole (skis, skiing were found; the ski was not)
+ok(hit('the ski lift', 'skied') && hit('skiing', 'skied') && hit('the sky', 'skies') && hit('try again', 'tried') && !hit('a trip', 'tried') && !hit('the tribe', 'tried'), 'skied finds ski; tried still finds try and no prefix');
 ok(hit('try', 'try') && hit('tries', 'tries') && hit('copy', 'copies') && hit('queries', 'querying') && hit('querying', 'queries'), 'the old y forms still match');
 // 1.8.8 (R28): a word ending in a silent e finds its -ing form
 // 1.8.8 (R28): the -ing word finds the base word too, when the cut leaves 2 letters: using is use, trying is try

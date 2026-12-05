@@ -97,11 +97,12 @@ export const starts = (t, w = t) => {
   if (ure) o.push('ures?');
   if (nom) o.push(f.startsWith('ment') ? `${d}ments?` : 'ations?|at(?:e|es|ed|ing)');   // migration: migrate, migrated
   if (f === 'ies' || f === 'ied' || d === 'y') o.push('y(?:ing)?');   // queries: query, querying; replying: reply
-  // tries, tried (cut to tri by es/ed) are try, not tri: the y word, its -ying form, and no bare root.
-  const iy = (f === 'es' || f === 'ed') && r.length === 3 && /[^aeiou]i$/.test(r);
+  // tries, tried (cut to tri by es/ed) are try, not tri: the y word, its -ying form, and no bare root after -es (skies is sky).
+  // After -ed the bare root is a whole word too: skied is ski's past (tri, cri, dri are no words to hit).
+  const iy = (f === 'es' || f === 'ed') && r.length === 3 && /[^aeiou]i$/.test(r) && f;
   // The bare root of a plural or past is not a hit when it is a stop word: notes, noted find note, not "not" (ones has no "one" either).
   const stop = f !== '' && STOP.has(r);
-  if (!d && !iy && !(f === 'ed' && r.endsWith('e')) && !(stop && r.endsWith('e'))) o.push(stop ? 'e' : ['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
+  if (!d && iy !== 'es' && !(f === 'ed' && r.endsWith('e')) && !(stop && r.endsWith('e'))) o.push(stop ? 'e' : ['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
   if (nom && f.startsWith('ment')) o.push(d || 'e');   // and its bare base word: statement is state, argument is argue
   // A word that only looks inflected (embed, alias, speed, bias) also has its own forms: embeds, embedding, embedded.
   // A -ment or -ation word has its endings too: document, documented, documenting, documentation.
