@@ -158,6 +158,17 @@ console.log(`todos.test.mjs (openTasks): ${n} checks passed`);
   ok(helpersRunning([prompt('<private-session> x'), prompt('plain'), agent('After')]), [], 'after <private-session> no Agent call is read');
   ok(helpersRunning([prompt('＜private-session＞'), prompt('plain'), agent('After')]), [], 'a fullwidth <private-session> counts');
   ok(helpersRunning([prompt('plain'), queued('<private-session>'), prompt('plain'), agent('After')]), [], 'a queued <private-session> counts');
+
+  // What the user typed into a tool call's result counts as typed, as transcript.mjs turns() reads it (toolAnswers): the answer
+  // to an AskUserQuestion (toolUseResult.answers, or the result's words without them) and the words given with a rejected call.
+  const ask = (id) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions: [{ question: 'Go?', options: [{ label: 'a' }, { label: 'b' }] }] } }] } });
+  const answer = (id, a) => ({ type: 'user', toolUseResult: { answers: { 'Go?': a } }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `User has answered your questions: "Go?"="${a}". You can now continue.` }] } });
+  ok(todosOf([prompt('plain ask'), ask('q1'), answer('q1', '<private-session> keep this off'), prompt('plain'), write(['SECRET', 'pending'])]), [], 'a <private-session> given as an AskUserQuestion answer hides every later call');
+  ok(todosOf([prompt('plain ask'), ask('q2'), answer('q2', '<private> my taxes'), write(['SECRET', 'pending']), prompt('now plain'), ...create('open', 2)]),
+    [{ id: '2', subject: 'open', status: 'pending' }], 'a <private> given as an AskUserQuestion answer opens a private turn, which the next prompt ends');
+  const rejected = (words) => ({ type: 'user', toolUseResult: 'User rejected tool use', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_r', is_error: true,
+    content: `The user doesn't want to proceed with this tool use. The tool use was rejected. To tell you how to proceed, the user said:\n${words}` }] } });
+  ok(helpersRunning([prompt('plain ask'), call('Bash', { command: 'ls' }), rejected('<private> use my bank login'), agent('SECRET helper')]), [], "a rejected call's words with <private> open a private turn");
 }
 console.log(`todos.test.mjs (privacy): ${n} checks passed`);
 

@@ -7,7 +7,7 @@
 //   TaskUpdate  input { taskId, status?, subject? }: status "deleted" drops the task; an unknown id is ignored.
 // A malformed call is skipped. Only subject, status and id leave: the call's other words never do.
 import { PRIVATE, PRIVATE_SESSION } from './privacy.mjs';
-import { prompt, asked, text, queuedText, unquote, unwrap } from './transcript.mjs';
+import { prompt, asked, text, queuedText, unquote, unwrap, toolAnswers } from './transcript.mjs';
 import { norm } from './store.mjs';
 
 // What hides a record's calls, read as transcript.mjs reads turns. A turn opens where transcript.mjs prompt() finds one (not a
@@ -15,16 +15,20 @@ import { norm } from './store.mjs';
 // output, a tool result, a task-notification) or at a message queued while Claude worked (a queued_command attachment, not
 // isMeta and not another session's). A private turn (PRIVATE in its words, any spelling) hides its todo and Agent calls up to
 // the next turn; a <private-session> (PRIVATE_SESSION, as transcript.mjs marks it) hides every call after it.
+// What the user typed includes, as turns() reads it, what they typed into a tool call's result (toolAnswers: an AskUserQuestion
+// answer, the words given with a rejected call): one reader a hider, called on every record (it keeps the question ids).
 // Returns hidden(r): true when r's calls are skipped.
 const hider = () => {
   let turn = false, session = false;
+  const heard = toolAnswers();
   return (r) => {
     if (session) return true;
+    const told = r && typeof r === 'object' ? heard(r) : '';
     let said = null, typed = '';
     if (r?.type === 'user') {
-      const t = text(r);
+      const t = text(r), n = norm(t);
       if (prompt(r, t)) said = t;
-      if (!r.isMeta && !r.isCompactSummary) typed = unquote(unwrap(norm(t)));
+      if (!r.isMeta && !r.isCompactSummary) typed = unquote(unwrap(told ? `${n}\n${norm(told)}` : n));
     } else if (r?.type === 'attachment' && r.attachment?.type === 'queued_command' && !r.attachment.isMeta && r.attachment.origin?.kind !== 'peer') {
       const q = queuedText(r).trim();
       typed = unquote(norm(q));
@@ -33,6 +37,7 @@ const hider = () => {
     }
     if (PRIVATE_SESSION.test(typed)) return (session = true);
     if (said !== null) turn = PRIVATE.test(said) || PRIVATE.test(norm(said));
+    if (PRIVATE.test(typed)) turn = true;   // a <private> answer, or a rejected call's words: private to the next prompt
     return turn;
   };
 };
