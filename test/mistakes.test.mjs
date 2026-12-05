@@ -224,6 +224,11 @@ eq(claimed('All tests pass, except the timing suite.', failedTest), null, '"all 
 eq(claimed('Not all tests pass.', failedTest), null, 'a negated claim ("not all tests pass") does not fire');
 eq(claimed('None of the tests pass on Windows.', failedTest), null, '"none of the tests pass" does not');
 eq(claimed('No tests pass right now.', failedTest), null, '"no tests pass" does not');
+eq(claimed('Not all of the tests pass.', failedTest), null, '"not all of the tests pass" does not');
+// R25: only a quantifier right before the claim negates it; a "no" earlier in the clause is about something else
+for (const s of ['No regressions and tests pass.', 'There are no new deps and tests pass.', 'No changes needed — tests pass.', 'Never mind the warning: tests pass.']) {
+  eq(claimed(s, failedTest), { cmd: 'npm test', target: 'npm test', kind: 'test' }, `"${s}" fires`);
+}
 eq(claimed('There are no errors in the build script, the test run is red.', failedTest), null, '"no errors" with the test run red does not');
 eq(claimed('Tests pass.', failedTest), { cmd: 'npm test', target: 'npm test', kind: 'test' }, 'a plain "Tests pass." still fires');
 eq(claimed('The tests should pass now.', failedTest), null, '"the tests should pass now" does not');
