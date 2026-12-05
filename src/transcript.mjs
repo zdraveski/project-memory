@@ -141,6 +141,88 @@ export function promptBefore(path, bytes, ms = Infinity, mb = 256) {
   } finally { closeSync(fd); }
 }
 
+// What walk() must read before a tail of `bytes` (fewer than the file has) to be where it was when the tail starts, as text, oldest
+// first: from the prompt that opened a turn of its own at or before the cut, every record after it that can open, freeze or forget
+// a turn, or end one a nudge held. That is the user's records (a tool's result only with an answer, a rejected call's words or
+// words beside it in it), queued messages, Claude's with text, a question, a forget or a turn's end, and the nudge. Nothing else
+// changes whether a record is private or which minute keys it. '' when the tail's first record is such a prompt.
+// A prompt that repeats a queued message's words may be that message's turn (walk()), which took its freeze from the turn before:
+// such a prompt is not where the reading can start, and the look goes on to the one before it.
+// null: not found within `mb` megabytes, or past 8 MB of such records. Unknown, so the caller reads the tail as private.
+// Before that prompt, only a <private-session> could still count, and the conversation is marked by it (privacy.mjs QUIET).
+export function turnBefore(path, bytes, mb = 256) {
+  const fd = openSync(path, 'r');
+  try {
+    const size = fstatSync(fd).size, end = lineAt(fd, size - bytes, size), at = { pos: end };
+    // Newest first. A result with no words of the user's is kept as { l } until the end: it may answer a question read later.
+    const kept = [], asks = new Set();
+    let held = 0, open = firstOpening(fd, end, size), from = open ? 0 : -1;   // from: where in `kept` the prompt to start at is
+    const keep = (l) => (kept.push(l), (held += l.length) <= 8388608);
+    const answers = (l) => [...l.matchAll(/"tool_use_id":"([^"]*)"/g)].some((m) => asks.has(m[1]));
+    const lines = (n) => kept.slice(0, n).filter((k) => typeof k === 'string' || (asks.size && answers(k.l))).map((k) => k.l ?? k).reverse().join('\n');
+    for (const l of linesBack(fd, end, mb, at)) {
+      if (!l.startsWith('{')) continue;
+      let r = null;
+      if (l.slice(0, 4096).includes('"tool_result"')) {
+        // Words beside the result (a text block of the record's own) are typed, and can be a prompt (walk()): read as a user record.
+        // Under 64 KB: an answer, a rejected call's words, the user's words are short.
+        const small = l.length < 65536, said = small && (l.includes('"answers"') || l.includes('User rejected tool use'));
+        if (small && l.includes('"type":"text"')) r = parse(l);
+        if (!(Array.isArray(r?.message?.content) && r.message.content.some((b) => b?.type === 'text'))) r = null;
+        if (!said && !r) { kept.push({ l }); continue; }
+        if (!r) { if (!keep(l)) return null; continue; }
+      } else if (l.includes('"type":"user"') || l.includes('"queued_command"')) r = parse(l);
+      if (!r || r.type === 'assistant') {
+        if (l.includes('"type":"assistant"') ? /"type":"text"|AskUserQuestion|memory\.mjs|"end_turn"/.test(l) : l.includes('compaction gate')) {
+          if (l.includes('AskUserQuestion')) { const c = (r ?? parse(l))?.message?.content; if (Array.isArray(c)) for (const b of c) if (b?.type === 'tool_use' && b.name === 'AskUserQuestion') asks.add(b.id); }
+          if (!keep(l)) return null;
+        }
+        continue;
+      }
+      if (r.isSidechain === true || !(r.type === 'user' || (r.type === 'attachment' && r.attachment?.type === 'queued_command'))) continue;
+      if (!keep(l)) return null;
+      const w = opening(r);
+      if (!w) continue;
+      // An earlier ask in other words: the prompt opened a turn of its own. In the same words: a typed one decides nothing, and
+      // after a queued one the prompt may only repeat it.
+      if (from !== -1 && w !== open) return lines(from);
+      if (r.type === 'user') { if (from === -1) { open = w; from = kept.length; } } else from = -1;
+    }
+    return at.pos > 0 ? null : lines(from === -1 ? kept.length : from);
+  } finally { closeSync(fd); }
+}
+// A line as records() reads it, a record a crash cut glued on included; null when none parses.
+const parse = (l) => { try { return JSON.parse(l); } catch { return rejoined(l); } };
+// Where the text before a tail that starts at `pos` ends, at a line's start: past the line the tail cut through (the tail holds a
+// piece of it that no reader parses), or `pos` when the cut fell between two lines.
+function lineAt(fd, pos, size) {
+  if (pos <= 0) return 0;
+  const b = Buffer.alloc(1);
+  readSync(fd, b, 0, 1, pos - 1);
+  return b[0] === 10 ? pos : past(fd, pos, size);
+}
+// The words of the turn the record at `end` (a line's start) opens, or '': read 64 KB at most.
+function firstOpening(fd, end, size) {
+  if (end >= size) return '';
+  const buf = Buffer.alloc(Math.min(65536, size - end)), n = readSync(fd, buf, 0, buf.length, end), s = buf.toString('utf8', 0, n), i = s.indexOf('\n');
+  const l = i !== -1 ? s.slice(0, i) : end + n >= size ? s : '';
+  if (!l.startsWith('{') || l.slice(0, 4096).includes('"tool_result"') || !l.includes('"type":"user"')) return '';
+  const r = parse(l);
+  return r?.type === 'user' && r.isSidechain !== true ? opening(r) : '';
+}
+// The whole lines before `end` (a line's start), newest first, read back a megabyte at a time, `mb` at most. `at.pos`: where the
+// read got to, 0 at the file's start. A line that runs on past a read is joined to its rest (as promptBefore reads them).
+function* linesBack(fd, end, mb, at) {
+  let pos = end, carry = Buffer.alloc(0);
+  for (let k = 0; k < mb && pos; k++) {
+    const buf = Buffer.alloc(Math.min(1048576, pos));
+    pos -= buf.length; readSync(fd, buf, 0, buf.length, pos); at.pos = pos;
+    const all = Buffer.concat([buf, carry]), cut = pos && all.indexOf(10) + 1;
+    carry = all.subarray(0, cut);
+    yield* all.subarray(cut).toString('utf8').split('\n').reverse();
+  }
+}
+
 // The records in a text read from a transcript, in order: each line that starts with `{` and parses, a line the tail cut
 // through or a half-written one passed over. A subagent's record (isSidechain) only when `sidechain`. `types`: a line whose
 // first key is a type not listed is not parsed at all (a record the reader never uses can be megabytes: api-request-blob,
@@ -400,6 +482,16 @@ export const editedFile = (b) => (b?.type === 'tool_use' && /^(Edit|Write|Notebo
 // What an assistant record asked: its AskUserQuestion questions as text.
 const questions = (r) => (Array.isArray(r.message?.content) ? r.message.content.filter((b) => b?.type === 'tool_use' && b.name === 'AskUserQuestion').map((b) => JSON.stringify(b.input?.questions ?? '')).join(' ') : '');
 
+// A message typed while Claude worked has no user record, only this attachment: it opens a turn too (1.3.2). A private one
+// keeps the older way (walk(): it freezes the turn it came into).
+// Not another session's or a subagent's message (origin.kind peer, isMeta): it is no ask of the user's.
+// One of images only opens a turn '[image]', as the same typed does: read as none, its answer went to the ask before (1.8.8 F16).
+// queuedWords: a queued message's words as walk() reads them, '' for any other record. opening: the ask a record opens a turn with,
+// '' for none. walk() and turnBefore() find a turn's start by these alone, so the two cannot part.
+const queuedWords = (r) => (r.type === 'attachment' && r.attachment?.type === 'queued_command' && !r.attachment.isMeta && r.attachment.origin?.kind !== 'peer'
+  ? queuedText(r).trim() || (Array.isArray(r.attachment.prompt) && r.attachment.prompt.some((b) => b?.type === 'image') ? '[image]' : '') : '');
+export const opening = (r, t = text(r).trim(), q = queuedWords(r)) => (r.type === 'user' ? prompt(r, t) : q && !PRIVATE.test(norm(q)) && asked(r, q) ? own(q) : '');
+
 // The most of a turn's text kept while reading: the journal cuts it to its own cap from the start, so the end must be there.
 export const SAID_KEEP = 100000;
 // Redacted before it is cut: a cut inside a <private> block or a key would leave the rest of it unmarked.
@@ -512,13 +604,8 @@ function walk(recs, seen = null) {
     const t = text(r).trim(), n = r.type === 'user' ? norm(t) : '', told = heard(r);   // n only for a user record: nothing else reads it
     // A pick answering a question that asks for a secret is redacted like a typed answer (BARE); `said` is still the question.
     if (pending && !pending.frozen && heard.picks.length) pending.picked.push(...heard.picks.map(([q, p]) => (BARE(p, q) ? '[redacted]' : p)));
-    // A message typed while Claude worked has no user record, only this attachment: it opens a turn too (1.3.2). A private one
-    // keeps the older way below (it freezes the turn it came into).
-    // Not another session's or a subagent's message (origin.kind peer, isMeta): it is no ask of the user's.
-    // One of images only opens a turn '[image]', as the same typed does: read as none, its answer went to the ask before (1.8.8 F16).
-    const q = r.type === 'attachment' && r.attachment?.type === 'queued_command' && !r.attachment.isMeta && r.attachment.origin?.kind !== 'peer'
-      ? queuedText(r).trim() || (Array.isArray(r.attachment.prompt) && r.attachment.prompt.some((b) => b?.type === 'image') ? '[image]' : '') : '';
-    let ask = r.type === 'user' ? prompt(r, t) : q && !PRIVATE.test(norm(q)) && asked(r, q) ? own(q) : '';
+    const q = queuedWords(r);
+    let ask = opening(r, t, q);
     // A user record that repeats the queued message just opened is the same ask.
     if (ask && r.type === 'user' && pending?.queued && !pending.did && ask === pending.ask) continue;
     if (ask && PRIVATE.test(norm(ask))) ask = norm(ask);   // any private tag in any spelling: with a plain one too, a fullwidth one was saved

@@ -1117,5 +1117,80 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(promptBefore(f, tail, Infinity, 4) === first, 'with a 4 MB look back it is');
 }
 
+// turnBefore: what walk() needs before a tail. From the prompt that opened the turn the cut falls in, with a queued <private> after it;
+// '' when the tail starts at a prompt of its own; null past `mb` megabytes or past 8 MB of records it must keep.
+{
+  const { turnBefore } = await import('../src/transcript.mjs');
+  const f = join(home, 'before.jsonl'), put = (recs) => { const l = recs.map((r) => JSON.stringify(r)); writeFileSync(f, l.join('\n') + '\n'); return l; };
+  const q = (prompt) => ({ type: 'attachment', uuid: `q${++seq}`, timestamp: stamp(), attachment: { type: 'queued_command', prompt } });
+  const l = put([u('old ask'), a('old answer'), u('plain ask'), a('working', 'tool_use'), q('<private> psst'), a([use('t1', 'Bash', { command: 'ls' })], 'tool_use'), u([res('t1', 'y'.repeat(5000))]), a('last words')]);
+  const tail = Buffer.byteLength(l.at(-1)) + 1 + 100;   // the tail cuts the result line
+  ok(turnBefore(f, tail) === [l[2], l[3], l[4]].join('\n'), `from the turn's prompt, its answer and the queued <private> (got ${turnBefore(f, tail)?.slice(0, 200)})`);
+  ok(turnBefore(f, Buffer.byteLength([l[2], ...l.slice(3)].join('\n')) + 1) === '', 'nothing when the tail starts at a prompt of its own');
+  const far = put([u('far ask'), a([use('t2', 'Bash', { command: 'ls' })], 'tool_use'), u([res('t2', 'y'.repeat(3 * 1048576))]), a('end')]);
+  ok(turnBefore(f, Buffer.byteLength(far.at(-1)) + 1, 2) === null && turnBefore(f, Buffer.byteLength(far.at(-1)) + 1, 4) === far[0], 'null past `mb` megabytes, found within them');
+  const many = put([u('long ask'), ...Array.from({ length: 9 }, () => a('z'.repeat(1048576), 'tool_use')), a('end')]);
+  ok(turnBefore(f, Buffer.byteLength(many.at(-1)) + 1) === null, 'null past 8 MB of records to keep');
+}
+
+// turnBefore, on random transcripts: read behind what it gives, every record of the tail is as private as the whole file reads it,
+// or more, and one that is not private is keyed by the same minute (forget's key). A <private-session> before the cut is the
+// conversation's mark (privacy.mjs QUIET), so none is typed here.
+{
+  const { turnBefore, turnStates } = await import('../src/transcript.mjs');
+  let s = 0x2545f491;
+  const rnd = (n) => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s % n; }, pick = (xs) => xs[rnd(xs.length)];
+  let clock = Date.UTC(2026, 10, 25, 9, 0), id = 0;
+  const base = () => ({ uuid: `p${++id}`, timestamp: new Date(clock += rnd(3) * 30000).toISOString() });
+  const user = (content, o = {}) => ({ type: 'user', ...base(), message: { role: 'user', content }, ...o });
+  const claude = (content, stop = 'end_turn') => ({ type: 'assistant', ...base(), message: { role: 'assistant', content: typeof content === 'string' ? [{ type: 'text', text: content }] : content, stop_reason: stop } });
+  const queue = (prompt, o = {}) => ({ type: 'attachment', ...base(), attachment: { type: 'queued_command', prompt, ...o } });
+  const WORDS = ['do A', 'do B', 'do A', '<private> do C', '<command-name>/x</command-name>\n<command-args></command-args>'];
+  const QWORDS = ['do A', 'do B', '<private> psst', 'do A'];
+  const kinds = [
+    () => [user(pick(WORDS))],
+    () => [queue(pick(QWORDS), pick([{}, {}, {}, { origin: { kind: 'peer' } }, { isMeta: true }]))],
+    () => [claude(pick(['ok', 'Which one?', 'done']), pick(['end_turn', 'tool_use']))],
+    () => { const t = `t${++id}`; return [claude([use(t, 'Bash', { command: pick(['ls', 'npm test', 'node "C:/p/memory.mjs" forget "x"']) })], 'tool_use'), user([res(t, pick(['ok', 'y'.repeat(70000), 'Exit code 1']), rnd(4) === 0)])]; },
+    () => { const t = `t${++id}`, said = pick(['<private> blue', 'blue']); return [claude([use(t, 'AskUserQuestion', { questions: [{ question: 'Which?' }] })], 'tool_use'), user([res(t, `User has answered your questions: "Which?"="${said}"`)], rnd(2) ? { toolUseResult: { answers: { 'Which?': said } } } : {})]; },
+    () => { const t = `t${++id}`; return [claude([use(t, 'Bash', { command: 'rm x' })], 'tool_use'), user([res(t, `The user doesn't want to proceed with this tool use. ${'the user said:'}\n${pick(['<private> no', 'no'])}`, true)], { toolUseResult: 'User rejected tool use' })]; },
+    () => [user('<private> a note', { isMeta: true })],
+    () => [{ type: 'attachment', ...base(), attachment: { type: 'hook_additional_context', content: ['[project-memory: compaction gate] Context is at 80% of the window.'] } }],
+    () => [user('<task-notification>helper done</task-notification>')],
+    () => [user('[Request interrupted by user]')],
+    () => [user('<private> a helper said', { isSidechain: true })],
+    () => { const t = `t${++id}`; return [claude([use(t, 'Bash', { command: 'ls' })], 'tool_use'), user([res(t, 'ok'), { type: 'text', text: pick(['<private> beside', 'beside']) }])]; },
+  ];
+  const f = join(home, 'random.jsonl');
+  let cases = 0, unknown = 0, tighter = 0;
+  for (let n = 0; n < 250; n++) {
+    const recs = [];
+    for (let k = 10 + rnd(50); k > 0; k--) recs.push(...pick(kinds)());
+    const lines = recs.map((r) => JSON.stringify(r)), all = lines.join('\n') + '\n';
+    writeFileSync(f, all);
+    const whole = [...records(all, { types: ['user', 'assistant', 'attachment'] })], w = turnStates(whole), where = new Map(whole.map((r, k) => [r.uuid, k]));
+    const size = Buffer.byteLength(all), starts = [0];
+    for (const l of lines) starts.push(starts.at(-1) + Buffer.byteLength(l) + 1);
+    const bad = [];
+    for (let c = 0; c < 4; c++) {
+      const cut = c % 2 ? starts[1 + rnd(starts.length - 2)] : 1 + rnd(size - 2);   // at a line's start, or anywhere
+      const before = turnBefore(f, size - cut);
+      cases++;
+      if (before === null) { unknown++; continue; }
+      const tail = [...records(readTail(f, size - cut).text, { types: ['user', 'assistant', 'attachment'] })];
+      const head = [...records(before, { types: ['user', 'assistant', 'attachment'] })];
+      if (head.some((r) => tail.some((x) => x.uuid === r.uuid))) bad.push(`cut at ${cut}: a record both before the tail and in it`);
+      const p = turnStates([...head, ...tail]);
+      tail.forEach((r, i) => {
+        const k = head.length + i, j = where.get(r.uuid);
+        if (p.quiet[k] && !w.quiet[j]) tighter++;
+        if (!(p.quiet[k] || (!w.quiet[j] && p.at[k] === w.at[j]))) bad.push(`cut at ${cut}: record ${r.uuid} is ${w.quiet[j] ? 'private' : `keyed ${w.at[j]}`} in the whole file, read after the cut ${p.quiet[k] ? 'private' : `keyed ${p.at[k]}`}`);
+      });
+    }
+    ok(!bad.length, `transcript ${n}: ${bad[0]}`);
+  }
+  ok(unknown < cases / 10, `turnBefore found the turn's start in most cuts (${cases - unknown} of ${cases}; ${tighter} records read more private)`);
+}
+
 rmSync(home, { recursive: true, force: true });
 console.log(`transcript.test.mjs: ${checks} checks passed`);

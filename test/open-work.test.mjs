@@ -272,4 +272,57 @@ const helper = (d) => call('Agent', { description: d, prompt: 'p' });
   rmSync(dir, { recursive: true, force: true });
 }
 
+// ---- Fix round 3: a turn a queued message opened or froze before the tail ----
+const queued = (t) => ({ type: 'attachment', uuid: `q${++seq}`, timestamp: ts(), attachment: { type: 'queued_command', prompt: t } });
+const SECRETS = /SECRET-(?:HELPER|TODO|QUESTION)|FAILQ/;
+const end = () => [helper('SECRET-HELPER-Q'), todo(['SECRET-TODO-Q', 'pending']), ...bash('npm run FAILQ', 'Exit code 2\nboom', true), say('Shall I wire SECRET-QUESTION-Q into it?')];
+const onDisk = (name, recs, forget) => {
+  const dir = mkdtempSync(join(tmpdir(), `open-work-${name}-`)), p = join(dir, 'q1.jsonl');
+  mkdirSync(join(dir, 'journal'));
+  writeFileSync(p, text(recs));
+  if (forget) writeFileSync(join(dir, 'journal', '.forgotten'), forget.map((at) => `k-${at}\tproj/q1\t${at}\n`).join(''));
+  const io = { entries: () => [], transcripts: () => [{ s: 'q1', p, m: NOW }], handoff: () => '', quiet: () => false };
+  try { return run(io, { store: dir }).lines; } finally { rmSync(dir, { recursive: true, force: true }); }
+};
+const pad = () => bash('cat big', 'x'.repeat(700_000));
+
+// 20. A queued <private> message before the 512 KB tail froze the turn it came into: the tail adds nothing, though the turn's prompt
+// was plain. So too a message queued after it (it takes the freeze). Controls: the same messages without the tag show the work.
+{
+  const shut = (lines, what) => ok(lines.length === 1 && /^Last session \[q1\]/.test(lines[0]), `${what} gives only the Gap line (got ${JSON.stringify(lines)})`);
+  const shows = (lines, what) => ok(SECRETS.test(lines.join('\n')) && /SECRET-HELPER-Q/.test(lines.join('\n')) && /FAILQ/.test(lines.join('\n')), `${what} shows the work (got ${JSON.stringify(lines)})`);
+  const one = (tag) => [user('hello'), say('hi'), user('plain work'), say('on it', 'tool_use'), queued(`${tag}the real plan`), ...pad(), ...end()];
+  shut(onDisk('frozen', one('<private> ')), 'a turn a queued <private> froze before the tail');
+  shows(onDisk('frozen-ctl', one('')), 'the same turn with a plain queued message');
+  const two = (tag) => [user('hello'), say('hi'), user('plain work'), say('on it', 'tool_use'), queued(`${tag}the real plan`), queued('and then this'), ...pad(), ...end()];
+  shut(onDisk('inherit', two('<private> ')), 'a message queued into a turn a queued <private> froze');
+  shows(onDisk('inherit-ctl', two('')), 'two plain queued messages');
+}
+
+// 21. A turn a queued message opened before the tail and forget took out: the tail is keyed by the queued message's minute, so it adds
+// nothing. Controls: not forgotten, it shows; the minute of the prompt before it forgotten, it shows too.
+{
+  const hello = user('hello'), q = queued('do Q'), recs = [hello, say('hi', 'tool_use'), q, ...pad(), ...end()];
+  const gone = onDisk('forgot', recs, [minuteOf(q)]);
+  ok(gone.length === 1 && !SECRETS.test(gone.join('\n')), `a forgotten queued turn cut by the tail adds nothing (got ${JSON.stringify(gone)})`);
+  ok(/SECRET-HELPER-Q/.test(onDisk('forgot-ctl', recs).join('\n')), 'not forgotten, it shows');
+  ok(/SECRET-HELPER-Q/.test(onDisk('forgot-other', recs, [minuteOf(hello)]).join('\n')), 'the turn before it forgotten, it still shows');
+}
+
+// 22. The tail's first record is a prompt that repeats the queued message before the cut: walk() reads it as that message's turn, which
+// took the freeze of the <private> turn it came into. Read as a turn of its own it showed the private work. Control: the turn the
+// message came into was plain.
+{
+  const shape = (ask) => {
+    const head = [user('hello'), say('hi'), user(ask), queued('do Q')], rest = [user('do Q'), ...end()];
+    // The tail starts inside the result line before the repeat: the result is longer than the tail, the rest shorter.
+    const b = bash('cat big', 'x'.repeat(600_000));
+    ok(Buffer.byteLength(text(rest)) < 512_000 && Buffer.byteLength(text([b[1], ...rest])) > 512_000, 'the cut falls in the line before the repeat');
+    return [...head, ...b, ...rest];
+  };
+  const lines = onDisk('repeat', shape('<private> secret ask'));
+  ok(lines.length === 1, `a repeat of a message queued into a private turn gives only the Gap line (got ${JSON.stringify(lines)})`);
+  ok(/SECRET-HELPER-Q/.test(onDisk('repeat-ctl', shape('plain ask')).join('\n')), 'into a plain turn, it shows');
+}
+
 console.log(`open-work.test.mjs: ${n} checks passed`);
