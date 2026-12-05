@@ -17,7 +17,7 @@ import { tag, storeOf, projectsRoot, sharedStore, SHARED_BUDGET, local, POINTER,
 import { notes, edited, movedOnce, moved, movedText } from './run-records.mjs';
 import { START, render, parse, sectionOf, stalled, SUBSTANTIAL } from './handoff-log.mjs';
 import { firstDay, rel } from './journal.mjs';
-import { byWords, sharesBlock, DEADLINE, doing, about, near } from './recall.mjs';
+import { byWords, sharesBlock, DEADLINE, doing, about, near, tame } from './recall.mjs';
 import { readSession, sessionLine, sessionsOf, others as liveOthers, ACTIVE } from './sessions.mjs';
 import { recover } from './compact-gate.mjs';
 import { lessonsOn, lessonsOff, readCounters, deadEnds, retiredLines, updateCounters } from './lessons.mjs';
@@ -183,7 +183,7 @@ async function print(input, { dry = false, run, info } = {}) {
   const files = liveOthers(dir, me), cwd = typeof input.cwd === 'string' ? input.cwd.replaceAll('\\', '/') : '';
   // The git reads start now and are awaited where the lines are put together: they run beside the transcript and journal reads.
   const gitting = input.source === 'startup' && !lessonsOff() && cwd ? gitLine(cwd, files.length > 0, run) : null;
-  const extra = (s) => { const o = files.find((x) => x.s === s); if (!o) return ''; const { title, files: fs } = doing(o.lines); return `${title ? `; titled "${title}"` : ''}${fs.length ? `; files it changed: ${fs.slice(0, 3).map((f) => near(f, cwd)).join(', ')}` : ''}`; };
+  const extra = (s) => { const o = files.find((x) => x.s === s); if (!o) return ''; const { title, files: fs } = doing(o.lines); return `${title ? `; titled "${title}"` : ''}${fs.length ? `; files it changed: ${fs.slice(0, 3).map((f) => tame(near(f, cwd))).join(', ')}` : ''}`; };
   // Not by `live`: one live by its session file but waiting for its user is in neither list, and read as ended (audit start#0).
   const elsewhere = files.filter((o) => !working.some((t) => t.s === o.s) && Object.values(doing(o.lines)).some((x) => x.length));
   const others = [...working.map((t) => {
