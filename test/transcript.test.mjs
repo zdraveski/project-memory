@@ -1003,5 +1003,20 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(!tu.some((x) => x.did.includes('4411') && !/<private>/.test(x.ask)), 'a typed <private> ask still keeps its answer private');
 }
 
+// 1.8.8 F16: an image-only message queued while Claude works opens a turn '[image]', as the same image typed does.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const img = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } };
+  const q = turns(text(u('fix the build'), a('working on it'), queued([img]), a('the screenshot shows a red button')));
+  ok(q.length === 2 && q[1].ask === '[image]' && q[1].did === 'the screenshot shows a red button' && q[0].did === 'working on it', `a queued image opens its own turn (got ${JSON.stringify(q.map((x) => [x.ask, x.did]))})`);
+  // Neighbours: a typed image, and a queued image with words, as before; another session's image opens none.
+  const t = turns(text(u('fix the build'), a('working on it'), u([img]), a('the screenshot shows a red button')));
+  ok(t.length === 2 && t[1].ask === '[image]', `a typed image still opens a turn (got ${JSON.stringify(t.map((x) => x.ask))})`);
+  const w = turns(text(u('fix the build'), a('working on it'), queued([txt('look at this'), img]), a('a red button')));
+  ok(w.length === 2 && w[1].ask === 'look at this', `a queued image with words opens a turn with the words (got ${JSON.stringify(w.map((x) => x.ask))})`);
+  const peerImg = { type: 'attachment', uuid: `pi${seq}`, timestamp: stamp(), attachment: { type: 'queued_command', prompt: [img], origin: { kind: 'peer' }, isMeta: true } };
+  ok(turns(text(u('fix the build'), a('working on it'), peerImg, a('noted'))).length === 1, "another session's queued image opens no turn");
+}
+
 rmSync(home, { recursive: true, force: true });
 console.log(`transcript.test.mjs: ${checks} checks passed`);

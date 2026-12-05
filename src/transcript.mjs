@@ -437,7 +437,9 @@ export function turns(tail, { sidechain = false } = {}) {
     // A message typed while Claude worked has no user record, only this attachment: it opens a turn too (1.3.2). A private one
     // keeps the older way below (it freezes the turn it came into).
     // Not another session's or a subagent's message (origin.kind peer, isMeta): it is no ask of the user's.
-    const q = r.type === 'attachment' && r.attachment?.type === 'queued_command' && !r.attachment.isMeta && r.attachment.origin?.kind !== 'peer' ? queuedText(r).trim() : '';
+    // One of images only opens a turn '[image]', as the same typed does: read as none, its answer went to the ask before (1.8.8 F16).
+    const q = r.type === 'attachment' && r.attachment?.type === 'queued_command' && !r.attachment.isMeta && r.attachment.origin?.kind !== 'peer'
+      ? queuedText(r).trim() || (Array.isArray(r.attachment.prompt) && r.attachment.prompt.some((b) => b?.type === 'image') ? '[image]' : '') : '';
     let ask = r.type === 'user' ? prompt(r, t) : q && !PRIVATE.test(norm(q)) && asked(r, q) ? own(q) : '';
     // A user record that repeats the queued message just opened is the same ask.
     if (ask && r.type === 'user' && pending?.queued && !pending.did && ask === pending.ask) continue;
