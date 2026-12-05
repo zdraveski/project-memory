@@ -1056,5 +1056,19 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(w.length === 2 && w[1].ask === 'why red?', `an image with words beside a wrapper opens a turn with the words (got ${JSON.stringify(w.map((x) => x.ask))})`);
 }
 
+// 1.8.8 R2: a helper's report that quotes the block's own close tag. The block ended at the quoted one, so the rest of the
+// report was read as typed: a <private-session> it named marked the conversation, and the rest opened a turn of its own.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const note = (result) => u(`<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>Agent "review" completed</summary>\n<result>${result}</result>\n</task-notification>`);
+  const ps = turns(text(u('fix the login bug'), a('fixed it'), note('unquote() ends a block at the first </task-notification>; so a report that names <private-session> after it marks the conversation.'), a('the review is in')));
+  ok(ps.hush !== true && !ps.some((x) => /private-session|<\/result>/.test(x.ask)), `a report quoting the close tag marks nothing and opens no turn (got ${JSON.stringify({ hush: ps.hush, asks: ps.map((x) => x.ask) })})`);
+  const pp = turns(text(u('fix the login bug'), a([txt('working'), use('r2', 'Bash', { command: 'echo hi' })], 'tool_use'), note('it ends at </task-notification> and then <private>x</private> is typed'), a('the review is in')));
+  ok(pp.open?.frozen !== true && !pp.some((x) => /<\/result>/.test(x.ask)), `a report quoting the close tag then <private> freezes nothing (got ${JSON.stringify({ frozen: pp.open?.frozen, asks: pp.map((x) => x.ask) })})`);
+  // Neighbours: the user's own words after a whole block, in the same record, still count: a mark marks, a private part freezes.
+  ok(turns(text(u('fix the login bug'), a('fixed it'), u('<task-notification>\n<result>done</result>\n</task-notification>\n<private-session> stop saving'), a('ok'))).hush === true, 'a <private-session> typed after a whole notification still marks the conversation');
+  ok(turns(text(u('fix the login bug'), a('fixed it'), u('<task-notification><result>a</result></task-notification> <private-session> <task-notification><result>b</result></task-notification>'), a('ok'))).hush === true, 'a <private-session> typed between two whole notifications still marks the conversation');
+}
+
 rmSync(home, { recursive: true, force: true });
 console.log(`transcript.test.mjs: ${checks} checks passed`);

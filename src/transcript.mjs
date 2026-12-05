@@ -225,9 +225,28 @@ export const unwrap = (s) => {
 // answer filed under the ask before: then only a name Claude Code itself uses
 // (task-notification, command-name, local-command-stdout, ide_opened_file,
 // agent-message, ...) is taken off, and the element is the ask. Any case: <PRIVATE> too.
-const lead = (known) => new RegExp(`^(?:\\s*<(?!private|pasted)(?=${known ? '(?:task-|command-|local-command-|bash-|ide_|agent-message|cross-session-message|teammate-message|user-prompt-submit-hook)\\w' : '[A-Za-z]\\w{0,62}[_-]'})([A-Za-z][\\w-]{0,63})(?=[\\s>])[^>]{0,2000}>[\\s\\S]*?<\\/\\1>)+`, 'i');
+const lead = (known) => new RegExp(`\\s*<(?!private|pasted)(?=${known ? '(?:task-|command-|local-command-|bash-|ide_|agent-message|cross-session-message|teammate-message|user-prompt-submit-hook)\\w' : '[A-Za-z]\\w{0,62}[_-]'})([A-Za-z][\\w-]{0,63})(?=[\\s>])[^>]{0,2000}>`, 'iy');
 const LEAD = lead(false), KNOWN = lead(true);
-export const own = (s) => { const u = unwrap(s); return u.replace(LEAD, '').trim() || u.replace(KNOWN, '').trim(); };
+// Where a block opened just before `at` ends: at its own close tag, not the first one. A helper's report can quote the close
+// tag (one reviewing this plugin's tags), and cut there the rest of the report was read as typed: a <private-session> it named
+// marked the conversation, and the rest opened a turn of its own (1.8.8 R2). Opens and closes of its name are counted; a close
+// with no open of its own before the next open is the block's too (a quoted close tag, alone). -1: no close at all.
+const blockEnd = (s, name, at) => {
+  const re = new RegExp(`<(/?)${name}(?=[\\s>])[^>]{0,200}>`, 'gi');
+  re.lastIndex = at;
+  let depth = 1, end = -1, last = -1;
+  for (let t; (t = re.exec(s));) {
+    if (t[1]) { last = re.lastIndex; if (end !== -1 || --depth === 0) end = last; } else if (end !== -1) break; else depth++;
+  }
+  return end !== -1 ? end : last;
+};
+// The blocks at the front taken off, each to its own close tag. At most 50, as unquote: each can read on to the end.
+const strip = (s, re) => {
+  let i = 0;
+  for (let k = 0; k < 50; k++) { re.lastIndex = i; const m = re.exec(s), end = m ? blockEnd(s, m[1], re.lastIndex) : -1; if (end === -1) break; i = end; }
+  return s.slice(i);
+};
+export const own = (s) => { const u = unwrap(s); return strip(u, LEAD).trim() || strip(u, KNOWN).trim(); };
 // A slash command's record opens with its tags. Quoted anywhere else in a
 // prompt (a question about a transcript), the prompt was taken for the command,
 // and its <private> parts were missed.
@@ -346,10 +365,11 @@ export const unquote = (s) => {
   for (let n = 0; n < 50; n++) {
     QUOTES.lastIndex = i;
     const m = QUOTES.exec(s);
-    const end = m ? s.indexOf(`</${m[1]}>`, m.index) : -1;
+    // To the block's own close tag (blockEnd), not the first: a report that quotes it is still the report (1.8.8 R2).
+    const end = m ? blockEnd(s, m[1], m.index + m[0].length) : -1;
     if (end === -1) break;
     out += s.slice(i, m.index);
-    i = end + m[1].length + 3;
+    i = end;
   }
   return out + s.slice(i);
 };
