@@ -183,6 +183,18 @@ ok(/^ok +the plugin runs the last deploy, bbb \(v9\.9\.9\), from/m.test((await c
   ok(await line() === `mistakes: ${mfile} is damaged (not JSON, or not version 1); the next daily build replaces it`, 'doctor: a damaged file is named, not read as none built');
   rmSync(mfile);
 }
+// 1.8.8 F26: N08 reaches status and doctor. A resolves: id that no recorded error has is named once .mistakes.json exists; an id it has is quiet; no file, no check.
+{
+  const mfile = join(dir, '.mistakes.json'), note = join(dir, 'n08-probe.md');
+  const n08 = async (cmd) => (await cli(cmd)).stdout.split('\n').filter((l) => /N08/.test(l));
+  writeFileSync(note, '---\nname: n08-probe\ndescription: "Never edit src/a.js by hand"\nmetadata:\n  type: feedback\napplies_to: [src/a.js]\nresolves: [deadbeef]\n---\n\nbody\n');
+  ok((await n08('status')).length === 0 && (await n08('doctor')).length === 0, 'N08: no .mistakes.json, no check');
+  writeFileSync(mfile, JSON.stringify({ v: 1, errors: { cafecafe: {} } }));
+  for (const cmd of ['status', 'doctor']) { const l = await n08(cmd); ok(l.length === 1 && /n08-probe\.md resolves deadbeef, which no recorded error has/.test(l[0]), `N08: ${cmd} names an id no recorded error has (got ${JSON.stringify(l)})`); }
+  writeFileSync(mfile, JSON.stringify({ v: 1, errors: { deadbeef: {} } }));
+  ok((await n08('status')).length === 0 && (await n08('doctor')).length === 0, 'N08: an id a recorded error has is quiet');
+  rmSync(mfile); rmSync(note);
+}
 // The hooks' times, from .timing (timing.mjs): one note per hook that ran, never a problem.
 {
   const tfile = join(root, '.timing'), put = (...ls) => writeFileSync(tfile, ls.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('\n') + '\n');
