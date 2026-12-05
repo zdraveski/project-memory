@@ -224,7 +224,8 @@ function tier(dir, now, seen = null, { dry = false, pause = 0 } = {}) {
     // Nor one whose name holds a secret: the pointer links the real name, so it would reach MEMORY.md (named redacted here).
     if ((`- [x](${f})`.match(POINTER) || [])[1] !== f || redact(f) !== f) { odd.push(redact(f)); continue; }
     const facts = factsFor(dir, f);
-    if (!facts) continue;
+    // `tier: archived` (handoff-archive.md, 1.9.0): a note kept out of the index altogether, so it takes no index space.
+    if (!facts || facts.tier === 'archived') continue;
     // Filed by its age like any line, so a note written today is not hidden from the next session; the ceiling evicts it
     // like any other (a pin the archive would promote anyway, and the shared store's lessons are hot unless archived).
     place({ line: pointerLine(f, facts.desc || 'recovered: no description'), target: f, f: facts }, isHot(facts, now, shared) ? hot : cold);
@@ -629,6 +630,9 @@ export async function main(argv, input) {
   const m = mine && tidyAt !== -1 ? await import('./mistakes.mjs') : null;
   const owes = !!(mine && handTo === own && mistakesOwed(handTo, now));
   try {
+    // Over 16 KB, the closed old sections of handoff.md go to handoff-archive.md. In the background --tidy child (or the hook itself under PROJECT_MEMORY_TIDY=inline), never in the Stop the user waits for; a failure costs the move only.
+    // Before tidy(): the same pass snapshots the archive and stamps it, so a move costs no second tidy-up.
+    if (mine && !handTo) try { (await import(new URL('./handoff-log.mjs', import.meta.url))).archiveHandoff(own); } catch {}
     const code = tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap: dirAt === -1, say });
     if (m && tidyAt !== -1 && !dry) await m.buildMistakes(own, now);
     return code;

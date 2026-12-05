@@ -384,7 +384,7 @@ export function status(dir, sharedNames = [], showAll = false, repo) {
   const n = (w) => ms.filter((m) => m.where === w).length;
   // Not handoff.md and journal.md, the plugin's own, which tiering points to at its next run: a store with no index yet
   // counted them as notes with no pointer (audit C-10).
-  const loose = ms.filter((m) => m.where === 'unindexed' && m.file !== 'handoff.md' && m.file !== 'journal.md').length;
+  const loose = ms.filter((m) => m.where === 'unindexed' && !['handoff.md', 'handoff-archive.md', 'journal.md'].includes(m.file)).length;
   const waiting = overflowWaiting(dir);
   lines.push(`  index ${Buffer.byteLength(main ?? '')} / ${budgetOf(dir)} B · ${n('hot')} hot · ${n('archived')} archived` +
     (loose ? ` · ${loose} with no pointer yet` : '') +

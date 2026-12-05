@@ -56,6 +56,8 @@ ok(codes(store([A, B], { files: { 'handoff.md': 'no front matter here', 'journal
   ok(f.length === 1 && f[0].code === 'N02' && f[0].level === 'note' && f[0].text === 'beta.md is in neither MEMORY.md nor MEMORY-archive.md: add a line for it, or let the next Stop do it', `N02 (got ${JSON.stringify(f)})`);
   ok(codes(store([A, B], { index: '- [alpha](alpha.md) — x\n', files: { 'MEMORY-archive.md': '- [beta](beta.md) — y\n' } })) === '', 'a note the archive lists is indexed');
 }
+// handoff-archive.md, the plugin's own note (tier: archived, no index line), is no N02
+ok(codes(store([A, B], { files: { 'handoff-archive.md': '---\nname: handoff-archive\ntype: project\n---\n\nmoved\n' } })) === '', 'handoff-archive.md is no note with no pointer');
 // N03: the same description after folding, or 80% of the words (5 or more)
 {
   const f = structure(store([['one', 'Use  the LOCK, always!'], ['two', 'use the lock always'], B]));

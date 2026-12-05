@@ -2123,6 +2123,9 @@ After the log: narwhalqq stays.
   writeFileSync(join(rd, 'journal.md'), '---\nname: journal\ndescription: "every exchange"\nmetadata:\n  type: reference\n---\n\n');
   r = await run(['status', '--store', rd]);
   ok(/^  journal: 1 day since 2026-10-20, /m.test(r.stdout) && /^  index 0 \/ 7000 B · 0 hot · 0 archived$/m.test(r.stdout), `one day is "1 day", and the plugin's own files are no notes without a pointer (got ${r.stdout})`);
+  // H1c: handoff-archive.md is the plugin's own too (tier: archived, no index line).
+  writeFileSync(join(rd, 'handoff-archive.md'), '---\nname: handoff-archive\ndescription: "moved out"\nmetadata:\n  type: project\n  tier: archived\n---\n\nmoved\n');
+  ok(!/with no pointer yet/.test((await run(['status', '--store', rd])).stdout), 'handoff-archive.md is no note with no pointer');
   memory(rd, 'loose', 'a note with no line yet');
   ok(/^  index 0 \/ 7000 B · 0 hot · 0 archived · 1 with no pointer yet$/m.test((await run(['status', '--store', rd])).stdout), 'a note of the user\'s still is');
   // 1.7.3, bug 56: lines the budget evicted wait in the archive marked overflow; status counts them and says they come back on their own.
