@@ -86,6 +86,8 @@ import { dropSessions, others, ACTIVE, readSession, sessionsOf } from './session
 import { nudgeWith } from './lessons.mjs';
 // Static: lessons.mjs above imports mistakes.mjs already, so a broken one stops this file either way.
 import { readMistakes, recurring, BUILD_DAYS, RECURS } from './mistakes.mjs';
+// The error ids .mistakes.json holds, for N08; null while that file is missing or damaged, which skips the check (1.8.8 F26).
+const errorIdsOf = (d) => { const m = readMistakes(d); return m ? Object.keys(m.errors) : null; };
 import * as correctionMod from './correction.mjs';
 import { norm } from './store.mjs';
 import { barrierMode } from './switches.mjs';
@@ -404,7 +406,7 @@ export function status(dir, sharedNames = [], showAll = false, repo) {
   const ch = recent(dir);
   if (ch) lines.push(`  changed in the last ${RECENT_DAYS} days: ${ch}`);
   // The notes' structure (N01-N11) and stale notes (S01, S02): the shared store's notes name no project's paths, so it has no stale check.
-  for (const l of notesHealth(dir, repo, { shared: sharedNames, all: showAll })) lines.push(`  ${l}`); // a loop: a spread of 300,000 lines overflows the stack
+  for (const l of notesHealth(dir, repo, { shared: sharedNames, all: showAll, errorIds: errorIdsOf(dir) })) lines.push(`  ${l}`); // a loop: a spread of 300,000 lines overflows the stack
   return lines;
 }
 
@@ -871,7 +873,7 @@ export function doctor(site = sessionStore()) {
     else if (existsSync(file)) say('note', `mistakes: ${file} is damaged (not JSON, or not version 1); the next daily build replaces it`);
     else say(true, 'mistakes: none built yet (the first build runs after a reply, once a day)'); }
   // The notes' structure and stale notes, as status shows them: a PROBLEM line is the only one that changes the exit.
-  for (const l of notesHealth(site, repoOf(site), { shared: names(memories(sharedStore())) })) { lines.push(l); if (l.startsWith('PROBLEM')) bad++; }
+  for (const l of notesHealth(site, repoOf(site), { shared: names(memories(sharedStore())), errorIds: errorIdsOf(site) })) { lines.push(l); if (l.startsWith('PROBLEM')) bad++; }
   const stale = allStores().map((d) => join(d, '.lock')).filter((l) => { try { return staleLock(l); } catch { return false; } });
   if (stale.length) say(true, `locks a killed hook left, taken over at the next write: ${stale.join(', ')}`);
   // No git is a setup the README allows: everything works but the history.
