@@ -410,7 +410,33 @@ export const tailOf = (s, keep = 2 * SAID_KEEP) => (s.length > keep ? clip(s, In
 export const BLOCK = '\u2063';
 export const joined = (said, t) => (said ? `${said}\n\n${BLOCK}${t}` : t);
 // sidechain: a helper's own conversation file, whose records are all marked isSidechain (journal.mjs's helper entries).
+// Not a record whose first key is a type nothing here reads (api-request-blob: 7 of 32 MB), and not a subagent's record
+// (isSidechain), as a Claude Code version wrote them into its conversation's transcript: neither the user's words nor the
+// conversation's reply, and a tag it quotes marks nothing (e2e audit, 2026-11-01).
 export function turns(tail, { sidechain = false } = {}) {
+  return walk(records(tail, { sidechain, types: ['user', 'assistant', 'attachment'] }));
+}
+
+// Whether each record is private as turns() reads it: one boolean a record, in order. True from a <private-session> on (hush),
+// in a turn turns() froze (a private message that opened no turn of its own, a message queued into an unanswered private turn),
+// and in a turn whose own words hold <private>: what the turn's readers (journal, handoff log, compaction note) keep out. The one
+// reading of the privacy rules, turns()'s own, for anything else that shows what a conversation did (todos.mjs: its open
+// tasks). Records already read, as objects; one turns() does not read (another type, a subagent's, not an object) takes the
+// state before it. If the reading throws midway, the rest are private.
+export function privacyStates(recs, { sidechain = false } = {}) {
+  const list = [];
+  try { for (const r of recs ?? []) list.push(r); } catch { /* a reader that failed midway: what it gave so far */ }
+  const quiet = new Array(list.length).fill(true);
+  let i = 0, now = false;
+  const read = (r) => r !== null && typeof r === 'object' && ['user', 'assistant', 'attachment'].includes(r.type) && (sidechain || r.isSidechain !== true);
+  function* feed() { for (; i < list.length; i++) { if (read(list[i])) yield list[i]; quiet[i] = now; } }
+  try { walk(feed(), (q) => { now = q; }); } catch { /* the rest stay private */ }
+  return quiet;
+}
+
+// The turns of records already read. seen(quiet), when given: called after each record, with whether the conversation is
+// private there (privacyStates).
+function walk(recs, seen = null) {
   const out = [];
   let pending = null;
   const opened = [];
@@ -425,10 +451,12 @@ export function turns(tail, { sidechain = false } = {}) {
   const look = new WeakMap(), slot = (p) => look.get(p) ?? look.set(p, { id: new Map(), cmd: new Map() }).get(p);
   // `failed`: the turn ended in an API error (1.8.3 G02), so it is kept with its ask though it ran and changed nothing.
   const keep = (p, failed = false) => { if (p && !p.frozen && (failed || p.changed.length || p.ran.some((c) => c !== null)) && out[out.length - 1] !== p) { p.did ||= '[stopped before a reply]'; out.push(p); } };
-  // Not a record whose first key is a type nothing here reads (api-request-blob: 7 of 32 MB), and not a subagent's record
-  // (isSidechain), as a Claude Code version wrote them into its conversation's transcript: neither the user's words nor the
-  // conversation's reply, and a tag it quotes marks nothing (e2e audit, 2026-11-01).
-  for (const r of records(tail, { sidechain, types: ['user', 'assistant', 'attachment'] })) {
+  // Private here: hush, a frozen turn, or a turn whose words hold <private> (tested once a turn: its words are set when it opens).
+  // Told after the loop's body for each record, whichever way it ended (the body has no break).
+  const tagged = new WeakMap(), quiet = () => out.hush === true || pending?.frozen === true
+    || (!!pending && (tagged.get(pending) ?? tagged.set(pending, PRIVATE.test(userText(pending))).get(pending)));
+  const each = seen ? (function* () { for (const r of recs) { yield r; seen(quiet()); } })() : recs;
+  for (const r of each) {
     // A turn's edits are tool calls with no text: taken before the text test skips them.
     // Once a nudge or a private message froze the turn, what follows is the
     // memory update, or the private part: only a forget of it is kept, below.

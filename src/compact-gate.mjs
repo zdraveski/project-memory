@@ -1,32 +1,29 @@
 #!/usr/bin/env node
-// Compaction at a turn boundary, after memory is written -- not in the middle
-// of a task. Claude Code checks its compaction threshold before EVERY model
-// call, so a long turn was cut half-way: the background tasks it was waiting
-// on lost their notifications, the commit it was about to make was not made,
-// and the memory the model writes when a task ends was never written
-// (2026-09-13: step 3 of the site redesign, cut with six suites in flight).
+// The compaction gate, which never blocks. Claude Code checks its compaction
+// threshold before EVERY model call, so a long turn can be cut half-way: the
+// background tasks it was waiting on lose their notifications, the commit it was
+// about to make is not made (2026-09-13: step 3 of the site redesign, cut with
+// six suites in flight). Through 1.8.x the gate held such a compaction (exit 2)
+// until the turn ended. Claude Code did not always heed that (2026-10-03: a
+// session compacted mid-turn at 767k on a summary it had precomputed), and a
+// held compaction is a rejected call near the window's limit. So from 1.9.0
+// no hook blocks: no exit 2, no `decision: block`.
 //
 // Two hooks, one file:
-//  * PreCompact (matcher `auto`): exit 2 blocks the compaction. Blocked while
-//    the last assistant message did not end the turn (mid-turn) and the context
-//    is between FLOOR and CEILING; allowed at a turn boundary (`end_turn`),
-//    under the floor (a smaller model's window) or over the ceiling -- the
-//    model's window is the hard limit, and a compaction refused there is a
-//    rejected call. A mid-turn compaction it does let through first writes
-//    the handoff entry and a note of what was in flight: the ask, the last
-//    words said, background tasks still running with their output files,
-//    files edited. It is the only writer of handoff.md on that event. A
-//    conversation marked <private-session> gets neither.
+//  * PreCompact (matcher `auto`): always exit 0. A compaction that cuts a turn
+//    (the last assistant message did not end it), at any context size, first
+//    writes the handoff entry and a note of what was in flight -- the ask, the
+//    last words said, background tasks still running with their output files,
+//    files edited -- in one write. It is the only writer of handoff.md on that
+//    event. A conversation marked <private-session> gets neither. A turn
+//    boundary writes nothing: the Stop has. A 1.8.8 `.nudge/<tag>.defer` mark is
+//    never read; the weekly prune of that folder removes it.
 //  * Stop: `nudge(payload)` -- when the context is past the trigger a
 //    compaction is a turn or two away, so the stop gets ONE piece of hook
 //    feedback, "write memory now"; the model writes it, stops again, and
 //    passes. Re-armed when the context drops (a compaction happened).
 //
-// Not relied on. On 2026-10-03 Claude Code compacted a session mid-turn at
-// 767k with a summary it had precomputed (71 ms), while this gate, replayed on
-// the same transcript, said "deferred". `recover()` puts the in-flight note
-// back at SessionStart either way, and the nudge fires early enough that
-// memory is written before any compaction.
+// `recover()` puts the in-flight note back at SessionStart either way.
 //
 // Run: node compact-gate.mjs   (PreCompact payload on stdin)
 //      node compact-gate.mjs --state <transcript.jsonl>   (print what it sees)
@@ -51,8 +48,9 @@ export const tokens = (v) => {
 };
 // The model's own window: 1M for the models that run with it natively, unless
 // the user set another (CLAUDE_CODE_MAX_CONTEXT_TOKENS, read by its name) or
-// held them at 200K. Taken as 1M under a 400K window, the gate deferred a
-// compaction at 390k into the context-limit error it exists to avoid.
+// held them at 200K. Taken as 1M under a 400K window, the 1.8.x gate deferred a
+// compaction at 390k into the context-limit error it existed to avoid; the
+// nudge's trigger and the gate's logged percentage read it now.
 // Claude Code ignores that variable for a Claude model (live check, 2026-11-17: the window stayed 1M); it applies with
 // DISABLE_COMPACT set, or for a model it does not know. The model is ANTHROPIC_MODEL, else settings' `model` (what /model writes).
 export const MAX_CONTEXT_USED = envOn(process.env.DISABLE_COMPACT) || (!!process.env.ANTHROPIC_MODEL && !/claude|sonnet|opus|haiku|fable/i.test(process.env.ANTHROPIC_MODEL));
@@ -90,15 +88,6 @@ const BASE = Math.max(0.5, 1 - 33_000 / WINDOW), CUT = PCT > 0 && PCT < 96 ? PCT
 const AT = BASE * CUT;
 export const TRIGGER = Math.max(AT / 2, Math.min(0.85 * CUT, AT - 60_000 / WINDOW));
 export const COMPACTS_AT = AT;
-// Over this share of the model's window a mid-turn compaction goes through.
-// The API refuses a call when input + max output exceeds the window, so the
-// margin must hold the response budget (32k+) and one more tool result: 10 %.
-const CEILING = 0.90;
-// No model's window is smaller than this. A session on a 200k model under
-// these user-level hooks would otherwise be deferred until 900k -- never --
-// and the context-limit error Claude Code retries a compaction for would
-// surface instead. Under the floor a deferral can only be wrong.
-const FLOOR = 200_000;
 // The first read of the transcript's end, grown 4× until it holds what is
 // asked (state()). Half the handoff's 512 KB: the Stop nudge reads it every
 // turn and needs only the newest message's token count. Not measured: a
@@ -259,29 +248,14 @@ const marked = (payload) => {
   return typedMark(payload.transcript_path);
 };
 
-/** PreCompact: 0 lets the compaction run, 2 defers it. */
+/** PreCompact (auto): always 0. The compaction is never held; a turn it cuts, at any size, gets its handoff entry and in-flight note. */
 export function gate(payload, keptUnder = null) {
   if (payload.trigger !== 'auto' || !payload.transcript_path || !existsSync(payload.transcript_path)) return { code: 0, why: 'not an auto compaction' };
-  // Size and turn state decide: past the threshold Claude Code asks before every
-  // model call, and the read back to the turn's prompt can be megabytes. Only
-  // the note, over the ceiling, needs it.
+  // Turn state decides whether there is a cut turn to note: past the threshold Claude Code asks before every
+  // model call, and the read back to the turn's prompt can be megabytes. Only the note needs it.
   let s = state(payload.transcript_path, { ask: false });
   const pct = Math.round(100 * s.ctx / MODEL_WINDOW);
   if (!s.midTurn) return { code: 0, why: `turn boundary at ${pct}%` };
-  if (s.ctx < FLOOR) return { code: 0, why: `mid-turn at ${Math.round(s.ctx / 1000)}k, under the smallest window any model has: not deferred` };
-  if (s.ctx < CEILING * MODEL_WINDOW) {
-    // Put off once per last assistant record: a turn that never moves on is not held until the ceiling. The uuid sits in a .defer file beside
-    // the nudge's file (a second file per session, in the directory arm() prunes weekly).
-    const mark = join(NUDGES(), `${tagOf(payload.session_id)}.defer`);
-    let again = false;
-    if (s.last) {
-      let was = ''; try { was = readFileSync(mark, 'utf8'); } catch {}
-      again = was === s.last;
-      if (!again) try { mkdirSync(NUDGES(), { recursive: true }); writeFileSync(mark, s.last); } catch { again = true; }   // unwritable: the rule is kept by running it, not by never deferring it twice
-    }
-    // The second time it runs, and the cut turn still gets its handoff and in-flight note below.
-    if (!again) return { code: 2, why: `deferred: mid-turn at ${pct}% of the model window; it runs when this turn ends` };
-  }
   s = state(payload.transcript_path);
   // One write: the handoff's entry (the turn's ask and last words) with the
   // note after it, under one lock. As two hooks, then as two writes, another
@@ -294,20 +268,20 @@ export function gate(payload, keptUnder = null) {
   const hidden = marked(payload);
   let h;
   try { h = handoff(payload, null, keptUnder, hidden ? null : note(payload, s)); } catch (e) { h = e; }
-  if (hidden || h === 'private') return { code: 0, why: `mid-turn at ${pct}%, over the ceiling: a private conversation, nothing written` };
+  if (hidden || h === 'private') return { code: 0, why: `mid-turn at ${pct}%: a private conversation, nothing written` };
   const failed = h instanceof Error ? h.message
     : h === 'busy' ? 'another hook held the store past the lock wait'
     : h === 'changed' ? 'the handoff changed meanwhile, so neither was written'
     : !h ? 'nothing written (no store for this cwd, no transcript, no turn in it, or no handoff.md with markers)' : '';
-  return { code: 0, why: `mid-turn at ${pct}%, over the ceiling: ` + (failed ? `handoff and note: ${failed}` : 'handoff and in-flight note written') };
+  return { code: 0, why: `mid-turn at ${pct}%: ` + (failed ? `handoff and note: ${failed}` : 'handoff and in-flight note written') };
 }
 
 /** Stop: the one nudge per compaction cycle that gets memory written first. */
 export function nudge(payload) {
   // Stop only. memory-tier.mjs --stop also runs as the PreCompact hook, and a
-  // PreCompact hook that prints `decision: block` blocks the compaction: the
-  // first mid-turn crossing would have spent the cycle's one nudge on
-  // deferring a compaction the gate defers anyway, and the turn's end would
+  // PreCompact hook that prints `decision: block` blocks the compaction, and
+  // no hook blocks (see the top of this file); the first mid-turn crossing
+  // would also have spent the cycle's one nudge, and the turn's end would
   // then have passed with no memory written (found by the second audit).
   if (payload.hook_event_name !== 'Stop' || payload.stop_hook_active || !payload.transcript_path || !existsSync(payload.transcript_path)) return null;
   // A conversation marked private, before any read: past the trigger, its
@@ -382,7 +356,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   try { payload = JSON.parse(readFileSync(0, 'utf8')); } catch {}
   T.tag(payload?.hook_event_name, payload?.trigger);
   // A reader gone before the line is written: its EPIPE, thrown with no
-  // listener, exited 1 and the deferral was lost (P1 hunt, 2026-10-29).
+  // listener, exited 1 (P1 hunt, 2026-10-29).
   process.stdout.on('error', () => {}); process.stderr.on('error', () => {});
   T.mark('input');
   let r = { code: 0, why: 'no payload' };
@@ -391,10 +365,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   let kept = null; try { ({ keptUnder: kept } = await import('./journal.mjs')); } catch {}
   if (payload && memoryOff()) r = { code: 0, why: 'auto memory is off: nothing done' };
   else if (payload && (() => { try { return isOff(storeOf(payload)); } catch { return false; } })()) r = { code: 0, why: 'memory is off in this project (.project-off): nothing done' };
-  else if (payload) { try { r = gate(payload, kept); } catch (e) { r = { code: 0, why: `gate failed, not deferred: ${e.message}` }; } }
+  else if (payload) { try { r = gate(payload, kept); } catch (e) { r = { code: 0, why: `gate failed, compaction not held: ${e.message}` }; } }
   T.mark('gate');
-  // Always said, so the hooks debug log shows why a compaction ran or waited;
-  // Claude Code shows exit-2 stderr to the user only for a manual /compact.
+  // Always said, so the hooks debug log shows what the gate did for each
+  // compaction; it exits 0 every time, so nothing here reaches the user.
   process.stderr.write(`compaction gate: ${redact(r.why)}\n`);
   // Not process.exit(): on macOS a pipe is written asynchronously, and an
   // exit right after a write can cut it (CI 2026-10-29).

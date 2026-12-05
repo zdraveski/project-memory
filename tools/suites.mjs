@@ -50,6 +50,7 @@ export const sourceSuites = {
   'src/enforce-hook.mjs': 'test/enforce-hook.test.mjs',
   'src/recall-hook.mjs': ['test/recall-hook.test.mjs', 'test/sessions.test.mjs'],
   'src/timing.mjs': 'test/timing.test.mjs',
+  'src/budget.mjs': 'test/budget.test.mjs',
   'src/page.mjs': 'test/page.test.mjs',
   'src/text.mjs': ['test/text.test.mjs', 'test/handoff-log.test.mjs'],
   'src/privacy.mjs': ['test/privacy.test.mjs', 'test/store.test.mjs', 'test/handoff-log.test.mjs'],
@@ -59,6 +60,7 @@ export const sourceSuites = {
   'src/notes-health.mjs': ['test/notes-health.test.mjs', 'test/memory-doctor.test.mjs'],
   'src/replay.mjs': 'test/replay.test.mjs',
   'src/measure.mjs': 'test/measure.test.mjs',
+  'src/todos.mjs': 'test/todos.test.mjs',
   'src/run-records.mjs': ['test/run-records.test.mjs', 'test/handoff-log.test.mjs', 'test/journal.test.mjs', 'test/memory-tier.test.mjs', 'test/memory-cli.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-switch.test.mjs'],
 };
 
