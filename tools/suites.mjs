@@ -58,6 +58,7 @@ export const sourceSuites = {
   'src/correction.mjs': 'test/correction.test.mjs',
   'src/notes-health.mjs': ['test/notes-health.test.mjs', 'test/memory-doctor.test.mjs'],
   'src/replay.mjs': 'test/replay.test.mjs',
+  'src/measure.mjs': 'test/measure.test.mjs',
   'src/run-records.mjs': ['test/run-records.test.mjs', 'test/handoff-log.test.mjs', 'test/journal.test.mjs', 'test/memory-tier.test.mjs', 'test/memory-cli.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-switch.test.mjs'],
 };
 
