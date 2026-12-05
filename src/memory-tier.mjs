@@ -304,8 +304,8 @@ function tier(dir, now, seen = null, { dry = false, pause = 0 } = {}) {
     if (!isNoteFile(f) || isIndex(f) || placed.has(key(f))) continue;
     // Its writer is about to point at it. A recovered line placed now would
     // beat the hand-written one to the index. Not handoff.md: this same Stop
-    // just rewrote it, and its writer never adds a pointer. Nor journal.md's.
-    if (f !== 'handoff.md' && f !== 'journal.md') {
+    // just rewrote it, and its writer never adds a pointer. Nor journal.md's, nor rulings.md's (rulings.mjs, 1.9.0).
+    if (f !== 'handoff.md' && f !== 'journal.md' && f !== 'rulings.md') {
       let at; try { at = statSync(join(dir, f)).mtimeMs; } catch (e) { if (BUSY.includes(e.code)) throw e; continue; }   // a dangling link, or deleted since the listing: no note; a held file fails the pass, as in factsFor
       if (Math.abs(now - at) < ORPHAN_GRACE) { waiting = true; continue; }
     }
@@ -499,7 +499,16 @@ async function save(input, dry) {
     // the journal, never the handoff.
     let sink = null, kept = null;
     try { ({ write: sink, keptUnder: kept } = await import(new URL('./journal.mjs', import.meta.url))); } catch {}
-    const tap = sink && ((d, t, got, o) => { seen.got = got; seen.quiet = o?.quiet; return sink(d, t, got, o); });
+    // The rulings (rulings.mjs, H3a), in a try of their own as the journal is: the turns the journal just took, never in a quiet conversation.
+    // They share the handoff's lock, and a failure costs the capture only.
+    let capture = null;
+    try { ({ captureRulings: capture } = await import(new URL('./rulings.mjs', import.meta.url))); } catch {}
+    const tap = (sink || capture) && ((d, t, got, o) => {
+      if (sink) { seen.got = got; seen.quiet = o?.quiet; }   // as before: set only where the journal ran
+      const r = sink?.(d, t, got, o);
+      if (capture) try { capture(d, t, got, o); } catch {}
+      return r;
+    });
     T.mark('load');
     // A store still held after one wait (twenty Stops at once) gets one more, after a pause and with a fresh wait: the session's
     // last Stop has no later one to redo the turn (defect hunt 1.3.2, C5).

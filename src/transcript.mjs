@@ -628,7 +628,7 @@ function walk(recs, seen = null) {
     if (r.type === 'assistant' && r.message?.model === '<synthetic>') { keep(pending, r.isApiErrorMessage === true || /^API Error/.test(text(r).trim())); continue; }
     const t = text(r).trim(), n = r.type === 'user' ? norm(t) : '', told = heard(r);   // n only for a user record: nothing else reads it
     // A pick answering a question that asks for a secret is redacted like a typed answer (BARE); `said` is still the question.
-    if (pending && !pending.frozen && heard.picks.length) pending.picked.push(...heard.picks.map(([q, p]) => (BARE(p, q) ? '[redacted]' : p)));
+    if (pending && !pending.frozen && heard.picks.length) { const got = heard.picks.map(([q, p]) => [q, BARE(p, q) ? '[redacted]' : p]); pending.picked.push(...got.map((g) => g[1])); pending.picks.push(...got.map(([q, p]) => ({ q, a: p }))); }
     const q = queuedWords(r);
     let ask = opening(r, t, q);
     // A user record that repeats the queued message just opened is the same ask.
@@ -675,7 +675,7 @@ function walk(recs, seen = null) {
     if (ask) { pending = { at: local(r.timestamp), ms: Date.parse(r.timestamp), ask, raw: unwrap(n), queued: !!q, did: '', changed: [], ran: [], base: [], ids: [], edits: new Map(), said: '', picked: [],
       id: r.uuid || '', branch: r.gitBranch && r.gitBranch !== 'HEAD' ? r.gitBranch : '', cwd: r.cwd || '', ...(inherit && { frozen: true }),
       // A scripted session (`claude -p`): Claude Code writes entrypoint "sdk-cli" on its records, "cli" on a typed one (1.8.3 G42).
-      ...(r.entrypoint === 'sdk-cli' && { headless: true }) }; Object.defineProperty(pending, 'tools', { value: [], writable: true }); opened.push(pending); }
+      ...(r.entrypoint === 'sdk-cli' && { headless: true }) }; Object.defineProperties(pending, { tools: { value: [], writable: true }, picks: { value: [], writable: true } }); opened.push(pending); }
     // A nudge, or a private message that is no ask: the answer after it is not
     // this turn's, and it is not saved.
     // Not a skill's body (isMeta, opens "Base directory for this skill:"): it names <private> in its own text, and froze the turn
