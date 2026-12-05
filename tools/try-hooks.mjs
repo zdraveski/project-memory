@@ -326,7 +326,7 @@ console.log(`try-hooks: plugin root ${ROOT}\n           sandbox HOME ${HOME}\n`)
   // auto, mid-turn at 700k: exit 0, the cut turn's handoff and note written.
   writeFileSync(TRANSCRIPT, conversation('ask', 700_000, 'tool_use'));
   g = fire('PreCompact auto mid-turn', 'PreCompact', { matchValue: 'auto' }, pc('auto'));
-  check('PreCompact(auto) mid-turn at 700k: exit 0 (never held), the reason on stderr', g.r.status === 0 && /compaction gate: mid-turn/.test(g.r.err), 'exit 0 + "compaction gate: mid-turn"', `${g.r.status} ${show(g.r.err)}`);
+  check('PreCompact(auto) mid-turn at 700k: exit 0 (never held), handoff and in-flight note written', g.r.status === 0 && /compaction gate: mid-turn at d+%: handoff and in-flight note written/.test(g.r.err), 'exit 0 + "handoff and in-flight note written"', `${g.r.status} ${show(g.r.err)}`);
   // auto, mid-turn at 990k: passes, handoff + in-flight note written.
   writeFileSync(TRANSCRIPT, conversation('ask', 990_000, 'tool_use'));
   g = fire('PreCompact auto at 990k', 'PreCompact', { matchValue: 'auto' }, pc('auto'));

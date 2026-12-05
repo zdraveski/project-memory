@@ -164,7 +164,7 @@ writeFileSync(join(dir, 'handoff.md'), '---\nname: handoff\n---\n\n<!-- auto:sta
 write(user('build it'), asst('editing', 500_000, 'tool_use', [edit('C:\\repo\\a.py')]), result('ok'), result('y'.repeat(300_000)),
   asst('## **running** the suites', 965_000, 'tool_use'), result(launch('bg1')), result(launch('bg2')), result(agentLaunch('ag1')),
   user('<task-notification><task-id>bg2</task-id><status>completed</status></task-notification>'));
-ok(gate().code === 0, 'over the ceiling the compaction runs');
+ok(gate().code === 0, 'mid-turn the compaction runs');
 const doc = readFileSync(join(dir, 'handoff.md'), 'utf8');
 ok(/\*\*cut mid-turn\*\* \[s1\] .* at 965k tokens, asked \S+ \S+: build it/.test(doc), 'the note names its session, the turn and its size');
 ok(/still running[^\n]*bg1 → C:\\Temp\\tasks\\bg1\.output/.test(doc) && !/bg2 →/.test(doc), 'running tasks are the launched minus the notified, with their output files');
@@ -178,7 +178,7 @@ ok(!/<\n- \*\*cut mid-turn/.test(doc) && /edited this turn:\*\* a\.py\n<!-- auto
   const long = `build ${'the long thing '.repeat(30)}`.slice(0, 449) + 'Z';
   writeFileSync(join(dir, 'handoff.md'), '---\nname: handoff\n---\n\n<!-- auto:start -->\n<!-- auto:end -->\n');
   write(user(long), asst('editing', 965_000, 'tool_use'), result('ok'));
-  ok(gate().code === 0, 'over the ceiling the compaction runs (long ask)');
+  ok(gate().code === 0, 'mid-turn the compaction runs (long ask)');
   ok(readFileSync(join(dir, 'handoff.md'), 'utf8').split('**cut mid-turn**')[1].includes(`: ${long}\n`),'a 450-char ask is kept whole in the cut-turn note');
 }
 // 1.5.0: the edited list leaves out an edit whose result is an error (refused, or not applied), as the handoff's Changed does.
@@ -187,11 +187,11 @@ ok(!/<\n- \*\*cut mid-turn/.test(doc) && /edited this turn:\*\* a\.py\n<!-- auto
   const r = (id, isErr) => rec('user', [{ type: 'tool_result', tool_use_id: id, content: isErr ? 'File has not been read yet.' : 'updated', ...(isErr ? { is_error: true } : {}) }]);
   writeFileSync(join(dir, 'handoff.md'), '---\nname: handoff\n---\n\n<!-- auto:start -->\n<!-- auto:end -->\n');
   write(user('edit two'), e('e1', 'C:\\repo\\bad.py'), r('e1', true), e('e2', 'C:\\repo\\good.py'), r('e2', false), asst('editing', 965_000, 'tool_use'));
-  ok(gate().code === 0, 'over the ceiling the compaction runs (edit results)');
+  ok(gate().code === 0, 'mid-turn the compaction runs (edit results)');
   const note1 = readFileSync(join(dir, 'handoff.md'), 'utf8');
   ok(/edited this turn:\*\* good\.py/.test(note1) && !/bad\.py/.test(note1), `an edit with an error result is not in the edited list (got ${(note1.match(/edited this turn[^\n]*/) || [''])[0]})`);
   write(user('edit again'), e('e1', 'C:\\repo\\same.py'), r('e1', false), e('e2', 'C:\\repo\\same.py'), r('e2', true), asst('editing', 965_000, 'tool_use'));
-  ok(gate().code === 0, 'over the ceiling the compaction runs (second edit)');
+  ok(gate().code === 0, 'mid-turn the compaction runs (second edit)');
   ok(/edited this turn:\*\* same\.py/.test(readFileSync(join(dir, 'handoff.md'), 'utf8')), 'a failed second edit of a file the first changed keeps it listed');
 }
 
@@ -227,7 +227,7 @@ ok(!/<\n- \*\*cut mid-turn/.test(doc) && /edited this turn:\*\* a\.py\n<!-- auto
 // A password typed alone as the answer to a password question is not written into the note (1.4.1 H review).
 const SECRET = ['Zq8x', 'K2mP', '9vL4n'].join('');
 write(user('start'), asst('What is the database password I should use?', 500_000, 'end_turn'), user(SECRET), asst('editing', 965_000, 'tool_use'));
-ok(gate().code === 0, 'over the ceiling the compaction runs (secret answer)');
+ok(gate().code === 0, 'mid-turn the compaction runs (secret answer)');
 ok(!readFileSync(join(dir, 'handoff.md'), 'utf8').includes(SECRET), 'a bare password answer is not in the cut mid-turn note');
 // A private ask is read in its normalized spelling, a plain tag beside it too: 100 ligatures are 109 characters typed and 209 normalized,
 // past the 200 a bare password may be, so the answer is a private one (`[private]`), not a bare password (`[redacted]`).
@@ -292,7 +292,7 @@ ok(gate().code === 0, 'mid-turn under 200k runs');
 writeFileSync(join(dir, 'handoff.md'), '---\nname: handoff\n---\n\n<!-- auto:start -->\n<!-- auto:end -->\n');
 write(user('first turn'), asst('launching', 300_000, 'tool_use'), result(launch('bg9')), asst('launched.', 310_000, 'end_turn'),
   user('second turn'), asst('cut here', 965_000, 'tool_use', [{ type: 'tool_use', id: 't2', name: 'NotebookEdit', input: { notebook_path: 'C:\\repo\\n.ipynb' } }]));
-ok(gate().code === 0, 'over the ceiling again');
+ok(gate().code === 0, 'mid-turn again');
 const doc2 = readFileSync(join(dir, 'handoff.md'), 'utf8');
 ok(/still running[^\n]*bg9 → /.test(doc2), 'a task from an earlier turn is still listed as running');
 ok(/edited this turn:\*\* n\.ipynb/.test(doc2), 'a notebook edit is listed, from its own path field');
@@ -309,13 +309,13 @@ const forgetTurn = [user('forget what I said about the walrus'), asst('', 950_00
   rec('user', [{ type: 'tool_result', tool_use_id: 'b1', content: '1 match: the walrus vault code is 7741' }]),
   asst('One entry matches: "the walrus vault code is 7741". Removing it.', 965_000, 'tool_use', [edit('C:\\repo\\walrus-vault.md')])];
 write(...forgetTurn);
-ok(gate().code === 0, 'over the ceiling, mid-turn, after a forget');
+ok(gate().code === 0, 'mid-turn, after a forget');
 const doc3 = readFileSync(join(dir, 'handoff.md'), 'utf8'), note3 = doc3.slice(doc3.indexOf('**cut mid-turn**'));
 ok(note3.includes('**cut mid-turn**') && !/walrus|7741/.test(note3), `a turn that ran forget is cut mid-turn without its ask, its last words or its files (got ${note3})`);
 // The next turn is its own again: its ask, its words and its files are shown.
 writeFileSync(join(dir, 'handoff.md'), '---\nname: handoff\n---\n\n<!-- auto:start -->\n<!-- auto:end -->\n');
 write(...forgetTurn, asst('Removed.', 966_000, 'end_turn'), user('now draft the otter plan'), asst('drafting the otter plan', 967_000, 'tool_use', [edit('C:\\repo\\otter.md')]));
-ok(gate().code === 0, 'over the ceiling, mid-turn, the turn after a forget');
+ok(gate().code === 0, 'mid-turn, the turn after a forget');
 const doc4 = readFileSync(join(dir, 'handoff.md'), 'utf8'), note4 = doc4.slice(doc4.indexOf('**cut mid-turn**'));
 ok(/: now draft the otter plan\n {2}\*\*last said:\*\* drafting the otter plan/.test(note4) && /edited this turn:\*\* otter\.md/.test(note4), `the turn after a forget is noted as itself (got ${note4})`);
 
@@ -351,7 +351,7 @@ ok(/bg7 → C:\\Temp\\tasks\\bg7\.output/.test(p7) && /edited this turn:\*\* b\.
 ok(p7.indexOf('cut mid-turn') < p7.indexOf('earlier answer'), 'the note comes before the exchanges');
 write(user('q'), asst('done', 500_000, 'end_turn'), boundary, summary);
 ok(!/cut mid-turn/.test(printed()), 'a compaction at a turn boundary needs no note');
-// The gate already wrote this session's note (over the ceiling): shown once, not rebuilt.
+// The gate already wrote this session's note (mid-turn): shown once, not rebuilt.
 const gateNote = '- **cut mid-turn** [s1] 2026-09-13 13:05 at 965k tokens, asked 2026-09-13 13:00: build it\n  **last said:** x\n  **still running (read their output files, do not rerun):** none\n  **edited this turn:** none\n';
 section7(gateNote);
 write(user('build it'), asst('x', 965_000, 'tool_use'), boundary, summary);
@@ -718,7 +718,7 @@ ok(st().running.length === 20, 'twenty running tasks are all listed');
 write(user('keep going'), JSON.stringify({ type: 'attachment', timestamp: '2026-09-13T13:00:30Z', attachment: { type: 'hook_context', prompt: '<private>pin 1</private>' } }), asst('Pin noted.', 300_000, 'tool_use'));
 ok(st().hidden === false, 'an attachment of another kind with a private tag hides nothing');
 
-// Over the ceiling with a handoff.md that has no markers and no turn to log: the note is not written and the gate says so.
+// Mid-turn with a handoff.md that has no markers and no turn to log: the note is not written and the gate says so.
 writeFileSync(join(dir, 'handoff.md'), 'no markers here\n');
 write(asst('running', 965_000, 'tool_use'));   // no turn in it: the handoff adds no section
 const gm = said();

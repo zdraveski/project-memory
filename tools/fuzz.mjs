@@ -14,7 +14,7 @@
 // sometimes two Stops at once; transcripts that open with 600 KB (read in
 // part), a last line half written, a broken line; <private> secrets, forget
 // turns in three spellings, <private-session> marks; replies of growing sizes
-// (up to past the compaction ceiling) and turns cut mid-way, some with
+// (up to at 95% of the window) and turns cut mid-way, some with
 // background launches and their end notices; the compaction gate, after a cut
 // turn too; the CLI's status, search, show and forget, and a `forget --key ... --yes`.
 // Disk faults and kills: 15 % of the Stops, gates and CLI runs (never the forget by key,
@@ -100,7 +100,7 @@ const homes = tempHome('fuzz-').home, kept = new Set();
 // compact-gate.mjs is loaded, which a static import would do first.
 for (const v of ['CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'CLAUDE_CODE_DISABLE_1M_CONTEXT', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE']) delete process.env[v];
 const { MODEL_WINDOW, WINDOW, TRIGGER } = await import('../src/compact-gate.mjs');
-// Reply sizes, in tokens: a small start, two under the trigger, one just past it, one past the ceiling.
+// Reply sizes, in tokens: a small start, two under the trigger, one just past it, one at 95% of the window.
 const SIZES = [1_000, 199_000, 500_000, Math.ceil(TRIGGER * WINDOW) + 1_000, Math.ceil(0.95 * MODEL_WINDOW)];
 const TIER = tool('src/memory-tier.mjs'), BRIEFING = tool('src/briefing.mjs'), GATE = tool('src/compact-gate.mjs'), CLI = tool('src/memory.mjs');
 
@@ -320,7 +320,7 @@ function generate(seed) {
     const i = s.n++, mark = `ASK${u}${s.id[1]}n${i}`;
     // 20 % are cut mid-way; after one the gate runs 70 % of the time, over 90 % of the window in 40 % of those.
     const isCut = r() < 0.2, gated = isCut && r() < 0.7, over = gated && r() < 0.4;
-    // The size never falls, but for the first turn after a compaction; a gate not over 90 % is not given the top size.
+    // The size never falls, but for the first turn after a compaction; only a gate "over" (40 % of the gates) is given the top size.
     const max = s.fell ? 2 : gated ? top - 1 : top;
     s.idx = over ? top : int(s.idx, Math.max(s.idx, max)); s.fell = false;
     if (kind >= 0.3) seen.push({ mark, at: clock, zone: tz, s: s.id });
@@ -971,7 +971,7 @@ let nextLone = 0;
 const lone = generate(12345), allShapes = shapesOf(rng(99));
 const oldOne = (how) => ({ type: 'old', id: 'oabcdef0-1234', how, exchanges: [{ mark: `OLD${how ?? 'plain'}n0`, ask: `${how === 'mark' ? '<private-session> ' : ''}OLD${how ?? 'plain'}n0 first`, did: 'done first' }, { mark: `OLD${how ?? 'plain'}n1`, ask: `OLD${how ?? 'plain'}n1 second`, did: 'done second' }] });
 const plain = lone.steps.find((x) => x.type === 'turn' && x.kind === 'plain' && !x.ask.startsWith('<private-session>'));
-// A turn cut mid-way (past the ceiling, one launch), a turn past the trigger, and a gate alone or after the cut turn.
+// A turn cut mid-way (at 95% of the window, one launch), a turn past the trigger, and a gate alone or after the cut turn.
 const cutTurn = { ...plain, cut: true, size: SIZES[4], launches: [{ id: 'bgx0', done: false }] }, gate = { type: 'gate', s: plain.s, trigger: 'auto', tz: 'UTC' };
 const oneNote = lone.steps.find((x) => x.type === 'note'), stopOf = { type: 'stop', s: plain.s, tz: 'UTC' };
 const LONE = [['turn', [plain]], ['note', [lone.steps.find((x) => x.type === 'note')]], ['cut turn', [cutTurn]], ['turn past the trigger', [{ ...plain, size: SIZES[3] }]], ['gate', [gate]], ['turn that collides', [{ ...plain, collides: 'ASK1' }]], ['cut turn, gate', [cutTurn, gate]],
