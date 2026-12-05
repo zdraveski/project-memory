@@ -89,9 +89,35 @@ ${render(e2)}
   mkdirSync(join(store, '.lock')); writeFileSync(join(store, '.lock', 'owner'), `${process.pid}.held`);
   let r = forget('--key', 'bz1', '--yes');
   ok(r.status === 1 && readRulings(store).some((c) => c.key === 'bz1'), `a busy lock fails the retry and leaves the card (got ${r.status} ${r.stdout})`);
+  // Named: the lock fails handoff.md too, and that alone made the status 1 (round 2, item 4).
+  ok(/rulings\.md[^\n]*busy|busy[^\n]*rulings\.md/.test(r.stdout), `the retry names rulings.md as busy (got ${r.stdout})`);
   rmSync(join(store, '.lock'), { recursive: true });
   r = forget('--key', 'bz1', '--yes');
   ok(!readRulings(store).some((c) => c.key === 'bz1'), 'the next retry removes it');
+}
+
+// H3b round 2, item 5: a card goes by the forget's words only inside the forget's scope (its range by the card's day, its
+// conversation), and the look lists the cards that would go.
+{
+  const { writeRulings, readRulings } = await import('../src/rulings.mjs');
+  const st = join(root, 'C--forget-scope', 'memory'), w = 'pelican-' + 'sc', A = 'aaaa1111', B = 'bbbb2222';
+  mkdirSync(join(st, 'journal'), { recursive: true });
+  const E = (key, at, s, asked) => ({ key, at, s, t: `C--forget-scope/${s}-full`, branch: 'main', asked, answered: 'ok', changed: [], ran: [] });
+  writeFileSync(join(st, 'journal', '2020-01-10.md'), `# Journal 2020-01-10\n\n${render(E('sc0', '2020-01-10 10:00', A, 'old talk'))}\n`);
+  writeFileSync(join(st, 'journal', '2020-02-10.md'), `# Journal 2020-02-10\n\n${[E('sc1', '2020-02-10 10:00', A, `${w} one`), E('sc2', '2020-02-10 10:05', A, 'thing two'), E('sc3', '2020-02-10 10:10', B, 'thing three'), E('sc4', '2020-02-10 10:20', B, `${w} four`)].map(render).join('\n\n')}\n`);
+  const card = (key, at, question) => ({ key, question, answer: 'yes', at, source: 'user-said', status: 'active' });
+  writeRulings(st, { add: [card('sc0', '2020-01-10 10:00', `Use ${w} at all?`), card('sc2', '2020-02-10 10:05', `${w} which?`), card('sc3', '2020-02-10 10:10', `${w} or not?`)] });
+  const id = (k) => readRulings(st, { archive: true }).find((c) => c.key === k)?.id, has = (k) => !!id(k);
+  const fs = (...a) => spawnSync(process.execPath, [tool('src/memory.mjs'), 'forget', ...a, '--store', st], { encoding: 'utf8' });
+  const [i0, i2, i3] = ['sc0', 'sc2', 'sc3'].map(id);
+  let r = fs(w, '--since', '2020-02-01');
+  ok(r.status === 0 && r.stdout.includes(i2) && r.stdout.includes(i3) && !r.stdout.includes(i0) && has('sc2'), `the look names the cards in its range that would go, not an older one, and drops none (got ${r.stdout})`);
+  r = fs(w, '--conversation', B, '--yes');
+  ok(r.status === 0 && /removed 1/.test(r.stdout) && !has('sc3'), `a --conversation forget takes its conversation's card (got ${r.stdout})`);
+  ok(has('sc2') && has('sc0'), 'a --conversation forget leaves another conversation\'s cards');
+  r = fs(w, '--since', '2020-02-01', '--yes');
+  ok(r.status === 0 && /removed 1/.test(r.stdout) && !has('sc2'), `a --since forget takes the card in its range (got ${r.stdout})`);
+  ok(has('sc0'), 'a --since forget leaves an older card that holds the words');
 }
 
 console.log(`forget-look: ${checks} checks passed`);

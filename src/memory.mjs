@@ -1692,7 +1692,7 @@ function forgetting(here, args, rest, range, conversation, failed) {
       }
       catch (e) { failed.push({ path: join(here, 'handoff.md'), code: e.code || e.message, write: true }); }
     }
-    const m = forget(here, terms, o).matched, byRange = !terms.length && !named.length && !conversation;
+    const look = forget(here, terms, o), m = look.matched, cards = look.rulings ?? [], byRange = !terms.length && !named.length && !conversation;
     const ds = m.map((e) => e.day).sort(), shown = byRange ? m.slice(0, RANGE_SHOWN) : m;
     if (m.length > LOOK && !byRange) r = { ok: !yes, lines: [`${m.length} entries in ${here} match; narrow it: a look lists ${LOOK} at most${yes ? ', and --yes removes only what a look can list: nothing removed' : ''}`] };
     else if (!m.length) {
@@ -1712,13 +1712,17 @@ function forgetting(here, args, rest, range, conversation, failed) {
         } catch (e) { r = no(`the snapshots could not be purged (${reason(e.stderr ? { message: String(e.stderr).trim() } : e)})`); }
       }
     } else if (!yes) {
+      // The rulings that go with them: those of these exchanges, and the cards in the same scope that hold the words.
+      const rl = (c) => `${c.at ?? ''}  ruling ${c.id}  ${clip(c.answer, 60)} (to: ${clip(c.question, 60)})`;
       r = { ok: true, lines: [...shown.map(line), ...(m.length > shown.length ? [`and ${m.length - shown.length} more`] : []),
+        ...cards.slice(0, LOOK).map(rl), ...(cards.length > LOOK ? [`and ${cards.length - LOOK} more rulings`] : []),
+        ...(cards.length ? [`${cards.length} ruling${cards.length === 1 ? '' : 's'} would go with them`] : []),
         `${m.length} entr${m.length === 1 ? 'y' : 'ies'} in ${here}${byRange ? ` from ${ds[0]} to ${ds.at(-1)}` : ''} would go; run again with --yes to remove them`] };
     }
     else {
       // What this look found and nothing since: --yes removes only what a look lists.
       let got;
-      try { got = forget(here, terms, { ...o, keys: m.map((e) => e.key), apply: true }); }
+      try { got = forget(here, terms, { ...o, keys: m.map((e) => e.key), cards: cards.map((c) => c.id), apply: true }); }
       catch (e) { failed.push({ path: String(e.dest || e.path || here).replace(/\.tmp\d+$/, ''), code: e.code || e.message, write: true }); got = { matched: m, removed: [] }; }
       // Under --yes, what went: a day that kept changing under the write, or
       // one the disk refused, keeps its entries, and listed they read as gone.

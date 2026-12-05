@@ -15,8 +15,8 @@ import * as T from './timing.mjs';
 import { dropSessions, ACTIVE } from './sessions.mjs';
 // The rulings (rulings.mjs, 1.9.0 H3) hold the user's words with the key of the exchange they came from: what forget or a sweep takes out
 // of the journal goes from them too. Loaded in a try, as memory-tier loads it: a copy without rulings.mjs has no rulings to take back.
-let dropRulings = null;
-try { ({ dropRulings } = await import('./rulings.mjs')); } catch {}
+let dropRulings = null, readRulings = () => [];
+try { ({ dropRulings, readRulings } = await import('./rulings.mjs')); } catch {}
 
 export const JOURNAL = 'journal';
 // An entry keeps its request, reply, files and commands whole: the detail is
@@ -546,7 +546,8 @@ export function unwritten(dir, keys, terms = null, seg = IMPORT_SEGMENT) {
 // An entry holds a word (lower case) when any of its fields does, in any case.
 // Both sides NFC, as search reads them: a composed "é" finds a decomposed one, in the entry or in the word.
 export const holds = (e, t) => [e.asked, e.answered, e.branch, ...e.changed, ...e.ran].some((v) => v.split(BLOCK).join('').normalize('NFC').toLowerCase().includes(t.normalize('NFC')));
-export function forget(dir, terms, { since, until, conversation, keys: only, more = [], apply = false, failed = [] } = {}) {
+// `rulings`: the cards that go with the matches (`cards`: their ids, as a look listed them, for --yes to take those and no others).
+export function forget(dir, terms, { since, until, conversation, keys: only, more = [], apply = false, failed = [], cards } = {}) {
   // The keys as a set: looked up in the list once an entry, a range forget of
   // 15,000 entries spent 5 s here.
   const ts = terms.map((t) => t.normalize('NFC').toLowerCase()), want = only && new Set(only);
@@ -556,14 +557,23 @@ export function forget(dir, terms, { since, until, conversation, keys: only, mor
   if (failed.length > fails) more = [];
   const matched = [...have, ...more.filter((e) => !held.has(e.key) && (!since || e.day >= since) && (!until || e.day <= until))].filter((e) => (!conversation || e.s === conversation) && (!want || want.has(e.key)) &&
     ts.every((t) => holds(e, t)));
-  if (!apply || !matched.length) return { matched, removed: [] };
+  if (!matched.length) return { matched, removed: [], rulings: [] };
   const keys = new Set(matched.map((e) => e.key));
+  // A ruling goes with its exchange, and so does any card whose question or answer holds every forget word (as an entry would), inside
+  // the forget's scope as an entry is: its day (from its time) in the range, its exchange's conversation (by the journal's entry of its
+  // key, or a keyless card's tag), its key among those given. Out of scope, "forget deploy --since" took every card saying "deploy".
+  const convOf = new Map([...more, ...have].map((e) => [e.key, e.s]));
+  const inScope = (c) => { const d = day(String(c.at ?? '')); return (!since || d >= since) && (!until || d <= until) && (!want || want.has(c.key)) &&
+    (!conversation || (convOf.get(c.key) ?? String(c.key).split(' ')[0]) === conversation); };
+  const goes = cards ? ((ids) => (c) => keys.has(c.key) || ids.has(c.id))(new Set(cards))
+    : (c) => keys.has(c.key) || (ts.length > 0 && inScope(c) && ts.every((t) => [c.question, c.answer].some((v) => holds({ asked: v, answered: '', branch: '', changed: [], ran: [] }, t))));
+  if (!apply) return { matched, removed: [], rulings: readRulings(dir, { archive: true }).filter(goes) };
   return withLock(dir, () => {
     // An unwritten turn's store may have no journal folder yet: a new project whose first Stop was busy.
     mkdirSync(join(dir, JOURNAL), { recursive: true, mode: 0o700 });
     listForgotten(dir, matched);
-    // The rulings of these exchanges, in rulings.md and its archive: gone with them, and any card whose question or answer holds every forget word (as an entry would) (a failure is named, as a day's is).
-    if (dropRulings) try { const n = dropRulings(dir, (c) => keys.has(c.key) || (ts.length > 0 && ts.every((t) => [c.question, c.answer].some((v) => holds({ asked: v, answered: '', branch: '', changed: [], ran: [] }, t)))), { locked: true }); if (n === null) failed.push({ path: join(dir, 'rulings.md'), code: 'busy', write: true }); } catch (e) { failed.push({ path: join(dir, 'rulings.md'), code: e.code || e.message, write: true }); }
+    // The rulings of these exchanges, in rulings.md and its archive: gone with them, and the cards holding the words in scope (above) (a failure is named, as a day's is).
+    if (dropRulings) try { const n = dropRulings(dir, goes, { locked: true }); if (n === null) failed.push({ path: join(dir, 'rulings.md'), code: 'busy', write: true }); } catch (e) { failed.push({ path: join(dir, 'rulings.md'), code: e.code || e.message, write: true }); }
     // A day that won't be written (not UTF-8, read-only, held open) keeps its
     // entries and is named: thrown, the days after it went untried.
     const went = new Set([...new Set(matched.map((e) => e.day))].flatMap((d) => {
