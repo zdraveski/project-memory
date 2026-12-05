@@ -14,7 +14,8 @@
 // `this.apiKey`, `settings.SECRET_KEY`) is a reference to one, not one.
 // 1.8.8 R6: the last name must be the word itself, a plural, or have it after a `_` or a camel hump or before a camel hump (`Monkey`, `Passport`, `Author` have it inside a word).
 const SECW = String.raw`(?:pass(?:word|wd|phrase|code)?|secret|token|key|pwd|auth|cred(?:ential)?s?)`;
-const SECNAME = [new RegExp(String.raw`^${SECW}s?$|(?:^|_)${SECW}(?:_\w+)?$`, 'i'), new RegExp(String.raw`^[a-z\d_$]+(?:Pass|Secret|Token|Key|Pwd|Auth|Cred)\w*$|^${SECW}[A-Z]\w*$`)];
+// Release review: also the word with a known prefix glued on (`apikey`, `dbpassword`, `accesstoken`, `SECRETKEY`) and `authorization`, any case, as 1.8.7 kept them.
+const SECNAME = [new RegExp(String.raw`^(?:api|access|auth|refresh|session|secret|private|db|app|client)?${SECW}s?$|^authori[sz]ation$|(?:^|_)${SECW}(?:_\w+)?$`, 'i'), new RegExp(String.raw`^[a-z\d_$]+(?:Pass|Secret|Token|Key|Pwd|Auth|Cred)\w*$|^${SECW}[A-Z]\w*$`)];
 const secName = (v) => { const n = v.slice(v.lastIndexOf('.') + 1); return SECNAME[0].test(n) || SECNAME[1].test(n); };
 const code = (v, ui) => /^\$[{(]|^(?:process\.env[.[]|os\.environ|os\.getenv|System\.getenv|ENV\[)/.test(v)
   || (!/\d/.test(v) && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(v) && secName(v))

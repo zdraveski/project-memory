@@ -1426,4 +1426,16 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(tb < 24 * ts, `many joins with a token each are read in linear time (800k ${tb.toFixed(0)} ms, 100k ${ts.toFixed(0)} ms)`);
 }
 
+// 1.8.8 release review R6: a reference whose last name is the secret's word with a known prefix glued on (`apikey`, `dbpassword`, `accesstoken`, `SECRETKEY`) or
+// `authorization` is code, as in 1.8.7.
+{
+  for (const s of ['const token = req.headers.authorization;', 'password: config.APIKEY', 'api_key = settings.apikey', 'password: cfg.dbpassword', 'token = opts.accesstoken', 'secret: env.SECRETKEY', 'token: req.headers.Authorisation', 'password: conf.ClientSecret', 'token: this.refreshtoken']) {
+    ok(redact(s) === s && !holdsSecret(s), `a reference with a glued prefix stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  // neighbours: a word with the secret's word inside another word is still a password.
+  for (const s of ['password: Blue.Monkey', 'secret: Happy.Passport', 'password: Grey.Author', 'password: Old.Dbpassport', 'token: Big.Appkeyring']) {
+    ok(/\[redacted\]/.test(redact(s)) && holdsSecret(s), `a dotted word password is still cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
