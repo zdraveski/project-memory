@@ -4700,6 +4700,12 @@ process.exit(s.code || 0);
   writeFileSync(join(d, 'handoff-archive.md'), ARCHIVE_OLD + LINE + CLOSED);
   const crashed = read(d, 'handoff-archive.md');
   ok(archiveHandoff(d, { now: NOW }) === 1 && !read(d, 'handoff.md').includes(CLOSED) && read(d, 'handoff-archive.md') === crashed, 'a section already in the archive word for word is not appended twice');
+
+  // A last section with no newline that starts a longer archived one is not "already there": it is filed as its own section.
+  const SHORT = '## Done (2026-10-05)\n\nshipped';
+  d = fresh('n', doc(fill(700), SHORT));
+  writeFileSync(join(d, 'handoff-archive.md'), ARCHIVE_OLD + LINE + SHORT + ' the export too\n');
+  ok(archiveHandoff(d, { now: NOW }) === 1 && read(d, 'handoff-archive.md').endsWith(LINE + SHORT + '\n'), 'a prefix of a longer archived section is filed as its own section');
 }
 rmSync(home, { recursive: true, force: true });
 console.log(`handoff-log: ${checks} checks passed`);

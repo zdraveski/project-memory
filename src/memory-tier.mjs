@@ -630,10 +630,11 @@ export async function main(argv, input) {
   const m = mine && tidyAt !== -1 ? await import('./mistakes.mjs') : null;
   const owes = !!(mine && handTo === own && mistakesOwed(handTo, now));
   try {
+    // Over 16 KB, the closed old sections of handoff.md go to handoff-archive.md. In the background --tidy child (or the hook itself under PROJECT_MEMORY_TIDY=inline), never in the Stop the user waits for; a failure costs the move only.
+    // Before tidy(): the same pass snapshots the archive and stamps it, so a move costs no second tidy-up.
+    if (mine && !handTo) try { (await import(new URL('./handoff-log.mjs', import.meta.url))).archiveHandoff(own); } catch {}
     const code = tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap: dirAt === -1, say });
     if (m && tidyAt !== -1 && !dry) await m.buildMistakes(own, now);
-    // Over 16 KB, the closed old sections of handoff.md go to handoff-archive.md. In the background --tidy child (or the hook itself under PROJECT_MEMORY_TIDY=inline), never in the Stop the user waits for; a failure costs the move only.
-    if (mine && !handTo) try { (await import(new URL('./handoff-log.mjs', import.meta.url))).archiveHandoff(own); } catch {}
     return code;
   }
   finally {

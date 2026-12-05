@@ -486,7 +486,8 @@ export function archiveHandoff(store, { now = Date.now() } = {}) {
     const was = raw(dest), line = `moved from handoff.md on ${local(now).slice(0, 10)}\n\n`;
     const held = was === null || was === '' ? ARCHIVE_FRONT : was.endsWith('\n') ? was : `${was}\n`;
     // A section a crash left in both files is in the archive already: not filed twice.
-    const fresh = gone.filter((c) => !(was ?? '').includes(c));
+    // Whole sections only, in the form they are filed: a last section with no newline is no prefix match of a longer one.
+    const fresh = gone.filter((c) => !`\n${was ?? ''}`.includes(`\n${c.endsWith('\n') ? c : `${c}\n`}`));
     const added = `${held}${line}${fresh.map((c) => (c.endsWith('\n') ? c : `${c}\n`)).join('')}`;
     // The archive first: a crash between the two writes leaves a section in both files, never in neither.
     if (fresh.length && replaceIfUnchanged(dest, was, added) === 'conflict') return 'changed';
