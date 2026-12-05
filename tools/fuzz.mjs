@@ -14,7 +14,7 @@
 // sometimes two Stops at once; transcripts that open with 600 KB (read in
 // part), a last line half written, a broken line; <private> secrets, forget
 // turns in three spellings, <private-session> marks; replies of growing sizes
-// (up to at 95% of the window) and turns cut mid-way, some with
+// (up to 95% of the window) and turns cut mid-way, some with
 // background launches and their end notices; the compaction gate, after a cut
 // turn too; the CLI's status, search, show and forget, and a `forget --key ... --yes`.
 // Disk faults and kills: 15 % of the Stops, gates and CLI runs (never the forget by key,
@@ -826,7 +826,7 @@ async function execute(steps, meta) {
       // A turn that ran forget is saved as `[private]` (PRIVACY.md) and is the last entry: the briefing names that, as the code does.
       if (due && last.ask === '[private]') { if (!said?.includes('on: [private] (log:')) problems.push(`the startup briefing does not name the last entry, [private]: ${(said ?? fresh.out).slice(0, 200)}`); }
       else if (due && want && !said?.includes(want)) problems.push(`the startup briefing does not name ${want}, the last plain exchange handoff.md lists (${last.s}): ${(said ?? fresh.out).slice(0, 200)}`);
-      else if (notDue && said) problems.push(`the startup briefing names a last session that handoff.md ${last ? 'lists 12 days old' : 'does not list'}:${said.slice(0, 200)}`);
+      else if (notDue && said) problems.push(`the startup briefing names a last session that handoff.md does not list:${said.slice(0, 200)}`);
     }
     // Nor does it list an exchange of a conversation held with auto memory off: what was typed while it was off reaches handoff.md when a
     // later Stop with it on reads the turn back. Only the lines that name a conversation (where it stopped, or that it is working) may.
