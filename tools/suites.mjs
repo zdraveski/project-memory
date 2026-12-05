@@ -58,7 +58,7 @@ export const sourceSuites = {
   'src/transcript.mjs': ['test/transcript.test.mjs', 'test/todos.test.mjs', 'test/open-work.test.mjs', 'test/handoff-log.test.mjs', 'test/compact-gate.test.mjs', 'test/journal.test.mjs', 'test/enforce.test.mjs'],
   'src/snapshot.mjs': ['test/snapshot.test.mjs', 'test/memory-tier.test.mjs', 'test/store.test.mjs', 'test/enforce-hook.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-cli.test.mjs', 'test/memory-switch.test.mjs', 'test/handoff-log.test.mjs'],
   'src/correction.mjs': 'test/correction.test.mjs',
-  'src/rulings.mjs': ['test/rulings.test.mjs', 'test/rulings-timed.test.mjs'],
+  'src/rulings.mjs': ['test/rulings.test.mjs', 'test/rulings-timed.test.mjs', 'test/measure.test.mjs'],
   'src/notes-health.mjs': ['test/notes-health.test.mjs', 'test/memory-doctor.test.mjs'],
   'src/replay.mjs': 'test/replay.test.mjs',
   'src/measure.mjs': ['test/measure.test.mjs', 'test/compact-eval.test.mjs'],

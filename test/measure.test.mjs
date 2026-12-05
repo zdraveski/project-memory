@@ -217,7 +217,7 @@ const summary = (ts, text) => user(ts, text, { isCompactSummary: true });
   const lost = [...lines.slice(0, -1), summary(iso(d, '09:40'), 'Summary. Billing was discussed. Commands run: npm tes and node build.mjs.')];
   const q = (await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines: lost }] }) })).numbers;
   eq([q.m2AskKept, q.m2CommandKept, q.m2TaskKept], [0, 1, 0], `1 of 7 words is not enough; "npm tes" is not npm test, "node build.mjs" names its script (got ${JSON.stringify(q)})`);
-  ok(r.notChecked.some((x) => x.number === 'M2 decision survival' && x.why === 'ruling detector arrives with H3'), `M2 prints not checked for decisions until the ruling detector exists (got ${JSON.stringify(r.notChecked)})`);
+  ok(r.notChecked.some((x) => x.number === 'M2 decision survival' && /^no decision/.test(x.why)), `a compaction with no decision before it: decisions are not checked (got ${JSON.stringify(r.notChecked)})`);
   ok(!r.notChecked.some((x) => x.number === 'M2 compaction survival'), 'with a compaction found, M2 itself is no longer not checked');
   // Transcripts with no compaction in them: said.
   const none = await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c2', lines: lines.slice(0, 3) }] }) });
@@ -593,6 +593,29 @@ put(S, [E('z1', day(1), 'I told you again'), E('z2', day(1).replace('10:00', '11
   await run(['measure', '--store', B]);
   const text = readFileSync(file, 'utf8'), last = JSON.parse(text.trim().split('\n').at(-1));
   ok(statSync(file).size <= 64 * 1024 && last.t > 1 && last.numbers.typedPrompts === 2, `capped at 64 KB, the newest line kept (got ${statSync(file).size} bytes)`);
+}
+
+// 16. M2 decisions (H3a): the ruling detector, run blind over the turns before a compaction, seeds the decisions; a decision is kept when its
+// answer's words are in the summary, or, for an answer with no content word ("B"), the words of its question. A private answer is no seed.
+// Hand-scored: 3 seeds (use PostgreSQL / leave the cache alone / "B" to the index question), the summary keeps the first and the third.
+{
+  const d = 3, asst = (ts, t) => rec({ type: 'assistant', timestamp: ts, message: { role: 'assistant', content: [{ type: 'text', text: t }] } });
+  const lines = [
+    user(iso(d, '09:00'), 'work on the archive migration'),
+    asst(iso(d, '09:01'), 'Should the archive store use PostgreSQL or SQLite?'), user(iso(d, '09:02'), 'Use PostgreSQL for the archive'), asst(iso(d, '09:03'), 'Switching the store.'),
+    asst(iso(d, '09:04'), 'Should I clear the stale cache as well?'), user(iso(d, '09:05'), 'No, leave the cache alone'), asst(iso(d, '09:06'), 'Leaving it.'),
+    asst(iso(d, '09:07'), 'Which index strategy, A or B?'), user(iso(d, '09:08'), 'B'), asst(iso(d, '09:09'), 'B it is.'),
+    asst(iso(d, '09:10'), 'Should I print the admin password?'), user(iso(d, '09:11'), '<private>yes</private>'), asst(iso(d, '09:12'), 'Printed.'),
+    summary(iso(d, '09:20'), 'Summary. The store will use PostgreSQL for the archive. The index strategy was chosen.'),
+  ];
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines }] }) });
+  eq([r.numbers.m2DecisionSeeds, r.numbers.m2DecisionKept, r.numbers.m2DecisionPct], [3, 2, 66.7], `M2 scores 3 decisions, 2 kept; the private answer is no seed (got ${JSON.stringify(r.numbers)})`);
+  ok(!r.notChecked.some((x) => x.number === 'M2 decision survival'), 'decisions found: not a not checked line');
+  ok(format(r, { days: 30 }).some((l) => /^M2 compaction survival: 1 compaction;.* decisions 2 of 3 kept$/.test(l)), `the M2 line names the decisions (got ${format(r, { days: 30 }).join(' | ')})`);
+  ok(format(r, { days: 30, baseline: { m2DecisionPct: 50 } }).some((l) => l.startsWith('M2 compaction survival') && l.endsWith('(baseline decisions 50%)')), 'and the baseline beside it');
+  const lost = [...lines.slice(0, -1), summary(iso(d, '09:20'), 'Summary. Work continued.')];
+  const q = (await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines: lost }] }) })).numbers;
+  eq([q.m2DecisionSeeds, q.m2DecisionKept], [3, 0], 'a summary that lost them keeps none');
 }
 
 console.log(`measure.test.mjs: ${checks} checks passed`);

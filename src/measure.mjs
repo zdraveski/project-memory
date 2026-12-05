@@ -3,7 +3,8 @@
 // real io, prints format() and appends historyLine() to <store>/.measure-history. It reads and writes nothing itself, and never runs in a hook.
 // The history line holds numbers, the plugin version and fixed field names: no prompt, path, command or file name ever enters it.
 import { GATE_A, strip } from './correction.mjs';
-import { unquote, text, prompt, privacyStates } from './transcript.mjs';
+import { unquote, text, prompt, privacyStates, turns } from './transcript.mjs';
+import { rulingsOf } from './rulings.mjs';
 import { todosOf } from './todos.mjs';
 import { words, cleanPath, isHelper } from './recall.mjs';
 import { assertBlind } from './replay.mjs';
@@ -51,8 +52,9 @@ export function windowStart(now, days) {
 
 // ---- M2: what a compaction summary kept of what came before it ----
 // Seeds, taken from the records before the summary (a private turn's are never taken): the active ask (the last typed prompt of 6 or more
-// words), the last 5 distinct command lines, the open tasks (todos.mjs). Decisions wait for the ruling detector (H3).
-const ASK_WORDS = 6, ASK_KEEP = 0.8, COMMANDS = 5;
+// words), the last 5 distinct command lines, the open tasks (todos.mjs), and the decisions (the ruling detector, rulings.mjs, run blind: no store, so
+// no forgotten list, but a private turn still gives none).
+const ASK_WORDS = 6, ASK_KEEP = 0.8, COMMANDS = 5, DECISIONS = 5;
 const ranOf = (r) => (r?.type === 'assistant' && r.isSidechain !== true && Array.isArray(r.message?.content)
   ? r.message.content.flatMap((b) => (b?.type === 'tool_use' && /^(Bash|PowerShell)$/.test(b.name) && typeof b.input?.command === 'string' && b.input.command.trim() ? [b.input.command.trim()] : [])) : []);
 // The user's own typed words of a record, or '': not a tool result, a helper's, a harness record, a summary or a slash command.
@@ -201,11 +203,14 @@ const sigIn = (sig, summary) => {
 // A command is kept when any of its signatures is in the summary, a task by its subject in any case.
 export const commandKept = (command, summary) => signatures(command).some((s) => sigIn(s, summary));
 export const taskKept = (subject, summary) => summary.toLowerCase().includes(subject.toLowerCase());
+// A decision is kept when its answer's words are (as an ask's are). An answer with no content words ("B", "yes", "no") says nothing alone:
+// then the words of the question it answered must be, so the summary at least names what was decided.
+export const decisionKept = ({ question, answer }, summary) => (words(answer).length ? askKept(answer, summary) : askKept(question, summary));
 // Each compaction with the seeds since the one before (that summary already carried the older ones): the last typed ask, the last COMMANDS
 // commands with a signature, distinct by their signatures, and the open tasks.
 function compactions(recs) {
   const quiet = privacyStates(recs), out = [];
-  let ask = '', ran = [];
+  let ask = '', ran = [], from = 0;
   for (let k = 0; k < recs.length; k++) {
     const r = recs[k];
     if (r?.type === 'user' && r.isCompactSummary === true && r.isSidechain !== true) {
@@ -215,8 +220,11 @@ function compactions(recs) {
         if (!sig || seen.has(sig) || distinct.length >= COMMANDS) continue;
         seen.add(sig); distinct.push(c);
       }
-      out.push({ summary: text(r), ask, commands: distinct, tasks: todosOf(recs.slice(0, k).filter((_, i) => !quiet[i])).filter((t) => t.status !== 'completed').map((t) => t.subject) });
-      ask = ''; ran = [];
+      // The decisions of the turns since the last summary (that one already carried the older ones): the newest DECISIONS, distinct by their words.
+      let decisions = [];
+      try { decisions = rulingsOf(turns(recs.slice(from, k).filter((_, i) => !quiet[from + i]).map((x) => JSON.stringify(x)).join('\n'))).slice(-DECISIONS); } catch {}
+      out.push({ summary: text(r), ask, commands: distinct, decisions, tasks: todosOf(recs.slice(0, k).filter((_, i) => !quiet[i])).filter((t) => t.status !== 'completed').map((t) => t.subject) });
+      ask = ''; ran = []; from = k + 1;
       continue;
     }
     if (quiet[k]) continue;
@@ -272,7 +280,7 @@ export async function measure(stores, { days, now, io }) {
   // One window for M1 and M6 (windowStart).
   const start = windowStart(now, days), from = ymd(start), to = ymd(now);
   let oldest = '', unreadable = 0, records = 0, files = 0, ledgers = 0;
-  const named = [], prompts = [], m2 = { n: 0, ask: [0, 0], cmd: [0, 0], task: [0, 0] }, begun = [], pools = [];
+  const named = [], prompts = [], m2 = { n: 0, ask: [0, 0], cmd: [0, 0], task: [0, 0], dec: [0, 0] }, begun = [], pools = [];
   for (const store of stores) {
     const j = io.journal(store), es = j?.entries ?? null;
     pools.push({ store, es: es ?? [], keys: new Set((es ?? []).map((e) => e?.key).filter((k) => typeof k === 'string')) });
@@ -302,6 +310,7 @@ export async function measure(stores, { days, now, io }) {
         if (c.ask) { m2.ask[0]++; if (askKept(c.ask, c.summary)) m2.ask[1]++; }
         for (const x of c.commands) { m2.cmd[0]++; if (commandKept(x, c.summary)) m2.cmd[1]++; }
         for (const x of c.tasks) { m2.task[0]++; if (taskKept(x, c.summary)) m2.task[1]++; }
+        for (const x of c.decisions) { m2.dec[0]++; if (decisionKept(x, c.summary)) m2.dec[1]++; }
       }
       const b = startOf(objs);
       if (b && b.ms >= start && b.ms <= now) begun.push({ store, ...b });
@@ -350,12 +359,12 @@ export async function measure(stores, { days, now, io }) {
     notChecked.push({ number: 'M2 compaction survival', why: 'no compaction in the transcripts kept' });
   } else {
     numbers.m2Compactions = m2.n;
-    [['Ask', m2.ask], ['Command', m2.cmd], ['Task', m2.task]].forEach(([k, v]) => { numbers[`m2${k}Seeds`] = v[0]; numbers[`m2${k}Kept`] = v[1]; pct(`m2${k}Pct`, v); });
+    [['Ask', m2.ask], ['Command', m2.cmd], ['Task', m2.task], ['Decision', m2.dec]].forEach(([k, v]) => { numbers[`m2${k}Seeds`] = v[0]; numbers[`m2${k}Kept`] = v[1]; pct(`m2${k}Pct`, v); });
     // A kind with no seed in the window is not checked, not "0 of 0".
     if (!m2.ask[0]) notChecked.push({ number: 'M2 ask survival', why: `no typed ask of ${ASK_WORDS} or more words before a compaction in the window` });
     if (!m2.cmd[0]) notChecked.push({ number: 'M2 command survival', why: 'no command run before a compaction in the window' });
     if (!m2.task[0]) notChecked.push({ number: 'M2 task survival', why: 'no task tool used in the window' });
-    notChecked.push({ number: 'M2 decision survival', why: 'ruling detector arrives with H3' });
+    if (!m2.dec[0]) notChecked.push({ number: 'M2 decision survival', why: 'no decision (a ruling the detector finds) before a compaction in the window' });
   }
 
   // M3 replay: the look-up run blind over each exchange of the window that has a case (an earlier exchange that changed one of the same
@@ -445,8 +454,8 @@ export function format({ numbers: n, notChecked, verdicts }, { days, baseline })
   }
   const p = (k) => (n[k] === undefined ? '' : beside(b[k] !== undefined, b[k]));
   if (n.m2Compactions !== undefined) {
-    const kinds = [['ask', 'Ask'], ['commands', 'Command'], ['tasks', 'Task']].filter(([, k]) => n[`m2${k}Seeds`]).map(([w, k]) => `${w} ${n[`m2${k}Kept`]} of ${n[`m2${k}Seeds`]}`);
-    out.push(`M2 compaction survival: ${n.m2Compactions} compaction${n.m2Compactions === 1 ? '' : 's'}${kinds.length ? `; ${kinds.join(', ')} kept` : ''}`);
+    const kinds = [['ask', 'Ask'], ['commands', 'Command'], ['tasks', 'Task'], ['decisions', 'Decision']].filter(([, k]) => n[`m2${k}Seeds`]).map(([w, k]) => `${w} ${n[`m2${k}Kept`]} of ${n[`m2${k}Seeds`]}`);
+    out.push(`M2 compaction survival: ${n.m2Compactions} compaction${n.m2Compactions === 1 ? '' : 's'}${kinds.length ? `; ${kinds.join(', ')} kept` : ''}${beside(b.m2DecisionPct !== undefined && n.m2DecisionPct !== undefined, `decisions ${b.m2DecisionPct}%`)}`);
   }
   if (n.m3ReplayCases !== undefined) out.push(`M3 replay: ${n.m3ReplayCases} cases, hit rate at 3 ${n.m3ReplayHitAt3} (newest-3 baseline ${n.m3BaselineHitAt3}), MRR ${n.m3ReplayMrr} (newest-3 baseline ${n.m3BaselineMrr})${p('m3ReplayHitAt3')}`);
   if (n.m4Starts !== undefined) out.push(`M4 briefing coverage: ${n.m4Covered} of ${n.m4Starts} starts, ${n.m4CoveredPct.toFixed(1)}%${p('m4CoveredPct')}`);
