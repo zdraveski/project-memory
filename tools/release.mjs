@@ -42,10 +42,11 @@ export const heading = (text, v, day, headline = '') => {
   const at = text.search(/^## /m);
   return at === -1 ? `${text.trimEnd()}\n\n${line}\n` : `${text.slice(0, at)}${line}\n\n${text.slice(at)}`;
 };
-// The release's title: a patch is a bug fix; a minor or major names the headline from its changelog heading.
+// The release's title: a patch is a bug fix unless its heading names its kind after the date (`## 1.8.8 (date):
+// improvements`, KIRE 2026-12-05); a minor or major names the headline from its changelog heading.
 export const title = (v, text) => {
-  if (isPatch(v)) return `project-memory ${v} (bug fix)`;
   const m = text.match(new RegExp(`^## ${v.replace(/\./g, '\\.')} \\(\\d{4}-\\d\\d-\\d\\d\\): *(.*?)\\s*$`, 'm'));
+  if (isPatch(v)) return `project-memory ${v} (${m?.[1] || 'bug fix'})`;
   if (!m || !m[1]) throw new Error(`CHANGELOG.md: ## ${v} has no headline; a minor or major needs ## ${v} (date): Headline`);
   return `project-memory ${v}: ${m[1]}`;
 };

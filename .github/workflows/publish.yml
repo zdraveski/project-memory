@@ -1,7 +1,7 @@
 name: publish
 
 # Merging a release's version bump is its release (CONTRIBUTING "Releasing"): a version with no tag yet is published
-# under the title tools/release.mjs's title() gives ("project-memory X.Y.Z (bug fix)" for a patch, "project-memory
+# under the title tools/release.mjs's title() gives ("project-memory X.Y.Z (bug fix)" for a patch, or the kind its heading names after the date, "project-memory
 # X.Y.0: Headline" for a minor or major, the headline from its changelog heading), its changelog section as the notes,
 # and the page's version line follows. Called by test.yml twice on a push to master:
 # early, when tools/pretested.mjs finds the merge's tree already passed a pull request run, and after the master run

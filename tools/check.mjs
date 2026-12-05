@@ -92,6 +92,9 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.equal(heading(minor, '1.8.0', '2026-12-04', 'Other'), minor);   // twice is once, the headline kept
   assert.equal(section(minor, '1.8.0'), '- a fix');   // publish.yml's awk reads the same section
   assert.equal(title('1.7.4', cl), 'project-memory 1.7.4 (bug fix)');
+  // A patch's heading may name its kind after the date (1.8.8: improvements); none is a bug fix.
+  assert.equal(title('1.7.4', heading(cl, '1.7.4', '2026-12-03', 'improvements')), 'project-memory 1.7.4 (improvements)');
+  assert.equal(title('1.7.4', heading(cl, '1.7.4', '2026-12-03', 'improvements').replace(/\n/g, '\r\n')),'project-memory 1.7.4 (improvements)');
   assert.equal(title('1.8.0', minor), 'project-memory 1.8.0: Notes you can trust');
   assert.equal(title('1.8.0', minor.replace(/\n/g, '\r\n')), 'project-memory 1.8.0: Notes you can trust');
   assert.throws(() => title('1.8.0', heading(cl, '1.8.0', '2026-12-03')), /no headline/);
