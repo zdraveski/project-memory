@@ -6,6 +6,23 @@
 //               (toolUseResult.task.id, or "Task #N created" in the text); with no result, the next number.
 //   TaskUpdate  input { taskId, status?, subject? }: status "deleted" drops the task; an unknown id is ignored.
 // A malformed call is skipped. Only subject, status and id leave: the call's other words never do.
+import { PRIVATE } from './privacy.mjs';
+
+// The text of a real user prompt (a string, or text blocks with no tool_result), else null. A task-notification is the harness's
+// own message, not a prompt. A private turn (privacy.mjs PRIVATE, as journal.mjs tests it) hides its todo and Agent calls.
+const promptText = (r) => {
+  if (r?.type !== 'user') return null;
+  const c = r.message?.content;
+  let t = null;
+  if (typeof c === 'string') t = c;
+  else if (Array.isArray(c) && !c.some((b) => b?.type === 'tool_result')) {
+    const x = c.filter((b) => typeof b?.text === 'string').map((b) => b.text);
+    if (x.length) t = x.join('\n');
+  }
+  return t === null || t.includes('<task-notification>') ? null : t;
+};
+const isPrivate = (t) => PRIVATE.test(t) || PRIVATE.test(t.normalize('NFKC'));
+
 const STATUS = new Set(['pending', 'in_progress', 'completed']);
 const str = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : null);
 
@@ -24,11 +41,15 @@ export function todosOf(records) {
   }
   let list = [];
   let made = 0;
+  let hush = false;   // inside a private turn: its calls are skipped
   for (const r of all) {
+    const said = promptText(r);
+    if (said !== null) hush = isPrivate(said);
     const c = r?.type === 'assistant' && Array.isArray(r.message?.content) ? r.message.content : [];
     for (const b of c) {
       if (b?.type !== 'tool_use' || !b.input || typeof b.input !== 'object') continue;
       const i = b.input;
+      if (hush) { if (b.name === 'TaskCreate' && str(i.subject) !== null) made++; continue; }   // keep the numbering of later ids
       if (b.name === 'TodoWrite') {
         if (!Array.isArray(i.todos)) continue;
         list = i.todos.flatMap((t, k) => {
@@ -80,11 +101,15 @@ export function helpersRunning(records) {
   const open = new Map();   // tool_use id -> { id, description }
   const byAgent = new Map();   // agent id -> tool_use id
   const close = (key) => { if (open.has(key)) open.delete(key); else if (byAgent.has(key)) open.delete(byAgent.get(key)); };
+  let hush = false;   // inside a private turn: its Agent calls are skipped
   try {
     for (const r of records ?? []) {
+      const said = promptText(r);
+      if (said !== null) hush = isPrivate(said);
       const c = Array.isArray(r?.message?.content) ? r.message.content : [];
       for (const b of c) {
         if (r.type === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string') {
+          if (b.name === 'Agent' && hush) continue;
           if (b.name === 'Agent' && typeof b.input?.description === 'string') open.set(b.id, { id: b.id, description: b.input.description.slice(0, DESC_MAX) });
           else if (b.name === 'TaskStop' && b.input && typeof b.input === 'object') { const k = str(b.input.task_id ?? b.input.id); if (k) close(k); }
         } else if (r.type === 'user' && b?.type === 'tool_result' && open.has(b.tool_use_id)) {
@@ -106,15 +131,36 @@ export function helpersRunning(records) {
 }
 
 // ---- The handoff's own open lines ----
-// handoff.md is a list of "## " sections (appended notes land last, so the last section is the newest). Rules:
-//   * a section whose heading has Open, NEXT or START HERE (whole word, any case): its bullet lines ("- ...") count;
-//   * any line that, after a bullet mark, bold marks and an "HH:MM:" stamp, starts with Open, NEXT or START HERE, or holds
-//     "Left:", counts; when it ends with ":", the bullets right under it count too;
-//   * sections newest (last) first, lines in file order inside one; each line loses its bullet mark, is cut to 160, and a
-//     repeat is dropped; at most 10.
+// handoff.md is a list of "## " sections; the real file adds a new START HERE block at the TOP and appends log bullets to an
+// old one, so the file order says nothing about age. Rules:
+//   * sections are ranked by the date and time in the heading (YYYY-MM-DD, with an "HH:MM" next to it, before or after, "~" ok;
+//     a heading with several dates ranks by its latest): newest date first; the same date, newest time first, a heading with no
+//     time after the timed ones; an undated heading last; a tie keeps the file's top-down order;
+//   * a line that, after a bullet mark, bold marks and an "HH:MM:" stamp, starts with Open, NEXT or START HERE, or holds "Left:",
+//     or a "- " bullet that holds a "NEXT:" label mid-line (not "OLD NEXT:"), counts; when it ends with ":", the bullets right
+//     under it count too;
+//   * a section whose heading has Open, NEXT or START HERE (whole word, any case) and that has no such line: all its bullets
+//     count, except bullets that start with an HH:MM stamp (the log). With such lines, only they and the bullets under them count;
+//   * lines in file order inside one section; each loses its bullet mark, is cut to 160, and a repeat is dropped; at most 10.
 const HEAD = /\b(Open|NEXT|START HERE)\b/i;
 const LEAD = /^(Open|NEXT|START HERE)\b/i;
+const MIDNEXT = /(?<!\bOLD )\bNEXT:/;
+const STAMP = /^\d{1,2}:\d{2}:?\s+/;
 const LINE_MAX = 160, LINES_MAX = 10;
+
+// The heading's newest stamp as a number (date * 10000 + minutes + 1; no time = date * 10000), or -1 with no date.
+const stampOf = (head) => {
+  let best = -1;
+  for (const m of head.matchAll(/(\d{4})-(\d{2})-(\d{2})/g)) {
+    const date = Number(m[1] + m[2] + m[3]);
+    const after = /^[\s,~]*(\d{1,2}):(\d{2})\b/.exec(head.slice(m.index + m[0].length));
+    const before = /\b(\d{1,2}):(\d{2})\s*[\s,~]*$/.exec(head.slice(0, m.index));
+    const tm = after ?? before;
+    const v = date * 10000 + (tm ? Math.min(Number(tm[1]) * 60 + Number(tm[2]), 1439) + 1 : 0);
+    if (v > best) best = v;
+  }
+  return best;
+};
 
 export function handoffOpenLines(text) {
   if (typeof text !== 'string') return [];
@@ -124,18 +170,22 @@ export function handoffOpenLines(text) {
     else if (sections.length) sections.at(-1).lines.push(line);
     else sections.push({ head: '', lines: [line] });
   }
+  const ranked = sections.map((s, k) => ({ s, k, at: stampOf(s.head) })).sort((x, y) => y.at - x.at || x.k - y.k);
   const out = [], seen = new Set();
-  for (const s of sections.reverse()) {
-    const hot = HEAD.test(s.head);
-    let under = false;
-    for (const raw of s.lines) {
+  for (const { s } of ranked) {
+    const rows = s.lines.map((raw) => {
       const line = raw.trim();
       const bullet = /^[-*]\s+/.test(line);
-      const body = line.replace(/^[-*]\s+/, '').replace(/^\*\*|\*\*/g, '').replace(/^\d{1,2}:\d{2}:?\s+/, '');
-      const match = LEAD.test(body) || /\bLeft:/i.test(body);
-      if (!match && !(bullet && (hot || under))) { if (!bullet) under = false; continue; }
-      if (match) under = body.endsWith(':') || /\):\s*$/.test(body);
-      const t = line.replace(/^[-*]\s+/, '').slice(0, LINE_MAX);
+      const body = line.replace(/^[-*]\s+/, '').replace(/^\*\*|\*\*/g, '').replace(STAMP, '');
+      const match = LEAD.test(body) || /\bLeft:/i.test(body) || (bullet && MIDNEXT.test(body));
+      return { line, bullet, body, match, stamped: STAMP.test(line.replace(/^[-*]\s+/, '').replace(/^\*\*|\*\*/g, '')) };
+    });
+    const all = HEAD.test(s.head) && !rows.some((r) => r.match);   // a hot block with no explicit line: its plain bullets
+    let under = false;
+    for (const r of rows) {
+      if (!r.match && !(r.bullet && (under || (all && !r.stamped)))) { if (!r.bullet) under = false; continue; }
+      if (r.match) under = r.body.endsWith(':') || /\):\s*$/.test(r.body);
+      const t = r.line.replace(/^[-*]\s+/, '').slice(0, LINE_MAX);
       if (t && !seen.has(t)) { seen.add(t); out.push(t); }
     }
   }
@@ -145,13 +195,16 @@ export function handoffOpenLines(text) {
 // ---- Open tasks, all sources ----
 // One list for the open-tasks line and the keep list: the todo replay's tasks not completed (source 'todo'), helpers still
 // running ('helper') and the handoff's open lines ('handoff'), in that order, a repeat (same words, case and spacing aside)
-// dropped. Each: { source, id, text, status }. The caller gates the text (privacy.mjs) before it is printed.
+// dropped. Each: { source, id, text, status }. A todo subject is cut to 160, as a handoff line is; a helper's text is its
+// description (80). The caller's duties, before anything is printed or kept: run each text through the privacy gate
+// (privacy.mjs); drop the private items; cut each text to its section's cap (the keep list 150, the H1 line 120); and pass the
+// result through the fit that keeps the whole line under its cap.
 export function openTasks(input) {
   const { records, handoff } = input ?? {};
   const recs = [];
   try { for (const r of records ?? []) recs.push(r); } catch { /* what the reader gave */ }
   const all = [
-    ...todosOf(recs).filter((t) => t.status !== 'completed').map((t) => ({ source: 'todo', id: t.id, text: t.subject, status: t.status })),
+    ...todosOf(recs).filter((t) => t.status !== 'completed').map((t) => ({ source: 'todo', id: t.id, text: t.subject.slice(0, LINE_MAX), status: t.status })),
     ...helpersRunning(recs).map((h) => ({ source: 'helper', id: h.id, text: h.description, status: h.status })),
     ...handoffOpenLines(handoff).map((l) => ({ source: 'handoff', id: '', text: l, status: 'open' })),
   ];

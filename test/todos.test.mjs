@@ -83,13 +83,21 @@ import { handoffOpenLines } from '../src/todos.mjs';
 {
   const h = readFileSync(new URL('./fixtures/handoff-open.md', import.meta.url), 'utf8');
   ok(handoffOpenLines(h), [
+    'step X BUILT, check green. NEXT: reviewer on X',
+    'step Y BUILT, check green. NEXT: reviewer on Y',
     'Open, with agent ids (outputs in a folder, never read them):',
     '- aaa111 reviewer round 2',
     '- bbb222 secrets',
-    '- 04:22: more merged. Left: the flaky one, then the changelog PR.',
     '- first line under a matching heading',
     '- second line under it',
-  ].map((s) => s.replace(/^- /, '')), 'newest (last) section first; heading sections, Open and Left: lines');
+    '04:22: more merged. Left: the flaky one, then the changelog PR.',
+  ].map((s) => s.replace(/^- /, '')), 'newest stamp first (the top block), then 04:08, then the date-only section, then undated; stamped log bullets and plain prose skipped in a hot block that has NEXT lines');
+  ok(handoffOpenLines('## A (2026-12-04)\n- NEXT: a1\n\n## B 2026-12-05 09:00\n- NEXT: b\n\n## C 2026-12-05 10:00\n- NEXT: c\n\n## D 2026-12-05\n- NEXT: d\n\n## E 2026-12-05 10:00\n- NEXT: e'),
+    ['NEXT: c', 'NEXT: e', 'NEXT: b', 'NEXT: d', 'NEXT: a1'], 'date, then HH:MM newest first, no-time after timed, ties keep file order');
+  ok(handoffOpenLines('## START HERE\n- plain one\n- 04:30: log line\n- plain two\n'), ['plain one', 'plain two'], 'a hot block with no NEXT/Open/Left line: all bullets, stamped log bullets skipped');
+  ok(handoffOpenLines('## START HERE\n- plain one\n- NEXT: go\n- plain two\n'), ['NEXT: go'], 'a hot block with an explicit NEXT line counts only it');
+  ok(handoffOpenLines('## START HERE\n- 04:30: log line. Left: the flaky one\n- plain\n'), ['04:30: log line. Left: the flaky one'], 'a stamped bullet with Left: counts, and then plain bullets do not');
+  ok(handoffOpenLines('## Log\n  - H6b BUILT (abc), check green. NEXT: reviewer-high\n  - OLD NEXT: not this\n  - prose NEXT without colon'), ['H6b BUILT (abc), check green. NEXT: reviewer-high'], 'NEXT: mid-line in a bullet counts; OLD NEXT: does not');
   ok(handoffOpenLines(h.replace(/\n/g, '\r\n')), handoffOpenLines(h), 'CRLF reads the same');
   ok(handoffOpenLines('\uFEFF## NEXT\n- a'), ['a'], 'a BOM is cut');
   ok(handoffOpenLines('- next: lower case matches\n- OLD NEXT: no\n- Opening remarks: no'), ['next: lower case matches'], 'case-insensitive, whole word, at the start');
@@ -119,3 +127,21 @@ import { openTasks } from '../src/todos.mjs';
   ok(JSON.stringify(openTasks({ records: [agent('Review one')] })).includes('SECRET PROMPT'), false, 'no prompt text leaves');
 }
 console.log(`todos.test.mjs (openTasks): ${n} checks passed`);
+
+// ---- privacy: a private turn's todo and Agent calls are skipped ----
+{
+  const prompt = (text) => ({ type: 'user', message: { role: 'user', content: text } });
+  const result = () => ({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_x', content: 'ok' }] } });
+  ok(todosOf([prompt('plan <private>my taxes</private>'), write(['secret task', 'pending'])]), [], 'a TodoWrite in a private turn is skipped');
+  ok(todosOf([prompt('hi <private>'), result(), write(['secret task', 'pending'])]), [], 'a tool_result does not end the private turn');
+  ok(todosOf([prompt('<private>x</private>'), write(['secret', 'pending']), prompt('now plain'), write(['open', 'pending'])]), [{ id: '1', subject: 'open', status: 'pending' }], 'the next plain prompt ends it');
+  ok(todosOf([prompt([{ type: 'text', text: '<private>' }]), ...create('s', 1)]), [], 'a TaskCreate in a private turn (text block prompt) is skipped');
+  ok(todosOf([write(['a', 'pending']), prompt('<private>'), update('1', 'completed')]), [{ id: '1', subject: 'a', status: 'pending' }], 'a TaskUpdate in a private turn is skipped');
+  ok(helpersRunning([prompt('go <private>'), agent('Secret helper')]), [], 'an Agent call in a private turn is skipped');
+  ok(helpersRunning([prompt('<private>'), prompt('plain'), agent('Open helper')]).map((h) => h.description), ['Open helper'], 'a plain turn after it is kept');
+  ok(helpersRunning([agent('Before'), prompt('<private>x'), agent('Hidden')]).map((h) => h.description), ['Before'], 'only calls inside the private turn drop');
+}
+console.log(`todos.test.mjs (privacy): ${n} checks passed`);
+
+// ---- openTasks cuts a todo subject at 160 ----
+ok(openTasks({ records: [write(['x'.repeat(300), 'pending'])] })[0].text.length, 160, 'a todo subject is cut to 160 like a handoff line');
