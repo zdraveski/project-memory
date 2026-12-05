@@ -254,6 +254,7 @@ ok(stop() === null, 'under the trigger: no nudge');
 write(user('q'), asst('a', T + 20_000, 'end_turn'));
 const n = stop();
 ok(n?.hookSpecificOutput?.hookEventName === 'Stop' && !('decision' in n) && /update memory/.test(n.hookSpecificOutput?.additionalContext), 'over the trigger: Claude gets the memory reminder as feedback, not a hook error');
+ok(n.hookSpecificOutput.additionalContext.endsWith('then stop. Finish or park the current step before starting another.') && !n.hookSpecificOutput.additionalContext.includes('Start no new work'), 'the Stop nudge says "Finish or park the current step before starting another." (pinned)');
 write(user('q'), asst('memory written', T + 30_000, 'end_turn'));
 ok(stop() === null, 'the same cycle is not nudged twice');
 ok(stop('s1', { stop_hook_active: true }) === null, 'stop_hook_active is never nudged');

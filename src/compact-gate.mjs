@@ -163,7 +163,7 @@ export function nudge(payload) {
   return { hookSpecificOutput: { hookEventName: 'Stop', additionalContext:
     `${NUDGE_TAG} Context is at ${pct}% of the compaction window: this session compacts within a turn or two. ` +
     'Before stopping, update memory -- handoff.md, outside its auto section (what this task finished, what is open, every background task id with its output file), ' +
-    'and any project memory this work changed -- then stop. Start no new work.' } };
+    'and any project memory this work changed -- then stop. Finish or park the current step before starting another.' } };
 }
 
 // Node names the script by its real path: compared with the path it was

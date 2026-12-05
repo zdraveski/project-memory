@@ -20,6 +20,7 @@ import { firstDay, rel, recent, cutWindow } from './journal.mjs';
 import { byWords, sharesBlock, DEADLINE, doing, about, near, tame, isHelper } from './recall.mjs';
 import { readSession, sessionLine, sessionsOf, others as liveOthers, ACTIVE } from './sessions.mjs';
 import { recover } from './compact-gate.mjs';
+import { openAfter } from './compaction.mjs';
 import { lessonsOn, lessonsOff, readCounters, deadEnds, retiredLines, updateCounters } from './lessons.mjs';
 import { recurringLines } from './mistakes.mjs';
 import { pack } from './budget.mjs';
@@ -389,15 +390,28 @@ async function print(input, { dry = false, run, info, now: at, journal: byDay, o
   }
   let note = '';
   try { note = recover(input); } catch {}
+  // H2c: a note exists for this session while its auto section holds one tagged for it (presence, not a latch): a second compaction
+  // before the next Stop finds the transcript's turn no longer cut, and the 1.8.8-written note reads the same.
+  // A private conversation, or a forget list that will not read (as `recover` counts it), gets no note back from the file either.
+  const { listed, shut } = forgottenIn(dir), gone = new Set(listed.filter(([, t]) => t).map(([, t, at]) => `${tag(basename(t))} ${at}`));
+  if (!note && me && !shut && !quiet(me)) {
+    const ls = section.split(/\r?\n/), at = ls.findIndex((l) => l.startsWith(`- **cut mid-turn** [${me}]`));
+    if (at !== -1) { let end = at + 1; while (end < ls.length && ls[end].startsWith('  ')) end++; note = ls.slice(at, end).join('\n'); }
+  }
   // Its own exchanges only. None yet (cut in its first turn, or a private
   // conversation) is none: another session's, shown here, read as its own.
   // Not a conversation marked private, nor an exchange forget took out (a list that won't read could name any), as at a startup (F20).
-  const { listed, shut } = forgottenIn(dir), gone = new Set(listed.filter(([, t]) => t).map(([, t, at]) => `${tag(basename(t))} ${at}`));
   // Newest first: `pack` cuts the oldest, the last line, first.
   const mine = shut || quiet(me) ? [] : all.filter((t) => t.s === me && !gone.has(`${t.s} ${t.at}`)).map(render).reverse();
   const pre = [
     await block('safety', COMPACT.safety, () => others),
-    await block('open', COMPACT.open, () => []),
+    await block('open', COMPACT.open, () => {
+      // The ask and the open tasks of this conversation; none for a quiet one. With no note for the session (P2: PreCompact may not
+      // have run) the ask in progress comes from the transcript too.
+      if (shut || quiet(me)) return [];
+      const { ask, open } = openAfter(input);
+      return [...(!note && ask ? [`The request in progress: ${ask}`] : []), ...(open.length ? [`Open tasks:\n${open[0]}`, ...open.slice(1)] : [])];
+    }),
     await block('inflight', COMPACT.inflight, () => (note ? [`The last exchanges before this compaction, from handoff.md:\n${note}`] : [])),
     await block('rulings', COMPACT.rulings, () => []),
   ];

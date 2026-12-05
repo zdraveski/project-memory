@@ -709,7 +709,7 @@ export async function main(argv, input) {
   lockBudget(stop);
   let payload = null;
   if (stop) { const saved = await save(input, dry); if (!saved) return 0; ({ payload } = saved); }
-  // PreCompact's stdout becomes the compaction's instructions, so its run reports nothing.
+  // PreCompact's stdout becomes the compaction's instructions, so its run reports nothing (the keep list, printed at the end, is all it says).
   const say = (m) => { if (payload?.hook_event_name !== 'PreCompact') console.log(m); };
 
   const dirAt = argv.indexOf('--dir'), tidyAt = argv.indexOf('--tidy');
@@ -756,6 +756,12 @@ export async function main(argv, input) {
     if (look && !handTo && (tidyAt !== -1 || (stop && ['Stop', 'StopFailure'].includes(payload?.hook_event_name) && process.env.PROJECT_MEMORY_TIDY === 'inline'))) refreshCi(own, cwd, { now, look, force: argv.includes('--ci') });
     const code = tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap: dirAt === -1, say, cwd, ci, undoCi });
     if (m && tidyAt !== -1 && !dry) await m.buildMistakes(own, now);
+    // H2c: a manual /compact prints the keep list, after the save and the tidy-up: its stdout joins the user's own instructions (P3).
+    // Nothing for a private conversation; one that fails prints nothing and is named on stderr, and the compaction runs as before.
+    if (!dry && payload?.hook_event_name === 'PreCompact' && payload.trigger === 'manual') {
+      try { const list = (await import(new URL('./compaction.mjs', import.meta.url))).keepList(payload); if (list) console.log(list); }
+      catch (e) { process.stderr.write(`keep list failed: ${redact(String(e?.message))}\n`); }
+    }
     return code;
   }
   finally {
