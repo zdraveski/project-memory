@@ -101,8 +101,10 @@ export function typedMark(path, seg = 8 * 1024 * 1024) {
 }
 
 // The last prompt's line before a tail of `bytes` (fewer than the file has), the line the tail cut through included:
-// read back a megabyte at a time, up to 256 MB. null: none there.
-export function promptBefore(path, bytes) {
+// read back a megabyte at a time, up to 256 MB. null: none there. `ms`: the last one opened at or before that time, passing
+// later ones (a helper's start turn: the last prompt before the tail can be a later turn, and judged by it a private one's report
+// was saved, 1.8.8 F1).
+export function promptBefore(path, bytes, ms = Infinity) {
   const fd = openSync(path, 'r');
   try {
     // From the end of the line the tail cut through, found 64 KB at a time (the end of the file when it has no more).
@@ -124,7 +126,7 @@ export function promptBefore(path, bytes) {
         // A tool's result, by its head: a screenshot's line is 300 KB to parse for nothing.
         if (l.slice(0, 4096).includes('"tool_result"')) continue;
         let r; try { r = JSON.parse(l); } catch { continue; }
-        if (r?.type === 'user' && prompt(r, text(r).trim())) return l;
+        if (r?.type === 'user' && !(Date.parse(r.timestamp) > ms) && prompt(r, text(r).trim())) return l;
       }
     }
     return null;

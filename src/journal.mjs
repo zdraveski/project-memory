@@ -270,13 +270,18 @@ export function subagent(input, { held = false, at: when } = {}) {
     if (!report.trim()) return false;
     const dir = storeOf(input), s = tag(basename(tp, '.jsonl'));
     if (!existsSync(dir)) { if (!inProjects(tp)) return false; mkdirSync(dir, { recursive: true, mode: 0o700 }); }
-    let t = null, hush = false;
+    let t = null, hush = false, lost = false;
     // Read before the lock; a tail that cuts the prompt off (a long private turn) gets the look back, as latest() does.
     // The turn that counts is the one open when the agent started (its first record's time), else the open one; a <private-session>
-    // typed anywhere in the tail hushes it. A start older than the tail's first turn gets the look back too (`cut`), so a private prompt
-    // scrolled out of the tail is still found; only when the look back finds nothing does the open turn stand.
+    // typed anywhere in the tail hushes it. A start older than the tail's first turn gets the look back too (`cut`), to the last
+    // prompt at or before the start, so a private prompt scrolled out of the tail is still found, past later prompts too: the last
+    // prompt before the tail only, a later plain turn, judged a private one's report and saved it (1.8.8 F1). A known start whose
+    // turn the look back does not find is unknown (`lost`), and unknown is private; with no start the open turn stands.
     const pick = (all, cut) => { hush ||= all.hush === true; return (Number.isFinite(start) && all.opened.filter((x) => x.ms <= start).pop()) || (cut && Number.isFinite(start) ? null : all.open); };
-    try { const r = readTail(tp, TAIL), a = turns(r.text); t = pick(a, !r.whole); if (!t && !r.whole) { const p = promptBefore(tp, TAIL); t = (p ? pick(turns(`${p}\n${r.text}`)) : null) ?? a.open; } } catch (e) { if (e?.code !== 'ENOENT') return held ? null : false; }   // unknown is private; a parent file that is not there holds no conversation
+    try {
+      const r = readTail(tp, TAIL), a = turns(r.text); t = pick(a, !r.whole);
+      if (!t && !r.whole) { const known = Number.isFinite(start), p = promptBefore(tp, TAIL, known ? start : Infinity); t = (p ? pick(turns(`${p}\n${r.text}`), known) : null) ?? (known ? null : a.open); lost = known && !t; }
+    } catch (e) { if (e?.code !== 'ENOENT') return held ? null : false; }   // unknown is private; a parent file that is not there holds no conversation
     T.mark('read');
     let unknown = false;
     const save = () => {
@@ -285,7 +290,7 @@ export function subagent(input, { held = false, at: when } = {}) {
       if (held && (hushed(dir, s) === null || hushed(projectsRoot(), s, false, OFF) === null)) { unknown = true; return false; }
       if (isQuiet(dir, s)) return false;
       // The parent's open turn is private: so is its subagent's report. So is a scripted `claude -p` turn's (1.8.3 G42).
-      if (hush || t && (t.frozen === true || t.headless === true || PRIVATE.test(userText(t)))) return false;
+      if (hush || lost || t && (t.frozen === true || t.headless === true || PRIVATE.test(userText(t)))) return false;
       // Past the cap of a reply, the start and the end stay: the end usually holds the result. 30,000 + 19,900 + the mark stay under J_TEXT.
       const all = clip(report, Infinity), rep = all.length <= J_TEXT ? all : headTail(all, 30000, 19900);
       const n = record(dir, tp, [{ at: when ?? local(), id: `subagent-${String(id ?? '').replace(/[^\w-]/g, '').slice(0, 64) || keyed(rep, 12)}`, ask: `Subagent ${clip(type, 80)}: ${clip(ask, 500)}`.replace(/: $/, ''),

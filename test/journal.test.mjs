@@ -926,6 +926,26 @@ const due = (d) => looked(d, Date.now() - 3600e3);
   utimesSync(hp, ago(5), ago(5));
   fill(d2);
   ok(!JSON.stringify(days(d2).map((x) => readFileSync(dayFile(d2, x), 'utf8'))).includes('quetzal'), "a private turn's helper report is not saved by a look");
+  // 1.8.8 F1, by a look: the private turn and the plain turn after it are both out of the tail; a plain one past the tail is saved.
+  {
+    const [r4, d4] = repo('killedfar');
+    const far = (c, first, h) => {
+      const m = sid(c), p = join(projects, slug(r4), `${m}.jsonl`), sub = join(projects, slug(r4), m, 'subagents'), big = (i, ts) => rec('assistant', m, ts, `work ${i} ${'w'.repeat(100000)}`, r4);
+      mkdirSync(sub, { recursive: true });
+      writeFileSync(p, [rec('user', m, '2026-09-01T10:00:00Z', first, r4), rec('user', m, '2026-09-01T10:01:00Z', 'now fix the css', r4), ...[0, 1, 2, 3].map((i) => big(i, '2026-09-01T10:01:10Z')),
+        rec('user', m, '2026-09-01T10:02:00Z', 'and the footer', r4), ...[0, 1, 2, 3].map((i) => big(i, '2026-09-01T10:02:10Z'))].join('\n') + '\n');
+      utimesSync(p, ago(30), ago(30));
+      const hf = join(sub, `agent-${c}far1.jsonl`);
+      writeFileSync(hf, [side('user', 'Research the brackets', '2026-09-01T10:00:10Z'), side('assistant', [{ type: 'text', text: h }], '2026-09-01T10:00:20Z')].join('\n') + '\n');
+      writeFileSync(join(sub, `agent-${c}far1.meta.json`), JSON.stringify({ agentType: 'Explore' }));
+      utimesSync(hf, ago(5), ago(5));
+    };
+    far('q', '<private>my salary is 91k</private> research it', 'the 91k bracket is Serval');
+    far('w', 'research it', 'the plain bracket is Ocelot');
+    fill(d4);
+    const all = JSON.stringify(days(d4).map((x) => readFileSync(dayFile(d4, x), 'utf8')));
+    ok(!all.includes('Serval') && all.includes('Ocelot'), `a look saves no helper of a private turn past the tail, and does save a plain one (got ${asks(d4)})`);
+  }
   // Nothing saved while something would not read, and not listed: a look that finds the memory-off list unreadable tries again later.
   const [r3, d3] = repo('killedunk'), um = sid('u'), udir = join(projects, slug(r3), um, 'subagents');
   mkdirSync(udir, { recursive: true });
@@ -2281,6 +2301,29 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
     appendFileSync(mb, r('user', 'l2', 20, 'meanwhile fix the typo') + '\n');
     writeFileSync(ag, r('user', 'l-a', 2, 'task late') + '\n');
     ok(subagent({ ...input, agent_id: 'late', transcript_path: mb, agent_transcript_path: ag, last_assistant_message: 'Gnu Ltd owes pay' }) === false && !entries([sd]).some((x) => /Gnu Ltd/.test(JSON.stringify(x))), 'an agent started in a private turn cut off by the tail is not saved when a later plain turn is open');
+  }
+  // 1.8.8 F1: the agent started in P1; P2 and P3 came later, with replies past the tail, so the last prompt before the tail (P2)
+  // opened after the start. The look back reads on to P1, the turn open at the start; a turn it cannot find is unknown, so private.
+  {
+    const base = Date.parse('2026-06-05T10:00:00Z'), r = (type, uuid, sec, content) => JSON.stringify({ type, uuid, timestamp: new Date(base + sec * 1000).toISOString(), cwd: 'C:\\journal-subagent', message: { role: type, content } });
+    const reply = (uuid, sec, i) => r('assistant', uuid, sec, [{ type: 'text', text: `work ${i} ${'w'.repeat(100000)}` }]);
+    const parent = (name, first, big, at0 = 0) => {
+      const p = join(dirname(sd), `kkkk${name}.jsonl`), n = big ? 4 : 1;
+      writeFileSync(p, [r('user', `${name}-1`, at0, first), r('assistant', `${name}-1a`, at0 + 1, [{ type: 'text', text: 'Started an agent.' }]),
+        r('user', `${name}-2`, 20, 'now fix the css'), ...Array.from({ length: n }, (_, i) => reply(`${name}-2r${i}`, 21, i)),
+        r('user', `${name}-3`, 30, 'and the footer'), ...Array.from({ length: n }, (_, i) => reply(`${name}-3r${i}`, 31, i))].join('\n') + '\n');
+      return p;
+    };
+    const run = (name, main, report) => { const ag = join(dirname(sd), `agent-${name}.jsonl`); writeFileSync(ag, r('user', `${name}-u`, 10, `task ${name}`) + '\n'); return subagent({ ...input, agent_id: name, transcript_path: main, agent_transcript_path: ag, last_assistant_message: report }); };
+    const saved = (re) => entries([sd]).some((x) => re.test(JSON.stringify(x)));
+    const bigPriv = parent('bp', '<private>my salary is 91k</private> research tax brackets', true);
+    ok(statSync(bigPriv).size > TAIL + 100000, 'the parent is past the tail');
+    ok(run('f1bigpriv', bigPriv, 'For a 91k salary the bracket is 22% Marmot') === false && !saved(/Marmot/), 'an agent from a private turn is not saved once later turns pushed the private prompt and the next one out of the tail');
+    ok(run('f1smallpriv', parent('sp', '<private>my salary is 91k</private> research tax brackets', false), 'small private Marten') === false && !saved(/Marten/), 'the same with a small parent is not saved either');
+    ok(run('f1bigplain', parent('bn', 'research tax brackets', true), 'plain big report Bobcat') === true && saved(/Bobcat/), 'an agent from a plain turn past the tail is still saved');
+    ok(run('f1smallplain', parent('sn', 'research tax brackets', false), 'plain small report Lynx') === true && saved(/Lynx/), 'an agent from a plain turn in a small parent is still saved');
+    // No prompt at or before the start anywhere in the file (every turn opened after it, file past the tail): unknown, not saved.
+    ok(run('f1none', parent('nn', 'research tax brackets', true, 15), 'no turn found Caracal') === false && !saved(/Caracal/), 'an agent whose start turn cannot be found past the tail is not saved');
   }
   // 1.5.2: the edges of "the turn open when the agent started".
   {
