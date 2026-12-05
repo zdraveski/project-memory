@@ -1394,4 +1394,16 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(ms < 300 && ms2 < 300, `triple-quote lines are read fast (${ms.toFixed(1)}, ${ms2.toFixed(1)} ms)`);
 }
 
+// 1.8.8 R17: BARE keeps a short ordinary reply (a number list, a version, an issue number, a yes or no, a count) to a question that only mentions a token or a secret.
+{
+  for (const [a, q] of [['yes.', 'I fixed the token refresh bug and the tests pass. Shall I commit?'], ['1,2,4', 'Four wording changes:\n1. the PIN rule\n2. the token list\n3. x\n4. y\nWhich ones?'], ['1.8.8', 'Which release should carry the secret-scanner fix?'],
+    ['8192', 'How many max tokens should the summary use?'], ['#390', 'Which PR moved the token check?'], ['go-ahead', 'Should I rotate the API key handling now?'], ['2,3', 'Which of the secret rules first?']]) {
+    ok(!BARE(a, q), `a plain reply is kept: ${JSON.stringify(a)} to ${JSON.stringify(q.slice(0, 40))}`);
+  }
+  // neighbours: a value answering a question that asks for one is still cut, digits only too after a PIN or password question.
+  for (const [a, q] of [['Zq9!x7', 'Paste your password?'], ['4821', 'What is your PIN?'], ['482193', 'Enter the passcode:'], ['Hunt3r!x9q', 'Which token should I use?'], ['sk-abc123', 'Shall I use the API key?'], ['1.8.8', 'What is your password?'], ['correct horse battery staple', 'Paste your passphrase']]) {
+    ok(BARE(a, q), `a value answering an ask is still cut: ${JSON.stringify(a)} to ${JSON.stringify(q)}`);
+  }
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);

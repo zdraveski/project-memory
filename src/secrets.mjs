@@ -875,4 +875,6 @@ export const holdsSecret = (t) => {
 // keyword to redact it by (secret-paths-9). shortcut: a one-word answer of letters only ("hunter") is kept.
 const ASKS_SECRET = (q) => /\b(?:pass(?:word|phrase|code)|pwd|pin|tokens?|secret|api[ _-]?key|credentials?)\b/i.test(q) && /\?|\b(?:paste|enter|send|share|provide|type|give)\b/i.test(q);
 // Also a passphrase typed alone (3 to 8 plain words). Shared with compact-gate's note. shortcut: any 3-word reply to a secret question is cut too.
-export const BARE = (a, q) => (/^\S{4,200}$/.test(a) && /[^A-Za-z]/.test(a) || /^[a-z]+(?: [a-z]+){2,7}$/i.test(a) && !a.toLowerCase().split(' ').some((w) => FUNC.has(w))) && ASKS_SECRET(q.slice(-400));
+// 1.8.8 R17: a short number list (`1,2,4`) and a yes, no or go-ahead are no value; a count, a version or an issue number (`8192`, `1.8.8`, `#390`) is none unless the question names a password or a PIN.
+const PLAIN_REPLY = /^(?:\d{1,2}(?:[,;]\s?\d{1,2})+|(?:yes|no|ok|okay|yep|nope|sure|done|go-ahead|lgtm)[.!]?)$/i, PLAIN_NUM = /^(?:#?\d{1,6}|v?\d+(?:\.\d+){1,3})$/;
+export const BARE = (a, q) => !PLAIN_REPLY.test(a) && !(PLAIN_NUM.test(a) && !/\b(?:pass(?:word|phrase|code)|pwd|pin)\b/i.test(q.slice(-400))) && (/^\S{4,200}$/.test(a) && /[^A-Za-z]/.test(a) || /^[a-z]+(?: [a-z]+){2,7}$/i.test(a) && !a.toLowerCase().split(' ').some((w) => FUNC.has(w))) && ASKS_SECRET(q.slice(-400));
