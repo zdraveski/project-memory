@@ -231,6 +231,16 @@ for (const sh of ['pwsh', 'powershell']) {
 for (const c of ['powershell -config "git push -f"', 'powershell -ex "git push -f"', 'powershell -exec "git push -f"', 'pwsh -ep "git push -f"', 'powershell -e ZwBpAHQA']) ok(!familyOf(c).length && !hits(forced, c).on, `S2: ${c} takes the line as a value, no command (got ${show(commandsIn(c))})`);
 ok(show(commandsIn('powershell -NonI "git push -f"')).endsWith('| git push -f') && show(commandsIn('powershell -NoP "git push -f"')).endsWith('| git push -f'), 'S2: -NonI and -NoP take no value, so the next word is the command');
 
+// S2, round 2: Windows PowerShell 5.1 has no -Version, -WorkingDirectory (-wo, -wd), -SettingsFile, -PSConsoleFile, -CustomPipeName or
+// -NoProfileLoadTime (probed: each is "not recognized as the name of a cmdlet"), so under powershell the line from that word on is
+// the command text: a statement after a ; still runs. pwsh 7 takes them as parameters.
+for (const o of ['-v', '-ve', '-version', '-wo', '-wd', '-settings', '-psconsolefile', '-custompipename', '-noprofileloadtime']) {
+  const c = `powershell -NoProfile ${o} "x; git push -f"`;
+  ok(familyOf(c).join() === 'push,destroy' && hits(forced, c).hit, `S2: ${c} runs the push after the ; (got [${show(commandsIn(c))}])`);
+}
+ok(!familyOf('powershell -wd C:/x -c "git push -f"').length, 'S2: under powershell, -wd C:/x -c ... is one failing command, no push');
+ok(familyOf('pwsh -wd C:/x -c "git push -f"').join() === 'push,destroy' && familyOf('pwsh -settings s.json -c "git push -f"').join() === 'push,destroy', 'S2: pwsh takes -wd and -settings with a value');
+
 // N1: `$r = git push --force 2>&1` runs the push and keeps what it wrote; `$x = 5` and `$p = "git push"` run nothing.
 for (const tool of ['', 'PowerShell']) {
   ok(hits(forced, '$r = git push --force 2>&1', tool).hit && familyOf('$r = git push --force 2>&1', tool).join() === 'push,destroy', `N1: ${tool || 'Bash'}: $r = git push --force is a forced push`);

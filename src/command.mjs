@@ -101,21 +101,24 @@ const SHELL_VALUED = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file']
 // PowerShell's parameters in the order it tries them, each with the shortest form it takes, and what it is: the command, a value, the
 // script file, or a switch with no value. A word that starts the name and is at least that long is the parameter; the first that fits
 // wins (S2, checked on Windows PowerShell 5.1: -co is -Command, -config -ConfigurationName, -ex -ExecutionPolicy, -NonI and -NoP switches).
+// A 7 marks a parameter of pwsh 7 that powershell.exe 5.1 does not have (probed: "not recognized as the name of a cmdlet"): under
+// powershell the line from that word on is the command text, so a statement after a ; in it still runs.
 const PS_PARAMS = [
   ['command', 'c', 'cmd'], ['cwa', 'cwa', 'cmd'], ['commandwithargs', 'commandwithargs', 'cmd'], ['configurationname', 'config', 'value'],
-  ['configurationfile', 'configurationfile', 'value'], ['custompipename', 'custompipename', 'value'], ['encodedcommand', 'e', 'value'], ['ec', 'ec', 'value'],
+  ['configurationfile', 'configurationfile', 'value'], ['custompipename', 'custompipename', 'value', 7], ['encodedcommand', 'e', 'value'], ['ec', 'ec', 'value'],
   ['executionpolicy', 'ex', 'value'], ['ep', 'ep', 'value'], ['file', 'f', 'file'], ['inputformat', 'i', 'value'], ['if', 'if', 'value'],
-  ['outputformat', 'o', 'value'], ['of', 'of', 'value'], ['windowstyle', 'w', 'value'], ['workingdirectory', 'wo', 'value'], ['wd', 'wd', 'value'],
-  ['settingsfile', 'settings', 'value'], ['psconsolefile', 'psconsolefile', 'value'], ['version', 'v', 'value'],
-  ['nologo', 'nol', ''], ['noexit', 'noe', ''], ['noprofile', 'nop', ''], ['noninteractive', 'noni', ''], ['noprofileloadtime', 'noprofileloadtime', ''],
+  ['outputformat', 'o', 'value'], ['of', 'of', 'value'], ['windowstyle', 'w', 'value'], ['workingdirectory', 'wo', 'value', 7], ['wd', 'wd', 'value', 7],
+  ['settingsfile', 'settings', 'value', 7], ['psconsolefile', 'psconsolefile', 'value', 7], ['version', 'v', 'value', 7],
+  ['nologo', 'nol', ''], ['noexit', 'noe', ''], ['noprofile', 'nop', ''], ['noninteractive', 'noni', ''], ['noprofileloadtime', 'noprofileloadtime', '', 7],
   ['sta', 'sta', ''], ['mta', 'mta', ''], ['login', 'l', ''], ['servermode', 's', ''], ['sshservermode', 'sshs', ''], ['help', 'h', ''],
 ];
-const psParam = (t) => { const k = t.slice(1).toLowerCase(); return t[0] === '-' ? PS_PARAMS.find(([name, min]) => k.length >= min.length && name.startsWith(k))?.[2] : undefined; };
+const psParam = (t) => { const k = t.slice(1).toLowerCase(); return t[0] === '-' ? PS_PARAMS.find(([name, min]) => k.length >= min.length && name.startsWith(k)) : undefined; };
 const shellCmd = (args, shell = '') => {
   const ps = /pwsh|powershell/i.test(shell), joined = (rest) => (ps ? rest.join(' ') : rest[0] ?? '');
   let j = 0;
   for (; j < args.length && /^[-+]/.test(args[j]); j++) {
-    const t = args[j], kind = ps ? psParam(t) : undefined, valued = ps ? kind === 'value' : SHELL_VALUED.has(t);
+    const t = args[j], p = ps ? psParam(t) : undefined, kind = p?.[2], valued = ps ? kind === 'value' : SHELL_VALUED.has(t);
+    if (p?.[3] === 7 && /^powershell$/i.test(shell)) return joined(args.slice(j));
     if (kind === 'cmd') return joined(args.slice(j + 1));
     if (kind === '') continue;
     if (kind === 'file') return '';
