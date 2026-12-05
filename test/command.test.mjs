@@ -199,6 +199,13 @@ for (const [c, want] of [['"C:\\Program Files\\Git\\bin\\git.exe" push -f', 'git
   ok(tokens("'a\\\\b'").join() === 'a\\\\b' && tokens('a\\\\b', 'PowerShell').join() === 'a\\\\b', 'single quotes, and PowerShell, keep every backslash');
 }
 
+// S1, round 2: a quoted word that ends in a script or program name is that whole path, even when a folder is named after a known
+// program or holds ".com ": the script name is still read (deploy).
+for (const c of ['"/home/me/git repos/app/deploy.sh" prod', '"C:\\Users\\me\\git repos\\app\\deploy.cmd" prod', '"/srv/example.com files/deploy.sh"']) {
+  ok(familyOf(c).join() === 'deploy' && commandsIn(c).length === 1, `S1: ${c} is one script path, a deploy (got [${show(commandsIn(c))}] ${familyOf(c)})`);
+}
+ok(familyOf('cmd /c "/bin/rm -rf /tmp/x.sh"').join() === 'destroy', 'S1: a command line whose last word is a script path is still a command line');
+
 // S1 leftover: a path to a known program or to an .exe/.cmd/.bat/.com, then its words, is a command line even with no option word.
 for (const [c, want] of [['cmd /c "/usr/bin/git push origin a/b"', 'git push origin a/b'], ['cmd /c "C:\\Git\\bin\\git.exe push origin main"', 'git push origin main'], ['cmd /c "C:/Git/bin/git.exe push origin main"', 'git push origin main'],
   ['cmd /c "/usr/local/bin/npm publish"', 'npm publish'], ['cmd /c "C:\\tools\\deploy.cmd prod eu"', 'deploy.cmd prod eu']]) {
