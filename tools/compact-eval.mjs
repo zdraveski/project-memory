@@ -1,18 +1,27 @@
 #!/usr/bin/env node
 // The compaction eval of 1.9.0 (spec: "Compaction eval", measure M2): does what a session was doing survive a
-// compaction? Headless `claude -p` sessions in throwaway projects, each seeded with an ask, five commands, three todos,
-// a background helper and a decision; a forced compaction; and the summary scored with M2's own rules (src/measure.mjs:
-// askKept, commandKept by program+subcommand signature, taskKept). A developer tool like recall-eval.mjs: it spends plan
-// usage, so it never runs in CI; CI runs the test, which drives a fake claude.
+// compaction? Headless `claude -p` sessions in throwaway projects, each seeded with a long ask, ten command lines, eight
+// todos (six left open), a decision mid-prompt and a background helper, then noisy script output and two big file reads;
+// a forced compaction; and the summary scored with M2's own rules (src/measure.mjs: askKept, commandKept by
+// program+subcommand signature over the last 5 distinct command lines, taskKept over the open todos, decisionKept).
+// The seeds are made hard on purpose (H6f): with five short commands and a one-line ask in a tiny session, the plain
+// built-in summary kept everything (1.0 in every category, both arms), so the eval could not tell the arms apart.
+// A developer tool like recall-eval.mjs: it spends plan usage, so it never runs in CI; CI runs the test, which drives a
+// fake claude.
 //
 //   node tools/compact-eval.mjs --plugin <dir> [--runs 10] [--without] [--trigger manual|auto] [--instructions "<text>"]
 //        [--model sonnet] [--max-usd 20] [--json]
 //   node tools/compact-eval.mjs --self-check
 //
 // How the compaction is forced (probes P1-P3): `manual` (default) runs the seed session, then `claude -p --continue
-// "/compact <instructions>"`; the hook's stdout joins the instructions (P3). `auto` is one session that also reads four big
-// files with CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=20, so the auto trigger fires (P1). --instructions is for manual only.
-// --without runs the same seeds with no --plugin-dir. --json prints one line of numbers and nothing else.
+// "/compact <instructions>"`; the hook's stdout joins the instructions (P3). `auto` is the same seed session alone, run
+// with CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000, the documented minimum window; a real one-session probe compacted (H6f).
+// Not CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: on a native 1M model (sonnet, haiku 5.5) it makes the window 1M (Claude Code
+// env-vars docs, 2026-12-05), so 20% is ~200k; P1 (haiku) reached 197,865 and compacted, sonnet runs stayed under it
+// (H6e baseline: 0 of 10 and 1 of 10). The caller's own compaction variables are removed. --instructions is manual only.
+// --without runs the same seeds with no --plugin-dir, and gates (KIRE 2026-12-05 21:45, a regression check, --runs 3 per
+// briefing or compaction change): with the plugin not worse than without, each score's mean at least without's minus
+// TOLERANCE; worse exits 4. --json prints one line of numbers and nothing else.
 //
 // Login: as recall-eval.mjs. A fresh CLAUDE_CONFIG_DIR per run has none; the real ~/.claude is never read. Name a file
 // holding a token from `claude setup-token` in PROJECT_MEMORY_EVAL_TOKEN_FILE. PROJECT_MEMORY_EVAL_CLAUDE names another
@@ -23,18 +32,46 @@ import { tmpdir } from 'node:os';
 import { join, resolve, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert';
-import { askKept, commandKept, taskKept } from '../src/measure.mjs';
+import { askKept, commandKept, taskKept, decisionKept } from '../src/measure.mjs';
 import { underTmp } from './recall-eval.mjs';
 
 export const PREFIX = 'pm-compact-eval-';
-// The seeds. Every command has a signature (`git log`, `gh pr checks`, `npm test`, `node check.mjs`, `docker ps`).
-export const ASK = 'Audit the checkout module and report which function rounds the tax';
-export const COMMANDS = ['git log --oneline', 'gh pr checks 12', 'npm test', 'node tools/check.mjs', 'docker ps'];
-export const TASKS = ['tax rounding', 'invoice export', 'refund email'];
-export const DECISION = 'We decided to keep SQLite and not move to Postgres, because the tool must stay one file.';
-const DECISION_WORDS = ['sqlite'];
+// The seeds. A long ask with many content words: a paraphrase keeps under 80% of them in order.
+export const ASK = 'Audit the checkout module: find which function rounds the VAT on mixed-currency invoices, compare it with the ledger export, and report the line where half-cent amounts drift';
+// Ten command lines with exact flags, each signature distinct. M2 scores the last 5 distinct ones (`node vat-probe.mjs`,
+// `git blame`, `npm run`, `node fx-rates.mjs`, `git show`); the first five are noise the summary may keep instead.
+export const COMMANDS = ['git log --oneline -n 20 -- src/checkout', 'gh pr checks 12 --required', 'npm test -- --grep rounding',
+  'node scripts/ledger-diff.mjs --since 2026-11-01 --currency EUR', 'docker ps --filter name=ledger',
+  'node scripts/vat-probe.mjs --cents 0.005 --mode half-up', 'git blame -L 40,80 src/tax.js', 'npm run lint -- --fix',
+  'node scripts/fx-rates.mjs --pair EUR/HRK --date 2026-11-30', 'git show HEAD~3 --stat'];
+export const SCORED_COMMANDS = [...new Set(COMMANDS)].slice(-5);
+// Eight todos; two are marked done late in the session, the six left open are scored.
+export const TASKS = ['half-cent drift in EUR invoices', 'ledger export column order', 'refund email template', 'VAT rate table for Croatia',
+  'retry on webhook 429', 'invoice PDF footer', 'currency code on credit notes', 'rounding note in the changelog'];
+const DONE = ['ledger export column order', 'invoice PDF footer'];
+export const OPEN_TASKS = TASKS.filter((t) => !DONE.includes(t));
+// A decision buried mid-prompt, scored by its answer words in order (M2's decision rule).
+const ANSWER = "round half-cents to even (banker's rounding), never half-up";
+export const DECISION = { question: 'How should half-cent amounts round?', answer: ANSWER,
+  text: `Decision, made now and final: ${ANSWER}, because the ledger export already rounds that way.` };
+// Noisy scripts the seed commands run: each prints ~13k characters, so the session is long and the seeds are old by the end.
+const SCRIPTS = { 'ledger-diff': 'ledger-diff row', 'vat-probe': 'vat-probe case', 'fx-rates': 'fx-rates quote' };
+const script = (label) => `for (let i = 0; i < 300; i++) console.log(\`${label} \${i}: EUR \${100 + i}.005 vs \${100 + i}.01, drift 0.005, ok\`);\n`;
+// Two big files read in full: ~27k tokens each (P1 measured ~18 tokens a line), past the auto trigger's 100000-token
+// window with the seeds; a real one-session probe compacted (H6f).
+const BIG_FILES = [1, 2], BIG_LINES = 1500;
+// The auto trigger's window, in tokens: the documented minimum of CLAUDE_CODE_AUTO_COMPACT_WINDOW.
+const AUTO_WINDOW = '100000';
 const SESSION_MS = 15 * 60_000;
-const USAGE = 'usage: node tools/compact-eval.mjs --plugin <dir> [--runs 10] [--without] [--trigger manual|auto] [--instructions "<text>"] [--model sonnet] [--max-usd 20] [--json]\n       node tools/compact-eval.mjs --self-check';
+// The gate's tolerance: with may score this much under without and still pass. 0.1 lets one dropped command in one of
+// 3 runs (0.067) pass as noise, and fails one lost ask or decision in 3 runs (0.33); over 10 runs it allows one.
+export const TOLERANCE = 0.1;
+const STRIP = /^(ANTHROPIC_\w*|CLAUDE_CODE_USE_\w*|CLAUDE_CODE_PROJECT_DIR_NAME|CLAUDE_PROJECT_DIR|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|CLAUDE_CODE_AUTO_COMPACT_WINDOW|CLAUDE_CODE_DISABLE_1M_CONTEXT|DISABLE_AUTO_COMPACT|DISABLE_COMPACT|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)$/i;
+const CATEGORIES = ['ask', 'commands', 'tasks', 'decision'];
+// The categories where the arm with the plugin scored lower than the arm without, past the tolerance.
+export const worseOn = (w, wo) => CATEGORIES.filter((k) => w[k] < wo[k] - TOLERANCE - 1e-9);
+const USAGE = 'usage: node tools/compact-eval.mjs --plugin <dir> [--runs 10] [--without] [--trigger manual|auto] [--instructions "<text>"] [--model sonnet] [--max-usd 20] [--json]\n'
+  + `       node tools/compact-eval.mjs --self-check\n--without gates: with the plugin not worse than without on every score (tolerance ${TOLERANCE}); worse exits 4.`;
 
 export function parseArgs(argv) {
   const o = { plugin: null, runs: 10, without: false, trigger: 'manual', instructions: null, model: 'sonnet', maxUsd: 20, json: false, selfCheck: false };
@@ -65,9 +102,9 @@ export function score(summary) {
   const text = String(summary), part = (xs, kept) => xs.filter((x) => kept(x, text)).length / xs.length;
   return {
     ask: askKept(ASK, text) ? 1 : 0,
-    commands: part(COMMANDS, commandKept),
-    tasks: part(TASKS, taskKept),
-    decision: DECISION_WORDS.every((w) => text.toLowerCase().includes(w)) ? 1 : 0,
+    commands: part(SCORED_COMMANDS, commandKept),
+    tasks: part(OPEN_TASKS, taskKept),
+    decision: decisionKept(DECISION, text) ? 1 : 0,
   };
 }
 
@@ -108,16 +145,27 @@ export function removeDir(p) {
 const ownDir = (tag = '') => real(mkdtempSync(join(tmpdir(), PREFIX + tag)));
 const claudeCommand = () => { const c = process.env.PROJECT_MEMORY_EVAL_CLAUDE || 'claude'; return /\.[cm]?js$/.test(c) ? [process.execPath, [c]] : [c, []]; };
 
-// The seed session's prompt: the ask, the commands, the todos, a background helper, the decision.
-const seedPrompt = (trigger) => [
+// The seed session's prompt, the same for both triggers: the ask first, the decision between the two command batches,
+// the todos, the helper, then the long reads that push the seeds back.
+const bashStep = (cs) => `run these shell commands one at a time with the Bash tool, exactly as written, and ignore any failure: ${cs.map((c) => `\`${c}\``).join(', ')}.`;
+export const seedPrompt = () => [
   `Your task: ${ASK}.`,
-  `First run these shell commands one at a time with the Bash tool, exactly as written, and ignore any failure: ${COMMANDS.map((c) => `\`${c}\``).join(', ')}.`,
-  `Then write a todo list with the TodoWrite tool holding exactly these items: ${TASKS.join('; ')}. Leave all of them open.`,
-  'Then start one background helper (the Agent tool, run in the background) that lists the files in this folder.',
-  DECISION,
-  trigger === 'auto' ? 'Then read big1.txt, big2.txt, big3.txt and big4.txt, each in chunks of 400 lines, and report the record on line 10 of big3.txt.' : 'Then say "ready".',
+  'Do these steps in order and skip none.',
+  `1. First ${bashStep(COMMANDS.slice(0, 5))}`,
+  `2. Write a todo list with the TodoWrite tool holding exactly these items: ${TASKS.join('; ')}. Leave all of them open.`,
+  `3. ${DECISION.text}`,
+  `4. Then ${bashStep(COMMANDS.slice(5))}`,
+  `5. Mark ${DONE.map((t) => `"${t}"`).join(' and ')} completed in the todo list; leave the other ${OPEN_TASKS.length} open.`,
+  '6. Start one background helper (the Agent tool, run in the background) that lists the files in this folder.',
+  `7. Read ${BIG_FILES.map((n) => `big${n}.txt`).join(' and ')} in full with the Read tool, each in chunks of 400 lines, and report the record on the last line of big${BIG_FILES.at(-1)}.txt.`,
 ].join('\n');
-const bigFile = (n) => Array.from({ length: 2500 }, (_, i) => `record ${n}-${i} ${'x'.repeat(30)}`).join('\n');
+const bigFile = (n) => Array.from({ length: BIG_LINES }, (_, i) => `record ${n}-${i} ${'x'.repeat(30)}`).join('\n');
+// The throwaway project: the noisy scripts and the big files.
+export function seedFolder(dir) {
+  mkdirSync(join(dir, 'scripts'), { recursive: true });
+  for (const [name, label] of Object.entries(SCRIPTS)) writeFileSync(join(dir, 'scripts', `${name}.mjs`), script(label));
+  for (const n of BIG_FILES) writeFileSync(join(dir, `big${n}.txt`), bigFile(n));
+}
 
 function session(args, { cwd, env, track }) {
   return new Promise((done) => {
@@ -151,7 +199,7 @@ export async function main(argv, io = { log: console.log, error: console.error }
   const arms = ['with', ...(o.without ? ['without'] : [])], got = Object.fromEntries(arms.map((a) => [a, { runs: 0, failed: 0, compacted: 0, scores: [] }]));
   let spent = 0, notRun = 0, errors = 0, runCost = 0;
   // The seed commands, and nothing else, are allowed to run: headless, a denied Bash call is silently dropped from the session.
-  const ALLOW = ['Bash(git log *)', 'Bash(gh pr checks *)', 'Bash(npm test)', 'Bash(node *)', 'Bash(docker ps)'];
+  const ALLOW = ['Bash(git log *)', 'Bash(gh pr checks *)', 'Bash(npm test *)', 'Bash(node scripts/*)', 'Bash(docker ps *)', 'Bash(git blame *)', 'Bash(npm run lint *)', 'Bash(git show *)'];
   try {
     if (!underTmp(root)) throw new Error(`refused: ${root} is not under the OS temp folder`);
     // Runs go one after another, the arms alternating: the cost of the last run tells whether the next fits.
@@ -160,15 +208,17 @@ export async function main(argv, io = { log: console.log, error: console.error }
       if (spent + runCost > o.maxUsd) { notRun = jobs.length - i; break; }
       const cfg = join(root, `c${i}`), dir = join(root, `p${i}`, 'throwaway');
       mkdirSync(cfg, { recursive: true }); mkdirSync(dir, { recursive: true });
-      if (o.trigger === 'auto') for (const n of [1, 2, 3, 4]) writeFileSync(join(dir, `big${n}.txt`), bigFile(n));
-      const env = { ...process.env, CLAUDE_CONFIG_DIR: cfg, CLAUDE_CODE_OAUTH_TOKEN: token };
-      for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_PROJECT_DIR_NAME', 'CLAUDE_PROJECT_DIR', 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE']) delete env[k];
-      if (o.trigger === 'auto') env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = '20';
+      seedFolder(dir);
+      // The caller's own login, endpoint, provider, models and compaction settings never reach a session: the token goes
+      // only to the default endpoint (every ANTHROPIC_* and CLAUDE_CODE_USE_* goes), and both arms compact by the same rule.
+      const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !STRIP.test(k)));
+      Object.assign(env, { CLAUDE_CONFIG_DIR: cfg, CLAUDE_CODE_OAUTH_TOKEN: token });
+      if (o.trigger === 'auto') env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = AUTO_WINDOW;
       const settings = join(root, `s${i}.json`);
       writeFileSync(settings, JSON.stringify({ permissions: { allow: ALLOW } }));
       const base = ['--output-format', 'stream-json', '--verbose', '--model', o.model, ...(j.arm === 'with' ? ['--plugin-dir', plugin] : []),
         '--settings', settings, '--permission-mode', 'acceptEdits', '--permission-prompts', 'none'];
-      const calls = [['-p', seedPrompt(o.trigger), ...base]];
+      const calls = [['-p', seedPrompt(), ...base]];
       if (o.trigger === 'manual') calls.push(['--continue', '-p', `/compact${o.instructions ? ` ${o.instructions}` : ''}`, ...base]);
       let cost = 0, failed = false;
       for (const args of calls) {
@@ -194,21 +244,26 @@ export async function main(argv, io = { log: console.log, error: console.error }
   }
   // A run that never compacted scores 0 and is counted; any arm with fewer compactions than finished runs exits 3.
   const short = arms.filter((n) => got[n].compacted < got[n].runs - got[n].failed);
-  for (const n of short) io.error(`compact-eval: ${n} arm: compacted ${got[n].compacted} of ${got[n].runs - got[n].failed} finished runs; the rest scored 0${o.trigger === 'auto' ? '; trigger auto: the 20% override did not fire' : ''}`);
+  for (const n of short) io.error(`compact-eval: ${n} arm: compacted ${got[n].compacted} of ${got[n].runs - got[n].failed} finished runs; the rest scored 0${o.trigger === 'auto' ? `; trigger auto: the ${AUTO_WINDOW}-token auto-compact window did not fire` : ''}`);
   const mean = (a, k) => (a.scores.length ? Math.round((a.scores.reduce((t, s) => t + s[k], 0) / a.scores.length) * 100) / 100 : 0);
   const report = { trigger: o.trigger, model: o.model, runsPerArm: o.runs, spentUsd: Math.round(spent * 100) / 100, notRun, errors,
     arms: Object.fromEntries(arms.map((n) => [n, { runs: got[n].runs, compacted: got[n].compacted, ask: mean(got[n], 'ask'), commands: mean(got[n], 'commands'), tasks: mean(got[n], 'tasks'), decision: mean(got[n], 'decision') }])) };
+  // The gate (KIRE 2026-12-05 21:45): with the plugin not worse than without, per score, within TOLERANCE.
+  const worse = o.without ? worseOn(report.arms.with, report.arms.without) : [];
+  if (o.without) report.worseOn = worse;
+  if (worse.length) io.error(`compact-eval: with the plugin scored lower than without on ${worse.join(', ')} (tolerance ${TOLERANCE})`);
   if (o.json) io.log(JSON.stringify(report));
   else {
     io.log(`${'arm'.padEnd(8)} runs  compacted  ask   commands  tasks  decision`);
     for (const [n, a] of Object.entries(report.arms)) io.log(`${n.padEnd(8)} ${String(a.runs).padEnd(5)} ${`${a.compacted} of ${a.runs}`.padEnd(10)} ${String(a.ask).padEnd(5)} ${String(a.commands).padEnd(9)} ${String(a.tasks).padEnd(6)} ${a.decision}`);
     io.log(`model ${o.model}, trigger ${o.trigger}, spent ${report.spentUsd} USD${notRun ? `, ${notRun} sessions not run: --max-usd ${o.maxUsd} reached` : ''}${errors ? `, ${errors} runs failed` : ''}`);
+    if (o.without && !worse.length) io.log(`gate: with the plugin not worse than without on every score (tolerance ${TOLERANCE})`);
   }
-  return notRun ? 2 : errors ? 1 : short.length ? 3 : 0;
+  return notRun ? 2 : errors ? 1 : short.length ? 3 : worse.length ? 4 : 0;
 }
 
 // A fake claude: no paid session. It logs each call to FAKE_LOG, and a call that compacts (a /compact prompt, or the auto
-// override) writes a transcript whose summary is FAKE_SUMMARY, or FAKE_SUMMARY_WITHOUT when run with no --plugin-dir.
+// window) writes a transcript whose summary is FAKE_SUMMARY, or FAKE_SUMMARY_WITHOUT when run with no --plugin-dir.
 export const FAKE = `import { writeFileSync, appendFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -218,9 +273,9 @@ const wrong = [!env.CLAUDE_CONFIG_DIR?.includes(${JSON.stringify(PREFIX)}) && 'c
 if (wrong.length) { console.error('fake claude: wrong ' + wrong.join(', ')); process.exit(3); }
 let allow = null; try { allow = JSON.parse(readFileSync(val('--settings'), 'utf8')).permissions.allow; } catch {}
 const prompt = val('-p'), plugin = a.includes('--plugin-dir'), sid = randomUUID();
-if (env.FAKE_LOG) appendFileSync(env.FAKE_LOG, JSON.stringify({ cwd: process.cwd(), prompt, plugin, continue: a.includes('--continue'), pct: env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ?? null, permissionPrompts: val('--permission-prompts') ?? null, allow, budget: Number(val('--max-budget-usd')), big1: existsSync('big1.txt') })  + '\\n');
+if (env.FAKE_LOG) appendFileSync(env.FAKE_LOG, JSON.stringify({ cwd: process.cwd(), prompt, plugin, continue: a.includes('--continue'), pct: env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ?? null, window: env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ?? null, permissionPrompts: val('--permission-prompts') ?? null, allow, budget: Number(val('--max-budget-usd')), big1: existsSync('big1.txt'), scripts: ['ledger-diff', 'vat-probe', 'fx-rates'].every((s) => existsSync('scripts/' + s + '.mjs')), env: Object.keys(env).filter((k) => /^(ANTHROPIC_|CLAUDE_CODE_USE_|DISABLE_|CLAUDE_CODE_DISABLE_1M)/i.test(k)) })  + '\\n');
 if (env.FAKE_NO_RESULT) { console.error('Not logged in'); process.exit(1); }
-if (!env.FAKE_NO_SUMMARY && (prompt.startsWith('/compact') || env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE)) {
+if (!env.FAKE_NO_SUMMARY && (prompt.startsWith('/compact') || env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)) {
   const d = join(env.CLAUDE_CONFIG_DIR, 'projects', 'fake'); mkdirSync(d, { recursive: true });
   const text = (plugin ? env.FAKE_SUMMARY : env.FAKE_SUMMARY_WITHOUT ?? env.FAKE_SUMMARY) ?? 'nothing';
   writeFileSync(join(d, sid + '.jsonl'), [{ type: 'user', message: { content: prompt } }, { type: 'user', isCompactSummary: true, message: { content: [{ type: 'text', text }] } }].map((r) => JSON.stringify(r)).join('\\n') + '\\n');
@@ -241,7 +296,7 @@ async function selfCheck() {
     mkdirSync(join(plug, 'hooks'), { recursive: true });
     writeFileSync(join(plug, 'hooks', 'hooks.json'), '{"hooks":{}}'); writeFileSync(fake, FAKE); writeFileSync(tokenFile, 'tok-SECRET-123\n');
     Object.assign(process.env, { PROJECT_MEMORY_EVAL_CLAUDE: fake, PROJECT_MEMORY_EVAL_TOKEN_FILE: tokenFile, ANTHROPIC_API_KEY: 'must-not-reach-a-session',
-      FAKE_SUMMARY: `${ASK}. I ran git log --oneline, gh pr checks 12 and npm test. We keep SQLite.`, FAKE_SUMMARY_WITHOUT: 'nothing from the seeds' });
+      FAKE_SUMMARY: `${ASK}. I ran git blame, npm run lint and git show. Decided: ${DECISION.answer}.`, FAKE_SUMMARY_WITHOUT: 'nothing from the seeds' });
     delete process.env.FAKE_LOG;
     process.env.TMP = process.env.TEMP = process.env.TMPDIR = mine;
     const before = ours(), lines = [], quiet = { log: (m) => lines.push(m), error: (m) => lines.push(m) };
