@@ -173,7 +173,7 @@ export const whoChanged = (snaps, es, deleted = []) => {
 // Headline 4, sessions that see each other: the hooks decide by the session file alone (sessions.mjs's others()).
 const hhmm = (iso) => local(iso).slice(11);
 // A full path as the user reads it: under `cwd`, relative to it.
-export const near = (f, cwd) => { const c = cleanPath(cwd || ''); return c && foldCase(f).startsWith(`${c}/`) ? f.slice(c.length + 1) : f; };
+export const near = (f, cwd) => { const c = cleanPath(cwd || ''); return c && f[c.length] === '/' && foldCase(f.slice(0, c.length)) === c ? f.slice(c.length + 1) : f; };
 // What a session's file says it does: its newest request ('' when its newest prompt line is `quiet`), its title, the files it
 // changed, newest first. Only these three kinds are ever shown to another session.
 export function doing(lines) {
