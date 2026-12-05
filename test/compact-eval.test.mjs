@@ -100,6 +100,9 @@ ok(r.calls.some((c) => c.prompt === '/compact keep the ask' && c.continue), 'the
 // the auto trigger forces compaction with the percent override (P1)
 r = run(['--plugin', plugin, '--runs', '1', '--trigger', 'auto', '--json']);
 ok(r.status === 0 && r.calls.length === 1 && r.calls[0].pct === '20', 'auto: one session with the override');
+ok(r.calls[0].big1 === true && r.calls.length === 1, 'auto: the big files are in the session folder');
+r = run(['--plugin', plugin, '--runs', '1', '--trigger', 'auto', '--json'], { FAKE_NO_SUMMARY: '1' });
+ok(r.status === 3 && /trigger auto: the 20% override did not fire/.test(r.stderr), `auto, no compaction: says the override did not fire: ${r.stderr}`);
 
 // bad arguments, each with its own error
 const BAD = [[[], /--plugin <dir> is needed/], [['--plugin', plugin, '--runs', '0'], /--runs takes a whole number/], [['--plugin', plugin, '--trigger', 'both'], /--trigger is manual or auto/],

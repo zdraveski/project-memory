@@ -194,7 +194,7 @@ export async function main(argv, io = { log: console.log, error: console.error }
   }
   // A run that never compacted scores 0 and is counted; any arm with fewer compactions than finished runs exits 3.
   const short = arms.filter((n) => got[n].compacted < got[n].runs - got[n].failed);
-  for (const n of short) io.error(`compact-eval: ${n} arm: compacted ${got[n].compacted} of ${got[n].runs - got[n].failed} finished runs; the rest scored 0`);
+  for (const n of short) io.error(`compact-eval: ${n} arm: compacted ${got[n].compacted} of ${got[n].runs - got[n].failed} finished runs; the rest scored 0${o.trigger === 'auto' ? '; trigger auto: the 20% override did not fire' : ''}`);
   const mean = (a, k) => (a.scores.length ? Math.round((a.scores.reduce((t, s) => t + s[k], 0) / a.scores.length) * 100) / 100 : 0);
   const report = { trigger: o.trigger, model: o.model, runsPerArm: o.runs, spentUsd: Math.round(spent * 100) / 100, notRun, errors,
     arms: Object.fromEntries(arms.map((n) => [n, { runs: got[n].runs, compacted: got[n].compacted, ask: mean(got[n], 'ask'), commands: mean(got[n], 'commands'), tasks: mean(got[n], 'tasks'), decision: mean(got[n], 'decision') }])) };
@@ -209,7 +209,7 @@ export async function main(argv, io = { log: console.log, error: console.error }
 
 // A fake claude: no paid session. It logs each call to FAKE_LOG, and a call that compacts (a /compact prompt, or the auto
 // override) writes a transcript whose summary is FAKE_SUMMARY, or FAKE_SUMMARY_WITHOUT when run with no --plugin-dir.
-export const FAKE = `import { writeFileSync, appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+export const FAKE = `import { writeFileSync, appendFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 const a = process.argv.slice(2), env = process.env, val = (f) => a[a.indexOf(f) + 1];
@@ -218,7 +218,7 @@ const wrong = [!env.CLAUDE_CONFIG_DIR?.includes(${JSON.stringify(PREFIX)}) && 'c
 if (wrong.length) { console.error('fake claude: wrong ' + wrong.join(', ')); process.exit(3); }
 let allow = null; try { allow = JSON.parse(readFileSync(val('--settings'), 'utf8')).permissions.allow; } catch {}
 const prompt = val('-p'), plugin = a.includes('--plugin-dir'), sid = randomUUID();
-if (env.FAKE_LOG) appendFileSync(env.FAKE_LOG, JSON.stringify({ cwd: process.cwd(), prompt, plugin, continue: a.includes('--continue'), pct: env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ?? null, permissionPrompts: val('--permission-prompts') ?? null, allow, budget: Number(val('--max-budget-usd')) })  + '\\n');
+if (env.FAKE_LOG) appendFileSync(env.FAKE_LOG, JSON.stringify({ cwd: process.cwd(), prompt, plugin, continue: a.includes('--continue'), pct: env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ?? null, permissionPrompts: val('--permission-prompts') ?? null, allow, budget: Number(val('--max-budget-usd')), big1: existsSync('big1.txt') })  + '\\n');
 if (env.FAKE_NO_RESULT) { console.error('Not logged in'); process.exit(1); }
 if (!env.FAKE_NO_SUMMARY && (prompt.startsWith('/compact') || env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE)) {
   const d = join(env.CLAUDE_CONFIG_DIR, 'projects', 'fake'); mkdirSync(d, { recursive: true });
