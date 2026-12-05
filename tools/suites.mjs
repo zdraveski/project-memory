@@ -50,6 +50,7 @@ export const sourceSuites = {
   'src/enforce-hook.mjs': 'test/enforce-hook.test.mjs',
   'src/recall-hook.mjs': ['test/recall-hook.test.mjs', 'test/sessions.test.mjs'],
   'src/timing.mjs': 'test/timing.test.mjs',
+  'src/budget.mjs': 'test/budget.test.mjs',
   'src/page.mjs': 'test/page.test.mjs',
   'src/text.mjs': ['test/text.test.mjs', 'test/handoff-log.test.mjs'],
   'src/privacy.mjs': ['test/privacy.test.mjs', 'test/store.test.mjs', 'test/handoff-log.test.mjs'],
