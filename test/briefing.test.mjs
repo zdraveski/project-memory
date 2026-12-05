@@ -811,7 +811,7 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   ok(readdirSync(target).filter((f) => /^race-/.test(f)).length === 60 && !readdirSync(target).some((f) => /\.tmp\d+$/.test(f)), 'each note is there once, with no temp file left');
   const idx = readFileSync(join(target, 'MEMORY.md'), 'utf8');
   ok([...bodies.keys()].every((f) => idx.split(`(${f})`).length === 2), 'and each note has one index line');
-  ok([p1, p2].filter((p) => LINE.test(JSON.parse(p.out).join('\n'))).length >= 1, 'at least one of them said it copied');
+  ok([p1, p2].filter((p) => LINE.test(JSON.parse(p.out).join('\n'))).length === 1, 'exactly one of them said it copied (the other skips or is busy)');
   // A matching folder that is no store (no MEMORY.md, no journal) is named and skipped: the start never throws.
   const e = git('https://example.com/solo/four'), ide = projectId(e), bad = join(home, '.claude', 'projects', 'C--h12c-solo-bad', 'memory');
   mkdirSync(bad, { recursive: true }); writeFileSync(join(bad, '.project-id'), `${ide}\nC:\\bad\n`);
