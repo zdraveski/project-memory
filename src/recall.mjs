@@ -88,7 +88,9 @@ export const starts = (t, w = t) => {
   if (ure) o.push('ures?');
   if (nom) o.push(f.startsWith('ment') ? `${d}ments?` : 'ations?|at(?:e|es|ed|ing)');   // migration: migrate, migrated
   if (f === 'ies' || f === 'ied') o.push('y');   // queries: query
-  if (!d && !(f === 'ed' && r.endsWith('e'))) o.push(['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
+  // The bare root of a plural or past is not a hit when it is a stop word: notes, noted find note, not "not" (ones has no "one" either).
+  const stop = f !== '' && STOP.has(r);
+  if (!d && !(f === 'ed' && r.endsWith('e')) && !(stop && r.endsWith('e'))) o.push(stop ? 'e' : ['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
   // A word that only looks inflected (embed, alias, speed, bias) also has its own forms: embeds, embedding, embedded.
   const own = f === 's' || f === 'es' || f === 'ed' ? `${w}(?:e?(?:s|es|d|ed|ing|ings)|${w.at(-1)}ed|${w.at(-1)}ing)?` : w;
   return new RegExp(`${B}(?:${own}|${r}(?:${o.join('|')}))(?!${NC}[\\p{L}\\p{N}])`, 'gu');

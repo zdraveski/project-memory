@@ -121,6 +121,11 @@ ok(words('支付').join(' ') === '支付' && words('支').join(' ') === '支', '
 ok(words('修复 payment 回调').join(' ') === '修复 payment 回调', 'a Latin word keeps its own');
 ok(words('ビルドが失敗した').length > 1 && words('ビルドが失敗した').includes('失敗'), 'Kana and Han split alike');
 ok(has('支付回调已修复：签名校验错了。', words('支付回调')[0]) && has('xx支付回调', words('回调')[0]), 'a pair is found as a substring');
+// 1.8.8 (R11): a plural or past whose 3-letter root is a stop word is not that word: notes is not "not"
+const hit = (hay, q) => hits(hay, q)[0][0];
+ok(!hit('this is not it', 'notes') && !hit('do not deploy', 'noted') && !hit('not not not', 'noting'), 'notes, noted, noting do not match the stop word not');
+ok(hit('my notes', 'notes') && hit('a note', 'notes') && hit('it was noted', 'notes') && hit('noting it', 'noted') && hit('the note', 'noting'), 'notes, noted, noting still find note, notes, noted, noting');
+ok(hit('a log', 'logs') && hit('a box', 'boxes') && hit('fix it', 'fixed') && !hit('login', 'logs'), 'other short roots still match their bare word and not longer words');
 
 // 1.8.6 (B31, B32) end to end: the prompt pointer's look-up finds the entry for an unspaced Chinese prompt and for a contraction
 const { mkdirSync, writeFileSync } = await import('node:fs');
