@@ -1406,4 +1406,18 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   }
 }
 
+// 1.8.8 R19: a note that names the tag twice on one line (two sentences about it) holds no secret.
+{
+  for (const s of ['Typing <private> hides the turn from the journal. Typing <private-session> hides the whole conversation from it.', 'Typing <private> hides the turn from the journal. Typing <private> again changes nothing at all.', 'Use <private> to hide a turn from the journal. Use <private-session> to hide the whole conversation.']) {
+    ok(!holdsSecret(s), `a note that names the tag twice holds none: ${JSON.stringify(s)}`);
+  }
+  // neighbours: a real value after a mention is still held, also after a second tag.
+  for (const s of ['Typing <private> hides the turn from the journal. Typing <private-session> Hunt3r!x9q', 'Typing <private> hides the turn from the journal. <private> Hunt3r!x9q', '<private> Hunt3r!x9q', 'Typing <private> hides the turn. Typing <private-session> hides it. Login: <private> Hunt3r!x9q', 'DB login <private> Hunt3r!x9q and Typing <private-session> hides it']) {
+    ok(holdsSecret(s), `a real span after a mention is still held: ${JSON.stringify(s)}`);
+  }
+  ok(!holdsSecret('Typing <private> hides the turn from the journal.') && !holdsSecret('Typing <private-session> hides the whole conversation from it.'), 'a single mention holds none (control)');
+  const ms = fastest((_, i) => holdsSecret('Typing <private> hides the turn. '.repeat(3000) + 'x' + ' '.repeat(i)), { lim: 500 });
+  ok(ms < 500, `many mentions are read fast (${ms.toFixed(1)} ms)`);
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);

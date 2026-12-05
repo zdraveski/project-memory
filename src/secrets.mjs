@@ -810,7 +810,7 @@ const PLAIN = String.raw`["'(]*(?:[A-Za-z]+(?:['-][A-Za-z]+)*|v?\d+(?:[.-]\d+)+|
 const TAIL4 = new RegExp(String.raw`^\s*${PLAIN}(?:\s+${PLAIN}){3}`), TAILDOM = new RegExp(String.raw`^\s*(?:[A-Za-z][\w+.-]{1,10}:\/\/|[\w.~-]*[\\/]\S|[A-Za-z][\w-]*\.[A-Za-z]{2,5}(?:\/|:?(?:\s+${PLAIN})*\s*$))`);
 const first = (r) => {
   const i = r.search(/[.!?](?=\s|$)/); if (i < 0) return r;
-  const tail = r.slice(i + 1);
+  const tail = r.slice(i + 1).replace(/<\/?private[-\w]*>?/gi, 'tag');   // 1.8.8 R19: a second tag named in the tail is a plain word there
   return /^\s*$/.test(tail) || TAIL4.test(tail) || TAILDOM.test(tail) ? r.slice(0, i + 1) : r;
 };
 // 1.8.0 step 7: an opener in the middle of a line whose line goes on with only a closing bracket or quote ("(keys by prefix, password=..., <private>)") names the tag: no value follows it.
