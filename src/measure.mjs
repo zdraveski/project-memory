@@ -117,19 +117,20 @@ export function format({ numbers: n, notChecked }, { days, baseline }) {
   return [...out, ...notChecked.map((x) => `not checked: ${x.number} (${x.why})`)];
 }
 
-// One numbers-only line for .measure-history: the version, the time, the window, the numbers (every value a number), and `baseline` on a
-// baseline run. No text from a journal, transcript or timing file reaches it: the keys are fixed names, the values numbers.
-export function historyLine({ numbers }, { v, now, days, baseline }) {
+// One numbers-only line for .measure-history: the version, the time, the window, whether it was `all` projects, the numbers (every value a
+// number), and `baseline` on a baseline run. No text from a journal, transcript or timing file reaches it: the keys are fixed names, the values numbers.
+export function historyLine({ numbers }, { v, now, days, all, baseline }) {
   const flat = Object.fromEntries(Object.entries(numbers).filter(([k, x]) => typeof x === 'number' && Number.isFinite(x) && /^[A-Za-z0-9_]+$/.test(k)));
-  return JSON.stringify({ v: String(v).replace(/[^\d.]/g, ''), t: now, days, ...(baseline ? { baseline: true } : {}), numbers: flat });
+  return JSON.stringify({ v: String(v).replace(/[^\d.]/g, ''), t: now, days, all: !!all, ...(baseline ? { baseline: true } : {}), numbers: flat });
 }
 
-// The numbers of the last baseline line in the history text, or undefined.
-export function baselineOf(text) {
+// The numbers of the last baseline line of the history text that has the same window and the same stores (days, all), or undefined: a
+// baseline of 7 days, or of every project, is no yardstick for another run.
+export function baselineOf(text, { days, all }) {
   let found;
   for (const l of String(text ?? '').split(/\r?\n/)) {
     let o; try { o = JSON.parse(l); } catch { continue; }
-    if (o && o.baseline === true && o.numbers && typeof o.numbers === 'object') found = o.numbers;
+    if (o && o.baseline === true && o.days === days && o.all === !!all && o.numbers && typeof o.numbers === 'object') found = o.numbers;
   }
   return found;
 }

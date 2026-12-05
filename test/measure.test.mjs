@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { tool, tempHome, capture } from './harness.mjs';
 
 const { home } = tempHome('measure-');
-const { measure, format, historyLine } = await import('../src/measure.mjs');
+const { measure, format, historyLine, baselineOf } = await import('../src/measure.mjs');
 const { render } = await import('../src/journal.mjs');
 const { turns } = await import('../src/transcript.mjs');
 const { main } = await import(pathToFileURL(tool('src/memory.mjs')).href);
@@ -142,6 +142,19 @@ const io = (o = {}) => ({ ...noIo, journal: () => fixture, ...o });
   eq(asks(typedLine, reply('a1', '2026-12-05T09:07:10.000Z'), queuedCron, reply('a3', '2026-12-05T09:08:30.000Z')), ['I told you again, use the staging db'], 'a queued scheduled prompt opens no turn either');
 }
 
+// 8c. A baseline only stands beside a run of the same window and the same stores: the line holds days and all, baselineOf matches both.
+{
+  const r = measure(['store-a'], { days: 30, now: NOW, io: io() });
+  const line = (days, all, baseline) => historyLine(r, { v: '1.9.0', now: NOW, days, all, baseline });
+  eq([JSON.parse(line(30, true, true)).all, JSON.parse(line(30, false, true)).all], [true, false], 'the history line records all');
+  const text = [line(7, false, true), line(30, true, true), line(30, false, false), line(30, false, true)].join('\n');
+  ok(baselineOf(text, { days: 30, all: false }) !== undefined && baselineOf(text, { days: 7, all: false }) !== undefined, 'the baseline of the same days and all is found');
+  ok(baselineOf(text, { days: 14, all: false }) === undefined, 'a baseline of other days is not shown');
+  ok(baselineOf([line(30, true, true), line(7, false, true)].join('\n'), { days: 30, all: false }) === undefined, 'a baseline of --all is not shown beside one project');
+  const a = JSON.parse(line(30, false, true)); a.numbers.reexplain = 1;
+  eq(baselineOf([line(30, false, true), JSON.stringify(a), line(7, false, true)].join('\n'), { days: 30, all: false }).reexplain, 1, 'the latest matching baseline wins');
+}
+
 // --- the CLI, through main() ---
 const root = join(home, '.claude', 'projects');
 const store = (name) => { const d = join(root, name, 'memory'); mkdirSync(join(d, 'journal'), { recursive: true }); return d; };
@@ -175,6 +188,10 @@ put(S, [E('z1', day(1), 'I told you again'), E('z2', day(1).replace('10:00', '11
   put(A, [E('a1', day(1), 'fix the login bug'), E('a2', day(2), 'I told you to use staging'), E('a3', day(2).replace('10:00', '11:00'), 'try again'), E('a4', day(1).replace('10:00', '12:00'), 'one more plain one')]);
   r = await run(['measure', '--store', A]);
   ok(/^M1 re-explain: 2 of 4 typed prompts, 50\.0 per 100.*baseline 66\.7/m.test(r.stdout), `the baseline beside the number (got ${r.stdout})`);
+  r = await run(['measure', '--days', '7', '--store', A]);
+  ok(r.status === 0 && !/baseline/.test(r.stdout), `another window: no baseline beside it (got ${r.stdout})`);
+  r = await run(['measure', '--all', '--store', A]);
+  ok(r.status === 0 && !/baseline/.test(r.stdout), `--all against a one-project baseline: none (got ${r.stdout})`);
 }
 
 // 11. --all reads every project's store, never the shared one.

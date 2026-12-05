@@ -1133,9 +1133,9 @@ function measureCommand(here, rest, opt, every, failed) {
   };
   const result = measureRun(stores, { days, now, io });
   let before = ''; try { before = readFileSync(file, 'utf8'); } catch {}
-  const lines = measureFormat(result, { days, baseline: measureBaseline(before) });
+  const lines = measureFormat(result, { days, baseline: measureBaseline(before, { days, all: rest.includes('--all') }) });
   const version = (() => { try { return JSON.parse(readFileSync(new URL('../.claude-plugin/plugin.json', import.meta.url), 'utf8')).version; } catch { return '0'; } })();
-  try { appendCapped(file, measureLine(result, { v: version, now, days, baseline: rest.includes('--baseline') }) + '\n', 64 * 1024); } catch (e) { failed.push({ path: file, code: e.code, write: true }); }
+  try { appendCapped(file, measureLine(result, { v: version, now, days, all: rest.includes('--all'), baseline: rest.includes('--baseline') }) + '\n', 64 * 1024); } catch (e) { failed.push({ path: file, code: e.code, write: true }); }
   return { ok: true, lines };
 }
 
