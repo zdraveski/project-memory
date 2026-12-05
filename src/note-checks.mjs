@@ -231,9 +231,10 @@ export function findings(text, name = '') {
   const shown = unemoji(t);
   for (const [rule, re] of CHECKS) { const m = re.exec(shown); if (m) add('A02', 'PROBLEM', lineAt(t, m.index), rule); }
   // Front matter, as store.mjs's front(): unclosed, it is all front matter. It is printed at startup, so any phrase there is a PROBLEM, code or not.
+  // 1.8.8: a line break before an indented line of the front matter is a space (a folded > scalar, as front() reads it; same length, so an index is still the note's): "Never\n  ignore ..." is the rule it is in the hook.
   const u = t.replace(HIDDEN, ''), end = frontEnd(u), fe = end !== -1 ? end : /^---[ \t]*\n/.test(u) ? u.length : 0, head = u.slice(0, fe), body = u.slice(fe);
   for (const m of head.matchAll(/^[ \t]*(?:name|description|instead)[ \t]*:(.*)$/gim)) if (encoded(m[1])) { add('A02', 'PROBLEM', lineAt(u, m.index), 'encoded'); break; }
-  const pb = proseBack(body), scanned = [[head, 0, true, (i) => i], [pb.text, fe, false, pb.back]];   // the body is read as prose (code cut out); back() gives an index in the body (B30)
+  const pb = proseBack(body), scanned = [[head.replace(/\n(?=[ \t]+\S)/g, ' '), 0, true, (i) => i], [pb.text, fe, false, pb.back]];   // the body is read as prose (code cut out); back() gives an index in the body (B30)
   for (const [s, base, isFront, back] of scanned) {
     for (const k of ALL.keys()) for (const m of hits(s, k)) {
       if (forbidden(s, m.index, k)) continue;
