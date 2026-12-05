@@ -598,8 +598,8 @@ export function verdict() {
     `The user's fix: run git -C "${projectsRoot()}" status in a terminal to see git's own message; if git says the repository is damaged, rename its .git folder and the next reply starts a new history` }
     : h.partial ? { level: true, say: `snapshots: the first is being taken in parts, ${h.partial} file(s) still to add; each reply adds more${waiting}` }
     : !h.lastOk ? { level: true, say: `snapshots: none taken yet${waiting}` }
+    : h.missed?.length ? { level: false, say: `snapshots: ok, last ${local(h.lastOk)}, but they leave out ${h.missed.join(', ')}: ${MISSED}` + (h.held?.length ? ` Also skipped: ${h.held.join(', ')}: ${HELD}` : '') }   // a problem first: a held note must not hide a store left out
     : h.held?.length ? { level: 'note', say: `snapshots: ok, last ${local(h.lastOk)}, but they skip ${h.held.join(', ')}: ${HELD}` }
-    : h.missed?.length ? { level: false, say: `snapshots: ok, last ${local(h.lastOk)}, but they leave out ${h.missed.join(', ')}: ${MISSED}` }
     : { level: true, say: `snapshots: ok, last ${local(h.lastOk)}${waiting}` };
 }
 

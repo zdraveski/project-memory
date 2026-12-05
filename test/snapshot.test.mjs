@@ -315,7 +315,7 @@ ok(root.startsWith(home), 'the projects root is under the throwaway HOME');
     [{ failures: 2, error: 'fatal: boom', lastOk: ok1, held: ['h'], missed: ['m'] }, false, 'snapshots: failing, 2 in a row (fatal: boom)'],
     [{ failures: 0, partial: 4, lastOk: ok1 }, true, 'snapshots: the first is being taken in parts, 4 file(s)'],
     [{ failures: 0, busySince: ok1 }, true, 'snapshots: none taken yet; waiting since'],
-    [{ failures: 0, lastOk: ok1, held: ['p/memory/a.md'], missed: ['m'] }, 'note', 'snapshots: ok, last'],
+    [{ failures: 0, lastOk: ok1, held: ['p/memory/a.md'], missed: ['m'] }, false, 'snapshots: ok, last'],
     [{ failures: 0, lastOk: ok1, missed: ['C--ext/memory'] }, false, 'snapshots: ok, last'],
     [{ failures: 0, lastOk: ok1 }, true, 'snapshots: ok, last'],
   ]) {
@@ -323,6 +323,9 @@ ok(root.startsWith(home), 'the projects root is under the throwaway HOME');
     ok(v.level === level && v.say.startsWith(starts), `${JSON.stringify(rec)}: ${level}, "${starts}" (got ${v.level}, "${v.say}")`);
   }
   ok(said({ lastOk: ok1, held: ['p/memory/a.md'] }).say.includes('but they skip p/memory/a.md: ' + HELD) && said({ lastOk: ok1, missed: ['C--ext/memory'] }).say.includes('but they leave out C--ext/memory: ' + MISSED), 'held and missed are named, with the fix');
+  { const both = said({ lastOk: ok1, held: ['p/memory/a.md'], missed: ['C--ext/memory'] });
+    ok(both.level === false && both.say.includes('C--ext/memory') && both.say.includes('p/memory/a.md'), `a held note does not hide a store left out (got ${both.level}, "${both.say}")`);
+    ok(said({ lastOk: ok1, held: ['p/memory/a.md'] }).level === 'note', 'a held note alone is still a note'); }
   rmSync(hp);
   ok(verdict().level === 'note' && verdict().say === 'snapshots: none recorded yet', 'no health file: none recorded yet');
   ok(MISSED.startsWith('it is reached through a link to a folder outside ~/.claude/projects') && HELD.startsWith('it holds what looks like a key, token or password'), 'the reasons a store is left out are said here');
