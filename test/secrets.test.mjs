@@ -1337,4 +1337,15 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   }
 }
 
+// 1.8.8 R6: code() takes a dotted value for a reference only when its last name is a secret's own word (`user.password`), not when the word is inside another (`Blue.Monkey`, `Happy.Passport`).
+{
+  for (const s of ['password: Blue.Monkey', 'password: Ice.Hockey', 'DB_PASSWORD=Summer.Turkey', 'password = "Red.Donkey"', '"password": "Blue.Monkey"', 'secret: Happy.Passport', 'password: Grey.Author']) {
+    ok(/\[redacted\]/.test(redact(s)) && !/Monkey|Hockey|Turkey|Donkey|Passport|Author/.test(redact(s)) && holdsSecret(s), `a dotted word password is cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  // neighbours: a reference to a secret stays, and so does a dotted word that is the secret's own name.
+  for (const s of ['password: user.password', 'password: this.apiKey', 'secret: settings.SECRET_KEY', 'password: config.passwordHash', 'token: self.token', 'password: os.secret_key', 'password = req.body.password', 'api_key: settings.API_KEY']) {
+    ok(redact(s) === s && !holdsSecret(s), `a reference stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
