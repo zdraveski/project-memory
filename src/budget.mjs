@@ -1,9 +1,12 @@
 // The briefing's character budget: `pack` fits ranked blocks of lines under one limit. Pure: no reads, no clock.
-// Each block is { id, rank, share, lines }, lines in print order, newest first. A block gets its share plus what
+// Each block is { id, rank, share, lines, failed? }, lines in print order, newest first. `failed`: the block's builder threw, so it is
+// empty and named in the Left-out line. A block gets its share plus what
 // the blocks above it left unused. When the shares still add up past the limit, the highest rank number is cut
 // first and, inside a block, the oldest (last) line first. The block with id 'safety' is cut last and never
 // below one line (a lone overlong safety line is clipped). Room that lower blocks leave unused goes back to cut lines,
 // highest rank first. 100 characters are always held back for the Left-out line, which names every block cut.
+// Returns { text, dropped, lines, counts }: `lines` are the kept lines in print order and `counts[id]` how many of each block were kept,
+// so a caller counts what was printed from the result, never by matching text.
 const LEFT_OUT = 100;
 const MIN_CLIP = 20;
 
@@ -63,10 +66,10 @@ export const pack = (blocks, limit) => {
     for (let n = k.length; n < b.lines.length && b.lines[n].length + 1 <= pool(); n++) { k.push(b.lines[n]); take(b.lines[n].length + 1); }
     if (b.lines.length && !k.length) break;
   }
-  const dropped = sorted.filter((b) => b.lines.length && !kept.get(b).length).map((b) => b.id);
+  const dropped = sorted.filter((b) => b.failed || (b.lines.length && !kept.get(b).length)).map((b) => b.id);
   const out = sorted.flatMap((b) => kept.get(b));
   if (dropped.length) out.push(leftOut(dropped));
   let text = out.join('\n');
   if (text.length > limit) text = text.slice(0, Math.max(0, limit));
-  return { text, dropped };
+  return { text, dropped, lines: out, counts: Object.fromEntries(sorted.map((b) => [b.id, kept.get(b).length])) };
 };

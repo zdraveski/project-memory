@@ -525,8 +525,8 @@ function previewAt(here, path, prompt, command, env, forced) {
   const payload = { hook_event_name: 'SessionStart', source: 'startup', session_id: session || 'preview', cwd: process.cwd(), ...(transcript ? { transcript_path: transcript } : {}) };
   const r = spawnSync(process.execPath, [PREVIEW, '--print', '--dry'], { input: JSON.stringify(payload), encoding: 'utf8', timeout: 30_000, windowsHide: true, env: { ...process.env, ...env } });
   if (r.error || r.status !== 0) return { ok: false, lines: [`the startup briefing could not be run: ${r.error ? reason(r.error) : `exit ${r.status}`}`] };
-  const left = Number(/^left (\d+)$/m.exec(r.stderr)?.[1] ?? 0);
-  const out = [`Startup briefing: ${r.stdout.length.toLocaleString('en-US')} of 3,500 characters; ${left} older exchange${left === 1 ? '' : 's'} left out to fit.`, ...(r.stdout ? r.stdout.replace(/\n$/, '').split('\n') : [])];
+  const left = Number(/^left (\d+)$/m.exec(r.stderr)?.[1] ?? 0), dropped = /^dropped (.+)$/m.exec(r.stderr)?.[1];
+  const out = [`Startup briefing: ${r.stdout.length.toLocaleString('en-US')} of 3,500 characters; ${left} older exchange${left === 1 ? '' : 's'} left out to fit.`, ...(dropped ? [`Blocks left out: ${dropped.split(',').join(', ')}`] : []), ...(r.stdout ? r.stdout.replace(/\n$/, '').split('\n') : [])];
   if (prompt === undefined) return { ok: true, lines: out };
   // The prompt hook's own gates, in its order: memory or the project off, an incognito conversation, then a private prompt.
   const none = (why) => ({ ok: true, lines: [...out, `With the prompt: nothing would be added (${why}).`] }), g = gate(payload, session ? tag(session) : 'preview', 1), typed = norm(prompt);

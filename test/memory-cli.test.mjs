@@ -792,6 +792,9 @@ rmSync(join(root, '.stop-ran'), { force: true });
   const away = join(home, 'no-repo'), here = process.cwd(), ceiling = process.env.GIT_CEILING_DIRECTORIES;
   mkdirSync(away, { recursive: true }); process.chdir(away); process.env.GIT_CEILING_DIRECTORIES = home;
   let r, after, hook;
+  // The shared index comes before the extras (dead ends) in the 3,500: an empty one leaves them room.
+  const sharedMd = join(root, '_shared', 'memory', 'MEMORY.md'), sharedWas = existsSync(sharedMd) ? readFileSync(sharedMd) : null;
+  mkdirSync(dirname(sharedMd), { recursive: true }); writeFileSync(sharedMd, '');
   const before = tree();
   try {
     r = await run(['preview', '--session', 'prevsess1']);
@@ -803,14 +806,46 @@ rmSync(join(root, '.stop-ran'), { force: true });
     if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES; else process.env.GIT_CEILING_DIRECTORIES = ceiling;
   }
   if (was === undefined) delete process.env.PROJECT_MEMORY_LESSONS; else process.env.PROJECT_MEMORY_LESSONS = was;
+  if (sharedWas === null) rmSync(sharedMd, { force: true }); else writeFileSync(sharedMd, sharedWas);
   ok(!hook.includes('Git here now'), `no git line from a folder that is no repository (got ${hook})`);
-  const m = /^Startup briefing: ([\d,]+) of 3,500 characters; (\d+) older exchanges? left out to fit\.\n/.exec(r.stdout);
+  const m = /^Startup briefing: ([\d,]+) of 3,500 characters; (\d+) older exchanges? left out to fit\.\n(?:Blocks left out: [^\n]*\n)?/.exec(r.stdout);
   ok(r.status === 0 && m && r.stdout.slice(m[0].length) === hook, `preview prints the hook's briefing, byte for byte (got ${r.stdout.slice(0, 300)} / ${r.stderr})`);
   ok(m[1] === hook.length.toLocaleString('en-US') && hook.includes('Dead ends in this project'), 'with its size, and the new lines in it');
   ok(Number(m[2]) <= 5 && (hook.match(/\*\*asked\*\*/g) ?? []).length === 5 - Number(m[2]), 'and how many older exchanges were left out');
   ok(before === after, 'a preview changes nothing: no file made (`.moved-said` included), no size or time changed');
   ok(hook.includes('Notes may have been left behind') && r.stdout.includes('Notes may have been left behind'), 'the notice of left-behind notes is in the preview and still due at the real startup');
   ok(parseArgs(['preview', '--days', '3']) === 'preview does not take --days; help lists the options' && typeof parseArgs(['preview', '--file', 'x']) === 'object' && (await run(['help'])).stdout.includes('preview --file <path>'), 'preview takes --file only, and help names it');
+}
+
+// H14b: preview reads the packed text's size and its dropped blocks: a briefing whose extras (no share of their own) packed out says so.
+{
+  const proj = join(root, 'C--prev-drop'), mem = join(proj, 'memory'), t = join(proj, 'prevsess3.jsonl'), at = (m) => new Date(Date.now() - 2 * 864e5 + m * 6e4).toLocaleString('sv-SE').slice(0, 16);
+  mkdirSync(mem, { recursive: true });
+  writeFileSync(t, JSON.stringify({ type: 'user', cwd: 'C:\\prev-drop', timestamp: new Date().toISOString(), message: { content: [{ type: 'text', text: 'hello' }] } }) + '\n');
+  writeFileSync(join(mem, 'MEMORY.md'), '# Index\n');
+  // Five exchanges with long file lists use every share, so the dead ends (the extras block, no share) are left out whole.
+  writeFileSync(join(mem, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${[1, 2, 3, 4, 5].map((i) => `- **asked** ${at(i)} [ffffffff]: ask ${i} ${'q'.repeat(100)}\n  **did:** answer ${i} ${'a'.repeat(400)}\n  **changed:** ${'src/some-file.mjs, '.repeat(20)}`).join('\n')}\n<!-- auto:end -->\n`);
+  mkdirSync(join(mem, 'journal'), { recursive: true }); writeFileSync(join(mem, 'journal', '2026-11-01.md'), `# Journal 2026-11-01\n\n${(await import('../src/journal.mjs')).render({ key: 'k1', at: '2026-11-01 10:00', s: 'oldoldold', t: 'proj/oldoldold-full', branch: '', asked: 'old ask', answered: 'old answer', changed: [], ran: [] })}\n`);   // its pointer lines fill the journal share
+  for (let i = 1; i <= 3; i++) writeFileSync(join(mem, `dead-${i}.md`), `---\nname: dead-${i}\ndescription: "a dead end"\nmetadata:\n  type: feedback\ninstead: use the helper that exists now ${i}\n---\n\nbody\n`);
+  const was = process.env.PROJECT_MEMORY_LESSONS; process.env.PROJECT_MEMORY_LESSONS = 'deadend';
+  // A full shared index (12 lines of 240 characters) for these runs, the shared store as it was after. Whether the dead ends (the extras: no
+  // share of their own) are left whole or packed out depends on the length of the temp path, so the first line grows 12 characters a run
+  // until they are packed out.
+  const shMd = join(root, '_shared', 'memory', 'MEMORY.md'), sharedWas = readFileSync(shMd, 'utf8');
+  const away = join(home, 'no-repo-2'), here = process.cwd();
+  mkdirSync(away, { recursive: true }); process.chdir(away);
+  let r, named, size;
+  try {
+    for (let pad = 0; pad < 240 && !named; pad += 12) {
+      writeFileSync(shMd, Array.from({ length: 12 }, (_, i) => `- [Lesson ${i}](lesson-${i}.md) — a lesson that holds in every project, number ${i}, ${'worded at some length '.repeat(9)}`.slice(0, i ? 240 : 240 - pad)).join('\n') + '\n');
+      r = await run(['preview', '--session', 'prevsess3']);
+      size = /^Startup briefing: ([\d,]+) of 3,500 characters; \d+ older exchanges? left out to fit\.\n/.exec(r.stdout);
+      named = size && /^Blocks left out: (.+)\n/.exec(r.stdout.slice(size[0].length));
+    }
+  } finally { process.chdir(here); writeFileSync(shMd, sharedWas); if (was === undefined) delete process.env.PROJECT_MEMORY_LESSONS; else process.env.PROJECT_MEMORY_LESSONS = was; }
+  ok(r.status === 0 && named && named[1] === 'extras', `preview names the blocks that packed out (got ${r.stdout.slice(0, 300)} / ${r.stderr})`);
+  const text = r.stdout.slice(size[0].length + named[0].length);
+  ok(Number(size[1].replace(',', '')) === text.length && text.length <= 3500 && !text.includes('Dead ends') && text.trimEnd().endsWith('Left out to fit: extras; the memory skill finds them.'), `its size is the packed text's, and the text says the same (${size[1]} vs ${text.length})`);
 }
 
 // 1.7.0 step 8, `memory preview --file <path>`: the lessons Claude would see before an edit of that file, the hook's block byte for byte, then

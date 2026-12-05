@@ -331,13 +331,13 @@ and has no server, and the git repository it keeps has no remote and is never
 pushed.
 
 It does add a briefing to your conversations: when one starts, after
-`/clear` and after a compaction, up to 9,500 characters. The briefing can hold
+`/clear` and after a compaction, up to 3,500 characters. The briefing can hold
 the start of recent messages and replies in this project, what other
 conversations open on this project were last asked, a line saying the
 project has a journal and its first day, the shared notebook's table of
 contents, and problems to fix. When a conversation starts, that is the
 last conversation's latest exchanges as `handoff.md` keeps them, as many as
-fit in about 3,500 characters. A conversation marked `<private-session>`
+fit in the 3,500, newest first. A conversation marked `<private-session>`
 shows in other conversations' briefings only as working, without its
 messages, even if removing it from `handoff.md` failed. Its exchanges are
 never listed at the start of a conversation, nor is an exchange you had

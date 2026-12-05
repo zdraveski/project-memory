@@ -4,7 +4,7 @@
 // store's lessons. brief.mjs, the hook's starter, loads it; nothing else in
 // src/ imports it, so it can import the handoff, the journal and compact-gate
 // without a loop (docs/adr/0003-no-import-loops-in-src.md).
-import { readFileSync, realpathSync, mkdirSync, appendFileSync } from 'node:fs';
+import { readFileSync, realpathSync, mkdirSync, appendFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join, basename, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
@@ -22,6 +22,7 @@ import { readSession, sessionLine, sessionsOf, others as liveOthers, ACTIVE } fr
 import { recover } from './compact-gate.mjs';
 import { lessonsOn, lessonsOff, readCounters, deadEnds, retiredLines, updateCounters } from './lessons.mjs';
 import { recurringLines } from './mistakes.mjs';
+import { pack } from './budget.mjs';
 
 // A session is substantial (handoff-log.mjs's SUBSTANTIAL), and so may be "the last session", when it changed a file or had that many exchanges (G17).
 
@@ -50,15 +51,16 @@ async function gitLine(cwd, sharing, run = runGit) {
 
 // Warnings only: the startup line costs every session, so it says nothing
 // here when all is well. The shared store's problems are every project's.
+// The snapshot lines first (failing, then the notes held back for a secret), the store's own after them (`ordered` holds it for every line).
 function health(dir) {
-  const out = notes(dir);
+  const out = [];
   try {
     const { health: s } = readHealth();
     if (s.failures >= 3) out.push(`Memory snapshots have failed ${s.failures} times in a row, last ok ${s.lastOk ? local(s.lastOk) : 'never'}: ${s.error}`);
     if (s.held?.length) out.push(`Memory snapshots skip ${s.held.join(', ')}: ${HELD}`);
     if (s.missed?.length) out.push(`Memory snapshots leave out ${s.missed.join(', ')}: ${MISSED}`);
   } catch {}
-  return out;
+  return [...out, ...notes(dir)];
 }
 
 // The shared store's index, printed into every session of every project: Claude
@@ -87,21 +89,129 @@ function shared() {
   // Once the user agrees: a lesson there reaches every project, the ones a
   // conversation here should not speak for too.
   const head = said.some((l) => !l.includes(`](${ARCHIVE})`))
-    ? `Shared memory, every project (${at}): each line below names a file there with a lesson that holds in every project. A new lesson of that kind can go there too, once the user agrees, with a pointer in its MEMORY.md.`
+    ? `Shared memory, every project (index, in full: ${join(at, 'MEMORY.md')}): each line below names a file there with a lesson that holds in every project. A new lesson of that kind can go there too, once the user agrees, with a pointer in its MEMORY.md.`
     : `Shared memory: lessons that hold in every project (how the user works, machine-wide tools) can go in ${at} once the user agrees, same format, with a pointer in its MEMORY.md.`;
   return [head, ...said];
 }
 
-// The 3,500 characters the FAQ names: the last session's exchanges fill the
-// startup briefing up to it, the oldest left out first, and never past it. What is there without them (the shared index alone can be 3,000 B) is
-// as before.
+// The 3,500 characters the FAQ names, the shared index and the safety lines included (H14b): the briefing is blocks, each with a rank and a
+// share, packed by budget.mjs's `pack` once per print. The oldest exchange of a block goes first, the highest rank number first; what is left
+// out is named in one line. The startup's and the compaction's shares are the spec's table (4: the briefing's budget); a rank no step fills
+// yet (Open tasks H1d, the in-flight note H2, rulings H3) is an empty block, so its share passes down to the exchanges.
 const BRIEF = 3500;
-// The exchanges' own room when the rest (the shared index can be 3,000 B) takes the 3,500: two headlines.
-const EXCHANGES = 1000;
-// At startup each exchange is a headline (1.6.0, headline 2c): its request, the first 160 characters of
-// its answer and its files, the newest five. The whole answer stays in handoff.md and the journal.
-const HEAD = 160, NEWEST = 5;
-const headline = (t) => render({ ...t, did: clip(t.did, HEAD) });
+const STARTUP = { safety: 400, open: 1000, inflight: 0, exchanges: 900, rulings: 400, journal: 400, shared: 300, extras: 0 };
+const COMPACT = { safety: 300, open: 500, inflight: 1400, exchanges: 800, rulings: 0, journal: 400, shared: 0, extras: 0 };
+const RANK = { safety: 1, open: 2, inflight: 3, exchanges: 4, rulings: 5, journal: 6, shared: 7, extras: 8 };
+// At startup each exchange is a headline (G28): its request, the first 100 characters of its answer and the answer's last sentence, the whole
+// inside HEAD = 160 characters, and its files; the newest five. The whole answer stays in handoff.md and the journal.
+const HEAD = 160, NEWEST = 5, FIRST = 100, LAST = 60;
+const squeeze = (t) => t.replace(/\s+/g, ' ').trim();
+const gist = (did) => {
+  const d = squeeze(did);
+  if (d.length <= HEAD) return d;
+  const cut = d.slice(0, FIRST), head = `${(/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut).trimEnd()}…`;
+  const last = d.split(/(?<=[.!?])\s+/).at(-1);
+  // One sentence, or one already inside the first 100 characters: no last sentence to add.
+  if (d.length - last.length <= FIRST) return clip(d, HEAD);
+  return `${head} ${clip(last, Math.min(LAST, HEAD - head.length - 1))}`;
+};
+// The ask and the files are held to HEAD too. An ask that quotes [private] is left whole for render to hide it with its answer (clipped first, the mark could be lost).
+const headline = (t) => render({ ...t, ask: t.ask.includes('[private]') ? t.ask : clip(squeeze(t.ask), HEAD), did: gist(t.did), changed: t.changed ? clip(squeeze(t.changed), HEAD) : t.changed });
+// One block of the briefing: its builder may be async; one that throws is empty and named in the Left-out line (`failed`).
+// The safety block's share grows to its lines, up to SAFETY_MAX, each line clipped to WARNING (its start kept, ending in "…"): long
+// warnings are never cut for the blocks of a higher rank number. `pack` still holds the limit.
+const SAFETY_MAX = 1500, WARNING = 299;
+const cost = (ls) => ls.reduce((n, l) => n + l.length + 1, 0);
+// A pile of "the journal could not be written" lines (one per failed reply) is one line: how many, the latest and its error, and, when
+// they differ, every error code with its count (the latest alone hid an ENOSPC behind an EACCES).
+const JOURNAL_FAILED = /^(Memory store needs attention \(.*?\)): the journal could not be written after the reply at (\d{4}-\d\d-\d\d \d\d:\d\d): (.*)$/;
+const collapse = (lines) => {
+  const hits = lines.map((l) => JOURNAL_FAILED.exec(l)).filter(Boolean);
+  if (hits.length < 2) return lines;
+  const latest = hits.reduce((a, b) => (b[2] > a[2] ? b : a)), codes = new Map();
+  for (const h of hits) { const c = /\b(E[A-Z0-9]{2,})\b/.exec(h[3])?.[1] ?? 'other'; codes.set(c, (codes.get(c) ?? 0) + 1); }
+  const by = codes.size > 1 ? ` (${[...codes].map(([c, n]) => `${c} ${n}`).join(', ')})` : '';
+  const one = `${latest[1]}: the journal could not be written after ${hits.length} replies${by}, the latest at ${latest[2]}: ${latest[3]}`;
+  return [...lines.filter((l) => !JOURNAL_FAILED.test(l)), one];
+};
+// The order a cut keeps: a snapshot that fails and a note held back for a secret, then the snapshots' privacy warning (a store they
+// leave out), then the rest as built, the collapsed journal line last.
+const tier = (l) => (/^Memory snapshots (have failed|skip) /.test(l) ? 0 : /^Memory snapshots leave out /.test(l) ? 1 : JOURNAL_FAILED.test(l) || /the journal could not be written after \d+ replies/.test(l) ? 3 : 2);
+const ordered = (lines) => lines.map((l, i) => [tier(l), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+// Warnings the room cannot hold are counted, in a line that fits inside it.
+// A warning's own words get WARNING; the store's path, named in its head and often again in its words (".private-sessions could not be
+// read"), is not counted, or a deep store cut the words that name the problem. The stopped-hooks line is the plugin's own words and one
+// path, and ends in the command that says why: clipped, it lost the command. 1,000 stays every line's cap.
+const clipAt = (l) => {
+  if (/^Memory hooks look stopped: /.test(l)) return 1000;
+  const d = /^Memory store needs attention \((.+?)\): /.exec(l)?.[1];
+  return Math.min(1000, WARNING + (d ? (l.split(d).length - 1) * d.length : 0));
+};
+const warningsLeft = (n) => `${n} more warning${n === 1 ? '' : 's'} left out to fit this briefing: memory skill, doctor`;
+const holdWarnings = (lines, max) => {
+  if (cost(lines) <= max) return lines;
+  const room = max - warningsLeft(lines.length).length - 1, kept = [];
+  for (const l of lines) { if (cost(kept) + l.length + 1 > room) break; kept.push(l); }
+  if (!kept.length) kept.push(clip(lines[0], Math.max(2, room - 1)));
+  return [...kept, warningsLeft(lines.length - kept.length)];
+};
+const block = async (id, share, build) => {
+  try {
+    const lines = (await build()).filter((l) => l);
+    if (id !== 'safety') return { id, rank: RANK[id], share, lines };
+    const warnings = ordered(collapse(lines)).map((l) => fit(l, clipAt(l))), held = holdWarnings(warnings, SAFETY_MAX);
+    return { id, rank: RANK[id], share: Math.max(share, cost(held)), lines: held, warnings };
+  } catch { return { id, rank: RANK[id], share, lines: [], failed: true }; }
+};
+// `pack` cuts a block's lines from its end, which would take the "N more warnings" line first. When it cuts warnings (the briefing has no
+// more room), they are held again to the room it gave them, the count line inside it, and packed once more.
+const packSafe = (blocks, limit) => {
+  const r = pack(blocks, limit), s = blocks.find((b) => b.id === 'safety');
+  if (!s?.warnings || (r.counts.safety ?? 0) >= s.lines.length) return r;
+  const lines = holdWarnings(s.warnings, cost(r.lines.slice(0, r.counts.safety)));
+  return pack(blocks.map((b) => (b === s ? { ...b, share: cost(lines), lines } : b)), limit);
+};
+// The exchanges are packed newest first (the oldest is cut first) and printed oldest first, as they always were. `pack` says how many lines
+// of each block it kept (a block's lines are cut from the end), so the kept exchanges are counted, never matched by their text: two
+// exchanges of one session in one minute start alike. `p` is the lines of the block before its exchanges (the last line, the count line).
+const arrange = (r, p, heading) => {
+  const lines = [...r.lines];
+  let at = 0; for (const [id, n] of Object.entries(r.counts)) if (RANK[id] < RANK.exchanges) at += n;
+  const nEx = Math.max(0, (r.counts.exchanges ?? 0) - p), run = lines.slice(at + p, at + p + nEx);
+  if (run.length > 1) {
+    const headed = run[0].startsWith(`${heading}\n`);
+    if (headed) run[0] = run[0].slice(heading.length + 1);
+    run.reverse();
+    if (headed) run[0] = `${heading}\n${run[0]}`;
+    lines.splice(at + p, nEx, ...run);
+  }
+  return { text: lines.join('\n'), kept: nEx };
+};
+// `pack` under BRIEF, then `fit` as the hard cap. fit defuses "<" as "&lt;", which grows a line, so a result still over BRIEF packs again under
+// what it overshot by (a few lines at most).
+const packed = (blocks, ex, heading) => {
+  const p = blocks.find((x) => x.id === 'exchanges').lines.length - ex.length;
+  let limit = BRIEF - 1, r, out, kept;
+  for (let i = 0; i < 12 && limit > 0; i++) {
+    r = packSafe(blocks, limit); const a = arrange(r, p, heading); kept = a.kept; out = fit(`${a.text.slice(0, limit)}\n`, 1000);
+    if (out.length <= BRIEF) break;
+    limit -= out.length - BRIEF;
+  }
+  // Packing may not settle (each cut changes which "<" are printed): the last resort cuts the defused text at a line's end.
+  if (out.length > BRIEF) out = `${out.slice(0, BRIEF).replace(/[^\n]*$/, '')}`;
+  return { ...r, out, keptEx: kept };
+};
+// Packs with a line saying how many exchanges are left out, which takes room itself: the count only grows, so this ends.
+const withLeft = (ex, heading, make) => {
+  let n = 0, r;
+  for (let i = 0; i <= ex.length; i++) {
+    r = packed(make(n), ex, heading);
+    const left = ex.length - r.keptEx;
+    if (left <= n) break;
+    n = left;
+  }
+  return { ...r, left: ex.length - r.keptEx };
+};
 // The journal's pointer, at every start and after a compaction too (the model that lost its context loses this line with it).
 // It carries the two rules too, so no journal means no rules. A journal that cannot be read costs the line, never the briefing.
 async function journalLine(dir) {
@@ -220,7 +330,7 @@ async function print(input, { dry = false, run, info, now: at, journal: byDay } 
     // No age limit (G09): the line carries the date. Another session working now is named first and does not hide it (G12). After
     // /clear the conversation just cleared is not named, as it brought back the ask the user had cleared away; the one before it
     // is, said to be earlier (G13).
-    const lines = [...(clear ? [] : others), ...(last ? [`${clear ? 'Before the conversation just cleared, the last' : 'Last'} session here ended ${last.at} on: ${clip(last.ask, 120)} (log: ${file})`] : [])];
+    const lastLine = last ? `${clear ? 'Before the conversation just cleared, the last' : 'Last'} session here ended ${last.at} on: ${clip(last.ask, 120)} (log: ${file})` : '';
     // A project with no handoff is not judged: its sessions were never the
     // Stop hook's to record (from before the plugin, or `claude --bare` runs,
     // which load no hooks).
@@ -237,34 +347,44 @@ async function print(input, { dry = false, run, info, now: at, journal: byDay } 
     const gone = new Set(listed.filter(([, t]) => t).map(([, t, at]) => `${tag(basename(t))} ${at}`));
     const theirs = last && !shut && hushed(projectsRoot(), last.s, false, OFF) === false
       ? told.filter((t) => t.s === last.s && !gone.has(`${t.s} ${t.at}`)).slice(-NEWEST).map(headline) : [];
-    const journal = await journalLine(dir);
-    T.mark('journal');
     // 1.7.0: at a startup only. The counters a line earns (a retired lesson told, an error listed) are written unless this is a dry run.
     const start = input.source === 'startup', w = { write: !dry }, now = clock();
-    const retired = start && !past && !lessonsOff() ? retiredLines(dir, w) : { names: [], lines: [] };
-    // Not in a rebuild (`now` set): they read the notes and counters of today.
-    const ends = start && !past && lessonsOn('deadend') ? deadEnds(dir, now, w) : [];
-    const again = start && !past && lessonsOn('recurring') ? recurringLines(dir, now, { errors: readCounters(dir).errors, ...w }) : { ids: [], lines: [] };
-    if (!dry && (retired.names.length || again.ids.length)) updateCounters(dir, (c) => { for (const n of retired.names) if (c.notes[n]) c.notes[n].told = true; for (const id of again.ids) (c.errors[id] ??= { listed: 0 }).listed = (c.errors[id].listed || 0) + 1; });
-    const rest = past ? [...journal, ...ends, ...again.lines] : [...journal, ...(gitting ? await gitting : []), ...health(dir), ...retired.lines, ...(dry ? moved(dir).map((m) => movedText(dir, m)) : movedOnce(dir)), ...(doc ? stalled(live[0]) : []), ...ends, ...again.lines, ...edited(), ...shared()];
-    T.mark('shared');
-    // G29: what was left out is said, with where it is. The tail stays whole: a candidate that fit() cut (it ends in its cut line)
-    // never fits, whatever its length, or the exchanges push the shared lessons off the end (B16).
+    let retired = { names: [], lines: [] }, again = { ids: [], lines: [] }, movedLines = [], saidFile = join(dir, '.moved-said'), saidBefore = null;
+    // The blocks, by rank (the spec's table). The builders run in rank order, each held to its own failure: one that throws is named.
+    const ex = [...theirs].reverse();   // newest first: `pack` cuts the oldest, the last line, first
     const pointer = last?.s ? `memory skill, search --conversation ${last.s}` : 'memory skill, search the journal';
-    const say = (ex, left = 0) => fit([...lines, ...(left ? [`${left} earlier exchange${left === 1 ? '' : 's'} left out to fit this briefing: ${pointer}`] : []), ...(ex.length ? ['Its last exchanges, oldest first:', ...ex] : []), ...rest].join('\n') + '\n', 1000);
-    const cut = (t) => t.endsWith('startup limit)\n');
-    // The most that fit, from the newest back; none when not even it does.
-    // Found, not looped: a while on the length, its && made ||, never ended
-    // when the rest alone was over BRIEF, and no test could fail it.
-    // The budget is BRIEF, or what is there without them plus a reserve of their own: a full shared index left no room for any.
-    const room = Math.max(BRIEF, say([], theirs.length).length + EXCHANGES);
-    const from = theirs.findIndex((_, i) => { const t = say(theirs.slice(i), i); return t.length <= room && !cut(t); });
-    if (info) info.left = from === -1 ? theirs.length : from;
-    // None fit: the line saying so goes too when it is what would cut the shared lessons (B16, macOS's longer paths).
-    const none = say([], theirs.length);
-    const out = from !== -1 ? say(theirs.slice(from), from) : cut(none) && !cut(say([])) ? say([]) : none;
+    const blocks = [
+      await block('safety', STARTUP.safety, () => [...(clear ? [] : others), ...(past ? [] : health(dir)), ...(!past && doc ? stalled(live[0]) : [])]),
+      await block('open', STARTUP.open, () => []),
+      await block('inflight', STARTUP.inflight, () => []),
+    ];
+    const rest = [
+      await block('rulings', STARTUP.rulings, () => []),
+      await block('journal', STARTUP.journal, async () => { const j = await journalLine(dir); T.mark('journal'); return [...j, ...(past || !gitting ? [] : await gitting)]; }),
+      await block('shared', STARTUP.shared, () => (past ? [] : shared())),
+      // Not in a rebuild (`now` set): they read the notes and counters of today.
+      await block('extras', STARTUP.extras, () => {
+        if (past) return [];
+        retired = start && !lessonsOff() ? retiredLines(dir, w) : retired;
+        const ends = start && lessonsOn('deadend') ? deadEnds(dir, now, w) : [];
+        again = start && lessonsOn('recurring') ? recurringLines(dir, now, { errors: readCounters(dir).errors, ...w }) : again;
+        try { saidBefore = readFileSync(saidFile, 'utf8'); } catch {}
+        movedLines = dry ? moved(dir).map((m) => movedText(dir, m)) : movedOnce(dir);
+        return [...retired.lines, ...movedLines, ...ends, ...again.lines, ...edited()];
+      }),
+    ];
+    T.mark('shared');
+    // G29: what was left out is said, with where it is. The headline of the first exchange carries the list's heading.
+    const exchanges = (n) => ({ id: 'exchanges', rank: RANK.exchanges, share: STARTUP.exchanges, lines: [...(lastLine ? [lastLine] : []), ...(n ? [`${n} earlier exchange${n === 1 ? '' : 's'} left out to fit this briefing: ${pointer}`] : []), ...ex.map((e, i) => (i ? e : `Its last exchanges, oldest first:\n${e}`))] });
+    const r = withLeft(ex, 'Its last exchanges, oldest first:', (n) => [...blocks, exchanges(n), ...rest]);
+    // Counted told only when its line printed: one packed out waits for the next start.
+    const shown = (ls) => ls.length > 0 && ls.every((l) => r.text.includes(l));
+    if (!dry && ((retired.names.length && shown(retired.lines)) || (again.ids.length && shown(again.lines)))) updateCounters(dir, (c) => { if (shown(retired.lines)) for (const n of retired.names) if (c.notes[n]) c.notes[n].told = true; if (shown(again.lines)) for (const id of again.ids) (c.errors[id] ??= { listed: 0 }).listed = (c.errors[id].listed || 0) + 1; });
+    // A moved-folder note is said once: one packed out is said again at the next start.
+    if (!dry && movedLines.length && !shown(movedLines)) { try { if (saidBefore === null) rmSync(saidFile, { force: true }); else writeFileSync(saidFile, saidBefore, { mode: 0o600 }); } catch {} }
+    if (info) { info.left = r.left; info.dropped = r.dropped; }
     T.mark('fit');
-    return out;
+    return r.out;
   }
   let note = '';
   try { note = recover(input); } catch {}
@@ -272,22 +392,31 @@ async function print(input, { dry = false, run, info, now: at, journal: byDay } 
   // conversation) is none: another session's, shown here, read as its own.
   // Not a conversation marked private, nor an exchange forget took out (a list that won't read could name any), as at a startup (F20).
   const { listed, shut } = forgottenIn(dir), gone = new Set(listed.filter(([, t]) => t).map(([, t, at]) => `${tag(basename(t))} ${at}`));
-  const mine = shut || quiet(me) ? [] : all.filter((t) => t.s === me && !gone.has(`${t.s} ${t.at}`)).map(render), journal = await journalLine(dir);
+  // Newest first: `pack` cuts the oldest, the last line, first.
+  const mine = shut || quiet(me) ? [] : all.filter((t) => t.s === me && !gone.has(`${t.s} ${t.at}`)).map(render).reverse();
+  const pre = [
+    await block('safety', COMPACT.safety, () => others),
+    await block('open', COMPACT.open, () => []),
+    await block('inflight', COMPACT.inflight, () => (note ? [`The last exchanges before this compaction, from handoff.md:\n${note}`] : [])),
+    await block('rulings', COMPACT.rulings, () => []),
+  ];
   T.mark('journal');
-  const recall = await afterCompact(input, dir, me, new Set(all.filter((t) => t.s === me).map((t) => `${t.s} ${t.at}`)));
-  T.mark('recall');
-  const tail = [...recall, ...journal, ...(past ? [] : shared())];
+  const after = [
+    await block('journal', COMPACT.journal, async () => [...await afterCompact(input, dir, me, new Set(all.filter((t) => t.s === me).map((t) => `${t.s} ${t.at}`))), ...await journalLine(dir)]),
+    await block('shared', COMPACT.shared, () => (past ? [] : shared())),
+    await block('extras', COMPACT.extras, () => []),
+  ];
   T.mark('shared');
-  // G06/G29: what is left out is said, with where it is.
-  let left = 0;
-  const say = () => [...(note || mine.length || left ? ['The last exchanges before this compaction, from handoff.md:', ...(note ? [note] : []), ...(left ? [`${left} earlier exchange${left === 1 ? '' : 's'} left out to fit this briefing: memory skill, search ${me ? `--conversation ${me}` : 'the journal'}`] : []), ...mine] : []), ...others, ...tail].join('\n') + '\n';
-  // The oldest exchanges go first, until it fits: measured as fit() prints it (a "<" grows to "&lt;", and the cut takes the shared
-  // lessons at the end), not as it is here (F10).
-  const cut = (t) => fit(t).endsWith('startup limit)\n');
-  let out = say();
-  while (mine.length && cut(out)) { mine.shift(); left++; out = say(); }
+  // G06/G29: what is left out is said, with where it is. The list's heading goes on the first line printed under it.
+  const heading = 'The last exchanges before this compaction, from handoff.md:';
+  const exchanges = (n) => {
+    const ls = [...(n ? [`${n} earlier exchange${n === 1 ? '' : 's'} left out to fit this briefing: memory skill, search ${me ? `--conversation ${me}` : 'the journal'}`] : []), ...mine];
+    return { id: 'exchanges', rank: RANK.exchanges, share: COMPACT.exchanges, lines: note || !ls.length ? ls : [`${heading}\n${ls[0]}`, ...ls.slice(1)] };
+  };
+  const r = withLeft(mine, heading, (n) => [...pre, exchanges(n), ...after]);
   // The pointers' fixed last line keeps its <key> as written (fit defuses every tag-like "<"), as the change hook's does.
-  out = fit(out).replaceAll('show "&lt;key>"', 'show "<key>"');
+  const out = r.out.replaceAll('show "&lt;key>"', 'show "<key>"');
+  if (info) { info.left = r.left; info.dropped = r.dropped; }
   T.mark('fit');
   return out;
 }
@@ -321,7 +450,7 @@ export async function main({ rethrow = false } = {}) {
     T.tag(input.hook_event_name, input.source);
     // --dry (memory preview): nothing is counted or written, and how many older exchanges were left out goes to stderr.
     const dry = process.argv.includes('--dry'), info = {};
-    if (process.argv.includes('--print')) { process.stdout.write(await briefing(input, { dry, info })); if (dry) process.stderr.write(`left ${info.left ?? 0}\n`); }
+    if (process.argv.includes('--print')) { process.stdout.write(await briefing(input, { dry, info })); if (dry) process.stderr.write(`left ${info.left ?? 0}\ndropped ${(info.dropped ?? []).join(',')}\n`); }
     else if (!isOff(storeOf(input)) && memoryOff()) try { off(input); } catch {}
   } catch (e) {
     if (rethrow) throw e;
