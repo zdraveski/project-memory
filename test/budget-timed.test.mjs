@@ -1,7 +1,7 @@
 // allow's wall-clock limit (H4a): a full 64 KB .hints ledger and a 64 KB session file, read through the real fsIo, ≤ 15 ms.
 // Kept out of budget.test.mjs: tools/suites.mjs runs a *-timed file alone after the other suites. Run: node test/budget-timed.test.mjs
 import assert from 'node:assert';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { readdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -26,5 +26,6 @@ const ms = fastest(() => allow({}, cands, { io: fsIo(sessionFile, ledgerFile), n
 ok(ms <= 15, `allow with a full 64 KB ledger and session file in 15 ms or less (${ms.toFixed(1)} ms)`);
 const size = readFileSync(ledgerFile).length;
 ok(size <= 65536, `the ledger stays within 64 KB after appends (${size})`);
+ok(readdirSync(dir).every((f) => !f.includes('.tmp')), `no temp file left (${readdirSync(dir)})`);
 rmSync(dir, { recursive: true, force: true });
 console.log(`budget-timed.test.mjs: ${checks} checks passed`);

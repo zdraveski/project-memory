@@ -189,9 +189,13 @@ const shownOf = (r) => r.map((c) => c.key);
   const io = fake({ session });
   const kept = allow({}, [cand('/f3', 100, 1, 'edit')], { io, now: NOW });
   ok(kept.length === 0 && /turn-cap$/.test(io.ledgerOut.join('').trim()), `the 4th hint of the turn is dropped as turn-cap (${io.ledgerOut})`);
-  // Hints before the last asked line belong to an earlier turn; a helper's hints do not count for the main agent.
-  const older = fake({ session: [L('hint', NOW - 9000, `lesson 700 ${hex('z')}`), L('asked', NOW - 8000), L('hint', NOW - 100, `lesson 700 ${hex('y')}`, 'helper1')] });
-  ok(allow({}, [cand('n', 400, 1)], { io: older, now: NOW }).length === 1, 'earlier turn and other agent do not count');
+  // Hints before the last asked line belong to an earlier turn (a helper's too: asked has no agent); a helper's hint after it counts.
+  const older = fake({ session: [L('hint', NOW - 9000, `lesson 700 ${hex('z')}`, 'helper1'), L('asked', NOW - 8000)] });
+  ok(allow({}, [cand('n', 400, 1)], { io: older, now: NOW }).length === 1, 'earlier turn does not count, helper hints included');
+  const shared = fake({ session: [L('asked', NOW - 8000), L('hint', NOW - 100, `lesson 700 ${hex('y')}`, 'helper1')] });
+  ok(allow({}, [cand('n', 400, 1)], { io: shared, now: NOW }).length === 0, 'main and helper hints share one turn allowance');
+  const three = fake({ session: [L('asked', NOW - 8000), L('hint', NOW - 100, `lesson 1 ${hex('a')}`), L('hint', NOW - 90, `lesson 1 ${hex('b')}`, 'h1'), L('hint', NOW - 80, `lesson 1 ${hex('c')}`, 'h2')] });
+  ok(allow({}, [cand('n', 5, 1)], { io: three, now: NOW }).length === 0, 'the 3 hints are shared across agents');
   const chars = fake({ session: [L('asked', NOW - 8000), L('hint', NOW - 100, `lesson 500 ${hex('y')}`)] });
   ok(allow({}, [cand('n', 301, 1)], { io: chars, now: NOW }).length === 0 && allow({}, [cand('n', 300, 1)], { io: fake({ session: [L('asked', NOW - 8000), L('hint', NOW - 100, `lesson 500 ${hex('y')}`)] }), now: NOW }).length === 1, '800 characters are the turn limit (500 + 300 fits, 500 + 301 does not)');
 }

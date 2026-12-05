@@ -8,7 +8,7 @@
 // Returns { text, dropped, lines, counts }: `lines` are the kept lines in print order and `counts[id]` how many of each block were kept,
 // so a caller counts what was printed from the result, never by matching text.
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, appendFileSync, mkdirSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync, statSync, renameSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { hintLine, hintState, readSession } from './sessions.mjs';
 const LEFT_OUT = 100;
@@ -89,7 +89,7 @@ const hex12 = (key) => createHash('sha256').update(String(key)).digest('hex').sl
 const tryIo = (f, fallback) => { try { return f() ?? fallback; } catch { return fallback; } };
 export function allow(payload, candidates, { io, now = Date.now() } = {}) {
   const by = typeof payload?.agent_id === 'string' ? payload.agent_id : '', t = new Date(now).toISOString();
-  const { n: n0, chars: c0, once } = hintState(tryIo(() => io.session(), []), by);
+  const { n: n0, chars: c0, once } = hintState(tryIo(() => io.session(), []));
   // Builder choice: ledger text that does not parse is skipped line by line; null or a throw skips the 14-day rule.
   const recent = new Set();
   for (const l of String(tryIo(() => io.ledger(), '')).split('\n')) {
@@ -129,6 +129,9 @@ export const fsIo = (sessionFile, ledgerFile, read = (f) => readFileSync(f, 'utf
     const all = (read(ledgerFile) + text).split('\n').filter(Boolean).map((l) => `${l}\n`);
     let out = all.join('');
     while (out.length > LEDGER_MAX && all.length) out = (all.shift(), all.join(''));
-    writeFileSync(ledgerFile, out, { mode: 0o600 });
+    // Temp file, then rename: a kill mid-write never loses the ledger.
+    const tmp = `${ledgerFile}.tmp${process.pid}`;
+    writeFileSync(tmp, out, { mode: 0o600 });
+    try { renameSync(tmp, ledgerFile); } catch (e) { try { unlinkSync(tmp); } catch {} throw e; }
   },
 });

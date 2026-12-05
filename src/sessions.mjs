@@ -21,12 +21,13 @@ export function readSession(file) {
 }
 export const sessionLine = (kind, rest = '', by = '', at = new Date().toISOString()) => `${kind} ${at}${by ? ` agent:${by}` : ''}${rest ? ` ${rest}` : ''}\n`;
 // ADR 0008. The `hint` line of a shown hint, written after the turn's `asked` line (never trailing fields on `told`: 1.8.8's readers
-// compare `rest` whole). hintState: this turn's spend (the hints after the last `asked` line of that agent) and `once`, the 12 hex of
-// every `edit` or `cmd` hint in the whole file, so a `compact` line does not reset it (builder choice: both are by agent, `by`).
+// compare `rest` whole). hintState: this turn's spend, the hints of every agent after the last `asked` line (`asked` is written with no
+// agent, and all hints between two typed prompts share one allowance), and `once`, the 12 hex of every `edit` or `cmd` hint in the
+// whole file, any agent, so a `compact` line does not reset it.
 export const hintLine = (kind, chars, hex, by = '', at = new Date().toISOString()) => sessionLine('hint', `${kind} ${chars} ${hex}`, by, at);
-export function hintState(lines, by = '') {
-  const mine = (lines ?? []).filter((l) => l.by === by), a = mine.findLastIndex((l) => l.kind === 'asked');
-  const hints = mine.map((l) => (l.kind === 'hint' ? l.rest.split(' ') : null));
+export function hintState(lines) {
+  const all = lines ?? [], a = all.findLastIndex((l) => l.kind === 'asked');
+  const hints = all.map((l) => (l.kind === 'hint' ? l.rest.split(' ') : null));
   const turn = hints.slice(a + 1).filter(Boolean), once = new Set(hints.filter((h) => h && (h[0] === 'edit' || h[0] === 'cmd')).map((h) => h[2]));
   return { n: turn.length, chars: turn.reduce((n, h) => n + (Number(h[1]) || 0), 0), once };
 }

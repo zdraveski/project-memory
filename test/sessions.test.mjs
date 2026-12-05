@@ -170,10 +170,14 @@ ok(existsSync(`${p.file(A)}.pre-toolu_1`), 'and not another conversation\'s mark
   const told = lines.filter((l) => l.kind === 'told').map((l) => l.rest);
   ok(told.join() === '2026-12-01 abcdef,more', `1.8.8's told keys are intact beside hint lines (${told})`);
   ok(lines.findLastIndex((l) => l.kind === 'asked') === 1 && lines.slice(2).filter((l) => l.kind === 'told').length === 1, 'the last asked line is found as before; told after it counts the same');
-  const st = hintState(lines, '');
-  ok(st.n === 1 && st.chars === 120 && st.once.has('abc123abc123') && !st.once.has('def456def456'), `hintState: this turn's spend and the edit keys (${JSON.stringify([st.n, st.chars])})`);
+  const st = hintState(lines);
+  ok(st.n === 2 && st.chars === 210 && st.once.has('abc123abc123') && st.once.has('def456def456') === false, `hintState: one turn allowance over every agent's hints (${JSON.stringify([st.n, st.chars])})`);
+  const reset = readSession(f).concat([{ kind: 'asked', at: at(6), by: '', rest: 'next' }]);
+  ok(hintState(reset).n === 0 && hintState(reset).once.has('abc123abc123'), 'a helper hint is reset by the next asked line (written with no agent); edit keys last the file');
+  const stOld = { n: st.n, chars: st.chars, once: st.once };
+  ok(stOld.n === 2 && st.once.has('abc123abc123') && st.once.has('abc123abc123') && !st.once.has('def456def456'), `hintState: this turn's spend and the edit keys (${JSON.stringify([st.n, st.chars])})`);
   const old = readSession(join(home, 'no-such-session'));
-  ok(Array.isArray(old) && hintState(old, '').n === 0, 'a session file begun under 1.8.8 (no hint line) reads as no spend');
+  ok(Array.isArray(old) && hintState(old).n === 0, 'a session file begun under 1.8.8 (no hint line) reads as no spend');
   const big = text.split('\n').filter(Boolean).concat(Array.from({ length: 30 }, (_, i) => `file ${at(10 + i % 40)} /x/${i % 3}`));
   const f2 = join(home, 'hint-tidy2'); writeFileSync(f2, big.join('\n') + '\n');
   const tidied = readSession(f2); const out = tidy(tidied).split('\n').filter(Boolean);
