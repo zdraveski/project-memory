@@ -14,7 +14,8 @@
 // `this.apiKey`, `settings.SECRET_KEY`) is a reference to one, not one.
 // 1.8.8 R6: the last name must be the word itself, a plural, or have it after a `_` or a camel hump or before a camel hump (`Monkey`, `Passport`, `Author` have it inside a word).
 const SECW = String.raw`(?:pass(?:word|wd|phrase|code)?|secret|token|key|pwd|auth|cred(?:ential)?s?)`;
-const SECNAME = [new RegExp(String.raw`^${SECW}s?$|(?:^|_)${SECW}(?:_\w+)?$`, 'i'), new RegExp(String.raw`^[a-z\d_$]+(?:Pass|Secret|Token|Key|Pwd|Auth|Cred)\w*$|^${SECW}[A-Z]\w*$`)];
+// Release review: also the word with a known prefix glued on (`apikey`, `dbpassword`, `accesstoken`, `SECRETKEY`) and `authorization`, any case, as 1.8.7 kept them.
+const SECNAME = [new RegExp(String.raw`^(?:api|access|auth|refresh|session|secret|private|db|app|client)?${SECW}s?$|^authori[sz]ation$|(?:^|_)${SECW}(?:_\w+)?$`, 'i'), new RegExp(String.raw`^[a-z\d_$]+(?:Pass|Secret|Token|Key|Pwd|Auth|Cred)\w*$|^${SECW}[A-Z]\w*$`)];
 const secName = (v) => { const n = v.slice(v.lastIndexOf('.') + 1); return SECNAME[0].test(n) || SECNAME[1].test(n); };
 const code = (v, ui) => /^\$[{(]|^(?:process\.env[.[]|os\.environ|os\.getenv|System\.getenv|ENV\[)/.test(v)
   || (!/\d/.test(v) && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(v) && secName(v))
@@ -165,7 +166,12 @@ const passPkg = (v) => /^v?\d+(?:\.\d+)+[!?]*$/.test(v) || /^(?:@[a-z][a-z.-]*\/
 // 1.8.4 B2: a value in a list that a plural label names (`passwords: A, B`, `passwords are A and B`). One with a digit or a symbol, 4 characters or more, no code, no measure or version, nothing like `12-character`; `loose`
 // (after a colon, where the label says every item is one) also a word of 6 letters or more that is no function or state word and does not end in -ed.
 // 1.8.8 F6: a plain count (`15000`, `1,000`, `2.5`), a range (`8-64`) or an issue number (`#123`) of 6 digits or fewer is no value (`tokens were 15000 and 3000`; 7 digits or more still is one).
-const countish = (v) => /^#?\d{1,6}(?:[.,]\d{1,3})*$/.test(v) || /^\d{1,6}[-–]\d{1,6}$/.test(v);
+// Release review: a count with a unit (`128k`, `2.5k`, `1M`, `7B`) too.
+const countish = (v) => /^#?\d{1,6}(?:[.,]\d{1,3})*$/.test(v) || /^\d{1,6}[-–]\d{1,6}$/.test(v) || /^\d{1,6}(?:\.\d{1,3})?[kKmMbB]$/.test(v);
+// Release review: a list item that looks like a secret on its own, for a list whose first item was not cut: a symbol, or letters and digits beyond a plain name with one
+// short number in it (`key1`, `TBD-2`, `v2-beta`, `o3-mini`, `gpt-4o` are names). An `_` is no name's (`sk_live_abc123`). shortcut: such a list's later password of a
+// name and up to 3 digits (`passwords: abc1, letmein1`) is kept.
+const secretish = (v) => /[!@#$%^&*]/.test(v) || (/\d/.test(v) && /[A-Za-z]/.test(v) && !/^[A-Za-z]*(?:[-.]?[A-Za-z]+)*[-.]?\d{1,3}(?:[-.]?[A-Za-z]+)*$/.test(v));
 const listVal = (v, loose) => v.length >= 4 && !arg(v) && !code(v) && !passProse(v) && !countish(v) && !/^\d{1,3}[A-Za-z]{0,3}-\p{L}+$/u.test(v)
   && (/[\d!@#$%^&*]/.test(v) || (loose && /^[A-Za-z]{6,}$/.test(v) && !/ed$/i.test(v) && !FUNC.has(v.toLowerCase()) && !STATE.test(v)));
 // 1.8.4 r1: after a NEW link (`now`, `'s`, `stays`) and in the plural rule a value that is everyday prose is kept: a hyphen word of letters (`auto-refreshes`, `read-only`, `TTL-based`), a measure or version, an algorithm or
@@ -672,14 +678,16 @@ const SECRETS = [
   // Named secrets (1.6.5): signing_key / signingKey, githubToken, dbPass, GITHUB_PAT. A named list, not every `*_key` (`sort_key`, `cache_key`).
   [/((?:password|passwd|passphrase|passcode|secret|(?:signing|encryption|decryption|hmac|jwt|master|deploy|license|webhook|cipher)[ _-]?key|(?:github|gitlab|npm|slack|discord|bot|oauth|bearer|jwt|csrf|xsrf|deploy)[_-]?token|(?:github|gitlab|gh)[_-]?pat(?![a-z])|(?:db|database|admin|root|user|mysql|redis|smtp|mail|ftp|ssh|app|sql|pg)[_-]?pass(?![a-z])|(?:access|auth|refresh|api|session)[_-]?token|(?<!origin)(?:j|php|asp\.net_)?sess(?:ion)?[_-]?id|connect\.sid|(?:api|account|private|secret|preshared)[ _-]?key|identitytoken|registrytoken|access[ _-]key|(?:access|auth|subscription)key(?!name)|(?:auth|subscription)[ _-]key|sharedaccesskey(?!name)|key-data|(?<![A-Za-z0-9])pwd|(?<![A-Za-z0-9])(?:psw|salt)(?![a-z])|pw(?![a-z])|passwort|kennwort|mot[ _]de[ _]passe|contrase[nñ]a|wachtwoord|senha|has[lł]o|heslo|salasana|jelsz[oó]|[sş]ifre|пароль|токен|ключ|l[öo]senord|adgangskode|kodeord|パスワード|密码|密碼|비밀번호|(?<![A-Za-z0-9])(?<!(?:first|second|third|last|final|next|prev|previous|single|multi|one|two|each|every|proxy|by|over)_)pass(?![a-z]))([A-Za-z0-9_-]{0,40})(?:\[[\w.-]{0,40}\])*(?:(?<!(?<![A-Za-z0-9])(?:pass|pw|pwd|psw|salt))[ \t]?\([\w .,/-]{1,30}\))?\\*["']?\]?(?:\*{1,3}|__)?\s{0,20}(?::=|[:=\uFF1A])(?:(?:\*{1,3}|__)(?=\s))?\s{0,20}(?:[|>][+-]?[ \t]*\r?\n[ \t]*|&\w{1,40}[ \t]+|\[[ \t]*(?=["']))?(?:(?:\\*["']){1,2}|\$'|\{)?)((?<=\\")(?:(?!\\")[^\n]){6,2000}(?=\\")|(?<=")(?![\r\n])(?:[^"\\]|\\.){6,2000}(?:"[ \t]*\+[ \t]*"(?:[^"\\]|\\.){0,2000})*(?=")|(?<=')[^'\n]{6,2000}(?=')|(?<=\{)[^}\n"':{]{6,500}(?=\})|`(?![\s`])[^`\n]{6,2000}`|(?![\w.-]{1,40}:(?:[ \t]+\S|[ \t]*\r?\n[ \t]+[\w.-]))(?:[^\s"',;]|[,;](?=[^\s"',;])){6,})/gi, (m, pre, sx, v, at, all) => (hyphened(sx, v, pre) || pointer(v,/["'`{]$/.test(pre), all.slice(Math.max(0, at - 200), at), all.slice(at + m.length, at + m.length + 8)) || placeholder(v) || code(v, /["']\s*:\s*["']$/.test(pre) || /\b(?:self|this)\.$/.test(all.slice(Math.max(0, at - 5), at))) || cmdsub(v, all.slice(at + m.length)) || prose(v, all.slice(at + m.length)) || passNoun(all.slice(Math.max(0, at - 40), at + pre.length), v) || angled(v, all.slice(at + m.length, at + m.length + 200)) || (/(?<![\w-])pwd["']?\s*[:=]\s*$/i.test(pre) && /^(?:\/|~\/|[A-Za-z]:[\\/])(?:[A-Za-z_.-]+\d{0,3}|\d{1,6})(?:[\\/](?:[A-Za-z_.-]+\d{0,3}|\d{1,6}))+$/.test(v)) || ((/:\s*["']*$/.test(pre) || /(?:name|ref)["']?\]?\s*[:=]/i.test(pre)) && /^[a-z]+(?:-[a-z]+)*-(?:secret|credentials?|token|key)s?$/.test(v)) || (/токен|ключ/i.test(pre) && (/[а-яё]/i.test(v) || /^v?\d+(?:[./-]\d+)+$/.test(v))) ? m : `${pre}[redacted]`)],
   // 1.8.8 R16: a Python triple-quoted value (`password = """X"""`, `DB_PASSWORD = '''X'''`, one line); the rule above takes two quotes at most. A digit or a symbol in it, no placeholder, reference or prose.
-  [/(\b(?:[A-Za-z0-9]{1,20}[_-]){0,3}(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|private[_-]?key|pwd)(?:[_-][A-Za-z0-9]{1,20}){0,3}["']?[ \t]{0,5}[:=][ \t]{0,5}[rbuf]{0,2}("""|'''))((?:(?!\2)[^\n]){6,2000})(?=\2)/gi, (m, pre, q, v) => (!/[\d!@#$%^&*]/.test(v) || placeholder(v) || code(v) || prose(v, '') || angled(v, '') ? m : `${pre}[redacted]`)],
+  // Release review: a value with blanks and 3 words or more is help text (`PASSWORD_HELP = """Must be 8-64 chars"""`). shortcut: a triple-quoted passphrase of 3 words or more with a digit is kept.
+  [/(\b(?:[A-Za-z0-9]{1,20}[_-]){0,3}(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|private[_-]?key|pwd)(?:[_-][A-Za-z0-9]{1,20}){0,3}["']?[ \t]{0,5}[:=][ \t]{0,5}[rbuf]{0,2}("""|'''))((?:(?!\2)[^\n]){6,2000})(?=\2)/gi, (m, pre, q, v) => (!/[\d!@#$%^&*]/.test(v) || /^\s*\S+(?:\s+\S+){2,}\s*$/.test(v) || placeholder(v) || code(v) || prose(v, '') || angled(v, '') ? m : `${pre}[redacted]`)],
   // A passphrase of plain words after `password:` or `password =` (item 31): the whole run of words after the label, first word included, unless a function word makes it a sentence.
   [/(\b(?:pass(?:word|phrase|code)|passwd)\w{0,40}[ \t]{0,20}[:=][ \t]{0,20})((?:\[redacted\]|[A-Za-z]{2,})(?:[ \t,]+[A-Za-z0-9]+){1,11})(?=\.?[ \t]*(?:\r?\n|$))/gi, (m, pre, run) => (run.split(/[\s,]+/).some((w) => FUNC.has(w.toLowerCase()) || /^pass(?:word|wd|phrase|code)$/i.test(w)) ? m : `${pre}[redacted]`)],
   // 1.8.4 B2: the rest of a list under a plural label, after the first value the rules above cut: `passwords: A, B`, `passwords: [A, B]`, `passwords: "A", "B"`. An item that is no value is kept (`, backup:`), and the list ends at the first blank that no comma goes before (`backup: B`).
   // 1.8.4 r1: the items may also be parted by `;`, by `and`, `or` or `&` (`passwords: A and B`; after `and` the item needs a digit or a symbol), and a YAML block's `- item` lines under `passwords:` are cut one by one (a digit or a symbol in the item, no `key: value`).
   [/(\b(?:pass(?:word|wd|phrase|code)s|secrets|tokens|api[ _-]?keys)\*{0,3}["']?[ \t]{0,5}(?::=|[:=])[ \t]{0,5}\[?[ \t]{0,3}["']?(?:\[redacted\]|[^\s"',;\[\]]{1,200})["']?)((?:(?:[ \t]{0,3}[,;][ \t]{0,3}(?:(?:and|or|&)[ \t]{1,3})?|[ \t]{1,3}(?:and|or|&)[ \t]{1,3})["']?[^\s"',;\]]{3,200}["']?)+)/gi,
     // 1.8.8 F8: the first item need not be cut; a word of letters is a value (`loose`) only after one that was (`tokens: input, output` is prose).
-    (m, pre, rest) => pre + rest.replace(/((?:[ \t]{0,3}[,;][ \t]{0,3}(?:(?:and|or|&)[ \t]{1,3})?|[ \t]{1,3}(?:and|or|&)[ \t]{1,3})["']?)([^\s"',;\]]{3,200})/gi, (x, p, v) => (listVal(v, /\[redacted\]["']?$/.test(pre) && /^[ \t]{0,3}[,;]/.test(p)) ? `${p}[redacted]` : x))],
+    // Release review: after a first item that was not cut, a later one is cut only when it looks like a secret (`tokens: 128k, 200k`, `api keys: key1, key2` are lists of plain items).
+    (m, pre, rest) => { const cut = /\[redacted\]["']?$/.test(pre); return pre + rest.replace(/((?:[ \t]{0,3}[,;][ \t]{0,3}(?:(?:and|or|&)[ \t]{1,3})?|[ \t]{1,3}(?:and|or|&)[ \t]{1,3})["']?)([^\s"',;\]]{3,200})/gi, (x, p, v) => (listVal(v, cut && /^[ \t]{0,3}[,;]/.test(p)) && (cut || secretish(v)) ? `${p}[redacted]` : x)); }],
   [/(\b(?:pass(?:word|wd|phrase|code)s|secrets|tokens|api[ _-]?keys)\*{0,3}["']?[ \t]{0,5}:[ \t]{0,5}(?:#[^\n]{0,200})?\r?\n)((?:[ \t]{0,20}-[ \t]{1,5}[^\n]{1,300}(?:\r?\n|$)){1,50})/gi,
     (m, pre, items) => pre + items.replace(/^([ \t]*-[ \t]+["']?)([^\s"',;\]]{3,200})(?=["']?[ \t]*\r?$)/gm, (x, p, v) => (listVal(v, false) ? `${p}[redacted]` : x))],
   // 1.8.4 B2: `Passwords are A and B`, `passwords were A, B, and C`: each value up to the first word that is no value (a word with a digit or a symbol is one), `and`, `or` and `&` between them, the sentence's stop ends it.
@@ -768,6 +776,32 @@ export const redact = (s) => {
   }
   return out;
 };
+// The spans of src that red shows as `[redacted]` (red is src with some spans cut), as [start, end] pairs in order, or null when red is no such copy.
+// One pass: each kept piece of red is found in src after the one before it (the last one at src's end). shortcut: a kept piece that also stands inside the
+// cut before it is found there (the leftmost place), so the two cuts split around it; what stays visible is still exactly what red shows.
+const CUT = '[redacted]';
+const cutSpans = (src, red) => {
+  const segs = red.split(CUT), spans = [];
+  if (!src.startsWith(segs[0])) return null;
+  let pos = segs[0].length;
+  for (let k = 1; k < segs.length; k++) {
+    const seg = segs[k], at = k === segs.length - 1 ? src.length - seg.length : src.indexOf(seg, pos + 1);
+    if (at <= pos || (k === segs.length - 1 && !src.endsWith(seg))) return null;
+    spans.push([pos, at]); pos = at + seg.length;
+  }
+  return spans;
+};
+// src with each span cut; spans may overlap or touch (they come from two copies), and those are merged into one cut.
+const cutAt = (src, spans) => {
+  spans.sort((x, y) => x[0] - y[0]);
+  let out = '', pos = 0;
+  for (const [a, b] of spans) {
+    if (a < pos) { if (b > pos) pos = b; continue; }
+    if (a === pos && out.endsWith(CUT)) { pos = b; continue; }
+    out += src.slice(pos, a) + CUT; pos = b;
+  }
+  return out + src.slice(pos);
+};
 const redactOnce = (s) => {
   // Not before a bare `key:` line: no shell command goes on with one, and a markdown line break (`\`) glued a YAML head onto prose (fuzz 1059385974).
   // 1.8.8 F3: the join glues a token onto the word before a hard break (`word\` + newline + `ghp_...`), which hides it from the vendor rules' lookbehind. So the text is
@@ -778,11 +812,28 @@ const redactOnce = (s) => {
   if (u === s) return out;
   const v = s.replace(JOIN, ' '), rv = redactRaw(v);
   if (rv === v) return out;
-  const a = v.split(/(\s+)/), b = rv.split(/(\s+)/);
-  if (a.length !== b.length) return out === s ? rv : out;   // shortcut: a cut that changed the word count, with nothing found in the joined copy: the blank copy's result stands
-  let res = out;
-  for (let i = 0; i < a.length; i += 2) if (a[i] !== b[i] && a[i].length >= 3) res = res.split(a[i]).join('[redacted]');
-  return res;
+  // Release review: the blank copy's cuts are placed by offset, not by word (a cut that changed the word count let the glued token leak; a word cut by text
+  // also cut it inside other words, `port 14821`; and once per word it was quadratic). When only the folded pass found a secret, the same is done on the
+  // folded text (as out is then folded): a cut of the blank copy made first would hide what folding finds (`--pass\` + newline + `wórd`).
+  if (g === f) return joinCuts(s, JOIN, u, r0, r0 === u ? r : r0, v, rv);
+  const fs = fold(s), fu = fs.replace(JOIN, ''), fr0 = redactRaw(fu), fv = fs.replace(JOIN, ' ');
+  return joinCuts(fs, JOIN, fu, fr0, fr0 === fu ? redactRaw(fs) : fr0, fv, redactRaw(fv));
+};
+// The result of a text s with joins: its joined copy u (r0 its cuts) and its blank copy v (rv its cuts). The result is built on u, or on s when u's copy found
+// nothing (R: the cuts there). v and that text differ only at the joins: each join is one blank in v and its own text (or nothing) there, so v's cuts are
+// placed there by offset, and both copies' cuts are made. A copy that cannot be aligned (no rule makes one) falls back to the blank copy whole.
+const joinCuts = (s, JOIN, u, r0, R, v, rv) => {
+  const T = r0 === u ? s : u, own = cutSpans(T, R), blank = cutSpans(v, rv);
+  if (!own || !blank) return rv;
+  // A v offset past a join's blank moves by that join's length in T, less the blank; one at the blank (a cut that starts there) does not. Offsets only grow: one pointer.
+  const joins = [...s.matchAll(JOIN)], keep = T === s;
+  let j = 0, inV = 0, shift = 0;   // inV: what the joins before j took out of s to make v
+  const map = (x) => {
+    for (; j < joins.length && joins[j].index - inV < x; j++) { inV += joins[j][0].length - 1; shift += (keep ? joins[j][0].length : 0) - 1; }
+    return x + shift;
+  };
+  for (const [a, b] of blank) own.push([map(a), map(b)]);
+  return cutAt(T, own);
 };
 // Does a note's own text hold a secret? Anything inside the <private> tag does, closed or not ("<private/>" opens one too): the
 // tag is where a user puts what no rule names, such as a PIN (1.4.3 review). A note that only explains the tag holds none (defect

@@ -3,7 +3,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { redact, holdsSecret, BARE } from '../src/secrets.mjs';
-import { fastest, linearTime } from './harness.mjs';
+import { fastest, linearTime, vary } from './harness.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -1404,6 +1404,63 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(!holdsSecret('Typing <private> hides the turn from the journal.') && !holdsSecret('Typing <private-session> hides the whole conversation from it.'), 'a single mention holds none (control)');
   const ms = fastest((_, i) => holdsSecret('Typing <private> hides the turn. '.repeat(3000) + 'x' + ' '.repeat(i)), { lim: 500 });
   ok(ms < 500, `many mentions are read fast (${ms.toFixed(1)} ms)`);
+}
+
+// 1.8.8 release review F3: the blank copy's cuts are placed by offset. A second secret of several words (a passphrase, a PEM block, a seed phrase) changed the word
+// count, and the glued token was let through; a cut word was also cut inside other words (`port 14821`), and once per word, so many joins took seconds.
+{
+  const GH = ['gh', 'p_', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'].join(''), AWS = 'AKIAIOSFODNN7EXAMPLE', PK = ['RSA PRI', 'VATE KEY'].join('');
+  const PEM = `-----BEGIN ${PK}-----\nMIIEowIBAAKCAQEA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v2W3x4Y\nZ5a6B7c8D9e0F1g2H3i4J5k6L7m8N9o0P1q2R3s4T5u6V7w8X9y0Z1a2B3c4D5e6\n-----END ${PK}-----`;
+  const SEED = 'seed phrase: abandon ability able about above absent absorb abstract absurd abuse access accident';
+  for (const s of [`Here it is\\\n${GH}\npassword: correct horse battery staple`, `Here it is\\\n${GH}\n${PEM}`, `Here it is\\\n${GH}\n${SEED}`, `see\\\n${AWS}\npassword: correct horse battery staple`, `${PEM}\nsee\\\n${AWS}`]) {
+    const o = redact(s);
+    ok(!/ghp_A1b2|AKIAIOSF|MIIEow|horse|abandon/.test(o) && holdsSecret(s), `a glued token beside a multi-word secret is cut: ${JSON.stringify(o)}`);
+  }
+  ok(redact(`Here it is\\\n${GH}\npassword: correct horse battery staple`) === 'Here it is[redacted]\npassword: [redacted]', 'the words around the cuts stay');
+  // neighbours: a cut number is cut where it stands, not inside other words.
+  ok(redact('pin is\\\n4821\nport 14821 and 48210 and build 4821 ok') === 'pin is\\\n[redacted]\nport 14821 and 48210 and build 4821 ok', 'only the PIN itself is cut');
+  ok(redact(`password: Hunt3r!x9q\nsee\\\n${AWS} and ${AWS.slice(0, 12)}x`).endsWith(`and ${AWS.slice(0, 12)}x`), 'a word that holds part of a cut one stays');
+  // Many joins, each before its own token: linear (one pass), not once per word.
+  const build = (n) => { let t = 'password: Hunt3r!x9q\n', i = 0; while (t.length < n) t += `w\\\n${GH.slice(0, -4)}${String(i++).padStart(4, '0')} `; return t; };
+  const small = build(100000), big = build(800000), ts = Math.max(5, fastest((_, i) => redact(vary(small, i)), { runs: 3 })), tb = fastest((_, i) => redact(vary(big, i)), { runs: 3 });
+  ok(tb < 24 * ts, `many joins with a token each are read in linear time (800k ${tb.toFixed(0)} ms, 100k ${ts.toFixed(0)} ms)`);
+}
+
+// 1.8.8 release review R6: a reference whose last name is the secret's word with a known prefix glued on (`apikey`, `dbpassword`, `accesstoken`, `SECRETKEY`) or
+// `authorization` is code, as in 1.8.7.
+{
+  for (const s of ['const token = req.headers.authorization;', 'password: config.APIKEY', 'api_key = settings.apikey', 'password: cfg.dbpassword', 'token = opts.accesstoken', 'secret: env.SECRETKEY', 'token: req.headers.Authorisation', 'password: conf.ClientSecret', 'token: this.refreshtoken']) {
+    ok(redact(s) === s && !holdsSecret(s), `a reference with a glued prefix stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  // neighbours: a word with the secret's word inside another word is still a password.
+  for (const s of ['password: Blue.Monkey', 'secret: Happy.Passport', 'password: Grey.Author', 'password: Old.Dbpassport', 'token: Big.Appkeyring']) {
+    ok(/\[redacted\]/.test(redact(s)) && holdsSecret(s), `a dotted word password is still cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+}
+
+// 1.8.8 release review F8: a list after a plural label whose first item was not cut is a list of plain items unless a later one looks like a secret (a symbol, or letters
+// and digits beyond a plain name and a short number); a count with a unit (`128k`, `1M`) is no value.
+{
+  for (const s of ['tokens: 128k, 200k', 'Context tokens: 100k, 200k, 1M', 'api keys: key1, key2', 'passwords: none, TBD-2', 'tokens are 128k and 200k', 'tokens: 2.5k, 10k', 'secrets: v1, v2-beta']) {
+    ok(redact(s) === s && !holdsSecret(s), `a list of plain items stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  ok(redact('tokens: gpt-4o, o3-mini').endsWith(', o3-mini'), `a model name later in the list stays: ${redact('tokens: gpt-4o, o3-mini')}`);
+  // neighbours: a later item that looks like a secret is still cut, after a plain first item too.
+  for (const s of ['passwords: old, Hunt3r!x9q', 'passwords: abc1, Hunt3r!x9q', 'passwords: none, Summer2024x', 'api keys: none, sk_live_abc123', 'passwords: key1, a1b2c3d4e5', 'tokens: none, Zx9Kq2Lm8Np4']) {
+    const o = redact(s), last = s.slice(s.lastIndexOf(' ') + 1);
+    ok(!o.includes(last) && holdsSecret(s), `a later secret-like item is cut: ${JSON.stringify(s)} -> ${JSON.stringify(o)}`);
+  }
+}
+
+// 1.8.8 release review R16: a triple-quoted value with blanks and 3 words or more is help text, not a password.
+{
+  for (const s of ['PASSWORD_HELP = """Must be 8-64 chars"""', 'SECRET_KEY_DOC = """Set it in .env (32 bytes)"""', 'TOKEN_HELP = """Paste your token here (40 chars)"""', "API_KEY_DOC = '''Get one at example.com, 1 per user'''"]) {
+    ok(redact(s) === s && !holdsSecret(s), `triple-quoted help text stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  // neighbours: a one-line password with no blank, or of two words, is still cut.
+  for (const s of ['password = """Hunt3r!x9q"""', "DB_PASSWORD = '''S3cret#Key'''", 'password = """Hunt3r! x9q"""']) {
+    ok(/\[redacted\]/.test(redact(s)) && !/Hunt3r|S3cret/.test(redact(s)) && holdsSecret(s), `a triple-quoted password is still cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
 }
 
 console.log(`secrets.test.mjs:${checks} checks passed`);
