@@ -560,6 +560,8 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
     mkdirSync(dirname(hf), { recursive: true }); writeFileSync(hf, JSON.stringify(health));
     try { return await fn(); } finally { if (had === null) rmSync(hf, { force: true }); else writeFileSync(hf, had); }
   };
+  // A warning's own words, the store's path not counted (it is not clipped away).
+  const ownLen = (l) => { const d = /^Memory store needs attention \((.+?)\): /.exec(l)?.[1]; return d ? l.split(d).join('').length : l.length; };
   const warningsOf = (out) => out.split('\n').filter((l) => /^(Memory |\d+ more warnings? left out)/.test(l));
   // 1: every distinct journal error is named with its count, not only the latest.
   {
@@ -581,7 +583,7 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
     try { out = await withSnap(p, { failures: 3, lastOk: '2026-09-30T10:00:00Z', error: 'git add timed out after 30 s' }, () => start(p)); } finally { if (hadSh === null) rmSync(sh, { force: true }); else writeFileSync(sh, hadSh); }
     const w = warningsOf(out);
     ok(w.length === 3 && !w.some((l) => /left out/.test(l)), `all three warnings print, none counted as left out (got ${JSON.stringify(w.map((l) => l.slice(0, 60)))})`);
-    ok(w.filter((l) => /trouble/.test(l)).every((l) => l.length <= 300 && l.endsWith('…')) && w.some((l) => l.includes('local trouble xxx')), `each long line keeps its start and ends in "…" within 300 (got ${w.map((l) => l.length)})`);
+    ok(w.filter((l) => /trouble/.test(l)).every((l) => ownLen(l) <= 300 && l.endsWith('…')) && w.some((l) => l.includes('local trouble xxx')), `each long line keeps its start and ends in "…" within 300 (got ${w.map((l) => l.length)})`);
     ok(out.length <= 3500, `within 3,500 (len ${out.length})`);
   }
   // 3: when warnings must be cut, the snapshot-failing and secrets warnings go first and survive, the privacy one next, the journal line last.
@@ -599,7 +601,7 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
     const fail = at(/^Memory snapshots have failed 4 times/), held = at(/^Memory snapshots skip /), missed = at(/^Memory snapshots leave out /), left = at(/^\d+ more warnings? left out/);
     ok(fail === 0 && held === 1, `the snapshot-failing and secrets warnings come first (got ${JSON.stringify(w.map((l) => l.slice(0, 40)))})`);
     ok(missed === -1 || missed === 2, `the privacy warning comes next (at ${missed})`);
-    ok(left === w.length - 1 && w.slice(0, -1).every((l) => l.length <= 300), `a cut is said in the last line (at ${left} of ${w.length})`);
+    ok(left === w.length - 1 && w.slice(0, -1).every((l) => ownLen(l) <= 300), `a cut is said in the last line (at ${left} of ${w.length})`);
     const j = out.indexOf('the journal could not be written');
     ok(j === -1 || w.findIndex((l) => l.includes('the journal could not be written')) === w.length - 2, 'the journal line, if kept, is the last warning');
     const n = Number(/^(\d+) more/.exec(w.at(-1))?.[1]);

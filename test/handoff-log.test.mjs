@@ -1951,7 +1951,7 @@ writeFileSync(join(dir3, '.health'), Array.from({ length: 40 }, (_, i) => `probl
 const big = await briefIn({ cwd: cwd3, session_id: 'zzzzzzzz', source: 'startup' });
 rmSync(join(dir3, '.health'));
 // The health list is one line, clipped to 300 with its start kept (H14b fix round 2): nothing to count as left out.
-ok(big.length <= 3500 && /^Memory store needs attention[^\n]*problem 0: z{50}[^\n]*…$/m.test(big) && big.split('\n').every((l) => !l.startsWith('Memory store') || l.length <= 300)
+ok(big.length <= 3500 && /^Memory store needs attention[^\n]*problem 0: z{50}[^\n]*…$/m.test(big) && big.split('\n').every((l) => !l.startsWith('Memory store') || l.split(dir3).join('').length <= 300)
   && !/more warnings? left out/.test(big) && /^- \[Pin 0\]/m.test(big),
   `the startup briefing fits, the long health line is clipped, the shared lessons kept (got ${big.length})`);
 // Held to the limit from the end, and a long line is shortened, not cut with what follows.

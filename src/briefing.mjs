@@ -139,6 +139,14 @@ const collapse = (lines) => {
 const tier = (l) => (/^Memory snapshots (have failed|skip) /.test(l) ? 0 : /^Memory snapshots leave out /.test(l) ? 1 : JOURNAL_FAILED.test(l) || /the journal could not be written after \d+ replies/.test(l) ? 3 : 2);
 const ordered = (lines) => lines.map((l, i) => [tier(l), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
 // Warnings the room cannot hold are counted, in a line that fits inside it.
+// A warning's own words get WARNING; the store's path, named in its head and often again in its words (".private-sessions could not be
+// read"), is not counted, or a deep store cut the words that name the problem. The stopped-hooks line is the plugin's own words and one
+// path, and ends in the command that says why: clipped, it lost the command. 1,000 stays every line's cap.
+const clipAt = (l) => {
+  if (/^Memory hooks look stopped: /.test(l)) return 1000;
+  const d = /^Memory store needs attention \((.+?)\): /.exec(l)?.[1];
+  return Math.min(1000, WARNING + (d ? (l.split(d).length - 1) * d.length : 0));
+};
 const warningsLeft = (n) => `${n} more warning${n === 1 ? '' : 's'} left out to fit this briefing: memory skill, doctor`;
 const holdWarnings = (lines, max) => {
   if (cost(lines) <= max) return lines;
@@ -151,8 +159,7 @@ const block = async (id, share, build) => {
   try {
     const lines = (await build()).filter((l) => l);
     if (id !== 'safety') return { id, rank: RANK[id], share, lines };
-    // The stopped-hooks line is the plugin's own words and one path, and ends in the command that says why: clipped, it lost the command.
-    const warnings = ordered(collapse(lines)).map((l) => fit(l, /^Memory hooks look stopped: /.test(l) ? 1000 : WARNING)), held = holdWarnings(warnings, SAFETY_MAX);
+    const warnings = ordered(collapse(lines)).map((l) => fit(l, clipAt(l))), held = holdWarnings(warnings, SAFETY_MAX);
     return { id, rank: RANK[id], share: Math.max(share, cost(held)), lines: held, warnings };
   } catch { return { id, rank: RANK[id], share, lines: [], failed: true }; }
 };
