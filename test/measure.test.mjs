@@ -21,7 +21,7 @@ const ymd = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${Strin
 const at = (daysBack, hm = '10:00', now = NOW) => `${ymd(now - daysBack * 864e5)} ${hm}`;
 const E = (key, atText, asked, s = 's1') => ({ key, at: atText, s, t: `proj/${s}-full`, branch: '', asked, answered: 'done', changed: [], ran: [] });
 
-// --- the fixture journal: 14 typed prompts, 9 of them re-explains (3 of them "where were we"), and 6 that are not typed ---
+// --- the fixture journal: 13 typed prompts, 9 of them re-explains (3 of them "where were we"), and 5 that are not typed ---
 const typed = [
   ['t01', 'fix the login bug'],
   ['t02', 'I told you to use the staging db'],
@@ -35,8 +35,8 @@ const typed = [
   ['t10', 'remember the staging db'],
   ['t11', 'we decided to drop the cache'],
   ['t12', 'update the readme'],
-  // A pasted old prompt and a quoted line are the user's words around them, not a re-explain.
-  ['t13', 'please summarize <pasted_content>I told you again as I said</pasted_content>'],
+  // A long paste (over 500 characters, correction.mjs's F3-long) is no typed prompt; a quoted line is the user's words around it.
+  ['t13', `please summarize this log ${'I told you again, as I said, we decided to remember it. '.repeat(12)}`],
   ['t14', 'see this:\n> I told you again\nthanks'],
 ];
 const fixture = [
@@ -49,13 +49,20 @@ const fixture = [
 const noIo = { journal: () => [], transcripts: () => [], timing: () => [], ledger: () => null };
 const io = (o = {}) => ({ ...noIo, journal: () => fixture, ...o });
 
-// 1. M1 over the fixture: typed 14, re-explain 9, 64.3 per 100, 0.3 a day (9 / 30), "where were we" 3.
+// 1. M1 over the fixture: typed 13 (the long paste is cut), re-explain 9, 69.2 per 100, 0.3 a day (9 / 30), "where were we" 3.
 {
   const r = measure(['store-a'], { days: 30, now: NOW, io: io() });
-  ok(r.numbers.typedPrompts === 14, `typed prompts (got ${r.numbers.typedPrompts})`);
+  ok(r.numbers.typedPrompts === 13, `typed prompts (got ${r.numbers.typedPrompts})`);
   ok(r.numbers.reexplain === 9, `M1 counts typed re-explain prompts per 100 (got ${r.numbers.reexplain})`);
-  ok(r.numbers.reexplainPer100 === 64.3, `9 of 14 is 64.3 per 100 (got ${r.numbers.reexplainPer100})`);
+  ok(r.numbers.reexplainPer100 === 69.2, `9 of 13 is 69.2 per 100 (got ${r.numbers.reexplainPer100})`);
   ok(r.numbers.reexplainPerDay === 0.3, `9 over 30 days is 0.3 a day (got ${r.numbers.reexplainPerDay})`);
+}
+
+// 1b. correction.mjs's strip() applies: `inline code`, an indented line and a "quoted" phrase are not the user's words.
+{
+  const es = [E('s1', at(0, '09:00'), 'run `I told you again` in the shell'), E('s2', at(0, '09:10'), 'see\n    I told you again\nthanks'), E('s3', at(0, '09:20'), 'he wrote "as I said" there'), E('s4', at(0, '09:30'), 'as I said, go')];
+  const r = measure(['store-a'], { days: 1, now: NOW, io: io({ journal: () => es }) });
+  ok(r.numbers.typedPrompts === 4 && r.numbers.reexplain === 1, `only the unquoted words count (got ${JSON.stringify(r.numbers)})`);
 }
 
 // 2. "where were we" is counted apart: 3 of the 9.
@@ -116,7 +123,7 @@ const io = (o = {}) => ({ ...noIo, journal: () => fixture, ...o });
   const now2 = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => [...fixture, E('t15', at(0, '08:00'), 'one more plain prompt')] }) });
   const out = format(now2, { days: 30, baseline: JSON.parse(historyLine(base, { v: '1.9.0', now: NOW, days: 30, baseline: true })).numbers });
   const m1 = out.find((l) => l.startsWith('M1 re-explain'));
-  ok(/60\.0 per 100/.test(m1) && /baseline 64\.3/.test(m1), `a later run prints the baseline beside each number (got ${m1})`);
+  ok(/64\.3 per 100/.test(m1) && /baseline 69\.2/.test(m1), `a later run prints the baseline beside each number (got ${m1})`);
   ok(out.some((l) => /^not checked: M2 compaction survival \(/.test(l)), 'and a not checked line per number it could not compute');
   ok(!format(base, { days: 30 }).join('\n').includes('baseline'), 'no baseline recorded: none printed');
 }

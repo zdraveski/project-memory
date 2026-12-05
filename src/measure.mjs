@@ -2,13 +2,15 @@
 // this version cannot compute. measure() is pure over what `io` hands it, so a test gives it fixtures; the CLI (memory.mjs) builds the
 // real io, prints format() and appends historyLine() to <store>/.measure-history. It reads and writes nothing itself, and never runs in a hook.
 // The history line holds numbers, the plugin version and fixed field names: no prompt, path, command or file name ever enters it.
-import { GATE_A } from './correction.mjs';
+import { GATE_A, strip } from './correction.mjs';
 import { unquote } from './transcript.mjs';
 import { stats } from './timing.mjs';
 
 // The hooks timing.mjs names (its HOOKS list): a field name in the history line is one of these, never a word from a file.
 const HOOKS = ['save', 'tidy', 'brief', 'enforce', 'gate', 'recall', 'prompt', 'end', 'lesson', 'fail'];
 export const DAYS_MAX = 365;
+// correction.mjs's F3-long: over 500 characters, or past its 100,000-character read cap, is a paste.
+const LONG = 500, LONG_CAP = 100_000;
 const NO_LEDGER = 'no hint ledger before 1.9.0';
 
 // A whole word: \b does not work on Cyrillic, so the edges are letters and digits (as correction.mjs).
@@ -25,14 +27,15 @@ const REEXPLAIN = [...GATE_A.filter((g) => FAMILY.has(g.id)).map((g) => g.re),
 // H6c: a transcript-side count must key on turnOrigin==='scheduled', never on the text.
 
 // The words the user typed in one journal entry, or null when it is not a typed prompt: not a helper's, not private, nothing left
-// once a task-notification and the like are cut. Pasted blocks, quoted lines, code and "quoted" words are cut first
-// (an old prompt pasted back is not a re-explain).
+// once a task-notification and the like are cut. correction.mjs's strip() cuts code blocks, quoted and indented lines, `inline code` and
+// "quoted" words (an old prompt pasted back is not a re-explain), and a prompt over 500 characters after that is a paste, not typed words
+// (its F3-long).
 const typedOf = (e) => {
   if (!e || typeof e.asked !== 'string' || typeof e.key !== 'string' || e.key.startsWith('subagent-') || e.asked === '[private]') return null;
   const own = unquote(e.asked).trim();
   if (!own) return null;
-  return own.replace(/<pasted_content>[\s\S]*?<\/pasted_content>/gi, ' ').replace(/```[\s\S]*?```/g, ' ')
-    .split(/\r?\n/).filter((l) => !/^\s*>/.test(l)).join('\n').replace(/["“][^"”\n]*["”]/g, ' ');
+  const body = strip(own.slice(0, LONG_CAP)).trim();
+  return own.length > LONG_CAP || body.replace(/\s+/g, ' ').length > LONG ? null : body;
 };
 
 const ymd = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
