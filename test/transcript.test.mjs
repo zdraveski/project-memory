@@ -1033,5 +1033,14 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(np.length === 2 && np[1].ask === 'also check lint' && np[1].did === 'lint ok' && !np[1].frozen, `a queued message after a plain turn opens its own saved turn (got ${JSON.stringify(np.map((x) => [x.ask, x.did]))})`);
 }
 
+// 1.8.8 F5 review: the form a peer's message most often takes, a user record (isMeta, origin peer) with the block after a
+// line of the harness's own, quoting a private tag: the turn is not frozen, and its later reply is saved.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const peerU = (b) => u(`Another Claude session sent a message:\n<cross-session-message from="uds:x" from-name="n" from-mode="prompting">\n${b}\n</cross-session-message>`, { isMeta: true, origin: { kind: 'peer' } });
+  const pu = turns(text(u('fix the build'), a([txt('working'), use('t9', 'Bash', { command: 'echo hi' })], 'tool_use'), peerU('they wrote <private>pin 4411</private>'), a('fixed: changed Y')));
+  ok(pu.open?.frozen !== true && pu.at(-1)?.did === 'fixed: changed Y' && pu.hush !== true, `a peer user record quoting <private> freezes nothing (got ${JSON.stringify({ frozen: pu.open?.frozen, did: pu.at(-1)?.did })})`);
+}
+
 rmSync(home, { recursive: true, force: true });
 console.log(`transcript.test.mjs: ${checks} checks passed`);
