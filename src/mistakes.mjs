@@ -97,6 +97,10 @@ export function errorLine(text) {
   return '';
 }
 
+// The error line as the journal stores it: the failure's text squeezed to one line, its last 300 characters (transcript.mjs). The hook and
+// failuresOf both go through this, so one failure has one error id.
+export const errorOf = (raw) => errorLine(clip(String(raw).slice(-20000), Infinity).slice(-300));
+
 // The failed commands of an entry: [{ i (its place in ran), cmd, target, error }]. A call with no target (inline code) is left out, and
 // so is one whose text is NOT_FAILURE: it is no failure and no success.
 export function failuresOf(entry) {
@@ -105,7 +109,7 @@ export function failuresOf(entry) {
     const at = typeof c === 'string' ? c.indexOf(FAILED) : -1;
     if (at === -1) return;
     const cmd = c.slice(0, at), text = c.slice(at + FAILED.length), target = targetOf(cmd);
-    if (target && !NOT_FAILURE.test(text)) out.push({ i, cmd, target, error: errorLine(text) });
+    if (target && !NOT_FAILURE.test(text)) out.push({ i, cmd, target, error: errorOf(text) });
   });
   return out;
 }
@@ -197,7 +201,9 @@ export function recurringLines(store, now, { errors = {}, ...opts } = {}) {
 }
 
 // L6: a reply that says the checks are green, over a last check that failed. `said` is the reply, `ran` the turn's commands.
-const CLAIMS = [[/\btests? (?:all )?pass(?:es|ing)?/gi, 'test'], [/\ball green\b/gi, 'any'], [/\bbuild succeeds\b/gi, 'build'], [/\blint is clean\b/gi, 'lint'], [/\bno errors\b/gi, 'any'], [/\bno failures\b/gi, 'any']];
+const CLAIMS = [[/\btests? (?:all )?pass(?:es|ing)?/gi, 'test'], [/\ball green\b/gi, 'any'], [/\bbuild succeeds\b/gi, 'build'], [/\blint is clean\b/gi, 'lint'], [/\bno errors\b(?! (?:in|on|from|with)\b)/gi, 'any'], [/\bno failures\b(?! (?:in|on|from|with)\b)/gi, 'any']];
+// A claim after a negation in its own clause ("not all tests pass", "none of the tests pass") says the opposite.
+const NEGATED = /\b(?:not|no|none|never|zero)\b[^.!?\n,;]{0,20}$/i;
 const HEDGE = /\b(?:but|if|will|once|should|still|expected|except)\b|fail|not yet|\?/i;
 const KINDS = {
   test: (t, cmd) => (/^node\b/.test(t) && /(?:^|\s)--test(?:\s|$)/.test(cmd)) || /^(?:npm|pnpm|yarn|bun) (?:run )?test$/.test(t) || /^(?:go|cargo|dotnet) test$/.test(t) || /^(?:(?:npx|pnpm dlx) )?(?:pytest|vitest|jest|mocha)$/.test(t) || /^(?:node|python|deno|ruby|bun) \S*(?:test|spec)/i.test(t),
@@ -208,7 +214,7 @@ export function claimed(said, ran) {
   const text = String(said ?? '').replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ').split('\n').filter((l) => !/^\s*>/.test(l)).join('\n').slice(-1500);
   let claim = null, bare = text;
   for (const [re, kind] of CLAIMS) {
-    for (const m of text.matchAll(re)) if (!claim || m.index > claim.at) claim = { at: m.index, kind };
+    for (const m of text.matchAll(re)) if ((!claim || m.index > claim.at) && !NEGATED.test(text.slice(0, m.index))) claim = { at: m.index, kind };
     bare = bare.replace(re, ' ');
   }
   if (!claim || HEDGE.test(bare)) return null;

@@ -221,6 +221,11 @@ eq(claimed(GREEN, failedTest), { cmd: 'npm test', target: 'npm test', kind: 'tes
 eq(claimed(GREEN, [...failedTest, 'npm test']), null, 'a later passing run of the same target does not');
 eq(claimed(GREEN, ['npm test', ...failedTest]), { cmd: 'npm test', target: 'npm test', kind: 'test' }, 'only the last run counts');
 eq(claimed('All tests pass, except the timing suite.', failedTest), null, '"all pass except the timing suite" does not');
+eq(claimed('Not all tests pass.', failedTest), null, 'a negated claim ("not all tests pass") does not fire');
+eq(claimed('None of the tests pass on Windows.', failedTest), null, '"none of the tests pass" does not');
+eq(claimed('No tests pass right now.', failedTest), null, '"no tests pass" does not');
+eq(claimed('There are no errors in the build script, the test run is red.', failedTest), null, '"no errors" with the test run red does not');
+eq(claimed('Tests pass.', failedTest), { cmd: 'npm test', target: 'npm test', kind: 'test' }, 'a plain "Tests pass." still fires');
 eq(claimed('The tests should pass now.', failedTest), null, '"the tests should pass now" does not');
 eq(claimed(GREEN, [bad('npm run build', 'Error: x')]), null, 'a test claim with only a failed build does not');
 eq(claimed('The build succeeds.', [bad('npm run build', 'Error: x')]), { cmd: 'npm run build', target: 'npm run build', kind: 'build' }, 'a build claim and a failed build');
