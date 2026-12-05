@@ -150,7 +150,8 @@ console.log(`todos.test.mjs (openTasks): ${n} checks passed`);
   ok(leak([prompt('<private> plan'), { ...prompt('This session is being continued from a previous conversation...'), isCompactSummary: true }, ...secret]).includes('SECRET'), false, 'a compaction summary does not end a private turn');
   ok(leak([prompt('<private> plan'), prompt('<local-command-stdout>ok</local-command-stdout>'), ...secret]).includes('SECRET'), false, 'a local command output does not end a private turn');
   ok(leak([prompt('normal'), queued('<private> q'), ...secret]).includes('SECRET'), false, 'a queued private prompt opens a private turn');
-  ok(todosOf([prompt('<private>'), queued('plain one'), write(['open', 'pending'])]).map((t) => t.subject), ['open'], 'a queued plain prompt ends a private turn');
+  const reply = (s) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: s }], stop_reason: 'end_turn' } });
+  ok(todosOf([prompt('<private>'), reply('done'), queued('plain one'), write(['open', 'pending'])]).map((t) => t.subject), ['open'], 'a queued plain prompt after the private turn was answered ends it');
   ok(leak([prompt('<private>'), queued('plain', { origin: { kind: 'peer' } }), ...secret]).includes('SECRET'), false, "another session's queued message is no prompt");
 
   // <private-session>: everything after it is hidden, whatever prompt follows.
@@ -174,6 +175,58 @@ console.log(`todos.test.mjs (openTasks): ${n} checks passed`);
   // that names the private tag. Over-hiding is the safe side.
   ok(todosOf([prompt('plain'), queued('<private-session>', { origin: { kind: 'peer' } }), prompt('plain'), write(['SECRET', 'pending'])]), [], "a <private-session> in another session's queued message hides every later call");
   ok(todosOf([prompt('plain'), { ...prompt('hook says <private> x'), isMeta: true }, write(['SECRET', 'pending'])]), [], 'an isMeta record that names <private> opens a private turn');
+
+  // A message queued into a private turn before it was answered inherits it (turns() freezes the turn it opens): its words, the
+  // user record that repeats them, and one of images only. And a tag turns() reads loosely (any "<private..." in what the user
+  // typed into a record that opens no turn) hides as it does.
+  ok(todosOf([prompt('<private> plan pin 1234'), write(['A', 'pending']), queued('also do the next part please'), write(['SECRET', 'pending'])]), [], 'a plain message queued into an unanswered private turn stays private');
+  ok(todosOf([prompt('<private> plan pin 1234'), queued('also do the next part please'), prompt('also do the next part please'), write(['SECRET', 'pending'])]), [], 'the user record that repeats a queued message opens no turn of its own');
+  ok(todosOf([prompt('<private> plan pin 1234'), queued([{ type: 'image', source: {} }]), write(['SECRET', 'pending'])]), [], 'an image-only message queued into an unanswered private turn stays private');
+  ok(todosOf([prompt('plain ask here'), queued('<private_notes> x', { origin: { kind: 'peer' } }), write(['SECRET', 'pending'])]), [], "a <private_notes> in another session's queued message makes the turn private, as turns() freezes it");
+
+  // Property: the hider hides every record turns() hushes or freezes. For each sequence and each prefix of it, turns() read
+  // over the prefix says whether its end is private (hush, a frozen open turn, or an open turn whose words hold <private>);
+  // then a TodoWrite and an Agent call appended to the prefix must not leave.
+  const answered = (id, a) => [ask(id), answer(id, a)];
+  const pool = [
+    () => [prompt('plain ask')], () => [prompt('<private> plan pin 1234')], () => [prompt('<private_notes> x')], () => [prompt('<private-session> x')],
+    () => [queued('also do the next part please')], () => [prompt('also do the next part please')], () => [queued('<private> q')],
+    () => [queued('<private_notes> x', { origin: { kind: 'peer' } })], () => [queued('<private-session>', { isMeta: true })],
+    () => [queued([{ type: 'image', source: {} }])], () => [queued('plain', { origin: { kind: 'peer' } })],
+    () => answered('qa', 'plain pick'), () => answered('qb', '<private> my taxes'), () => answered('qc', '<private-session> off'),
+    () => [call('Bash', { command: 'ls' }), rejected('<private> use my bank login')], () => [call('Bash', { command: 'ls' }), rejected('not that one')],
+    () => [{ ...prompt('hook says <private> x'), isMeta: true }], () => [{ ...prompt('Base directory for this skill: <private> x'), isMeta: true }],
+    () => [{ ...prompt('This session is being continued... <private>'), isCompactSummary: true }],
+    () => [prompt([{ type: 'text', text: '[Request interrupted by user]' }])], () => [prompt('<local-command-stdout>ok</local-command-stdout>')],
+    () => [reply('done')], () => [result()], () => [prompt('<task-notification><task-id>x</task-id><status>completed</status></task-notification>')],
+    () => [write(['noise', 'pending'])], () => [prompt('[project-memory: compaction gate]')],
+  ];
+  let seed = 20261205;   // mulberry32: the same mixes every run
+  const rand = (k) => {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+    return ((x ^ (x >>> 14)) >>> 0) % k;
+  };
+  const seqs = [
+    [prompt('<private> plan'), { ...prompt('Base directory for this skill: foo'), isMeta: true }], [prompt('<private> secret'), queued('<private> q secret')],
+    [prompt('plain ask'), ask('q1'), answer('q1', '<private-session> keep this off the record')], [prompt('plain'), { ...prompt('<private-session>'), isMeta: true }],
+    [prompt('<private> plan pin 1234'), write(['A', 'pending']), queued('also do the next part please'), prompt('also do the next part please')],
+    [prompt('plain ask here'), queued('<privatenote> x')],
+  ];
+  for (let s = 0; s < 400; s++) seqs.push(Array.from({ length: 1 + rand(8) }, () => pool[rand(pool.length)]()).flat());
+  const { turns, userText } = await import('../src/transcript.mjs');
+  const { PRIVATE } = await import('../src/privacy.mjs');
+  let hushed = 0, open = 0;
+  for (const recs of seqs) {
+    for (let k = 1; k <= recs.length; k++) {
+      const pre = recs.slice(0, k), t = turns(pre.map((r) => JSON.stringify(r)).join('\n'));
+      const quiet = t.hush === true || t.open?.frozen === true || (!!t.open && PRIVATE.test(userText(t.open)));
+      const shown = todosOf([...pre, write(['SECRET', 'pending'])]).some((x) => x.subject === 'SECRET') || helpersRunning([...pre, agent('SECRET')]).length > 0;
+      if (quiet) { hushed++; assert.strictEqual(shown, false, `turns() hides the end of ${JSON.stringify(pre)}, the hider showed it`); } else open++;
+    }
+  }
+  ok(hushed > 100 && open > 100, true, `the property ran on both sides (${hushed} private ends, ${open} open ones)`);
 }
 console.log(`todos.test.mjs (privacy): ${n} checks passed`);
 

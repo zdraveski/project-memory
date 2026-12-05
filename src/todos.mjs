@@ -6,50 +6,10 @@
 //               (toolUseResult.task.id, or "Task #N created" in the text); with no result, the next number.
 //   TaskUpdate  input { taskId, status?, subject? }: status "deleted" drops the task; an unknown id is ignored.
 // A malformed call is skipped. Only subject, status and id leave: the call's other words never do.
-import { PRIVATE, PRIVATE_SESSION } from './privacy.mjs';
-import { prompt, asked, text, queuedText, unquote, unwrap, toolAnswers } from './transcript.mjs';
-import { norm } from './store.mjs';
-
-// What hides a record's calls, read as transcript.mjs reads turns. A turn opens where transcript.mjs prompt() finds one (not a
-// record the harness added: isMeta skill bodies and hook output, a compaction summary, an interrupt notice, a local command's
-// output, a tool result, a task-notification) or at a message queued while Claude worked (a queued_command attachment, not
-// isMeta and not another session's). A private turn (PRIVATE in its words, any spelling) hides its todo and Agent calls up to
-// the next turn; a <private-session> (PRIVATE_SESSION, as transcript.mjs marks it) hides every call after it.
-// What the user typed includes, as turns() reads it, what they typed into a tool call's result (toolAnswers: an AskUserQuestion
-// answer, the words given with a rejected call): one reader a hider, called on every record (it keeps the question ids). As
-// turns() marks them too, every queued message's words (another session's and isMeta too) are read for the tags, and an isMeta
-// record that names the private tag (not a skill's body) makes the turn private. Over-hiding is the safe side.
-// Returns hidden(r): true when r's calls are skipped.
-const hider = () => {
-  let turn = false, session = false;
-  const heard = toolAnswers();
-  return (r) => {
-    if (session) return true;
-    const told = r && typeof r === 'object' ? heard(r) : '';
-    let said = null, typed = '';
-    if (r?.type === 'user') {
-      const t = text(r), n = norm(t);
-      if (prompt(r, t)) said = t;
-      if (!r.isCompactSummary) {
-        const mine = unquote(unwrap(told ? `${n}\n${norm(told)}` : n));
-        if (!r.isMeta) typed = mine;
-        // As turns() freezes a turn: an isMeta record (not a skill's body) that names the private tag, any spelling of it.
-        else if (!/^Base directory for this skill:/.test(t.trim()) && /<\s*private/i.test(mine)) turn = true;
-      }
-    } else if (r?.type === 'attachment' && r.attachment?.type === 'queued_command') {
-      const q = queuedText(r).trim();
-      typed = unquote(norm(q));   // every queued message's words mark, as turns() reads them: another session's and isMeta too
-      // A turn opens only at the user's own (not isMeta, not another session's), as transcript.mjs reads it: words that ask (not
-      // a task-notification), or images only.
-      if (!r.attachment.isMeta && r.attachment.origin?.kind !== 'peer'
-        && (q ? asked(r, q) : Array.isArray(r.attachment.prompt) && r.attachment.prompt.some((b) => b?.type === 'image'))) said = q;
-    }
-    if (PRIVATE_SESSION.test(typed)) return (session = true);
-    if (said !== null) turn = PRIVATE.test(said) || PRIVATE.test(norm(said));
-    if (PRIVATE.test(typed)) turn = true;   // a <private> answer, or a rejected call's words: private to the next prompt
-    return turn;
-  };
-};
+// What hides a record's calls: transcript.mjs privacyStates(), turns()'s own reading of the privacy rules, not a copy of it.
+// A call is skipped where the journal keeps the conversation out: from a <private-session> on, in a turn turns() froze, and in
+// a turn whose words hold <private>.
+import { privacyStates } from './transcript.mjs';
 
 const STATUS = new Set(['pending', 'in_progress', 'completed']);
 const str = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : null);
@@ -69,9 +29,9 @@ export function todosOf(records) {
   }
   let list = [];
   let made = 0;
-  const hidden = hider();
-  for (const r of all) {
-    const hush = hidden(r);   // inside a private turn: its calls are skipped
+  const quiet = privacyStates(all);
+  for (let k = 0; k < all.length; k++) {
+    const r = all[k], hush = quiet[k];   // inside a private turn: its calls are skipped
     const c = r?.type === 'assistant' && Array.isArray(r.message?.content) ? r.message.content : [];
     for (const b of c) {
       if (b?.type !== 'tool_use' || !b.input || typeof b.input !== 'object') continue;
@@ -128,10 +88,12 @@ export function helpersRunning(records) {
   const open = new Map();   // tool_use id -> { id, description }
   const byAgent = new Map();   // agent id -> tool_use id
   const close = (key) => { if (open.has(key)) open.delete(key); else if (byAgent.has(key)) open.delete(byAgent.get(key)); };
-  const hidden = hider();
+  const all = [];
+  try { for (const r of records ?? []) all.push(r); } catch { /* a reader that failed midway: what it gave so far */ }
+  const quiet = privacyStates(all);
   try {
-    for (const r of records ?? []) {
-      const hush = hidden(r);   // inside a private turn: its Agent calls are skipped
+    for (let k = 0; k < all.length; k++) {
+      const r = all[k], hush = quiet[k];   // inside a private turn: its Agent calls are skipped
       const c = Array.isArray(r?.message?.content) ? r.message.content : [];
       for (const b of c) {
         if (r.type === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string') {
