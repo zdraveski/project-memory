@@ -85,6 +85,18 @@ test('md case: on a case-sensitive git (core.ignorecase=false) a Foo.MD note and
   assert.ok(show('journal/2020-01-01.MD').includes('old day'), 'a .MD journal day must reach the snapshot');
   assert.ok(!show('handoff.md'), 'no handoff.md here');
 });
+test('Handoff.md case: on a case-sensitive git a Handoff.md or Journal.md is a note .gitignore keeps, so one holding a key is held', () => {
+  note('C--hc', 'MEMORY.md', '- [x](x.md) — x\n'); note('C--hc', 'x.md', 'clean\n');
+  assert.ok(!/failed|off:/.test(String(snapshot())), 'first snapshot ok');
+  spawnSync('git', ['-C', root, 'config', 'core.ignorecase', 'false'], { env });
+  const key = 'api key: sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKlMnOpQrStUvWxYz012345ABCDEF\n';
+  note('C--hc', 'Handoff.md', key); note('C--hc', 'Journal.md', key); note('C--hc', 'keys2.md', key);
+  snapshot();
+  const show = (f) => spawnSync('git', ['-C', root, 'show', `HEAD:C--hc/memory/${f}`], { env, encoding: 'utf8' }).stdout;
+  assert.ok(!show('keys2.md').includes('sk-ant-api03'), 'a note with a key is held');
+  assert.ok(!show('Handoff.md').includes('sk-ant-api03'), 'Handoff.md with a key must not reach the history');
+  assert.ok(!show('Journal.md').includes('sk-ant-api03'), 'Journal.md with a key must not reach the history');
+});
 test('8.3 junction: a store reached by a junction spelt with an 8.3 name is in the history once', { skip: process.platform !== 'win32' }, async () => {
   const { symlinkSync } = await import('node:fs');
   const { execFileSync } = await import('node:child_process');
