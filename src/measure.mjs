@@ -40,7 +40,7 @@ const typedOf = (e) => {
 const ymd = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const round = (v, n) => Math.round(v * 10 ** n) / 10 ** n;
 
-// io: journal(store) → { entries, oldest (the oldest day read, YYYY-MM-DD) } | null, transcripts(store) → [{ name, lines }], timing() → every [{ t, h, ms }] line (the window is cut here), ledger(store) → records | null.
+// io: journal(store) → { entries, oldest (the oldest day read, YYYY-MM-DD), cut (true when the byte cap ended the read) } | null, transcripts(store) → [{ name, lines }], timing() → every [{ t, h, ms }] line (the window is cut here), ledger(store) → records | null.
 export function measure(stores, { days, now, io }) {
   const numbers = {}, notChecked = [];
   const from = ymd(now - (days - 1) * 864e5), to = ymd(now);
@@ -49,7 +49,8 @@ export function measure(stores, { days, now, io }) {
   for (const store of stores) {
     const j = io.journal(store), es = j?.entries ?? null;
     if (j === null) notChecked.push({ number: 'M1 re-explain rate', why: 'a journal could not be read' });
-    if (typeof j?.oldest === 'string' && j.oldest > oldest) oldest = j.oldest;   // across stores, the one that reaches back least
+    // Across the stores the cap cut, the one that reaches back least. A store not cut read its whole window, however young its journal.
+    if (j?.cut === true && typeof j.oldest === 'string' && j.oldest > oldest) oldest = j.oldest;
     for (const e of es ?? []) {
       const day = typeof e?.at === 'string' ? e.at.slice(0, 10) : '';
       if (day < from || day > to) continue;
@@ -75,7 +76,8 @@ export function measure(stores, { days, now, io }) {
   numbers.typedPrompts = typed;
   numbers.reexplain = reexplain;
   numbers.reexplainPer100 = typed ? round(reexplain / typed * 100, 1) : 0;
-  // A read that stopped after the window start (the byte cap) covers fewer days: divide by those, and say so.
+  // Only a read the byte cap stopped after the window start covers fewer days: divide by those, and say so. A young journal, or a window
+  // whose first days have no file, divides by the whole window (spec section 1).
   const short = oldest > from, covered = short ? Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${oldest}T00:00:00Z`)) / 864e5) + 1 : days;
   numbers.reexplainPerDay = round(reexplain / covered, 2);
   if (short) notChecked.push({ number: 'M1', why: `journal read back to ${oldest} only` });

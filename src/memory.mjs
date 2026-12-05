@@ -1125,7 +1125,7 @@ function measureCommand(here, rest, opt, every, failed) {
   const stores = rest.includes('--all') ? every().filter((d) => !isShared(d) && !isOff(d)) : [here];
   const since = now - days * 864e5;
   const io = {
-    journal: (d) => { const es = recentOf(d, { days: days + 1, bytes: 64 * 1024 * 1024, deadline: performance.now() + 120_000, now }, () => true); return es && { entries: es, oldest: es.oldest }; },
+    journal: (d) => { const es = recentOf(d, { days: days + 1, bytes: 64 * 1024 * 1024, deadline: performance.now() + 120_000, now }, () => true); return es && { entries: es, oldest: es.oldest, cut: !!es.cut }; },
     // Each transcript the window touched, by its session id; read as lines, which measure parses.
     transcripts: (d) => { const out = []; for (const t of transcripts(d, null, null)) { if (t.m < since || isHushed(d, t.s, QUIET, 1)) continue; try { out.push({ name: t.s, lines: readFileSync(t.p, 'utf8').replace(/^﻿/, '').split(/\r?\n/) }); } catch (e) { failed.push({ path: t.p, code: e.code }); } } return out; },
     timing: () => readTimes(0, join(projectsRoot(), TIMING)),   // all of it: measure cuts the window and says where the file starts

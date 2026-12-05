@@ -98,11 +98,23 @@ const io = (o = {}) => { const j = o.journal ?? (() => fixture); return { ...noI
 // 3c. A journal read that stopped short of the window (the read cap) divides by the days it covered and says so.
 {
   const es = [E('k1', at(1, '09:00'), 'I told you again'), E('k2', at(2, '09:00'), 'go on'), E('k3', at(3, '09:00'), 'I told you so'), E('k4', at(4, '09:00'), 'fine')];
-  const cut = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => ({ entries: es, oldest: ymd(NOW - 9 * 864e5) }) }) });
+  const cut = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => ({ entries: es, oldest: ymd(NOW - 9 * 864e5), cut: true }) }) });
   ok(cut.numbers.reexplain === 2 && cut.numbers.reexplainPerDay === 0.2, `2 re-explains over the 10 days read, not 30 (got ${JSON.stringify(cut.numbers)})`);
   ok(format(cut, { days: 30 }).includes(`not checked: M1 (journal read back to ${ymd(NOW - 9 * 864e5)} only)`), `the line says how far back (got ${format(cut, { days: 30 }).join(' | ')})`);
   const whole = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => ({ entries: es, oldest: ymd(NOW - 40 * 864e5) }) }) });
   ok(whole.numbers.reexplainPerDay === 0.07 && !whole.notChecked.some((n) => n.number === 'M1'), 'read back past the window start: all 30 days, nothing said');
+}
+
+// 3d. Only a read the cap stopped is short. A young journal, or a window whose first days have no file, still divides by the whole window;
+// with stores of both kinds, the cut one alone says how far back the numbers reach.
+{
+  const es = [E('y1', at(1, '09:00'), 'I told you again'), E('y2', at(2, '09:00'), 'as I said, go')];
+  const both = measure(['young', 'old'], { days: 30, now: NOW, io: io({ journal: (s) => (s === 'young' ? { entries: es, oldest: ymd(NOW - 2 * 864e5), cut: false } : { entries: [], oldest: ymd(NOW - 29 * 864e5), cut: false }) }) });
+  ok(both.numbers.reexplainPerDay === 0.07 && !both.notChecked.some((n) => n.number === 'M1'), `a young store not cut: 2 over 30 days, nothing said (got ${JSON.stringify(both.numbers)} ${JSON.stringify(both.notChecked)})`);
+  const idle = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => ({ entries: es, oldest: ymd(NOW - 20 * 864e5), cut: false }) }) });
+  ok(idle.numbers.reexplainPerDay === 0.07 && !idle.notChecked.some((n) => n.number === 'M1'), `no file on the window's first days: 2 over 30 days, nothing said (got ${JSON.stringify(idle.numbers)})`);
+  const mixed = measure(['cut', 'young'], { days: 30, now: NOW, io: io({ journal: (s) => (s === 'cut' ? { entries: es, oldest: ymd(NOW - 9 * 864e5), cut: true } : { entries: [], oldest: ymd(NOW - 2 * 864e5), cut: false }) }) });
+  ok(mixed.numbers.reexplainPerDay === 0.2 && format(mixed, { days: 30 }).includes(`not checked: M1 (journal read back to ${ymd(NOW - 9 * 864e5)} only)`), `the cut store sets the days, not the young one (got ${JSON.stringify(mixed.numbers)} ${format(mixed, { days: 30 }).join(' | ')})`);
 }
 
 // 4. No transcripts: not checked for M2 and M4, no throw.
@@ -200,6 +212,7 @@ put(S, [E('z1', day(1), 'I told you again'), E('z2', day(1).replace('10:00', '11
   ok(/^M6 save: p50 300 ms, p90 500 ms, 5 runs/m.test(r.stdout), `M6 from the old .timing file (got ${r.stdout})`);
   ok(/^not checked: M2 compaction survival \(/m.test(r.stdout) && /^not checked: M4 briefing coverage \(/m.test(r.stdout), 'no transcripts: not checked for M2 and M4');
   ok(/^not checked: M3 hint precision, live \(no hint ledger before 1\.9\.0\)$/m.test(r.stdout) && /^not checked: M5 characters injected per prompt \(no hint ledger before 1\.9\.0\)$/m.test(r.stdout), 'and for M3 live and M5 characters');
+  ok(!/^not checked: M1 \(/m.test(r.stdout), `a young journal the cap did not stop: no M1 not checked line (got ${r.stdout})`);
   ok(existsSync(join(A, '.measure-history')) && readFileSync(join(A, '.measure-history'), 'utf8').trim().split('\n').length === 1, 'one history line per run');
 }
 
@@ -239,6 +252,7 @@ put(S, [E('z1', day(1), 'I told you again'), E('z2', day(1).replace('10:00', '11
   const read = (bytes) => recent(C, { days: 30, bytes, deadline: performance.now() + 5000, now }, () => true);
   eq([read(64 * 1024 * 1024).oldest, read(64 * 1024 * 1024).length], [days[0], 3], 'no cap hit: the oldest day of the window');
   eq(read(1).oldest, days[2], 'the cap hit after the newest day: that day is the oldest read');
+  eq([read(1).cut, !!read(64 * 1024 * 1024).cut], [true, false], 'only a read the cap stopped is marked cut');
 }
 
 // 15. A hushed (incognito) session's transcript adds nothing and is never named; another session's is counted.

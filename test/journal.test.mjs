@@ -2597,6 +2597,7 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
   ok(keys(w({}, (e) => e.key !== 'k3')) === 'k1', 'and without what its caller refuses');
   ok(keys(w({ bytes: 1 })) === 'k3', 'the newest day is read whole, and the bytes cap stops at the next');
   ok(keys(w({ days: 1 })) === 'k3', 'the days cap stops at the window');
+  ok(w({ bytes: 1 }).cut === true && !w().cut && !w({ days: 1 }).cut, 'only the bytes cap marks the read cut; the days cap and a whole read do not');
   ok(w({ deadline: performance.now() - 1 }) === null, 'past the deadline the walk gives up');
   ok(recent(shut, { days: 30, bytes: 1e6, deadline: performance.now() + 1e4, now }, () => true) === null, 'a forget list that will not read gives up');
   ok(keys(recent(mute, { days: 30, bytes: 1e6, deadline: performance.now() + 1e4, now }, () => true)) === '', 'a private list that will not read shows nothing');
