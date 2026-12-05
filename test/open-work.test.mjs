@@ -297,6 +297,10 @@ const pad = () => bash('cat big', 'x'.repeat(700_000));
   const two = (tag) => [user('hello'), say('hi'), user('plain work'), say('on it', 'tool_use'), queued(`${tag}the real plan`), queued('and then this'), ...pad(), ...end()];
   shut(onDisk('inherit', two('<private> ')), 'a message queued into a turn a queued <private> froze');
   shows(onDisk('inherit-ctl', two('')), 'two plain queued messages');
+  // A TodoWrite made earlier in the same turn, before the queued <private> froze it, is private too (fix round 1 of H2b).
+  const early = (tag) => [user('hello'), say('hi'), user('plain work'), todo(['SECRET-TODO-EARLY', 'pending']), queued(`${tag}the real plan`), say('ok'), user('next thing'), say('done')];
+  const got = onDisk('early', early('<private> ')).join('\n'), ctl = onDisk('early-ctl', early('')).join('\n');
+  ok(!/SECRET-TODO-EARLY/.test(got) && /SECRET-TODO-EARLY/.test(ctl), `a TodoWrite before a queued <private> froze its turn stays out (got ${got}; control ${ctl})`);
 }
 
 // 21. A turn a queued message opened before the tail and forget took out: the tail is keyed by the queued message's minute, so it adds

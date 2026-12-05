@@ -550,6 +550,9 @@ export function turnStates(recs, { sidechain = false } = {}) {
     if (!p) continue;
     if (!forgot.has(p)) forgot.set(p, p.ran.some((c) => typeof c === 'string' && FORGETS.test(c)));
     if (forgot.get(p)) quiet[k] = true;
+    // A turn a private message froze (frozen: true, set when the message arrives) is private whole, as the forget path above: a
+    // record before the freeze was read as it came, with the turn not yet frozen.
+    if (p.frozen === true) quiet[k] = true;
   }
   return { quiet, at: turnOf.map((p) => p?.at ?? '') };
 }
