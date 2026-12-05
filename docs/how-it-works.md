@@ -69,8 +69,8 @@ command-line tool described [below](#the-memory-tool-from-a-terminal).
 
 Each hook has a time limit, which Claude Code enforces by stopping the hook:
 120 seconds for Stop, StopFailure and `/compact`, 60 for the automatic compaction check,
-30 for SubagentStop and for the startup briefing, 5 seconds for the git-rule watcher and the change and prompt hooks, and 3 for SessionEnd. Without a limit Claude Code waits 10 minutes.
-A real Stop took up to 46 seconds. A hook stopped at its limit has its output
+30 for SubagentStop and for the startup briefing, 5 seconds for the git-rule watcher and the change and prompt hooks, and 1 for SessionEnd. Without a limit Claude Code waits 10 minutes.
+The tidy-up and the snapshot run in a background process, so a Stop itself is short: about 0.6 s at worst, plus up to 2 s waiting for a lock. A hook stopped at its limit has its output
 thrown away, so a startup briefing that runs past 30 seconds is lost without a
 word. A Stop stopped while git runs has already written the journal and the
 handoff, because the snapshot comes last; the next Stop reports the snapshot as
@@ -1549,7 +1549,7 @@ catch up on conversations Claude Code has not yet deleted.
   when `CLAUDE_CONFIG_DIR` is set too (see [Where things live](#where-things-live)).
   The `autoMemoryDirectory` setting is not followed: `doctor` only warns when
   it is set. The plugin reads Claude Code's settings for four values only,
-  `autoMemoryEnabled`, `autoMemoryDirectory`, `autoCompactWindow` and `autoCompactEnabled`.
+  `autoMemoryEnabled`, `autoMemoryDirectory`, `model`, `autoCompactWindow` and `autoCompactEnabled` (the last also from `~/.claude.json`).
 - Tested on Linux with Node 22, Windows with Node 22 and 24, and macOS with
   Node 26.
 - The snapshot repository only grows.
