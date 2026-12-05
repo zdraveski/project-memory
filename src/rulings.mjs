@@ -64,11 +64,16 @@ const tailOf = (m, answer = '') => {
 };
 // KIRE 2026-12-05, "drop go-aheads": no card when the option picked, or the yes, only says to act now. An option that opens with one of
 // these verbs ("1. Run X", "2. Park"), or a bare yes to a permission question ("Shall I mark them?"), is a go-ahead, not a decision.
-const GO_VERB = /^[*_`"'(]*(?:(?:run|ship|mark|merge|push|park|continue|go(?!\s+with)|proceed|start|retry|stop|wait|resume|стартувај|пушти|продолжи|чекај|запри|паркирај|продолжуваме|startuj|pushti|prodolzi|cekaj|zapri|parkiraj)|(?:yes|ok|okay|да|ајде),?\s+(?:run|ship|mark|merge|push|park|go|proceed|start))(?![\p{L}\p{N}])/iu;
+const GO_VERB = /^[*_`"'(]*(?:(?:run|ship|mark|merge|push|park|continue|go(?!\s+with)|proceed|start|retry|stop|wait|resume|deploy|install|commit|release|publish|apply|build|fix|write|send|open|close|restart|rerun|стартувај|пушти|продолжи|чекај|запри|паркирај|продолжуваме|startuj|pushti|prodolzi|cekaj|zapri|parkiraj)|(?:yes|ok|okay|да|ајде),?\s+(?:run|ship|mark|merge|push|park|go|proceed|start))(?![\p{L}\p{N}])/iu;
 const PERMISSION = /(?:may\s+i|shall\s+i|should\s+i|can\s+i|want\s+me\s+to|(?:ok|okay)\s+to|смеам\s+ли|сакаш\s+ли)[^?]{0,120}[?？]\s*[*_`"'”’)\]]*$/iu;
 const YES = /^[\s"'(]*(?:yes|yep|yeah|yup|ok|okay|sure|да|секако|da)(?![\p{L}\p{N}])/iu;
+const OPEN_WH = /(?:^|[.!?\n]\s*)(?:what|why|how|when|where|who)(?![\p{L}\p{N}])[^?]*[?？][*_`"'”’)\]\s]*$/iu;
 const goAhead = (message, answer) => {
   if (GO_VERB.test(answer)) return true;
+  // A yes followed by a go ("yes, continue the night theme"), a yes to "...now?", an answer to an open wh-question: no decision.
+  if (YES.test(answer) && GO_VERB.test(answer.replace(YES, '').replace(/^[,.!\s]+/, ''))) return true;
+  if (YES.test(answer) && /\bnow\s*[?？][*_`"'”’)\]\s]*$/i.test(message.trim()) && answer.split(/\s+/).length <= 5) return true;
+  if (OPEN_WH.test(message.trim()) && !/\bor\b|[а-я]+ или /iu.test(message) && message.split('\n').filter((l) => OPTION_LINE.test(l)).length < 2) return true;
   if (YES.test(answer) && PERMISSION.test(message.trim()) && answer.split(/\s+/).length <= 5) return true;
   const label = chosen(answer);
   if (!label) return false;

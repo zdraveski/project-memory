@@ -252,4 +252,17 @@ const mk = (name) => { const d = join(home, name); mkdirSync(join(d, 'journal'),
   eq(rulingsOf(T(user('go'), ...pickLines('g2', 'Which database?', 'PostgreSQL'), asst('x'))).length, 1, 'a pick of a design: a card');
 }
 
+
+// 7. Round 1 tightening: more go-aheads, "now?", a yes followed by a go, an open wh-question.
+{
+  eq(rulingsOf(T(...exchange('Deploy them now?', 'yes'))), [], 'a yes to "Deploy them now?": no card');
+  eq(rulingsOf(T(...exchange('Apply the patch?', 'yes'))).length, 1, 'a bare yes to a plain question still counts (no "now")');
+  eq(rulingsOf(T(...exchange('Which plan?\n1. Deploy it\n2. Wait for review', '1'))), [], 'deploy is a go verb');
+  eq(rulingsOf(T(...exchange('Should I pick up the night theme where it stopped?', 'yes, continue the night theme and finish the rest'))), [], 'a yes followed by a go verb: no card');
+  eq(rulingsOf(T(...exchange('Should I use tabs?', 'yes, but only in the Makefiles'))).length, 1, 'a yes followed by a condition still counts');
+  eq(rulingsOf(T(...exchange('What happened?', 'no disapointments till now'))), [], 'an answer to an open wh-question: no card');
+  eq(rulingsOf(T(...exchange('How should we name it, A or B?', 'B'))).length, 1, 'a wh-question that lists options still counts');
+  eq(rulingsOf(T(...exchange('Which one, A or B?', 'B'))).length, 1, '"Which" is a choice, not open');
+}
+
 console.log(`rulings.test.mjs: ${checks} checks passed`);
