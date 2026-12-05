@@ -1082,5 +1082,128 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(ide.length === 2 && ide[0].did === 'build fixed' && ide[1].ask === 'why does the log end with </ide_opened_file>' && ide[1].did === 'the IDE wrote it', `a question quoting the IDE block's close tag opens its own turn (got ${JSON.stringify(ide.map((x) => [x.ask, x.did]))})`);
 }
 
+// privacyStates marks a turn that ran forget, as the journal saves it ([private]); turns() itself returns what it did (a forget turn
+// is still a turn, with its ask and its forget command).
+{
+  const { privacyStates } = await import('../src/transcript.mjs');
+  const recs = [u('tidy up kumquat'), a([use('f1', 'TodoWrite', { todos: [{ content: 'x', status: 'pending' }] })], 'tool_use'),
+    a([use('f2', 'Bash', { command: 'node "C:/p/memory.mjs" forget "zanzibar"' })], 'tool_use'), u([res('f2', 'removed')]), a('done'),
+    u('next plain ask'), a('fine')];
+  const flags = privacyStates(recs);
+  ok(same(flags, [true, true, true, true, true, false, false]), `every record of a forget turn is private, the next turn not (got ${flags})`);
+  const t = turns(recs.map((r) => JSON.stringify(r)).join(String.fromCharCode(10)));
+  ok(t.length === 2 && t[0].ask === 'tidy up kumquat' && t[0].ran.length === 1 && /forget/.test(t[0].ran[0]) && t[0].did === 'done', 'turns() still returns the forget turn whole');
+}
+
+// turnStates: each record's privacy (privacyStates) and the minute of the turn it fell in, as turns() keys it: a queued message's
+// minute for the turn it opened, not the minute of a user record that repeats it; '' before any turn.
+{
+  const { turnStates, privacyStates } = await import('../src/transcript.mjs');
+  const q = { type: 'attachment', uuid: 'qq', timestamp: stamp(), attachment: { type: 'queued_command', prompt: 'queued ask' } };
+  const recs = [a('stray'), u('first ask'), a('working', 'tool_use'), q, u('queued ask'), a('done')];
+  const { quiet, at } = turnStates(recs), t = turns(recs.map((r) => JSON.stringify(r)).join(String.fromCharCode(10)));
+  ok(t.length === 2 && same(at, ['', t[0].at, t[0].at, t[1].at, t[1].at, t[1].at]) && t[1].at !== t[0].at, `each record has its turn's minute (got ${JSON.stringify(at)})`);
+  ok(same(quiet, privacyStates(recs)), 'its privacy is privacyStates');
+}
+
+// promptBefore's look back stops at `mb` megabytes: a prompt further back is not found.
+{
+  const { promptBefore } = await import('../src/transcript.mjs');
+  const f = join(home, 'cap.jsonl'), first = JSON.stringify(u('far ask')), big = JSON.stringify(a('y'.repeat(3 * 1048576))), last = JSON.stringify(a('end'));
+  writeFileSync(f, [first, big, last].join('\n') + '\n');
+  const tail = Buffer.byteLength(last) + 1;
+  ok(promptBefore(f, tail) === first, 'with no cap the prompt 3 MB back is found');
+  ok(promptBefore(f, tail, Infinity, 2) === null, 'with a 2 MB look back it is not');
+  ok(promptBefore(f, tail, Infinity, 4) === first, 'with a 4 MB look back it is');
+}
+
+// turnBefore: what walk() needs before a tail. From the prompt that opened the turn the cut falls in, with a queued <private> after it;
+// '' when the tail starts at a prompt of its own; null past `mb` megabytes or past 4 MB of records it must keep. A result's output is
+// cut from what it keeps: walk() reads only the user's words in it.
+{
+  const { turnBefore } = await import('../src/transcript.mjs');
+  const f = join(home, 'before.jsonl'), put = (recs) => { const l = recs.map((r) => JSON.stringify(r)); writeFileSync(f, l.join('\n') + '\n'); return l; };
+  const q = (prompt) => ({ type: 'attachment', uuid: `q${++seq}`, timestamp: stamp(), attachment: { type: 'queued_command', prompt } });
+  const l = put([u('old ask'), a('old answer'), u('plain ask'), a('working', 'tool_use'), q('<private> psst'), a([use('t1', 'Bash', { command: 'ls' })], 'tool_use'), u([res('t1', 'y'.repeat(5000))]), a('last words')]);
+  const tail = Buffer.byteLength(l.at(-1)) + 1 + 100;   // the tail cuts the result line
+  ok(turnBefore(f, tail) === [l[2], l[3], l[4]].join('\n'), `from the turn's prompt, its answer and the queued <private> (got ${turnBefore(f, tail)?.slice(0, 200)})`);
+  ok(turnBefore(f, Buffer.byteLength([l[2], ...l.slice(3)].join('\n')) + 1) === '', 'nothing when the tail starts at a prompt of its own');
+  const far = put([u('far ask'), a([use('t2', 'Bash', { command: 'ls' })], 'tool_use'), u([res('t2', 'y'.repeat(3 * 1048576))]), a('end')]);
+  ok(turnBefore(f, Buffer.byteLength(far.at(-1)) + 1, 2) === null && turnBefore(f, Buffer.byteLength(far.at(-1)) + 1, 4) === far[0], 'null past `mb` megabytes, found within them');
+  const many = put([u('long ask'), ...Array.from({ length: 5 }, () => a('z'.repeat(1048576), 'tool_use')), a('end')]);
+  ok(turnBefore(f, Buffer.byteLength(many.at(-1)) + 1) === null, 'null past 4 MB of records to keep');
+  const some = put([u('long ask'), ...Array.from({ length: 3 }, () => a('z'.repeat(1048576), 'tool_use')), a('end')]);
+  ok(turnBefore(f, Buffer.byteLength(some.at(-1)) + 1)?.startsWith(some[0]), '3 MB of them read');
+  const wide = put([u('ask'), a([use('t3', 'Bash', { command: 'cat f' })], 'tool_use'), u([res('t3', 'y'.repeat(200000)), { type: 'text', text: '<private> beside' }]), a('end')]);
+  const slim = turnBefore(f, Buffer.byteLength(wide.at(-1)) + 1);
+  ok(slim?.includes('<private> beside') && !slim.includes('yyyy') && slim.length < 2000, `words beside a 200 KB result kept, its output cut (got ${slim?.length} bytes)`);
+}
+
+// turnBefore, on random transcripts: read behind what it gives, every record of the tail is as private as the whole file reads it,
+// or more, and one that is not private is keyed by the same minute (forget's key). A <private-session> before the cut is the
+// conversation's mark (privacy.mjs QUIET), so none is typed here.
+{
+  const { turnBefore, turnStates } = await import('../src/transcript.mjs');
+  let s = 0x2545f491;
+  const rnd = (n) => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s % n; }, pick = (xs) => xs[rnd(xs.length)];
+  let clock = Date.UTC(2026, 10, 25, 9, 0), id = 0;
+  const base = () => ({ uuid: `p${++id}`, timestamp: new Date(clock += rnd(3) * 30000).toISOString() });
+  const user = (content, o = {}) => ({ type: 'user', ...base(), message: { role: 'user', content }, ...o });
+  const claude = (content, stop = 'end_turn') => ({ type: 'assistant', ...base(), message: { role: 'assistant', content: typeof content === 'string' ? [{ type: 'text', text: content }] : content, stop_reason: stop } });
+  const queue = (prompt, o = {}) => ({ type: 'attachment', ...base(), attachment: { type: 'queued_command', prompt, ...o } });
+  const WORDS = ['do A', 'do B', 'do A', '<private> do C', '<command-name>/x</command-name>\n<command-args></command-args>'];
+  const QWORDS = ['do A', 'do B', '<private> psst', 'do A'];
+  const nudge = () => ({ type: 'attachment', ...base(), attachment: { type: 'hook_additional_context', content: ['[project-memory: compaction gate] Context is at 80% of the window.'] } });
+  const kinds = [
+    () => [user(pick(WORDS))],
+    () => [queue(pick(QWORDS), pick([{}, {}, {}, { origin: { kind: 'peer' } }, { isMeta: true }]))],
+    () => [claude(pick(['ok', 'Which one?', 'done']), pick(['end_turn', 'tool_use']))],
+    () => { const t = `t${++id}`; return [claude([use(t, 'Bash', { command: pick(['ls', 'npm test', 'node "C:/p/memory.mjs" forget "x"']) })], 'tool_use'), user([res(t, pick(['ok', 'y'.repeat(70000), 'Exit code 1']), rnd(4) === 0)])]; },
+    () => { const t = `t${++id}`, said = pick(['<private> blue', 'blue']); return [claude([use(t, 'AskUserQuestion', { questions: [{ question: 'Which?' }] })], 'tool_use'), user([res(t, `User has answered your questions: "Which?"="${said}"`)], rnd(2) ? { toolUseResult: { answers: { 'Which?': said } } } : {})]; },
+    () => { const t = `t${++id}`; return [claude([use(t, 'Bash', { command: 'rm x' })], 'tool_use'), user([res(t, `The user doesn't want to proceed with this tool use. ${'the user said:'}\n${pick(['<private> no', 'no'])}`, true)], { toolUseResult: 'User rejected tool use' })]; },
+    () => [user('<private> a note', { isMeta: true })],
+    () => [nudge()],
+    () => [user('<task-notification>helper done</task-notification>')],
+    () => [user('[Request interrupted by user]')],
+    () => [user('<private> a helper said', { isSidechain: true })],
+    () => { const t = `t${++id}`; return [claude([use(t, 'Bash', { command: 'ls' })], 'tool_use'), user([res(t, 'ok'), { type: 'text', text: pick(['<private> beside', 'beside']) }])]; },
+    // A line of 64 KB or more with the user's words in it: a rejected call's long paste, words typed beside a big result.
+    () => { const t = `t${++id}`; return [claude([use(t, 'Bash', { command: 'rm x' })], 'tool_use'), user([res(t, `The user doesn't want to proceed with this tool use. the user said:\n${pick(['<private> no ', 'no '])}${'p'.repeat(70000)}`, true)], { toolUseResult: 'User rejected tool use' })]; },
+    () => { const t = `t${++id}`; return [claude([use(t, 'Bash', { command: 'cat f' })], 'tool_use'), user([res(t, 'y'.repeat(70000)), { type: 'text', text: pick(['<private> beside', 'beside', 'do B', 'new ask <private>']) }])]; },
+    // A compaction summary, and a turn a nudge held that ended before a queued message (walk(): the message reopens it).
+    () => [user(pick(['This session is being continued from a previous conversation. It named <private> once.', 'This session is being continued from a previous conversation.']), { isCompactSummary: true })],
+    () => [nudge(), claude('saved', 'end_turn'), queue(pick(QWORDS))],
+  ];
+  const f = join(home, 'random.jsonl');
+  let cases = 0, unknown = 0, tighter = 0;
+  for (let n = 0; n < 250; n++) {
+    const recs = [];
+    for (let k = 10 + rnd(50); k > 0; k--) recs.push(...pick(kinds)());
+    const lines = recs.map((r) => JSON.stringify(r)), all = lines.join('\n') + '\n';
+    writeFileSync(f, all);
+    const whole = [...records(all, { types: ['user', 'assistant', 'attachment'] })], w = turnStates(whole), where = new Map(whole.map((r, k) => [r.uuid, k]));
+    const size = Buffer.byteLength(all), starts = [0];
+    for (const l of lines) starts.push(starts.at(-1) + Buffer.byteLength(l) + 1);
+    const bad = [];
+    for (let c = 0; c < 4; c++) {
+      const cut = c % 2 ? starts[1 + rnd(starts.length - 2)] : 1 + rnd(size - 2);   // at a line's start, or anywhere
+      const before = turnBefore(f, size - cut);
+      cases++;
+      if (before === null) { unknown++; continue; }
+      const tail = [...records(readTail(f, size - cut).text, { types: ['user', 'assistant', 'attachment'] })];
+      const head = [...records(before, { types: ['user', 'assistant', 'attachment'] })];
+      if (head.some((r) => tail.some((x) => x.uuid === r.uuid))) bad.push(`cut at ${cut}: a record both before the tail and in it`);
+      const p = turnStates([...head, ...tail]);
+      tail.forEach((r, i) => {
+        const k = head.length + i, j = where.get(r.uuid);
+        if (p.quiet[k] && !w.quiet[j]) tighter++;
+        if (!(p.quiet[k] || (!w.quiet[j] && p.at[k] === w.at[j]))) bad.push(`cut at ${cut}: record ${r.uuid} is ${w.quiet[j] ? 'private' : `keyed ${w.at[j]}`} in the whole file, read after the cut ${p.quiet[k] ? 'private' : `keyed ${p.at[k]}`}`);
+      });
+    }
+    ok(!bad.length, `transcript ${n}: ${bad[0]}`);
+  }
+  ok(unknown < cases / 10, `turnBefore found the turn's start in most cuts (${cases - unknown} of ${cases}; ${tighter} records read more private)`);
+}
+
 rmSync(home, { recursive: true, force: true });
 console.log(`transcript.test.mjs: ${checks} checks passed`);

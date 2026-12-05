@@ -14,7 +14,8 @@ import { privacyStates } from './transcript.mjs';
 const STATUS = new Set(['pending', 'in_progress', 'completed']);
 const str = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : null);
 
-export function todosOf(records) {
+// flags: the records' privacy states when the caller has them already (openTasks reads them once); else read here.
+export function todosOf(records, flags) {
   const all = [];
   try { for (const r of records ?? []) all.push(r); } catch { /* a reader that failed midway: what it gave so far */ }
   const ids = new Map();   // tool_use_id -> the id a TaskCreate's result named
@@ -29,7 +30,7 @@ export function todosOf(records) {
   }
   let list = [];
   let made = 0;
-  const quiet = privacyStates(all);
+  const quiet = Array.isArray(flags) && flags.length === all.length ? flags : privacyStates(all);
   for (let k = 0; k < all.length; k++) {
     const r = all[k], hush = quiet[k];   // inside a private turn: its calls are skipped
     const c = r?.type === 'assistant' && Array.isArray(r.message?.content) ? r.message.content : [];
@@ -84,13 +85,13 @@ const noticeText = (r) => {
   return Array.isArray(c) ? c.map((b) => (typeof b?.text === 'string' ? b.text : '')).join('\n') : '';
 };
 
-export function helpersRunning(records) {
+export function helpersRunning(records, flags) {
   const open = new Map();   // tool_use id -> { id, description }
   const byAgent = new Map();   // agent id -> tool_use id
   const close = (key) => { if (open.has(key)) open.delete(key); else if (byAgent.has(key)) open.delete(byAgent.get(key)); };
   const all = [];
   try { for (const r of records ?? []) all.push(r); } catch { /* a reader that failed midway: what it gave so far */ }
-  const quiet = privacyStates(all);
+  const quiet = Array.isArray(flags) && flags.length === all.length ? flags : privacyStates(all);
   try {
     for (let k = 0; k < all.length; k++) {
       const r = all[k], hush = quiet[k];   // inside a private turn: its Agent calls are skipped
@@ -219,12 +220,14 @@ export function handoffOpenLines(text) {
 // (privacy.mjs); drop the private items; cut each text to its section's cap (the keep list 150, the H1 line 120); and pass the
 // result through the fit that keeps the whole line under its cap.
 export function openTasks(input) {
-  const { records, handoff } = input ?? {};
+  const { records, handoff, flags: given } = input ?? {};
   const recs = [];
   try { for (const r of records ?? []) recs.push(r); } catch { /* what the reader gave */ }
+  // The caller's flags when it has them for these records (open-work.mjs reads them once for all its readers); else read here, once for both.
+  const flags = Array.isArray(given) && given.length === recs.length ? given : privacyStates(recs);
   const all = [
-    ...todosOf(recs).filter((t) => t.status !== 'completed').map((t) => ({ source: 'todo', id: t.id, text: t.subject.slice(0, LINE_MAX), status: t.status })),
-    ...helpersRunning(recs).map((h) => ({ source: 'helper', id: h.id, text: h.description, status: h.status })),
+    ...todosOf(recs, flags).filter((t) => t.status !== 'completed').map((t) => ({ source: 'todo', id: t.id, text: t.subject.slice(0, LINE_MAX), status: t.status })),
+    ...helpersRunning(recs, flags).map((h) => ({ source: 'helper', id: h.id, text: h.description, status: h.status })),
     ...handoffOpenLines(handoff).map((l) => ({ source: 'handoff', id: '', text: l, status: 'open' })),
   ];
   const seen = new Set();

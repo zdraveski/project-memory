@@ -232,3 +232,29 @@ console.log(`todos.test.mjs (privacy): ${n} checks passed`);
 
 // ---- openTasks cuts a todo subject at 160 ----
 ok(openTasks({ records: [write(['x'.repeat(300), 'pending'])] })[0].text.length, 160, 'a todo subject is cut to 160 like a handoff line');
+
+// ---- a turn that ran forget is private, as the journal saves it (journal.mjs entryOf) ----
+{
+  const prompt = (text) => ({ type: 'user', message: { role: 'user', content: text } });
+  const forget = call('Bash', { command: 'node "C:/p/memory.mjs" forget "my taxes"' });
+  const plainRun = call('Bash', { command: 'node "C:/p/memory.mjs" search "forget"' });
+  ok(todosOf([prompt('forget it'), write(['SECRET', 'pending']), forget]), [], 'a TodoWrite before a forget in the same turn stays hidden');
+  ok(todosOf([prompt('forget it'), forget, write(['SECRET', 'pending'])]), [], 'a TodoWrite after a forget in the same turn stays hidden');
+  ok(helpersRunning([prompt('forget it'), agent('SECRET helper'), forget]), [], 'an Agent call in a forget turn stays hidden');
+  ok(todosOf([prompt('forget it'), write(['SECRET', 'pending']), forget, prompt('now plain'), ...create('open', 2)]), [{ id: '2', subject: 'open', status: 'pending' }], 'the next plain prompt is not hidden');
+  ok(todosOf([prompt('look'), write(['kept', 'pending']), plainRun]).map((t) => t.subject), ['kept'], 'a search for the word forget is no forget');
+  // A precomputed flags array is used as given, by todosOf and helpersRunning alike (openTasks computes it once).
+  const recs = [prompt('go'), write(['t', 'pending']), agent('H')];
+  ok(todosOf(recs, [true, true, true]), [], 'todosOf takes flags: all private gives nothing');
+  ok(helpersRunning(recs, [true, true, true]), [], 'helpersRunning takes flags: all private gives nothing');
+  ok(todosOf(recs, [false, false, false]).length, 1, 'todosOf takes flags: none private shows the list');
+}
+{
+  // openTasks takes the flags of its records, computed once by the caller; without them it computes them.
+  const prompt = (text) => ({ type: 'user', message: { role: 'user', content: text } });
+  const recs = [prompt('go'), write(['t', 'pending'])];
+  ok(openTasks({ records: recs, flags: [true, true], handoff: '## NEXT\n- Ship it' }).map((x) => x.source), ['handoff'], 'openTasks takes flags: all private leaves the handoff line');
+  ok(openTasks({ records: recs, flags: [false, false] }).map((x) => x.source), ['todo'], 'openTasks takes flags: none private shows the todo');
+  ok(openTasks({ records: recs, flags: [true] }).map((x) => x.source), ['todo'], 'a flags array of the wrong length is ignored');
+}
+console.log(`todos.test.mjs (forget, flags): ${n} checks passed`);
