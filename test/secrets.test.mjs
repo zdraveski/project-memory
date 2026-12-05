@@ -1452,4 +1452,15 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   }
 }
 
+// 1.8.8 release review R16: a triple-quoted value with blanks and 3 words or more is help text, not a password.
+{
+  for (const s of ['PASSWORD_HELP = """Must be 8-64 chars"""', 'SECRET_KEY_DOC = """Set it in .env (32 bytes)"""', 'TOKEN_HELP = """Paste your token here (40 chars)"""', "API_KEY_DOC = '''Get one at example.com, 1 per user'''"]) {
+    ok(redact(s) === s && !holdsSecret(s), `triple-quoted help text stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  // neighbours: a one-line password with no blank, or of two words, is still cut.
+  for (const s of ['password = """Hunt3r!x9q"""', "DB_PASSWORD = '''S3cret#Key'''", 'password = """Hunt3r! x9q"""']) {
+    ok(/\[redacted\]/.test(redact(s)) && !/Hunt3r|S3cret/.test(redact(s)) && holdsSecret(s), `a triple-quoted password is still cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
