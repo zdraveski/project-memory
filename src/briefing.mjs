@@ -150,7 +150,9 @@ async function afterCompact(input, dir, me, skip) {
 // here. At startup (or a /clear, a fresh context too): who is working here
 // now, or where the last session stopped, and anything failing. Either way the
 // shared store last: what the compaction summarised away, or never loaded.
-async function print(input, { dry = false, run, info } = {}) {
+// `now` (ms; M4 of `memory measure`): the clock of the run, and no exchange newer than it: the briefing a start at that time would have printed.
+async function print(input, { dry = false, run, info, now: at } = {}) {
+  const clock = () => at ?? Date.now();
   const dir = storeOf(input);
   const file = join(dir, 'handoff.md');
   // One that cannot be read (a folder, a file another program holds) is none:
@@ -158,10 +160,10 @@ async function print(input, { dry = false, run, info } = {}) {
   let doc = ''; try { doc = readFileSync(file, 'utf8'); } catch {}
   const { a, b } = sectionOf(doc);
   const section = a === -1 ? '' : doc.slice(a + START.length, b);
-  const all = parse(section);
+  const all = parse(section).filter((t) => at === undefined || t.at <= local(at));
   const me = tag(input.session_id);
   // `at` is local time, and so is a date-time without an offset.
-  const age = (t) => Date.now() - Date.parse(t.at.replace(' ', 'T'));
+  const age = (t) => clock() - Date.parse(t.at.replace(' ', 'T'));
   // Working is judged by the transcript, not the entry: an entry carries the
   // time of the ask, and a session an hour into one prompt read as ended.
   // Recent, with a turn still open: one that finished its turn is closed, or
@@ -170,7 +172,7 @@ async function print(input, { dry = false, run, info } = {}) {
   // Newest first, the first two only: each is a 512 KB read.
   const busy = (t) => { try { return lastTurn(t.p).open; } catch { return false; } };
   const working = [];
-  for (const t of live) { if (working.length === 2 || Date.now() - t.m >= ACTIVE) break; if (busy(t)) working.push(t); }
+  for (const t of live) { if (working.length === 2 || clock() - t.m >= ACTIVE) break; if (busy(t)) working.push(t); }
   T.mark('handoff');
   // Never the words of a conversation marked private, though handoff.md still
   // holds them (a sweep that failed waits for the next reply): the mark is
@@ -226,7 +228,7 @@ async function print(input, { dry = false, run, info } = {}) {
     const journal = await journalLine(dir);
     T.mark('journal');
     // 1.7.0: at a startup only. The counters a line earns (a retired lesson told, an error listed) are written unless this is a dry run.
-    const start = input.source === 'startup', w = { write: !dry }, now = Date.now();
+    const start = input.source === 'startup', w = { write: !dry }, now = clock();
     const retired = start && !lessonsOff() ? retiredLines(dir, w) : { names: [], lines: [] };
     const ends = start && lessonsOn('deadend') ? deadEnds(dir, now, w) : [];
     const again = start && lessonsOn('recurring') ? recurringLines(dir, now, { errors: readCounters(dir).errors, ...w }) : { ids: [], lines: [] };

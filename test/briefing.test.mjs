@@ -362,4 +362,19 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   env(undefined);
 }
 
+// H6c (M4's clock seam): with `now` set, the briefing is the one a start at that time would have printed: no exchange newer than now. Without it, all.
+{
+  const p = project();
+  env('0');
+  const e = (at, w) => `- **asked** ${at} [cccccccc]: ${w} ask\n  **did:** ${w} answer`;
+  writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${[e('2026-12-01 10:00', 'ALPHA'), e('2026-12-01 10:30', 'BRAVO'), e('2026-12-01 11:00', 'CHARLIE')].join('\n')}\n<!-- auto:end -->\n`);
+  const all = await start(p, 'startup', { dry: true });
+  ok(/ALPHA/.test(all) && /BRAVO/.test(all) && /CHARLIE/.test(all), `without now, every exchange shows (got ${all})`);
+  const then = await start(p, 'startup', { dry: true, now: new Date(2026, 11, 1, 10, 45).getTime() });
+  ok(/ALPHA/.test(then) && /BRAVO/.test(then) && !/CHARLIE/.test(then), `briefing with now set shows no exchange newer than now (got ${then})`);
+  const early = await start(p, 'startup', { dry: true, now: new Date(2026, 11, 1, 9, 0).getTime() });
+  ok(!/ALPHA|BRAVO|CHARLIE/.test(early), `and none when now is before them all (got ${early})`);
+  env(undefined);
+}
+
 console.log(`briefing.test.mjs: ${checks} checks passed`);
