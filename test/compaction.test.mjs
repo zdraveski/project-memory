@@ -168,6 +168,10 @@ write(user('plan the work'),
   const k = keep({}, { handoff: () => '## START HERE 2026-12-05 10:10\n- NEXT: wire the checkout page\n' });
   const open = k.split('OPEN TASKS:\n')[1]?.split('\n') ?? [];
   ok(open.includes('- NEXT: wire the checkout page') && open.includes('- review the diff'), `a handoff open line and a running helper are open tasks (got ${k})`);
+  // A helper's open tasks are from its own transcript only: the conversation's handoff lines stay out.
+  writeHelper(user('helper ask', side('h1')), asst('h', 50_000, 'tool_use', [call('hg', 'Agent', { description: 'helper sub job', prompt: 'p' })], side('h1')), rec('user', [{ type: 'tool_result', tool_use_id: 'hg', content: agentLaunch('hg2') }], side('h1')), asst('h', 51_000, 'tool_use', [], side('h1')));
+  const hf = { handoff: () => '## START HERE 2026-12-05 10:10\n- NEXT: wire the checkout page\n' };
+  ok(!keep({ agent_id: 'h1', transcript_path: helperFile }, hf).includes('wire the checkout page'), "a helper's keep list leaves out the conversation's handoff lines");
 }
 
 // 11. Privacy cases (fix round 1 of H2b).

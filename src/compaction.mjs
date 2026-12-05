@@ -277,7 +277,8 @@ export function keepList(payload, { io = {}, now = Date.now() } = {}) {
   const list = todosOf(recs, flags).filter((t) => !hidden(t.subject));
   // Open: the todo replay's unfinished tasks, helpers still running and the handoff's open lines (todos.mjs openTasks), the privacy flags
   // passed so a private turn's tasks stay out. A handoff that will not read gives none of its lines.
-  let note_ = ''; try { note_ = shut ? '' : String(x.handoff(payload) ?? ''); } catch { /* none */ }
+  // A helper has its own transcript only: the conversation's handoff lines are not its tasks.
+  let note_ = ''; try { note_ = shut || agent ? '' : String(x.handoff(payload) ?? ''); } catch { /* none */ }
   const open = openTasks({ records: recs, handoff: note_, flags }).filter((t) => !hidden(t.text)).map((t) => ({ subject: t.text }));
   const done = list.filter((t) => t.status === 'completed').slice(-DONE_N);
 
