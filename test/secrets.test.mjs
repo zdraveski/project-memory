@@ -1362,4 +1362,20 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(ms < 300, `a long table row is read fast (${ms.toFixed(1)} ms)`);
 }
 
+// 1.8.8 R4: a table label that is plural (`Passwords`, `API Keys`) or has a qualifier in brackets (`Password (prod)`) is read as the singular is.
+{
+  const T = (h, v) => `| user | ${h} |\n|---|---|\n| kire | ${v} |`;
+  for (const s of [T('Passwords', 'Hunt3r!x9q'), T('API Keys', 'Zx9Kq2Lm8Np4Rt6V'), T('Password (prod)', 'Hunt3r!x9q'), T('DB Password (rotated monthly)', 'Hunt3r!x9q'), '| Passwords | Hunt3r!x9q |', '| Password (prod) | Hunt3r!x9q |', T('Secrets', 'Hunt3r!x9q')]) {
+    const o = redact(s);
+    ok(!/Hunt3r|Zx9Kq2/.test(o) && /\[redacted\]/.test(o) && holdsSecret(s), `a plural or bracketed table label is read: ${JSON.stringify(s)} -> ${JSON.stringify(o)}`);
+  }
+  ok(redact(T('Password', 'Hunt3r!x9q')) === '| user | Password |\n|---|---|\n| kire | [redacted] |', 'the singular header is cut as before');
+  // neighbours: the same labels with plain values, and other plurals, stay.
+  for (const s of [T('Passwords', 'none'), T('Passwords', 'must be 12 chars'), T('Tokens', '4096'), T('Password (prod)', 'n/a'), T('Keys', 'ctrl'), T('Rows', 'Hunt3r!x9q'), T('Compass', 'Hunt3r!x9q'), T('Password policy', 'Hunt3r!x9q'), '| Passwords | n/a |']) {
+    ok(redact(s) === s && !holdsSecret(s), `a table with a plain value or another label stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  const ms = fastest((_, i) => redact(('| Passwords (prod) | ' + 'a b c d '.repeat(5) + '|\n').repeat(2000) + ' '.repeat(i)), { lim: 500 });
+  ok(ms < 500, `plural label rows are read fast (${ms.toFixed(1)} ms)`);
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);

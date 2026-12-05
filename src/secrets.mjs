@@ -197,14 +197,18 @@ const THASH = /^(?:md5|sha-?\d{1,3}|sha3-\d{3}|bcrypt|scrypt|argon2(?:id|i|d)?|p
 const cellText = (c) => c.trim().replace(/^[*_`]{1,3}|[*_`]{1,3}$/g, '').replace(/:$/, '').replace(/[*_`]{1,3}$/, '');
 const cellLabel = (c, later) => {
   if (c.length > 100) return null;
-  const k = LABEL_CELL.exec(cellText(c));
-  if (!k || k[1].split(/[ _-]/).some((w) => FUNC.has(w.toLowerCase())) || !sfxOk(k[2], '') || (later && /^(?:pass|pw)$/i.test(k[2]))) return null;
-  return k[2];
+  // 1.8.8 R4: a qualifier in brackets (`Password (prod)`) and a plural `s` (`Passwords`, `API Keys`) are read as the singular label is.
+  const t = cellText(c).replace(/[ \t]?\([\w .,/-]{1,30}\)$/, '');
+  for (const x of [t, t.replace(/s$/i, '')]) {
+    const k = LABEL_CELL.exec(x);
+    if (k && !k[1].split(/[ _-]/).some((w) => FUNC.has(w.toLowerCase())) && sfxOk(k[2], '') && !(later && /^(?:pass|pw)$/i.test(k[2]))) return k[2];
+  }
+  return null;
 };
 // Round 2 (3): what a label cell's column may hold besides a secret. A bare `Token` or `Design token` column is a design-token table's ('design': cellVal's NAME_DESIGN shapes are names); an
 // `Input token`/`Output token` column counts tokens ('count': a price, `$15.00/MTok`, is no secret). Any other label (Secret, API key, Access token, Bot token) is a secret's: only an env name is kept.
 // A bare `Secret` column is 'secret': a k8s Secret's name there is kept (cellVal); under `Client secret` it is a value.
-const cellKind = (c) => { const t = cellText(c); return /^(?:design[ _-])?token$/i.test(t) ? 'design' : /^(?:input|output|prompt|completion|cached?)[ _-]tokens?$/i.test(t) ? 'count' : /^(?:(?:k8s|kubernetes)[ _-])?secret$/i.test(t) ? 'secret' : ''; };
+const cellKind = (c) => { const t = cellText(c).replace(/[ \t]?\([\w .,/-]{1,30}\)$/, ''); return /^(?:design[ _-])?tokens?$/i.test(t) ? 'design' : /^(?:input|output|prompt|completion|cached?)[ _-]tokens?$/i.test(t) ? 'count' : /^(?:(?:k8s|kubernetes)[ _-])?secrets?$/i.test(t) ? 'secret' : ''; };
 // Round 3: digits only under a token's, a secret's or an API key's name are a count (`| Max token | 200000 |`), as `token: 200000` is in text and sfxOk has it for a suffixed name; under a password's or a PIN's they are one.
 // 1.8.2 release review A: under a token's, a secret's or an API key's name a value shaped like a NAME is no secret (a design-token table: `| Token | Dark | Light |` / `--brand-2` / `#16E0FF`): a CSS custom property,
 // a hex colour, lowercase words joined by `-` or `.` with a number (`color-primary-500`, `navy-950`), an env-var name (`GH_TOKEN_2`, `JWT-HS256`), a price (`$15.00/MTok`). Every shape is letters, digits and its own
