@@ -368,7 +368,7 @@ function record(r) {
     : 'failed' in r
     ? { lastOk: h.lastOk || null, failures: (h.failures || 0) + 1, error: r.failed, pending: true }
     : 'off' in r ? { lastOk: h.lastOk || null, failures: 0, off: r.off }
-    : { lastOk: new Date().toISOString(), failures: 0, ...(r.rest && { partial: r.rest }), ...((r.rest || r.later) && { pending: true }) };
+    : { lastOk: new Date().toISOString(), failures: 0, ...(r.rest && { partial: r.rest }), ...((r.rest || r.later || h.busySince) && { pending: true }) };   // busySince: another session's write may have missed this one's add, once more
   if (r.missed.length) next.missed = r.missed;
   if (r.held.length) next.held = r.held;
   // Through a temp file: one torn by a parallel Stop parsed as {}, and the owed snapshot and failure count were lost (audit D-5).

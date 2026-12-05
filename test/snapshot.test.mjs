@@ -156,6 +156,14 @@ ok(root.startsWith(home), 'the projects root is under the throwaway HOME');
   ok(h.failures === 0 && !('pending' in h) && !('error' in h) && typeof h.lastOk === 'string', 'a success clears the failures and what is owed');
   ok(owed() === false, 'a committed snapshot owes nothing');
   const lastOk = h.lastOk;
+  // Another session's success must not clear a busy session's mark: its add may have run between that session's two writes, and a new
+  // untracked note is invisible to owed() (git diff). The mark stays for one more snapshot, whose own success clears it.
+  writeFileSync(p, JSON.stringify({ lastOk: h.lastOk, failures: 0, pending: true, busySince: new Date().toISOString() }));
+  scripted(() => ''); snapshot();
+  ok(health().pending === true && owed() === true && !('busySince' in health()), 'a success while another session was busy leaves the snapshot owed');
+  scripted(() => ''); snapshot();
+  ok(!('pending' in health()) && owed() === false, 'the next success clears it');
+  ok((writeFileSync(p, JSON.stringify({ lastOk: h.lastOk, failures: 1, error: 'x', pending: true })), scripted(() => ''), snapshot(), owed() === false), 'a failure mark, with no busy session, is still cleared by one success');
   writeFileSync(join(g, 'project-memory-parts'), '');
   scripted((sub, a) => (sub === 'ls-files' && a.includes('-o') ? 'a\0b\0c\0d\0e\0f\0g\0h\0' : ''));
   ok(snapshot({ batch: 1 }) === 'in parts: 7 file(s) still to add; each reply adds more', 'a snapshot in parts says what is left');
