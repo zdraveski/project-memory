@@ -1211,6 +1211,43 @@ rmSync(join(root, '.stop-ran'), { force: true });
   ok(o.why && !o.copied.length, 'adopt without merge refuses a non-empty store');
   const dryO = lib.adopt(src3, join(root, 'C--adopt-dst7', 'memory'), { dry: true });
   ok(dryO.copied.includes('alpha-note.md') && Array.isArray(dryO.skipped) && Array.isArray(dryO.conflicts) && !existsSync(join(root, 'C--adopt-dst7')), 'the library dry run lists and writes nothing');
+
+  // Fix round 1.
+  const once = lib.adopt(src3, join(root, 'C--adopt-dst8', 'memory'), { io: { snapshot: null } });
+  ok(!once.conflicts.length && !once.why && once.copied.length === new Set(once.copied).size && once.copied.filter((f) => f === 'handoff.md').length === 1, `a clean copy lists handoff.md once and no conflict (got ${JSON.stringify(once)})`);
+  const dryTwice = lib.adopt(src3, join(root, 'C--adopt-dst9', 'memory'), { dry: true });
+  ok(dryTwice.copied.length === new Set(dryTwice.copied).size && !dryTwice.conflicts.length, 'a dry run lists each file once');
+  // Private conversations stay out; the list is joined.
+  const src9 = fixture('C--adopt-src9');
+  writeFileSync(join(src9, 'journal', '2026-11-01.md'), dayText('2026-11-01', entry('k1', '09:00', 'public chat'), entry('kp', '08:00', 'hidden papaya chat')));
+  writeFileSync(join(src9, '.private-sessions'), 's-kp\n');
+  const dst9 = join(root, 'C--adopt-dst10', 'memory');
+  await run(['adopt', src9, '--yes', '--store', dst9]);
+  ok(!/papaya/.test(readFileSync(join(dst9, 'journal', '2026-11-01.md'), 'utf8')) && /public chat/.test(readFileSync(join(dst9, 'journal', '2026-11-01.md'), 'utf8')), 'a private conversation is left out of the copied journal');
+  ok(/s-kp/.test(readFileSync(join(dst9, '.private-sessions'), 'utf8')), 'the private list is joined into the target');
+  // A leftover temp file is not a note, in the source or the target.
+  const src10 = fixture('C--adopt-src10');
+  writeFileSync(join(src10, '.adopt-1-x.tmp'), 'cut'); writeFileSync(join(src10, 'half.md.tmp'), 'cut');
+  const dst10 = join(root, 'C--adopt-dst11', 'memory');
+  mkdirSync(dst10, { recursive: true }); writeFileSync(join(dst10, '.adopt-2-y.tmp'), 'cut');
+  const o10 = lib.adopt(src10, dst10, { io: { snapshot: null } });
+  ok(!o10.why && o10.copied.includes('alpha-note.md') && !existsSync(join(dst10, 'half.md.tmp')) && !existsSync(join(dst10, '.adopt-1-x.tmp')), 'leftover temp files are never copied or counted as notes');
+  ok(!readdirSync(dst10).some((f) => /^\.adopt-\d+-[a-z0-9]+\.tmp$/.test(f) && f !== '.adopt-2-y.tmp'), 'the copy leaves no temp file of its own');
+  // A plain repo folder is not a store.
+  const repo = join(root, 'C--plain-repo'); mkdirSync(repo, { recursive: true }); writeFileSync(join(repo, 'README.md'), 'hi');
+  r = await run(['adopt', repo, '--yes', '--store', join(root, 'C--adopt-dst12', 'memory')]);
+  ok(r.status === 1 && /not a memory store/.test(r.stdout) && !existsSync(join(root, 'C--adopt-dst12')), `a plain repo folder is refused (got ${r.stdout})`);
+  // A source day with only its heading adds nothing and leaves the target's day alone.
+  const src11 = fixture('C--adopt-src11');
+  writeFileSync(join(src11, 'journal', '2026-11-05.md'), '# Journal 2026-11-05\n');
+  const dst11 = join(root, 'C--adopt-dst13', 'memory'); mkdirSync(join(dst11, 'journal'), { recursive: true });
+  const emptyDay = '# Journal 2026-11-05\n\n<!-- j:z1 t:p/s-z1-full d:2026-11-05 -->\n## 09:00 · conversation s-z1\n**Asked:** q\n**Answered:** a\n';
+  writeFileSync(join(dst11, 'journal', '2026-11-05.md'), emptyDay);
+  const o11 = lib.adopt(src11, dst11, { merge: true, io: { snapshot: null } });
+  ok(readFileSync(join(dst11, 'journal', '2026-11-05.md'), 'utf8') === emptyDay && !o11.copied.includes(join('journal', '2026-11-05.md')), 'a heading-only source day leaves the target day alone and is not counted');
+  // merge:false: a handoff alone counts as memory.
+  const dst12 = join(root, 'C--adopt-dst14', 'memory'); mkdirSync(dst12, { recursive: true }); writeFileSync(join(dst12, 'handoff.md'), 'mine');
+  ok(lib.adopt(src11, dst12, { io: { snapshot: null } }).why, 'adopt without merge refuses a store holding only a handoff');
 }
 
 console.log(`memory-cli: ${checks} checks passed`);

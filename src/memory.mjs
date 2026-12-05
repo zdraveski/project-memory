@@ -69,7 +69,7 @@ The store is this session's own (outside a session: the cwd's project, or the ne
 folder above it with one) unless --store or --shared says otherwise. --session names
 the conversation asking (the skill passes it): its store is this session's, and doctor
 reads its transcript. After --, every word is a term, one that starts with -- too.`;
-import { readFileSync, readdirSync, existsSync, statSync, mkdirSync, rmSync, unlinkSync, realpathSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, statSync, mkdirSync, rmSync, unlinkSync, realpathSync, writeFileSync, linkSync } from 'node:fs';
 import { join, relative, basename, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -732,8 +732,8 @@ const dayParts = (text) => {
   return { head, blocks: ps.map((b) => ({ key: /^<!-- j:(.+) t:/.exec(b)[1], text: b })) };
 };
 const daysIn = (d) => { try { return readdirSync(join(d, 'journal')).filter((f) => /^\d{4}-\d\d-\d\d\.md$/.test(f)).sort(); } catch { return []; } };
-const noteFiles = (d) => { try { return readdirSync(d, { withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith('.') && isNoteFile(e.name) && !isIndex(e.name)).map((e) => e.name).sort(); } catch { return []; } };
-export function adopt(from, to, { merge = false, dry = false, snap = true } = {}) {
+const noteFiles = (d) => { try { return readdirSync(d, { withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith('.') && isNoteFile(e.name) && !isIndex(e.name) && e.name !== 'handoff.md').map((e) => e.name).sort(); } catch { return []; } };
+export function adopt(from, to, { merge = false, dry = false, io = {} } = {}) {
   const res = { copied: [], skipped: [], conflicts: [], why: null, busy: false, snapshot: null };
   const refuse = (why) => ((res.why = why), res);
   let st = null; try { st = statSync(from); } catch {}
@@ -741,7 +741,10 @@ export function adopt(from, to, { merge = false, dry = false, snap = true } = {}
   if (isShared(to) || isShared(from)) return refuse('the shared store is not adopted from or into');
   const key = (p) => { try { return pathKey(realpathSync(p)); } catch { return pathKey(resolve(p)); } };
   if (key(from) === key(to)) return refuse('that is the same store');
-  if (!merge && (noteFiles(to).length || daysIn(to).length)) return refuse(`${to} already holds memory; adopt only merges into it when asked to`);
+  if (!existsSync(join(from, 'MEMORY.md')) && !existsSync(join(from, 'journal'))) return refuse(`${from} is not a memory store (no MEMORY.md and no journal folder)`);
+  // Conversations marked private in either store stay out of the journal copied; the source's list is joined into the target's.
+  let priv; try { priv = new Set([...listOf(raw(join(from, QUIET))), ...listOf(raw(join(to, QUIET)))]); } catch (e) { return refuse(`the private-conversation list could not be read (${reason(e)}); nothing copied`); }
+  if (!merge && (noteFiles(to).length || daysIn(to).length || existsSync(join(to, 'handoff.md')))) return refuse(`${to} already holds memory; adopt only merges into it when asked to`);
   const work = (write) => {
     const have = new Map(); try { for (const n of readdirSync(to)) have.set(n.toLowerCase(), n); } catch {}
     // A new file, never over one: the flag fails where it exists.
@@ -749,7 +752,10 @@ export function adopt(from, to, { merge = false, dry = false, snap = true } = {}
       if (!write) return true;
       const p = join(to, name);
       mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
-      try { writeFileSync(p, bytes, { flag: 'wx', mode: 0o600 }); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+      // Written whole to a temp file, then linked into place: a crash leaves no cut-off note, and an existing name still fails.
+      const tmp = join(dirname(p), `.adopt-${process.pid}-${Math.random().toString(36).slice(2)}.tmp`);
+      try { writeFileSync(tmp, bytes, { mode: 0o600 }); linkSync(tmp, p); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+      finally { try { unlinkSync(tmp); } catch {} }
     };
     const once = (name) => {   // a whole file: copied when the target has none, listed when it has another
       let sb; try { sb = readFileSync(join(from, name)); } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
@@ -773,6 +779,7 @@ export function adopt(from, to, { merge = false, dry = false, snap = true } = {}
     once('handoff.md'); once(MISTAKES);
     union(FORGOTTEN, (l) => l.split('\t')[0]);
     union('.off-periods', (l) => l);
+    union(QUIET, (l) => l);
     // The journal: a day the target lacks is copied as it is; a day both have gets the entries it lacks, by key. An exchange the target
     // (or the source) has forgotten stays out.
     const gone = new Set([...forgotten(raw(join(to, FORGOTTEN))), ...forgotten(raw(join(from, FORGOTTEN)))].map(([k]) => k));
@@ -780,8 +787,10 @@ export function adopt(from, to, { merge = false, dry = false, snap = true } = {}
     for (const d of daysIn(to)) for (const m of (raw(join(to, 'journal', d)) ?? '').matchAll(/^<!-- j:(.+) t:/gm)) theirs.add(m[1]);
     for (const d of daysIn(from)) {
       const name = join('journal', d), sText = readFileSync(join(from, name), 'utf8'), { head, blocks } = dayParts(sText);
-      const fresh = blocks.filter((b) => !gone.has(b.key) && !theirs.has(b.key)), tn = have.get('journal') && raw(join(to, name));
-      if (!fresh.length && blocks.length) { res.skipped.push(name); continue; }
+      const sess = (b) => /^## \S+ · conversation (\S+)/m.exec(b.text)?.[1];
+      const fresh = blocks.filter((b) => !gone.has(b.key) && !theirs.has(b.key) && !priv.has(sess(b))), tn = have.get('journal') && raw(join(to, name));
+      // Nothing to add: every entry is there, forgotten or private, or the day is its heading alone.
+      if (!fresh.length && (blocks.length || !head.replace(/^# Journal \d{4}-\d\d-\d\d\s*/, '').trim() || (tn ?? null) !== null)) { res.skipped.push(name); continue; }
       for (const b of fresh) theirs.add(b.key);
       if (tn === null || tn === undefined) {
         (put(name, fresh.length === blocks.length ? Buffer.from(sText) : head + fresh.map((b) => b.text).join('')) ? res.copied : res.conflicts).push(name);
@@ -806,7 +815,8 @@ export function adopt(from, to, { merge = false, dry = false, snap = true } = {}
     return true;
   };
   if (dry) { work(false); return res; }
-  if (snap) try { res.snapshot = snapshot(); } catch (e) { res.snapshot = `snapshot failed: ${reason(e)}`; }
+  const snap = io.snapshot === undefined ? snapshot : io.snapshot;
+  if (snap) try { res.snapshot = snap(); } catch (e) { res.snapshot = `snapshot failed: ${reason(e)}`; }
   mkdirSync(to, { recursive: true, mode: 0o700 });
   const [a, b] = key(from) < key(to) ? [from, to] : [to, from];
   const r = withLock(a, () => withLock(b, () => work(true)));
