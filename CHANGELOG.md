@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.8.7 (2026-12-05)
+
 ## 1.8.6 (2026-12-05)
 
 A bug-fix release for the startup briefing and for search: the briefing names the last session that did real work, says what it left out, and keeps the shared lessons; search finds more word forms and fewer wrong ones; project folders with long names or on a case-sensitive disk are found.
