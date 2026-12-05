@@ -4608,5 +4608,82 @@ process.exit(s.code || 0);
   // Neighbour: the turn found (a small file between), both queued messages still frozen by its private prompt.
   ok(!leaks(go('qfound', '<private>my SSN is 123-45-6789</private> check my tax form', 600)), 'a found private turn still holds its queued message');
 }
+// archiveHandoff (1.9.0 H1c): over 16 KB, a closed, dated, hand-written section 14+ days old moves to handoff-archive.md word for word.
+{
+  const { archiveHandoff } = await import('../src/handoff-log.mjs');
+  // A profile path with two spaces and Cyrillic letters, as KIRE's own is (DD  STORE).
+  const store = join(home, 'DD  STORE Пользователь', 'memory');
+  const NOW = new Date(2026, 11, 5, 12, 0).getTime();   // 2026-12-05 12:00 local
+  const FM = '---\nname: handoff\ndescription: "The rolling handoff"\nmetadata:\n  node_type: memory\n  type: project\n  tier: hot\n---\n\n';
+  const AUTO = '## Last 10 exchanges\n\n<!-- auto:start -->\n_Written after every turn. Last: 2026-10-01 10:00._\n\n- 2026-10-01 10:00 asked a thing\n<!-- auto:end -->\n';
+  const CLOSED = '## Billing import (2026-11-15)\n\n- shipped the importer on 2026-11-14 and checked it\n- Привет: всё закрыто\n\n';   // 20 days before NOW
+  const BOX = '## Search rewrite (2026-11-10)\n\n- [x] index built\n- [ ] ship it\n\n';
+  const NEXT = '## Parser (2026-11-10)\n\nnext: wire the parser\n\n';
+  const NODATE = '## Ideas\n\nsome thoughts, nothing dated\n\n';
+  const RECENT = '## Mixed (2026-11-15)\n\nstarted 2026-11-15, updated 2026-12-01\n\n';
+  const fill = (n) => `## Filler\n\n${'plain filler line without dates\n'.repeat(n)}\n`;   // 32 bytes a line, no date, no open word
+  const doc = (...parts) => FM + '# Handoff\n\n' + parts.join('');
+  const crlf = (s) => s.replace(/\n/g, '\r\n');
+  const fresh = (name, text) => { const d = join(store, name); rmSync(d, { recursive: true, force: true }); mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'handoff.md'), text); return d; };
+  const read = (d, f) => (existsSync(join(d, f)) ? readFileSync(join(d, f), 'utf8') : null);
+  const LINE = 'moved from handoff.md on 2026-12-05\n\n';
+
+  // 20 KB, one closed section from 20 days ago: it moves, word for word, under the dated line; nothing else changes.
+  let d = fresh('a', doc(fill(700), CLOSED, AUTO));
+  const before = read(d, 'handoff.md');
+  ok(before.length > 20000, 'the fixture is 20 KB');
+  ok(archiveHandoff(d, { now: NOW }) === 1, 'one section moved');
+  ok(read(d, 'handoff.md') === before.replace(CLOSED, ''), 'handoff.md is the same file without that section');
+  ok(read(d, 'handoff-archive.md').includes(LINE + CLOSED), 'the archive holds it word for word under "moved from handoff.md on <date>"');
+
+  // Open work stays: an unchecked box, an open word.
+  d = fresh('b', doc(fill(700), BOX, NEXT, AUTO));
+  ok(archiveHandoff(d, { now: NOW }) === 0 && read(d, 'handoff.md') === doc(fill(700), BOX, NEXT, AUTO) && read(d, 'handoff-archive.md') === null, 'a section with "- [ ]" or "next:" stays, and no archive is made');
+
+  // Under 16 KB nothing moves.
+  d = fresh('c', doc(fill(300), CLOSED, AUTO));
+  ok(statSync(join(d, 'handoff.md')).size > 9000 && statSync(join(d, 'handoff.md')).size < 11000, 'the small fixture is 10 KB');
+  ok(archiveHandoff(d, { now: NOW }) === 0 && read(d, 'handoff.md').includes(CLOSED) && read(d, 'handoff-archive.md') === null, 'nothing moves when the file is 10 KB');
+
+  // No date, or one recent date among old ones: stays.
+  d = fresh('e', doc(fill(700), NODATE, RECENT, AUTO));
+  ok(archiveHandoff(d, { now: NOW }) === 0 && read(d, 'handoff.md').includes(NODATE) && read(d, 'handoff.md').includes(RECENT), 'a section naming no date stays; a section with one recent date stays');
+  // Exactly 14 days old moves, 13 days does not.
+  const D14 = '## Edge (2026-11-21)\n\ndone\n\n', D13 = '## Edge (2026-11-22)\n\ndone\n\n';
+  d = fresh('f', doc(fill(700), D14, D13, AUTO));
+  ok(archiveHandoff(d, { now: NOW }) === 1 && !read(d, 'handoff.md').includes(D14) && read(d, 'handoff.md').includes(D13), 'a date 14 days old counts as old; 13 days does not');
+
+  // The auto block is never moved, however old its dates.
+  d = fresh('g', doc(fill(700), AUTO));
+  ok(archiveHandoff(d, { now: NOW }) === 0 && read(d, 'handoff.md').includes('<!-- auto:start -->') && read(d, 'handoff-archive.md') === null, 'the auto block is never moved');
+
+  // Position does not decide: a recent block on top (new blocks go first) stays, an older one below it moves.
+  const TOP = '## START HERE (2026-12-04)\n\nthe newest block\n\n';
+  d = fresh('h', doc(TOP, fill(700), CLOSED, AUTO));
+  ok(archiveHandoff(d, { now: NOW }) === 1 && read(d, 'handoff.md').startsWith(FM + '# Handoff\n\n' + TOP) && !read(d, 'handoff.md').includes(CLOSED), 'a recent block at the top stays and an older one below it moves');
+
+  // A CRLF handoff.md from 1.8.8, with a BOM: archived the same.
+  d = fresh('i', '\uFEFF' + crlf(doc(fill(700), CLOSED, AUTO)));
+  ok(archiveHandoff(d, { now: NOW }) === 1 && read(d, 'handoff.md') === '\uFEFF' + crlf(doc(fill(700), AUTO)) && read(d, 'handoff-archive.md').includes(LINE + crlf(CLOSED)), 'a CRLF handoff.md with a BOM archives the same, bytes kept');
+
+  // A second run appends under a new dated line, and moves nothing twice.
+  d = fresh('j', doc(fill(700), CLOSED, AUTO));
+  archiveHandoff(d, { now: NOW });
+  const once = read(d, 'handoff-archive.md');
+  ok(archiveHandoff(d, { now: NOW }) === 0 && read(d, 'handoff-archive.md') === once, 'a run with nothing to move leaves the archive alone');
+  const CLOSED2 = '## Export (2026-11-01)\n\nall done\n\n';
+  writeFileSync(join(d, 'handoff.md'), read(d, 'handoff.md').replace(AUTO, CLOSED2 + AUTO));
+  ok(archiveHandoff(d, { now: NOW + 86400000 }) === 1, 'the next day a second section moves');
+  const twice = read(d, 'handoff-archive.md');
+  ok(twice.startsWith(once) && twice.endsWith('moved from handoff.md on 2026-12-06\n\n' + CLOSED2) && twice.split(CLOSED).length === 2, 'the second run appends under a new dated line; the first section is there once');
+
+  // The archive note: tier: archived, and no index line for it.
+  ok(/^---\n[\s\S]*\n {2}tier: archived\n---\n/.test(twice), 'the archive note carries tier: archived');
+  writeFileSync(join(d, 'MEMORY.md'), '# Memory\n\n');
+  const old = new Date(Date.now() - 3 * 86400000);
+  for (const f of ['handoff.md', 'handoff-archive.md']) utimesSync(join(d, f), old, old);
+  spawnSync(process.execPath, [TIER, '--tidy', d], { env, encoding: 'utf8' });
+  ok(!/handoff-archive/.test(read(d, 'MEMORY.md') ?? '') && !/handoff-archive/.test(read(d, 'MEMORY-archive.md') ?? ''), 'the archive note takes no index line');
+}
 rmSync(home, { recursive: true, force: true });
 console.log(`handoff-log: ${checks} checks passed`);

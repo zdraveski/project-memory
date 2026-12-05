@@ -224,7 +224,8 @@ function tier(dir, now, seen = null, { dry = false, pause = 0 } = {}) {
     // Nor one whose name holds a secret: the pointer links the real name, so it would reach MEMORY.md (named redacted here).
     if ((`- [x](${f})`.match(POINTER) || [])[1] !== f || redact(f) !== f) { odd.push(redact(f)); continue; }
     const facts = factsFor(dir, f);
-    if (!facts) continue;
+    // `tier: archived` (handoff-archive.md, 1.9.0): a note kept out of the index altogether, so it takes no index space.
+    if (!facts || facts.tier === 'archived') continue;
     // Filed by its age like any line, so a note written today is not hidden from the next session; the ceiling evicts it
     // like any other (a pin the archive would promote anyway, and the shared store's lessons are hot unless archived).
     place({ line: pointerLine(f, facts.desc || 'recovered: no description'), target: f, f: facts }, isHot(facts, now, shared) ? hot : cold);
@@ -396,7 +397,7 @@ async function save(input, dry) {
   // over the same store at once) must not also skip the nudge -- that was
   // the one Stop the nudge exists for.
   try {
-    const { handoff } = await import(new URL('./handoff-log.mjs', import.meta.url));
+    const { handoff, archiveHandoff } = await import(new URL('./handoff-log.mjs', import.meta.url));
     // Proof of life for the startup line (handoff-log's stalled()), once the
     // handoff has loaded: Stop output reaches nobody, so a hook that stopped
     // running was silence.
@@ -427,6 +428,8 @@ async function save(input, dry) {
     if (payload && !dry) ensureIndex(storeOf(payload));
     // The temp copies a killed Stop left here (store.mjs).
     if (payload) try { sweepTemps(storeOf(payload)); } catch {}
+    // Over 16 KB, the closed old sections of handoff.md go to handoff-archive.md (never blocks: a failure costs the move only).
+    if (payload && !dry) try { archiveHandoff(storeOf(payload)); } catch {}
     // And beside the projects: the capped logs' cuts (.stop-ran, .timing).
     try { sweepTemps(projectsRoot(), [basename(stopRan()), T.FILE]); } catch {}
     // Session files older than 7 days, in every project (sessions.mjs).
