@@ -1,6 +1,6 @@
 // Self-check for recall.mjs: the word splitter and the tests on a journal entry. Run: node recall.test.mjs
 import assert from 'node:assert';
-import { tame, words, has, count, termRe, changedFile, isHelper, inConversation, changers, whoChanged } from '../src/recall.mjs';
+import { tame, about, whole, cleanPath, words, has, count, termRe, changedFile, isHelper, inConversation, changers, whoChanged } from '../src/recall.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -94,6 +94,27 @@ for (const [q, text] of [['texture', 'the textbook'], ['textures', 'a textual no
   ok(!hits(text, q)[0][0], `${q} does not find "${text}"`);
 }
 ok(hits('a texture', 'texture')[0][0] && hits('two textures', 'texture')[0][0] && hits('the failure', 'failures')[0][0] && hits('two failures', 'failure')[0][0], 'the word and its ure/ures forms still match');
+// 1.8.8 (F14): a typed word that only looks inflected (embed, alias, speed, bias, atlas) finds its own plural, -ing and -ed forms
+for (const [q, text] of [['embed', 'embedding the font'], ['embed', 'two embeds'], ['embed', 'embedded it'], ['alias', 'the aliases file'], ['alias', 'aliased it'], ['speed', 'speeds it up'], ['speed', 'speeding'], ['bias', 'a biased sample'], ['bias', 'two biases'], ['atlas', 'the atlases'], ['embed', 'an embed'], ['speed', 'the speed']]) {
+  ok(hits(text, q)[0][0], `${q} finds "${text}"`);
+}
+ok(!hits('a embargo', 'embed')[0][0] && !hits('the specs', 'speed')[0][0] && !hits('a biathlon', 'bias')[0][0], 'and still no prefix match');
+// 1.8.8 (F24): a root of 4 letters or fewer cut from -ment(s) or -ation(s) is not a word start either
+for (const [q, text] of [['statement', 'fixed the status page'], ['statement', 'a static file'], ['formation', 'format the json'], ['formation', 'a formal spec'], ['operations', 'opera singer'], ['animation', 'animal names'], ['document', 'docusaurus site']]) {
+  ok(!hits(text, q)[0][0], `${q} does not find "${text}"`);
+}
+for (const [q, text] of [['statement', 'two statements'], ['statement', 'it stated so'], ['formation', 'the formation'], ['formation', 'a form'], ['document', 'the documents'], ['operations', 'an operation'], ['migration', 'we migrate it'], ['replacement', 'replace it']]) {
+  ok(hits(text, q)[0][0], `${q} finds "${text}"`);
+}
+// and the typed word keeps its own endings and its bare base word, as 1.8.7 found them
+for (const [q, text] of [['document', 'it is documented'], ['document', 'documenting it'], ['document', 'the documentation'], ['documents', 'documented it'], ['statement', 'the state file'], ['statements', 'the state'], ['argument', 'we argue'], ['argument', 'an argument']]) {
+  ok(hits(text, q)[0][0], `${q} finds "${text}"`);
+}
+// 1.8.8 (F25): a file path is printed through tame, like the request and the title
+const evil = cleanPath(whole('src/a\u001b]0;owned\u0007\u202eb.js', '/home/u/p'));
+const line = about({ s: 'abcd1234', lines: [{ kind: 'asked', rest: 'do it' }, { kind: 'file', rest: evil }] }, '/home/u/p');
+ok(!/[\u001b\u0007\u202e]/.test(line) && line.includes('src/a'), `about prints a path without ESC, BEL or bidi: ${JSON.stringify(line)}`);
+ok(about({ s: 'abcd1234', lines: [{ kind: 'file', rest: 'src/cart.js' }] }) === '[abcd1234]; files it changed: src/cart.js', 'a normal path prints as before');
 // 1.8.6 (B32): a contraction is its words, not a word and a fragment
 for (const q of ["isn't", 'isn’t', "didn't", "doesn't", "we've", "you're", "they'll", 'we’ve', 'you’re', 'they’ll']) {
   ok(words(`the webhook ${q} firing`).join(' ') === 'webhook fir', `${q} adds no search word`);
@@ -104,6 +125,33 @@ ok(words('支付').join(' ') === '支付' && words('支').join(' ') === '支', '
 ok(words('修复 payment 回调').join(' ') === '修复 payment 回调', 'a Latin word keeps its own');
 ok(words('ビルドが失敗した').length > 1 && words('ビルドが失敗した').includes('失敗'), 'Kana and Han split alike');
 ok(has('支付回调已修复：签名校验错了。', words('支付回调')[0]) && has('xx支付回调', words('回调')[0]), 'a pair is found as a substring');
+// 1.8.8 (R11): a plural or past whose 3-letter root is a stop word is not that word: notes is not "not"
+const hit = (hay, q) => hits(hay, q)[0][0];
+ok(!hit('this is not it', 'notes') && !hit('do not deploy', 'noted') && !hit('not not not', 'noting'), 'notes, noted, noting do not match the stop word not');
+ok(hit('my notes', 'notes') && hit('a note', 'notes') && hit('it was noted', 'notes') && hit('noting it', 'noted') && hit('the note', 'noting'), 'notes, noted, noting still find note, notes, noted, noting');
+ok(hit('a log', 'logs') && hit('a box', 'boxes') && hit('fix it', 'fixed') && !hit('login', 'logs'), 'other short roots still match their bare word and not longer words');
+// 1.8.8 (R29): a consonant + y word, its -ies/-ied forms and its -ying form find each other
+ok(hit('we tried the fix', 'try') && hit('it tries again', 'try') && hit('it flies', 'fly') && hit('he cried', 'cry') && hit('spies', 'spy') && hit('it dried', 'dry') && hit('trying', 'try'), 'a 3-letter y word finds its -ies and -ied forms');
+ok(hit('try again', 'tries') && hit('try again', 'tried') && hit('trying', 'tried') && hit('it will fly', 'flies') && hit('dry', 'dried'), 'tries and tried find try and trying');
+ok(hit('the reply', 'replying') && hit('replying to it', 'replies') && hit('replied', 'replying') && hit('copying it', 'copies') && hit('copying', 'copied') && hit('applying', 'applied') && hit('retrying', 'retries'), 'a root cut from -ying, -ies or -ied finds the y word and its -ying form');
+ok(!hit('a tree', 'try') && !hit('a trip', 'tries') && !hit('the trial', 'try') && !hit('country', 'try') && !hit('a fish', 'flies') && !hit('flyer', 'fly') && !hit('dryer', 'dry'), 'a short y word does not over-match');
+// R11: news is not the plural of new; the -ews plurals of longer words (views, crews) and other 3-letter plurals stay
+ok(!hit('a new build', 'news') && hit('the news feed', 'news') && hit('two views', 'view') && hit('the view', 'views') && hit('a crew', 'crews') && hit('the row', 'rows') && hit('a log', 'logs') && hit('news', 'new'), 'news does not find new; views, crews, rows, logs find their word');
+// skied is ski's past too: a 3-letter root cut from -ed also finds itself whole (skis, skiing were found; the ski was not)
+ok(hit('the ski lift', 'skied') && hit('skiing', 'skied') && hit('the sky', 'skies') && hit('try again', 'tried') && !hit('a trip', 'tried') && !hit('the tribe', 'tried'), 'skied finds ski; tried still finds try and no prefix');
+ok(hit('try', 'try') && hit('tries', 'tries') && hit('copy', 'copies') && hit('queries', 'querying') && hit('querying', 'queries'), 'the old y forms still match');
+// 1.8.8 (R28): a word ending in a silent e finds its -ing form
+// 1.8.8 (R28): the -ing word finds the base word too, when the cut leaves 2 letters: using is use, trying is try
+ok(hit('use node 22', 'using') && hit('we used it', 'using') && hit('try again', 'trying') && hit('it tried', 'trying') && hit('save it', 'saving') && hit('saved', 'saving'), 'using, trying and saving find use, try and save');
+ok(hit('using it', 'using') && hit('trying it', 'trying') && hit('it tries', 'trying') && hit('uses', 'using'), 'using and trying find themselves and their forms');
+ok(!hit('the user', 'using') && !hit('the usage', 'using') && !hit('a trip', 'trying') && !hit('the trial', 'trying') && !hit('us', 'using'), 'using and trying do not over-match');
+ok(!hit('a str', 'string') && hit('a string', 'string') && !hit('br', 'bring') && hit('bring it', 'bring') && !hit('k', 'king') && hit('the king', 'king'), 'string, bring and king are not cut to str, br and k');
+for (const [b, g] of [['update', 'updating'], ['change', 'changing'], ['create', 'creating'], ['delete', 'deleting'], ['write', 'writing'], ['save', 'saving'], ['use', 'using'], ['merge', 'merging'], ['parse', 'parsing'], ['cache', 'caching']]) {
+  ok(hit(`we are ${g} it`, b) && hit(`${g}s`, b), `${b} finds ${g}`);
+}
+ok(hit('updated the file', 'update') && hit('updates', 'update') && hit('used it', 'use') && hit('uses it', 'use') && hit('use it', 'use'), 'update and use still find their other forms');
+ok(!hit('the user', 'use') && !hit('a reuse', 'use') && !hit('using', 'user') && !hit('the usage', 'use'), 'use does not match user, reuse or usage');
+ok(hit('a free tree', 'free') && hit('the store', 'store') && hit('storing it', 'store'), 'a word ending in ee and a plain e word are matched as before; store finds storing');
 
 // 1.8.6 (B31, B32) end to end: the prompt pointer's look-up finds the entry for an unspaced Chinese prompt and for a contraction
 const { mkdirSync, writeFileSync } = await import('node:fs');

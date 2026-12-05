@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import assert from 'node:assert';
 import { tempDir, tempHome, fastest } from './harness.mjs';
 import { structure, stale, health, clashes, linksOf, audit } from '../src/notes-health.mjs';
-import { BUDGET, local, foldCase } from '../src/store.mjs';
+import { BUDGET, local, foldCase, sharedStore } from '../src/store.mjs';
 import { redact } from '../src/secrets.mjs';
 
 let checks = 0;
@@ -134,6 +134,13 @@ ok(codes(store([A, B], { files: { 'handoff.md': 'no front matter here', 'journal
   ok(f.map((x) => x.code).join() === 'N08' && f[0].text === 'alpha.md resolves deadbeef, which no recorded error has: fix the id, or remove the line', `N08 (got ${JSON.stringify(f)})`);
   ok(codes(d, { errorIds: new Set(['cafecafe', 'deadbeef']) }) === '', 'known ids give none; a Set is read too');
 }
+// N03 reads descriptions by their words: two with no letter or digit have none to share
+{
+  const d = store([['alpha', '!!!', '', 'feedback'], ['beta', '???', '', 'feedback']]);
+  ok(!codes(d).includes('N03'), 'N03: two descriptions with no letter or digit are not the same description');
+  const e = store([['alpha', 'Check the build output first', '', 'feedback'], ['beta', 'Check the build output first', '', 'feedback']]);
+  ok(codes(e).includes('N03'), 'N03: two equal descriptions still are');
+}
 // N09: feedback notes that can never fire: one line with the count, names under all
 {
   const d = store([['alpha', 'Be careful always', '', 'feedback'], ['beta', 'Quarterly numbers for the second unrelated subject', '', 'feedback'], ['gamma', 'Check src/store.mjs first', '', 'feedback'], ['delta', 'Never push on red', '', 'feedback'], ['eps', 'Be polite to the user', 'applies_to: [docs/]\n', 'feedback'], ['zeta', 'Be kind in all work', 'enforce:\n  on: git push\n  has: [force]\n', 'feedback']]);
@@ -142,6 +149,16 @@ ok(codes(store([A, B], { files: { 'handoff.md': 'no front matter here', 'journal
   ok(structure(d, { all: true })[0].text.endsWith('Add applies_to: or applies_when: (alpha.md, beta.md)'), 'N09 names them under all');
   ok(structure(store([['alpha', 'Be careful always', '', 'feedback']]))[0].text.startsWith('1 feedback note can never'), 'N09 for one note');
   ok(codes(store([['alpha', 'Be careful always', '', 'project']])) === '', 'a project note is no lesson');
+}
+// N09 in the shared store: a shared lesson never matches a path (matchPath), so applies_to does not make it fire; applies_when or a command word does
+{
+  const mk = (d, notes) => { rmSync(d, { recursive: true, force: true }); mkdirSync(d, { recursive: true }); for (const [name, desc, extra = ''] of notes) writeFileSync(join(d, `${name}.md`), `---\nname: ${name}\ndescription: ${desc}\ntype: feedback\n${extra}---\n\nbody\n`); writeFileSync(join(d, 'MEMORY.md'), notes.map(([name, desc]) => `- [${name}](${name}.md) — ${desc}`).join('\n') + '\n'); return d; };
+  const sh = mk(sharedStore(), [['alpha', 'Be polite to the user', 'applies_to: [docs/]\n'], ['beta', 'Be kind in all work', 'applies_when: [push]\n'], ['gamma', 'Never push on red']]);
+  const f = one(sh, 'N09', { all: true });
+  ok(f.length === 1 && f[0].text.startsWith('1 feedback note can never fire:') && f[0].text.endsWith('(alpha.md)'), `shared: only the applies_to-only note is listed (got ${JSON.stringify(f)})`);
+  ok(!f[0].text.includes('applies_to') && f[0].text.includes('Add applies_when:'), `shared hint names only applies_when (got ${f[0].text})`);
+  const p = one(mk(join(base, 'proj-n09'), [['eps', 'Be polite to the user', 'applies_to: [docs/]\n'], ['alpha', 'Be careful always']]), 'N09', { all: true });
+  ok(p.length === 1 && p[0].text.endsWith('Add applies_to: or applies_when: (alpha.md)') && p[0].text.includes('no applies_to, no applies_when,'), `project: applies_to still counts, hint unchanged (got ${JSON.stringify(p)})`);
 }
 // N10: a lesson the scan hides, or the counters retire
 {
@@ -248,9 +265,11 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   calls.length = 0;
   stale(p, join(base, 'norepo'), { run, now });
   ok(calls[0].args.slice(3).join(' ') === `--since=@${Math.floor((now - 100 * DAY) / 1000)} --name-only --format=@@%ct -- :(icase)x/y.js :(icase)src/ :(icase)src/*.mjs :(icase)*foo.js`, `the date is the oldest of the notes; the paths are narrowed (got ${calls[0].args.join(' ')})`);
-  utimesSync(join(d, 'alpha.md'), day(3), day(3));
-  stale(d, join(base, 'norepo'), { run });
-  ok(calls.length === 2 && Math.abs(Number(calls[1].args[3].slice(9)) * 1000 - (Date.now() - 3 * DAY)) < 2000, 'the date is the oldest note\'s mtime');
+  // The same `now` for the note's time and the check, so the second is exact (a Date.now() read later than the check's own, as here up
+  // to 1.8.7, held to 2 s: a slow runner could pass that).
+  utimesSync(join(d, 'alpha.md'), before(3), before(3));
+  stale(d, join(base, 'norepo'), { run, now });
+  ok(calls.length === 2 && calls[1].args[3] === `--since=@${Math.floor((now - 3 * DAY) / 1000)}`, `the date is the oldest note's mtime (got ${calls[1]?.args[3]})`);
   const skip = (e, repoArg = join(base, 'norepo')) => stale(d, repoArg, { run: () => { throw e; } });
   ok(JSON.stringify(skip(Object.assign(new Error('x'), { code: 'ENOENT' }))) === '[{"code":"S00","level":"note","text":"stale check skipped: git was not found"}]', 'ENOENT: git was not found');
   ok(skip(Object.assign(new Error('x'), { code: 'ETIMEDOUT' }))[0].text === 'stale check skipped: git took more than 5 seconds', 'ETIMEDOUT: the timeout');

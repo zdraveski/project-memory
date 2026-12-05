@@ -2,7 +2,7 @@
 // line, and that the briefing stays within BRIEF. The other briefing lines are held by handoff-log.test.mjs. Run: node briefing.test.mjs
 import { mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, readdirSync, statSync, rmSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import assert from 'node:assert';
 import { tempHome, tempDir, storeFor } from './harness.mjs';
 
@@ -292,6 +292,73 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   const shown = (out.match(/\*\*asked\*\*/g) ?? []).length;
   ok(out.includes('LAST-SHARED') && out.length <= 9500 && shown >= 1 && shown < 10 && out.includes('request number 9') && !out.includes('request number 0'), `the oldest go first and the lessons stay (shown ${shown}, len ${out.length})`);
   ok(out.includes(`${10 - shown} earlier exchanges left out`) && out.includes('search --conversation aaaaaaaa'), `it says how many it left out (got ${JSON.stringify(out.slice(0, 400))})`);
+  env(undefined);
+}
+
+// F10 (1.8.8): after a compaction the oldest exchanges go until the DEFUSED briefing fits: the shared index grows when its
+// "<" become "&lt;", and it was measured before. The lessons at its end stay whenever an exchange is shown.
+{
+  const p = project();
+  env('0');
+  const sh = sharedStore(); mkdirSync(sh, { recursive: true });
+  writeFileSync(join(sh, 'MEMORY.md'), Array.from({ length: 12 }, (_, i) => `- [Lesson ${i}](lesson-${i}.md) — wrap with <b> <i> <code> <div> <span> <em> <ul> <li> <p> <a> tags ${i}`).join('\n') + '\n- [LAST-SHARED](last.md) — the final shared lesson\n');
+  const stamp = (m) => new Date(Date.now() - 3600e3 + m * 60000).toLocaleString('sv-SE').slice(0, 16);
+  let bad = 0, seen = 0;
+  for (let k = 0; k < 40; k++) {
+    const entries = Array.from({ length: 8 }, (_, i) => `- **asked** ${stamp(i)} [aaaaaaaa]: ${`request ${i} `.repeat(30)}\n  **did:** ${'x'.repeat(700 + k * 10)}`);
+    writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${entries.join('\n')}\n<!-- auto:end -->\n`);
+    const out = await start(p, 'compact');
+    const shown = (out.match(/\*\*asked\*\*/g) ?? []).length;
+    if (shown) seen++;
+    if ((shown && !out.includes('LAST-SHARED')) || out.length > 9500) bad++;
+  }
+  ok(seen > 0 && bad === 0, `a compaction keeps the last shared lesson and the limit whenever an exchange is shown (bad ${bad} of 40, with exchanges ${seen})`);
+  // No compaction, a short briefing: nothing is left out.
+  writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n- **asked** ${stamp(1)} [aaaaaaaa]: small ask\n  **did:** small answer\n<!-- auto:end -->\n`);
+  const small = await start(p, 'compact');
+  ok(small.includes('small ask') && small.includes('LAST-SHARED') && !small.includes('left out'), 'a briefing that fits is unchanged: no exchange left out');
+  env(undefined);
+}
+
+// F20 (1.8.8): after a compaction, a conversation with no exchange of its own still hears who else is working here, and never
+// has its own private or forgotten exchanges printed back.
+{
+  const p = project();
+  env('0');
+  mkdirSync(sessionsOf(p.dir), { recursive: true });
+  const now = new Date().toISOString();
+  writeFileSync(join(sessionsOf(p.dir), 'dddddddd'), sessionLine('asked', 'refactor the auth module', '', now) + sessionLine('file', `${p.cwd}/src/auth.js`, '', now));
+  const re = /Another session is working[^\n]*dddddddd/;
+  ok(re.test(await start(p, 'startup', undefined, 'eeeeeeee-1')), 'startup names the other session (baseline)');
+  ok(re.test(await start(p, 'compact', undefined, 'eeeeeeee-1')), 'a compaction with no handoff entry of its own still names the other session');
+  const q = project();
+  const at = (m) => new Date(Date.now() - 3600e3 + m * 60000).toLocaleString('sv-SE').slice(0, 16);
+  const e = (s, i, w) => `- **asked** ${at(i)} [${s}]: ${w} ask ${i}\n  **did:** ${w} answer ${i}`;
+  writeFileSync(join(q.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${[e('aaaaaaaa', 0, 'SECRETA'), e('aaaaaaaa', 1, 'FORGOTTENA'), e('aaaaaaaa', 2, 'VISIBLEA'), e('bbbbbbbb', 3, 'OTHERB')].join('\n')}\n<!-- auto:end -->\n`);
+  mkdirSync(join(q.dir, 'journal'), { recursive: true });
+  writeFileSync(join(q.dir, 'journal', '.forgotten'), `k-1\taaaaaaaa-1\t${at(1)}\n`);
+  const shown = await start(q, 'compact');
+  ok(shown.includes('VISIBLEA') && !shown.includes('OTHERB') && !shown.includes('FORGOTTENA') && shown.includes('SECRETA'), `a forgotten exchange of its own is not printed back, the rest are (got ${shown})`);
+  const { hushed } = await import('../src/privacy.mjs');
+  hushed(q.dir, 'aaaaaaaa', true);
+  const priv = await start(q, 'compact');
+  ok(!/SECRETA|FORGOTTENA|VISIBLEA/.test(priv), `a conversation marked private has none of its exchanges printed back (got ${priv})`);
+  env(undefined);
+}
+
+// F25 (1.8.8): a session working now (its turn open) has its changed files printed through tame, as its ask and title are.
+{
+  const p = project();
+  env('0');
+  mkdirSync(sessionsOf(p.dir), { recursive: true });
+  // The folder spelt as near() folds it (lower case on Windows and macOS, as given on Linux), so every OS prints the path relative.
+  const { cleanPath } = await import('../src/recall.mjs');
+  const now = new Date().toISOString(), evil = `${cleanPath(p.cwd)}/src/a\u001b]0;owned\u0007\u202eb.js`;
+  writeFileSync(join(dirname(p.dir), 'ffffffff-1.jsonl'), JSON.stringify({ type: 'user', timestamp: now, message: { role: 'user', content: 'work on it' } }) + '\n');
+  writeFileSync(join(sessionsOf(p.dir), 'ffffffff'), sessionLine('asked', 'work on it', '', now) + sessionLine('title', 'the\u001b[2J title', '', now) + sessionLine('file', evil, '', now));
+  const out = await start(p, 'startup');
+  const line = out.split('\n').find((l) => l.includes('[ffffffff]')) ?? '';
+  ok(line.includes('files it changed: src/a') && !/[\u001b\u0007\u202e]/.test(line), `a working session's file prints without ESC, BEL or bidi (got ${JSON.stringify(line)})`);
   env(undefined);
 }
 

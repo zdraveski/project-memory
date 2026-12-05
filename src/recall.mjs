@@ -33,7 +33,8 @@ export const verRe = (t) => new RegExp(`(?<![\\p{L}\\p{N}.])v?${t.replaceAll('.'
 // and logging but not login, and "planned" finds plan but not planet. A 3-letter root needs a vowel and one of s, es, ed, ing, ies, ied.
 // A root from ies or ied also finds the y word (queries: query). A cut of ly leaves 5 letters or more (supply is not "supp"); ure may leave 4 (failure: fail), and
 // such a root is its forms (fail, failed, failing, failure, failures) like the others, not a word start: feature is not feather.
-// A final y or e is dropped only when an ending was cut, so "ready" is not "read". "-us" and "-is" words (status) keep their s.
+// A final y or e is dropped only when an ending was cut, so "ready" is not "read". "-us" and "-is" words (status) keep their s,
+// and so does a 4-letter -ews word: news is not new (views, crews stay plurals; dews, pews, sews lose their word, rare here).
 const EN_SUF = ['ational', 'ations', 'ation', 'ments', 'ment', 'ingly', 'ings', 'ing', 'edly', 'ies', 'ied', 'ures', 'ure', 'ed', 'es', 's', 'ly'];
 // Macedonian: articles, plurals and common verb endings; the stem stays 3 letters or more.
 const MK_SUF = ['ињата', 'ијата', 'ување', 'увања', 'ите', 'ата', 'ото', 'ета', 'ови', 'еви', 'ања', 'ање', 'вме', 'вте', 'ше', 'ме', 'те', 'та', 'то', 'от', 'ов', 'ва', 'во', 'ве', 'он', 'на', 'но', 'не', 'ат', 'ам', 'аш', 'и', 'а', 'е', 'о', 'у'];
@@ -43,14 +44,16 @@ function cutEn(t) {
   let x = t, cut = '', drop = '';
   for (const f of EN_SUF) {
     const n = x.length - f.length;
-    if (x.endsWith(f) && (n >= (f === 'ly' ? 5 : 4) || n === 3 && ['s', 'es', 'ed', 'ing', 'ies', 'ied'].includes(f) && /[aeiou]/.test(x.slice(0, 3))) && !(f === 's' && /(ss|us|is)$/.test(x))) { x = x.slice(0, -f.length); cut = f; break; }
+    if (x.endsWith(f) && (n >= (f === 'ly' ? 5 : 4) || n === 3 && ['s', 'es', 'ed', 'ing', 'ies', 'ied'].includes(f) && /[aeiou]/.test(x.slice(0, 3))) && !(f === 's' && /(ss|us|is)$|^.ews$/.test(x))) { x = x.slice(0, -f.length); cut = f; break; }
   }
   if (DOUBLED.has(cut) && x.length >= 4 && /([b-df-hj-np-tv-z])\1$/.test(x) && !/(ll|ss|zz|ff)$/.test(x)) x = x.slice(0, -1);
   else if (cut && x.length > 4 && /[^aeiou][ye]$/.test(x)) { drop = x.at(-1); x = x.slice(0, -1); }
   return [x, cut, drop];
 }
+// A short -ing word whose cut leaves 2 letters is its base word: using is use, trying is try (string, bring, king stay as they are).
+const rebase = (w) => (/^[aeiou][^aeiouy]ing$/.test(w) ? `${w.slice(0, 2)}e` : /^[^aeiou]{2}ying$/.test(w) ? `${w.slice(0, 2)}y` : '');
 function stem(t) {
-  if (/^[a-z]+$/.test(t)) return cutEn(t)[0];
+  if (/^[a-z]+$/.test(t)) return rebase(t) || cutEn(t)[0];
   if (/^[Ѐ-ӿ]+$/.test(t)) for (const f of MK_SUF) if (t.endsWith(f) && t.length - f.length >= 3) return t.slice(0, -f.length);
   return t;
 }
@@ -73,27 +76,46 @@ const CJK = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]$/u, NC = '(?![\\p{sc
 export const alone = (t) => new RegExp(`(?<!${NC}[\\p{L}\\p{M}\\p{N}])${t}(?!${NC}[\\p{L}\\p{M}\\p{N}])`, 'gu');
 // Chinese and Japanese have no spaces round a word, so a two-character one is looked for as a substring.
 export const plain = (t) => t.length > 2 || /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]+$/u.test(t);
+// A word ending in a consonant and a silent e also finds its -ing form: update, updating; use, using (not user).
+const eing = (t) => (/^[a-z]+[^aeiouy]e$/.test(t) ? `|${t.slice(0, -1)}ings?` : '');
 // A cut stem counts only at the start of a word: "stor" finds "store" and "storage", not "history" (`cut`: the term was shortened).
 // A short English root (see stem()) is a whole word with its endings instead; `w` is the word as typed.
 export const starts = (t, w = t) => {
   const [r, f, d] = /^[a-z]+$/.test(w) ? cutEn(w) : [], B = `(?<!${NC}[\\p{L}\\p{N}])`;
+  const rb = /^[a-z]+$/.test(w) ? rebase(w) : '';
+  if (rb) {   // using: use, used, uses, using; trying: try, tries, tried, trying (not user, usage, trip)
+    const s = rb.slice(0, -1);
+    return new RegExp(`${B}(?:${rb.endsWith('e') ? `${rb}[sd]?|${s}ings?` : `${rb}(?:ings?)?|${s}(?:ies|ied)`})(?!${NC}[\\p{L}\\p{N}])`, 'gu');
+  }
   const ure = f === 'ure' || f === 'ures';   // a 4-letter root cut from -ure(s) is a root of its forms too: feature is not feather
-  if (!r || r.length > 4 || !(f ? INFL.has(f) || ure : r.length === 3)) {
-    // An uncut consonant + y word also finds its plural and past: library, libraries; story, stories (not store).
-    const y = !f && /[^aeiou]y$/.test(t) ? `|${t.slice(0, -1)}i(?:es|ed)` : '';
-    return new RegExp(`${B}(?:${t}${y})`, 'gu');
+  const nom = f === 'ment' || f === 'ments' || f === 'ation' || f === 'ations';   // and from -ment(s), -ation(s): statement is not status
+  // An uncut consonant + y word also finds its plural and past: library, libraries; story, stories (not store); try, tries, tried.
+  const y = !f && /[^aeiou]y$/.test(t) ? `|${t.slice(0, -1)}i(?:es|ed)` : '';
+  if (!r || r.length > 4 || !(f ? INFL.has(f) || ure || nom : r.length === 3)) {
+    return new RegExp(`${B}(?:${t}${y}${f ? '' : eing(t)})`, 'gu');
   }
   const l = r.at(-1), o = [`e?(?:s|es|d|ed|ing|ings|ies|ied|${l}ed|${l}ing|${l}ings)`];
   if (ure) o.push('ures?');
-  if (f === 'ies' || f === 'ied') o.push('y');   // queries: query
-  if (!d && !(f === 'ed' && r.endsWith('e'))) o.push(['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
-  return new RegExp(`${B}(?:${w}|${r}(?:${o.join('|')}))(?!${NC}[\\p{L}\\p{N}])`, 'gu');
+  if (nom) o.push(f.startsWith('ment') ? `${d}ments?` : 'ations?|at(?:e|es|ed|ing)');   // migration: migrate, migrated
+  if (f === 'ies' || f === 'ied' || d === 'y') o.push('y(?:ing)?');   // queries: query, querying; replying: reply
+  // tries, tried (cut to tri by es/ed) are try, not tri: the y word, its -ying form, and no bare root after -es (skies is sky).
+  // After -ed the bare root is a whole word too: skied is ski's past (tri, cri, dri are no words to hit).
+  const iy = (f === 'es' || f === 'ed') && r.length === 3 && /[^aeiou]i$/.test(r) && f;
+  // The bare root of a plural or past is not a hit when it is a stop word: notes, noted find note, not "not" (ones has no "one" either).
+  const stop = f !== '' && STOP.has(r);
+  if (!d && iy !== 'es' && !(f === 'ed' && r.endsWith('e')) && !(stop && r.endsWith('e'))) o.push(stop ? 'e' : ['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
+  if (nom && f.startsWith('ment')) o.push(d || 'e');   // and its bare base word: statement is state, argument is argue
+  // A word that only looks inflected (embed, alias, speed, bias) also has its own forms: embeds, embedding, embedded.
+  // A -ment or -ation word has its endings too: document, documented, documenting, documentation.
+  const own = f === 's' || f === 'es' || f === 'ed' ? `${w}(?:e?(?:s|es|d|ed|ing|ings)|${w.at(-1)}ed|${w.at(-1)}ing)?`
+    : nom ? `${f.endsWith('s') ? w.slice(0, -1) : w}(?:s|ed|ing|ation|ations)?` : w;
+  return new RegExp(`${B}(?:${own}${y}${f ? '' : eing(t)}${iy ? `|${r.slice(0, -1)}y(?:ing)?` : ''}|${r}(?:${o.join('|')}))(?!${NC}[\\p{L}\\p{N}])`, 'gu');
 };
 // A term is matched as word forms when it was cut, is a 3-letter English word, or ends in a consonant and y (library: libraries).
 export const forms = (t, cut) => (cut || /^[a-z]{3}$/.test(t) || /^[a-z]*[^aeiou]y$/.test(t)) && plain(t);
 // The one rule of where a term hits a text: has(), count() and search's highlight all use it, so a term that scores shows its stretch.
 // A plain term is literal text: words() keeps only letters, marks and digits.
-export const termRe = (t, cut) => (isVer(t) ? verRe(t) : forms(t, cut) ? starts(t, cut || t) : plain(t) ? new RegExp(t, 'gu') : alone(t));
+export const termRe = (t, cut) => (isVer(t) ? verRe(t) : forms(t, cut) ? starts(t, cut || t) : plain(t) ? new RegExp(`${t}${cut ? '' : eing(t)}`, 'gu') : alone(t));
 // NFC as words() reads the query; a version is matched as written.
 const nfc = (hay, t) => (isVer(t) ? hay : hay.normalize('NFC'));
 export const count = (hay, t, cut) => (nfc(hay, t).match(termRe(t, cut)) ?? []).length;
@@ -110,6 +132,8 @@ export const changedFile = (e, path) => {
 };
 // A request is the user's text, and clip keeps ESC, BEL and the bidi overrides: each prints as U+FFFD (tab and newline stay).
 export const tame = (t) => t.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '\uFFFD');
+// A path as a session line holds it: tame, and a tab or a line break is U+FFFD too, so one path is one line (it is the key, kept whole).
+const pathKey = (f) => tame(cleanPath(f)).replace(/[\t\n\u2028\u2029]/g, '\uFFFD');
 export const isHelper = (e) => e.key.startsWith('subagent-');
 // The session id is the end of `t`; an entry with no `t` has only its 8-character tag. With neither, it is in no conversation.
 export const inConversation = (e, tag) => {
@@ -160,7 +184,7 @@ export function doing(lines) {
 // One line about a live session, for the briefing and `status`: its title, request and newest files.
 export const about = ({ s, lines }, cwd = '') => {
   const { ask, title, files } = doing(lines);
-  return `[${s}]${title ? ` "${title}"` : ''}${ask ? `, on: "${ask}"` : ''}${files.length ? `; files it changed: ${files.slice(0, 3).map((f) => near(f, cwd)).join(', ')}` : ''}`;
+  return `[${s}]${title ? ` "${title}"` : ''}${ask ? `, on: "${ask}"` : ''}${files.length ? `; files it changed: ${files.slice(0, 3).map((f) => tame(near(f, cwd))).join(', ')}` : ''}`;
 };
 // At a change: another live session changed `key` within ACTIVE, and this one (`mine`, its lines) was not warned of it since.
 // { say, saw }: the warning ('' for none) and the tags to write `saw` lines for. Never blocks: it comes with the change's result.
@@ -181,7 +205,7 @@ export function newOthers(store, me, mine, cwd = '', now = Date.now()) {
   for (const o of others(store, me, now)) {
     if (mine.some((l) => l.kind === 'saw' && l.rest === o.s && l.at >= o.since)) continue;
     const { ask, title, files } = doing(o.lines), both = files.filter((f) => own.has(f));
-    out.push(`project-memory: another session [${o.s}]${title ? ` ("${title}")` : ''} is working in this project since ${hhmm(o.since)}${ask ? ` on: "${ask}"` : ''}.${files.length ? ` Files it changed: ${files.slice(0, 3).map((f) => near(f, cwd)).join(', ')}` : ''}${both.length ? `. This session changed ${both.slice(0, 3).map((f) => near(f, cwd)).join(', ')} too.` : ''}`);
+    out.push(`project-memory: another session [${o.s}]${title ? ` ("${title}")` : ''} is working in this project since ${hhmm(o.since)}${ask ? ` on: "${ask}"` : ''}.${files.length ? ` Files it changed: ${files.slice(0, 3).map((f) => tame(near(f, cwd))).join(', ')}` : ''}${both.length ? `. This session changed ${both.slice(0, 3).map((f) => tame(near(f, cwd))).join(', ')} too.` : ''}`);
     saw.push(o.s);
   }
   return { say: out.length ? fit(out.join('\n')) : '', saw };
@@ -270,7 +294,7 @@ export async function onChange(input, { deadline = performance.now() + DEADLINE,
   // One try each, as the git-rule hook: the hook has 5 s, and a list that will not read is private (privacy.mjs).
   const { why, store } = gate(input, s, 1);
   if (why) return none;
-  const cwd = typeof input.cwd === 'string' ? input.cwd.replaceAll('\\', '/') : '', file = whole(given, cwd), key = cleanPath(file), root = cleanPath(projectsRoot());
+  const cwd = typeof input.cwd === 'string' ? input.cwd.replaceAll('\\', '/') : '', file = whole(given, cwd), key = pathKey(file), root = cleanPath(projectsRoot());
   // The plugin's own data: the stores, handoff.md, the projects root.
   if (key === root || key.startsWith(`${root}/`)) return none;
   const by = typeof input.agent_id === 'string' ? input.agent_id.replace(/[^\w-]/g, '').slice(0, 64) : '';

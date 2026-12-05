@@ -11,7 +11,7 @@ import { fit } from './text.mjs';
 import { notesOf, hits, familyOf } from './enforce.mjs';
 import { own, userText } from './transcript.mjs';
 import { cleanPath, whole, BLOCK_MAX } from './recall.mjs';
-import { targetOf, errorLine, NOT_FAILURE, readMistakes, claimed, cochangeFor } from './mistakes.mjs';
+import { targetOf, errorOf, NOT_FAILURE, readMistakes, claimed, cochangeFor } from './mistakes.mjs';
 import { lessonsOn } from './switches.mjs';
 import * as T from './transcript.mjs';
 
@@ -257,8 +257,7 @@ async function wentThrough(path, target, side) {
 // L2, the stuck streak: PostToolUseFailure for Bash and PowerShell. Appends a `fail` line (hashes only) and, on the second failure of one
 // target in this turn by one writer, with no `stuck` line of its in this context, tells Claude once to read the whole error and change one
 // thing, with the fix `.mistakes.json` holds for that error (2 or more conversations) or the line of a lesson that resolves it.
-// shortcut: the error id is made from the full error text here and from the journal's last 300 characters there; they match when the
-// last error marker line sits in that tail, which is nearly always. Returns { say }; '' for none. Never throws.
+// The error id is made by mistakes.mjs's errorOf here and for the journal, from the same squeezed last 300 characters. Returns { say }; '' for none. Never throws.
 export async function onFailure(input, { now = Date.now() } = {}) {
   const none = { say: '' };
   try {
@@ -270,7 +269,7 @@ export async function onFailure(input, { now = Date.now() } = {}) {
     if (why) return none;
     const at = join(sessionsOf(store), s), lines = readSession(at);
     if (!lines || lines.findLast((l) => l.kind === 'asked' || l.kind === 'quiet')?.kind === 'quiet') return none;
-    const by = typeof input.agent_id === 'string' ? input.agent_id.replace(/[^\w-]/g, '').slice(0, 64) : '', th = keyed(target, 8), eh = errorLine(error);
+    const by = typeof input.agent_id === 'string' ? input.agent_id.replace(/[^\w-]/g, '').slice(0, 64) : '', th = keyed(target, 8), eh = errorOf(error);
     mkdirSync(dirname(at), { recursive: true, mode: 0o700 });
     appendFileSync(at, sessionLine('fail', `${th} ${eh ? keyed(eh, 8) : '-'}`, by, new Date(now).toISOString()), { mode: 0o600 });
     const cur = lines.slice(lines.findLastIndex((l) => l.kind === 'compact') + 1), turn = cur.slice(cur.findLastIndex((l) => l.kind === 'asked' || l.kind === 'quiet') + 1);
@@ -376,10 +375,10 @@ const COUNT = { f: 'followed', b: 'broken', n: 'na', u: 'unknown' };
 const fresh = (rev) => ({ rev, shown: 0, followed: 0, broken: 0, na: 0, unknown: 0, sessions: [], last: '', retired: '', told: false });
 const lose = (c) => { const n = c.shown - c.na; if (n > 0 && (c.broken >= 3 || wilson(c.broken, n)[0] >= 0.25)) c.retired = `broken ${c.broken} of ${n}`; };
 function judge(on, turn, cwd, rule) {
-  const i = on.indexOf(':'), kind = on.slice(0, i), arg = on.slice(i + 1), ran = (turn.ran ?? []).map((c) => c.split(' → failed: ')[0]), changed = (turn.changed ?? []).map((p) => relPath(p, cwd));
+  const i = on.indexOf(':'), kind = on.slice(0, i), arg = on.slice(i + 1), ran = (turn.ran ?? []).map((c) => c.split(' → failed: ')[0]), tool = (k) => turn.tools?.[k] ?? '', changed = (turn.changed ?? []).map((p) => relPath(p, cwd));
   if (kind === 'pair') return changed.includes(foldCase(arg)) ? 'f' : 'u';
-  if (kind === 'edit' ? !changed.includes(arg) : !ran.some((c) => familyOf(c).includes(arg))) return 'n';
-  const seen = rule ? ran.map((c) => hits(rule, c)) : [];
+  if (kind === 'edit' ? !changed.includes(arg) : !ran.some((c, k) => familyOf(c, tool(k)).includes(arg))) return 'n';
+  const seen = rule ? ran.map((c, k) => hits(rule, c, tool(k))) : [];
   return seen.some((h) => h.hit) ? 'b' : seen.some((h) => h.on) ? 'f' : 'u';
 }
 // L6 and L9, the Stop's one piece of feedback: the claim check first, the co-change check only when it said nothing. Each writes its session

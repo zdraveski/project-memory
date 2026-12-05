@@ -243,9 +243,10 @@ const taskLine = (path) => {
 };
 // 1.6.0 headline 1b: the files a helper changed, from every turn of its own conversation file, read as a turn's Changed is; newest last.
 // shortcut: its last 32 MB only, and a tail that cuts off its task prompt loses the edits before the next one; upgrade if a helper's file grows past it.
+// starts: when each of its tasks came, the first and every resume's (a message sent to it later, in its own file too), oldest first.
 const helperFiles = (path) => {
-  const all = turns(readTail(path, 32_000_000).text, { sidechain: true }).opened.flatMap((t) => t.changed);
-  return all.filter((f, i) => all.lastIndexOf(f) === i);
+  const opened = turns(readTail(path, 32_000_000).text, { sidechain: true }).opened, all = opened.flatMap((t) => t.changed);
+  return { changed: all.filter((f, i) => all.lastIndexOf(f) === i), starts: opened.map((t) => t.ms).filter(Number.isFinite) };
 };
 // 1.8.3 G38: what a helper last said, for one killed before it sent a handback: its newest text, its own records only.
 const lastText = (path) => {
@@ -263,20 +264,32 @@ export function subagent(input, { held = false, at: when } = {}) {
     // 1.6.0 headline 6: the recall helper's report is made of journal text; saving it would double every hit. Plugin agents are
     // `project-memory:recall` (Claude Code docs, hooks reference); the bare name too, should a version drop the prefix.
     if (/^(project-memory:)?recall$/.test(type)) return false;
-    let report = '', ask = '', start = NaN, changed = [];
-    if (typeof ap === 'string') { try { report = handback(ap); } catch { if (held) return null; } try { ({ ask, ms: start } = taskLine(ap)); } catch {} try { changed = helperFiles(ap); } catch {} }
+    let report = '', ask = '', start = NaN, changed = [], starts = [];
+    if (typeof ap === 'string') { try { report = handback(ap); } catch { if (held) return null; } try { ({ ask, ms: start } = taskLine(ap)); } catch {} try { ({ changed, starts } = helperFiles(ap)); } catch {} }
     if (!report.trim() && typeof input.last_assistant_message === 'string') report = input.last_assistant_message;
     if (!report.trim() && typeof ap === 'string') { try { report = lastText(ap); } catch { if (held) return null; } }
     if (!report.trim()) return false;
     const dir = storeOf(input), s = tag(basename(tp, '.jsonl'));
     if (!existsSync(dir)) { if (!inProjects(tp)) return false; mkdirSync(dir, { recursive: true, mode: 0o700 }); }
-    let t = null, hush = false;
+    let hush = false, lost = false;
     // Read before the lock; a tail that cuts the prompt off (a long private turn) gets the look back, as latest() does.
     // The turn that counts is the one open when the agent started (its first record's time), else the open one; a <private-session>
-    // typed anywhere in the tail hushes it. A start older than the tail's first turn gets the look back too (`cut`), so a private prompt
-    // scrolled out of the tail is still found; only when the look back finds nothing does the open turn stand.
-    const pick = (all, cut) => { hush ||= all.hush === true; return (Number.isFinite(start) && all.opened.filter((x) => x.ms <= start).pop()) || (cut && Number.isFinite(start) ? null : all.open); };
-    try { const r = readTail(tp, TAIL), a = turns(r.text); t = pick(a, !r.whole); if (!t && !r.whole) { const p = promptBefore(tp, TAIL); t = (p ? pick(turns(`${p}\n${r.text}`)) : null) ?? a.open; } } catch (e) { if (e?.code !== 'ENOENT') return held ? null : false; }   // unknown is private; a parent file that is not there holds no conversation
+    // typed anywhere in the tail hushes it. A start older than the tail's first turn gets the look back too (`cut`), to the last
+    // prompt at or before the start, so a private prompt scrolled out of the tail is still found, past later prompts too: the last
+    // prompt before the tail only, a later plain turn, judged a private one's report and saved it (1.8.8 F1). A known start whose
+    // turn the look back does not find is unknown (`lost`), and unknown is private; with no start the open turn stands.
+    // Each resume's start too (a message sent to the helper later, a task in its own file): judged by its first start only, a
+    // helper resumed from a private turn had its reply to that turn saved (1.8.8 R3). Any of those turns private: so is the report.
+    const pick = (all, cut, at) => { hush ||= all.hush === true; return (Number.isFinite(at) && all.opened.filter((x) => x.ms <= at).pop()) || (cut && Number.isFinite(at) ? null : all.open); };
+    const ts = [];
+    try {
+      const r = readTail(tp, TAIL), a = turns(r.text);
+      for (const at of new Set([start, ...starts.filter((x) => !(x <= start))])) {
+        let u = pick(a, !r.whole, at);
+        if (!u && !r.whole) { const known = Number.isFinite(at), p = promptBefore(tp, TAIL, known ? at : Infinity); u = (p ? pick(turns(`${p}\n${r.text}`), known, at) : null) ?? (known ? null : a.open); lost ||= known && !u; }
+        if (u) ts.push(u);
+      }
+    } catch (e) { if (e?.code !== 'ENOENT') return held ? null : false; }   // unknown is private; a parent file that is not there holds no conversation
     T.mark('read');
     let unknown = false;
     const save = () => {
@@ -285,7 +298,7 @@ export function subagent(input, { held = false, at: when } = {}) {
       if (held && (hushed(dir, s) === null || hushed(projectsRoot(), s, false, OFF) === null)) { unknown = true; return false; }
       if (isQuiet(dir, s)) return false;
       // The parent's open turn is private: so is its subagent's report. So is a scripted `claude -p` turn's (1.8.3 G42).
-      if (hush || t && (t.frozen === true || t.headless === true || PRIVATE.test(userText(t)))) return false;
+      if (hush || lost || ts.some((x) => x.frozen === true || x.headless === true || PRIVATE.test(userText(x)))) return false;
       // Past the cap of a reply, the start and the end stay: the end usually holds the result. 30,000 + 19,900 + the mark stay under J_TEXT.
       const all = clip(report, Infinity), rep = all.length <= J_TEXT ? all : headTail(all, 30000, 19900);
       const n = record(dir, tp, [{ at: when ?? local(), id: `subagent-${String(id ?? '').replace(/[^\w-]/g, '').slice(0, 64) || keyed(rep, 12)}`, ask: `Subagent ${clip(type, 80)}: ${clip(ask, 500)}`.replace(/: $/, ''),
@@ -732,8 +745,11 @@ const ours = (dir, p) => same(storeOf({ transcript_path: p }), dir);
 // shortcut: the cut is found by the prompt record's uuid, which Claude Code
 // writes; in a transcript without one an exchange can be cut at a segment's
 // end (its rest unread), and only a transcript of 64 MB has two segments.
-const so = (t) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [
-  ...t.ran.map((command) => ({ type: 'tool_use', name: 'Bash', input: { command } })),
+// The open turn carried into the next segment, as records turns() reads: a PowerShell command as PowerShell (F12), any other (Bash,
+// context-mode's ctx_execute or ctx_batch, whose code ranOf reads under another key) as Bash, in memory only; the journal's format
+// is the same. Exported for its test.
+export const carriedOver = (t) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [
+  ...t.ran.map((command, k) => ({ type: 'tool_use', name: t.tools?.[k] === 'PowerShell' ? 'PowerShell' : 'Bash', input: { command } })),
   ...t.changed.map((file_path) => ({ type: 'tool_use', name: 'Edit', input: { file_path } })), { type: 'text', text: t.said || t.did }] } }) + '\n'
   // Its freeze (a private message queued meanwhile, or a nudge's memory update) too, or the reply to it is journaled (F17, R40).
   + (t.frozen === true ? JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', prompt: '<private></private>' } }) + '\n'
@@ -749,7 +765,7 @@ function* segments(fd, at, seg, size, cap) {
     const id = got.open?.id, i = id ? b.buf.lastIndexOf(`"uuid":"${id}"`) : -1, cut = i === -1 ? -1 : b.buf.lastIndexOf(10, i) + 1;
     if (cut > 0 || (cut === 0 && prompt)) { prompt = head = ''; at = b.pos + cut; yield { got: got.filter((t) => t !== got.open), next: at }; continue; }
     if (cut === 0) prompt = b.buf.subarray(0, b.buf.indexOf(10) + 1).toString('utf8');
-    if (prompt) head = prompt + so(got.open);
+    if (prompt) head = prompt + carriedOver(got.open);
     at = next;
     yield { got, next: prompt ? null : at };
   }

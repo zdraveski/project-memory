@@ -3,7 +3,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { redact, holdsSecret, BARE } from '../src/secrets.mjs';
-import { fastest } from './harness.mjs';
+import { fastest, linearTime, vary } from './harness.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -722,10 +722,8 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
       'api key: <your key>\n**Note:** keep it out of git', 'Set the token: <t>\n**Warning:** rotate it', 'password: <pw>\n**Important:** change it after login', 'token: <t>\n*Note:* rotate weekly', 'token: <your token>\nuser@example.com is the owner', 'password: <pw>\nStep2: run it', 'pass: <x>\nTest2: done', 'token: <t>\nHTTP/1.1 200 OK', 'secret: <name>\n(step2)', 'token: <t>\nv2.0.1-beta', 'token: <t>\nv1.0.0+build5', 'password: <pw>\n1.2.3+exp.sha.5114f85','token: <t>\n[link](http://x/1)', 'token: <t>\nuser@example.com']) ok(redact(t) === t && !holdsSecret(t), `prose next to the widened rules stays: ${JSON.stringify(t)}`);
     // Linear: each changed rule on a 200k-character hostile line, and 4x the length takes under 8x the time (median of 3, floor 5 ms).
     // A fresh string on every call (a unique tail): redact() caches results of 64+ characters, so the same text would be read once and then served from the cache.
-    let uniq = 0;
-    const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
     for (const unit of ['password: <p> ', 'secret' + ' '.repeat(20) + '= <x> ', '**Password:** <', '|password|<a> ', 'db_password:<' + 'a'.repeat(40) + '>', 'pin is **', 'pass ', '"password": "<', 'password: <p>\n', 'token: <t>\n\n  ', '__pin__ ', '_password_: <']) {
-      const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+      const { big, small } = linearTime(unit, (t) => { redact(t); holdsSecret(t + 'h'); });
       ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
     }
   }
@@ -777,11 +775,9 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
 
 // 1.8.2: the new rules stay linear on a 200k-character hostile line, and a 4x longer one takes under 8x the time (median of 3, floor 5 ms). A fresh string each call: redact() caches results of 64+ characters.
 {
-  let uniq = 0;
-  const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
   for (const unit of ['| password | <pw> ', '| password | <pw> |', '|password|<a>|', '| password | `<pw>` | ', '| password |' + ' <a> |'.repeat(7) + ' ', '| password | Hunt3r!x9 ', '| DB password_a_b_c ', '| a b c password | ',
     'pin <x> ', 'pin is <x> ', 'pin: <x> 4821 ', 'pin: <x> ' + '1'.repeat(9) + ' ', 'pin_a_b_c: <x> ', 'pin' + 'a'.repeat(31) + ' is <x> ', 'password_', 'password_a_b_c_d ', 'token-a-b-c is ', 'passwordDbProdRoot is ', 'passwordDb', 'api_key_a_b_c = <k> ', 'secret_a_b_c_d_e_f_g_h_i_j ', 'password_db is\n', 'password_db: <x>\n']) {
-    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    const { big, small } = linearTime(unit, (t) => { redact(t); holdsSecret(t + 'h'); });
     ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
   }
   // Many rows (a long table) read in time too: one line each, 20000 rows.
@@ -1053,10 +1049,8 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   for (const t of ['pass the test to CI', 'pass 3 args', 'bypass 9!', 'pass the test 2', 'pass 3 times', 'root pw reset', 'user bob pass through', 'user bob pass', 'tests pass 3 of 4', 'all tests pass 100%', 'the pass is 100%', 'my pass is v2.0.1', 'wifi pass is great',
     'the pass is 4821', 'user bob pass Hunter2', 'tests pass v1.2.3', 'build pass /tmp/x1!y', 'compass is Hunt3r!x9q', 'bypass is Hunt3r!x9q', 'pass-through is Hunt3r!x9q']) ok(redact(t) === t && !holdsSecret(t), `pass or pw neighbour stays: ${JSON.stringify(t)}`);
   // linear on a hostile line
-  let uniq = 0;
-  const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
   for (const unit of ['a pass ', 'a-b.c pass is ', 'x pw ', 'x pass Hunt3r', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ', 'pin number ', 'pincode: ', 'changing the password ', 'password was changed ', '123456789:A', '123456789:' + 'A'.repeat(34) + '-']) {
-    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    const { big, small } = linearTime(unit, (t) => { redact(t); holdsSecret(t + 'h'); });
     ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
   }
 }
@@ -1110,10 +1104,8 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   stays(['pw Hunter2', 'pw reset', 'pw 3 args', 'pwd /tmp/x1', 'the pwd command', 'root pwd reset', 'pw v1.2.3'], 'pwd/pw neighbour');
 
   // linear on hostile lines
-  let uniq = 0;
-  const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
   for (const unit of ['pincode changed to ', "password's been ", 'password has changed ', 'password for bob ', 'changed my password from a ', 'changed my password from a to ', 'a, pwd ', 'a pw ', 'pw ', 'wifi_pass is: ', 'pin no. ', 'pin # ', 'pin no: ', 'delivery pincode is ', 'bot', 'bot123456789:' + 'A1'.repeat(17), 'a pass is 1500', 'pass is O(', 'x pass @a/b@']) {
-    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    const { big, small } = linearTime(unit, (t) => { redact(t); holdsSecret(t + 'h'); });
     ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
   }
 }
@@ -1150,11 +1142,9 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   stays(['All checks pass v1.8.2!', 'e2e tests pass @types/node@22', 'make it pass foo@1.2!', 'tests pass lodash@4.17.21', 'all checks pass v1.8.2?'], 'a package or version after pass');
 
   // linear on hostile lines (each regex changed in round 2)
-  let uniq = 0;
-  const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
   for (const unit of ['changed my password from ', 'changed my password from the old ', 'changed my password from a b c d e f g h i j k l m n o p q r s t u v w x y z ', 'changed my password from ' + 'a'.repeat(300) + ' to ', 'set pw from x to ',
     'pin ', 'pin 1 ', 'pin #', 'PIN no.', 'pin no.1', 'pin #12', 'delivery pin code ', 'gpio pin number 1 ', 'pin_number=1 in a.h ', 'pin_number=1024 in ', 'pincode 482193 ', 'x pass Aa@1.2', 'x pass aa@1.2.', 'x pass @a/b@1']) {
-    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    const { big, small } = linearTime(unit, (t) => { redact(t); holdsSecret(t + 'h'); });
     ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
   }
 }
@@ -1198,11 +1188,9 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(!holdsSecret('use <private_key_path here') && !holdsSecret('see <privately> there'), 'a longer word after `<private` is no tag');
 
   // linear on hostile lines (each regex changed here)
-  let uniq = 0;
-  const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
   for (const unit of ['password (', 'password (a b c) ', 'password (' + 'a '.repeat(20) + ') ', 'passwords: ', 'passwords: a1b2c3d4, ', 'passwords: [a1b2c3d4, ', 'passwords: ' + 'a1b2c3d4,'.repeat(30) + ' ', 'passwords are ', 'passwords are a1b2c3d4 and ', 'passwords are a1b2c3d4, and ', 'passwords are a1b2c3d4 & ',
     'password is now ', 'password is now still ', 'password is now just ', "password's ", 'password now ', 'API key is now ', 'password is ' + 'now '.repeat(20), 'pass is now ', 'password is now <a b> ', '<private ', 'a <private x\n', '<private\n- ', '<\t private ', 'password was still ' + 'a'.repeat(300) + ' ']) {
-    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    const { big, small } = linearTime(unit, (t) => { redact(t); holdsSecret(t + 'h'); });
     ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit.slice(0, 40))} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
   }
 }
@@ -1223,11 +1211,255 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(redact('passwords: Hunt3r9q and rotation') === 'passwords: [redacted] and rotation', 'a word after `and` with no digit or symbol is kept');
   ok(redact('tokens:\n  - github\n  - gitlab') === 'tokens:\n  - github\n  - gitlab', 'a YAML list of plain names stays');
   ok(redact('secrets:\n  - name: db\n  - Hunt3r9q') === 'secrets:\n  - name: db\n  - [redacted]', 'a YAML list item with a key is kept, a plain value is cut');
-  let uniq = 0;
-  const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
   for (const unit of ['passwords: a1b2c3d4 and ', 'passwords: a1b2c3d4; ', 'passwords: a1b2c3d4 and a1b2c3d4, or ', 'passwords:\n- ', 'passwords:\n- a1b2c3d4\n', 'passwords:\n  - ', "password's now ", 'pin is now ', 'pw is now still ', 'Secrets are AES-256 ', 'tokens are base64-']) {
-    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    const { big, small } = linearTime(unit, (t) => { redact(t); holdsSecret(t + 'h'); });
     ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
+  }
+}
+
+// 1.8.8 F2: the byte-array rule read 10 to 19 two ways, so a long array whose `]` failed (trailing comma, a value over 255, a float,
+// no closer) backtracked 2^n (26 items took about 3 s). Each number now has one reading.
+{
+  const arr = (n, v = '12') => Array.from({ length: n }, () => v).join(', ');
+  for (const [name, s] of [['trailing comma', `[${arr(40)},]`], ['value over 255', `[${arr(40)}, 256]`], ['float', `[${arr(40)}, 1.5]`], ['no closer', `[${arr(40)}`], ['small numbers', `[${arr(40, '1')},]`]]) {
+    const ms = fastest((_, i) => redact(s + ' '.repeat(i)), { lim: 2000 });
+    ok(ms < 100, `byte array with ${name} is read in linear time (${Math.round(ms)} ms)`);
+  }
+  // neighbours: a real 32-number array is still cut, with every number shape; a short one and prose stay.
+  const edge = ['0', '9', '10', '19', '99', '100', '199', '200', '249', '250', '255', '7', '17'];
+  const real = `[${Array.from({ length: 39 }, (_, i) => edge[i % edge.length]).join(',')}]`;
+  ok(redact(`key = ${real}`) === 'key = [redacted]', 'a 39-number array of every shape is cut');
+  ok(redact(`[${arr(32, '10')}]`) === '[redacted]', '32 two-digit numbers are cut');
+  ok(redact(`[ ${Array.from({ length: 64 }, (_, i) => (i * 4) % 256).join(' ,\n ')} ]`) === '[redacted]', 'spaces and newlines around commas still cut');
+  ok(redact(`[${arr(31)}]`) === `[${arr(31)}]`, 'an array of 31 numbers is kept');
+  ok(redact(`[${arr(40, '256')}]`) === `[${arr(40, '256')}]`, 'numbers over 255 are kept');
+}
+
+// 1.8.8 F3: a line ending in a backslash (a Markdown hard break) is joined to the next, which glued a token onto the word before it
+// and hid it from the vendor rules' lookbehind; the raw pass ran only when the joined pass found nothing, so another secret in the text
+// let the token leak. Every secret is cut now, whatever else the text holds.
+{
+  const GH = 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8', AWS = 'AKIAIOSFODNN7EXAMPLE', ANT = 'sk-ant-api03-AbCdEf1234567890AbCdEf';
+  for (const s of [`Here it is\\\n${GH}\npassword: Hunt3r!x9q`, `see\\\n${AWS}\npassword: Hunt3r!x9q`, `note\\\n${ANT}\ntoken: abcd1234efgh5678`, `Here it is\\\n${GH}`, `password: Hunt3r!x9q\nHere it is\\\n${GH}\n`]) {
+    const r = redact(s);
+    ok(!/ghp_A1b2|AKIAIOSF|sk-ant-api03|Hunt3r|abcd1234efgh/.test(r), `hard break before a token: all secrets cut (${JSON.stringify(r)})`);
+  }
+  // the join's reason stays: a secret wrapped with a backslash is still cut, with or without another secret beside it.
+  ok(!redact(`export AWS_KEY=AKIAIOSF\\\nODNN7EXAMPLE`).includes('ODNN7EXAMPLE'), 'a wrapped key is still joined and cut');
+  ok(!/ODNN7EXAMPLE|Hunt3r/.test(redact(`password: Hunt3r!x9q\nexport AWS_KEY=AKIAIOSF\\\nODNN7EXAMPLE`)), 'a wrapped key beside a raw secret is cut');
+  ok(!/ghp_A1b2|Hunt3r/.test(redact(`password: Hunt3r!x9q\nx ${GH.slice(0, 12)}\\\n${GH.slice(12)}`)), 'a wrapped token beside a raw secret is cut');
+  // neighbours: plain text with a hard break is kept as written.
+  const prose = 'First line\\\nsecond line\\\nthird line';
+  ok(redact(prose) === prose, 'prose with hard breaks is kept');
+  ok(redact('the logo \\\ntokens:\n  github: J4srMH9bHwtqKj3MYC6Eg4qo') === 'the logo \\\ntokens:\n  github: [redacted]', 'bare key line after a hard break stays apart');
+  const ms = fastest((_, i) => redact(`Here it is\\\n${GH}\npassword: Hunt3r!x9q` + ' '.repeat(i)), { lim: 100 });
+  ok(ms < 100, `hard-break text is read fast (${ms.toFixed(1)} ms)`);
+}
+
+// 1.8.8 F6: the plural rules of 1.8.4 B2 cut plain counts (`Input tokens were 15000 and output 3000.`); a plain number, a range or an issue number is no value.
+{
+  for (const s of ['Input tokens were 15000 and output 3000.', 'tokens are 4096 and 8192', 'Passwords are 8-64 chars', 'tokens are #123 and #456', 'tokens: 4096, 8192', 'tokens are 1,000 and 2.5', 'tokens: 4096, 8192, 16384', 'tokens are 4096-8192']) {
+    ok(redact(s) === s && !holdsSecret(s), `a count after a plural label is kept: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  // neighbours: a real value after the same labels is still cut, also after a count.
+  for (const s of ['Passwords are Hunt3r!x9q and Summer24!', 'tokens are 4096 and Hunt3r!x9q', 'passwords: Hunt3r!x9q, Summer24!', 'Secrets are Hunt3r!x9q, Summer24!', 'passwords are 12345678 and 87654321']) {
+    ok(!/Hunt3r|Summer24|12345678|87654321/.test(redact(s)) && holdsSecret(s), `a value after a plural label is still cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  const ms = fastest((_, i) => redact('tokens are 4096 and 8192, '.repeat(200) + 'x' + ' '.repeat(i)), { lim: 200 });
+  ok(ms < 200, `a long run of counts is read fast (${ms.toFixed(1)} ms)`);
+}
+
+// 1.8.8 F7: a parenthesised qualifier may stand between the label and `is`/`was` too (B1 added it to the `:`/`=` rules only).
+{
+  for (const s of ['the password (prod) is Hunt3r!x9q', 'password (staging) is Hunt3r!x9q', 'token (prod) is abcd1234efgh', 'API key (ci) was Hunt3r!x9q', 'pw (prod) is Hunt3r!x9q', 'my pin (atm) is 4821', 'passcode (door) is now 48213377', 'password (prod, eu) is: Hunt3r!x9q']) {
+    const o = redact(s);
+    ok(!/Hunt3r|abcd1234|\b4821\b|48213377/.test(o) && /\(.*\) (?:is|was)(?::| now)? ?:? ?\[redacted\]/.test(o) && holdsSecret(s), `a qualifier before is/was: ${JSON.stringify(s)} -> ${JSON.stringify(o)}`);
+  }
+  // neighbours: prose around the same shape stays.
+  for (const s of ['password (prod) is in the vault', 'the password (see below) is stored hashed', 'token (see above) is valid', 'pw (prod) is stored in vault', 'my pin (atm) is required', 'password (prod) is now expired!', 'Password (optional) is none']) {
+    ok(redact(s) === s && !holdsSecret(s), `prose with a qualifier stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  const ms = fastest((_, i) => redact('password (' + 'a '.repeat(14) + ') is '.repeat(300) + ' '.repeat(i)), { lim: 300 });
+  ok(ms < 300, `a hostile qualifier line is read fast (${ms.toFixed(1)} ms)`);
+}
+
+// 1.8.8 F8: the later items of a list under a plural label are judged each on its own, whether or not the first was cut (B2 needed `[redacted]` right after the label).
+{
+  for (const s of ['passwords: old, Hunt3r!x9q', 'passwords: abc1, Hunt3r!x9q', 'passwords: n/a, Hunt3r!x9q', 'passwords: [abc, Hunt3r!x9q]', 'tokens: none, Hunt3r!x9q', 'secrets = foo, Hunt3r!x9q and Summer24!', 'passwords: Winter2024x, Hunt3r!x9q']) {
+    const o = redact(s);
+    ok(!/Hunt3r|Summer24/.test(o) && holdsSecret(s), `a later list item is cut: ${JSON.stringify(s)} -> ${JSON.stringify(o)}`);
+  }
+  ok(redact('passwords: old, Hunt3r!x9q') === 'passwords: old, [redacted]', 'an item that is no value stays, the next is cut');
+  // neighbours: lists of plain words and counts stay; F6 inputs stay.
+  for (const s of ['tokens: input, output', 'tokens: 4096, 8192', 'secrets: foo, bar and baz', 'tokens: n/a, none', 'tokens: [abc, def]', 'tokens are 4096 and 8192', 'Input tokens were 15000 and output 3000.']) {
+    ok(redact(s) === s && !holdsSecret(s), `a list of plain items stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  const ms = fastest((_, i) => redact('passwords: a, '.repeat(300) + 'x' + ' '.repeat(i)), { lim: 300 }), ms2 = fastest((_, i) => redact('tokens: ' + 'ab1,'.repeat(300) + ' '.repeat(i)), { lim: 300 });
+  ok(ms < 300 && ms2 < 300, `a long list is read fast (${ms.toFixed(1)}, ${ms2.toFixed(1)} ms)`);
+}
+
+// 1.8.8 R5: a `for <host or email>` qualifier holds dots (`bob@example.com`, `db.prod`, `10.0.0.5`); only a dot that ends a sentence ends it.
+{
+  for (const s of ['the password for bob@example.com is Hunt3r!x9q', 'the password for db.prod is Hunt3r!x9q', 'password for 10.0.0.5 is Hunt3r!x9q', 'the token for api.github.com is abcd1234efgh5678', 'the api key for example.com was Hunt3r!x9q']) {
+    const o = redact(s);
+    ok(!/Hunt3r|abcd1234/.test(o) && holdsSecret(s), `a dotted qualifier before is/was: ${JSON.stringify(s)} -> ${JSON.stringify(o)}`);
+  }
+  ok(redact('the password for the prod db is Hunt3r!x9q') === 'the password for the prod db is [redacted]', 'an undotted qualifier is still cut');
+  for (const s of ['the password for bob. It is required', 'Reset the password for example.com. Then log in again', 'the password for db.prod is in the vault', 'the token for api.github.com is valid', 'the password for bob@example.com is stored hashed']) {
+    ok(redact(s) === s && !holdsSecret(s), `prose around a dotted qualifier stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  const ms = fastest((_, i) => redact('password for ' + 'a.'.repeat(30) + ' is '.repeat(300) + ' '.repeat(i)), { lim: 300 }), ms2 = fastest((_, i) => redact('the password for ' + 'a.b '.repeat(5000) + ' '.repeat(i)), { lim: 300 });
+  ok(ms < 300 && ms2 < 300, `a long dotted qualifier is read fast (${ms.toFixed(1)}, ${ms2.toFixed(1)} ms)`);
+}
+
+// 1.8.8 R18: after a plain `is`/`was` an algorithm or encoding name and a hyphen word of a trait (`read-only`, `base64-encoded`) is prose, as after `stays`, `now` and `are`.
+{
+  for (const s of ['the api key is read-only', 'The token is base64-encoded.', 'the password is SHA-256 hashed', 'the secret is AES-256 encrypted', 'the token is OAuth2', 'the token was bcrypt hashed', 'the password is write-only']) {
+    ok(redact(s) === s && !holdsSecret(s), `prose after is/was stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  // neighbours: a real value after the same links is still cut, also a hyphen word that is no trait.
+  for (const s of ['the password is Hunt3r!x9q', 'the token is correct-horse-battery9', 'the password is letmein!', 'the api key is read-only9x', 'the password is SHA-256!Hunt3r', 'the secret was Blue-Monkey7']) {
+    ok(holdsSecret(s) && /\[redacted\]/.test(redact(s)), `a value after is/was is still cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+}
+
+// 1.8.8 R6: code() takes a dotted value for a reference only when its last name is a secret's own word (`user.password`), not when the word is inside another (`Blue.Monkey`, `Happy.Passport`).
+{
+  for (const s of ['password: Blue.Monkey', 'password: Ice.Hockey', 'DB_PASSWORD=Summer.Turkey', 'password = "Red.Donkey"', '"password": "Blue.Monkey"', 'secret: Happy.Passport', 'password: Grey.Author']) {
+    ok(/\[redacted\]/.test(redact(s)) && !/Monkey|Hockey|Turkey|Donkey|Passport|Author/.test(redact(s)) && holdsSecret(s), `a dotted word password is cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  // neighbours: a reference to a secret stays, and so does a dotted word that is the secret's own name.
+  for (const s of ['password: user.password', 'password: this.apiKey', 'secret: settings.SECRET_KEY', 'password: config.passwordHash', 'token: self.token', 'password: os.secret_key', 'password = req.body.password', 'api_key: settings.API_KEY']) {
+    ok(redact(s) === s && !holdsSecret(s), `a reference stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+}
+
+// 1.8.8 R15: a table cell that is no value (a version, a date, `n/a (...)`) is skipped like a plain-word cell, and the next cell is judged.
+{
+  for (const s of ['| password | v2 | Hunt3r!x9q |', '| admin password | 2024-05-01 | Hunt3r!x9q |', '| DB password | n/a (see vault) | Hunt3r!x9q |', '| password | 1.2.3 | Hunt3r!x9q |']) {
+    const o = redact(s);
+    ok(!/Hunt3r/.test(o) && holdsSecret(s) && o.startsWith(s.slice(0, s.lastIndexOf('|', s.length - 3) + 1)), `a value after a cell that is no value is cut: ${JSON.stringify(s)} -> ${JSON.stringify(o)}`);
+  }
+  ok(redact('| password | prod | Hunt3r!x9q |') === '| password | prod | [redacted] |', 'the plain-word control is still cut');
+  for (const s of ['| password | n/a | 2024-05-01 |', '| password | min 12 chars | 90 days |', '| password | 90 | days |', '| password | v2 | none |', '| password | 1.2.3 | 2024-05-01 |', '| password | n/a (see vault) | rotated monthly |']) {
+    ok(redact(s) === s && !holdsSecret(s), `a row of no values stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  const row = '| password | v2 | n/a | 1.2 | 2024-05-01 | ', ms = fastest((_, i) => redact(row.repeat(2000) + ' '.repeat(i)), { lim: 300 });
+  ok(ms < 300, `a long table row is read fast (${ms.toFixed(1)} ms)`);
+}
+
+// 1.8.8 R4: a table label that is plural (`Passwords`, `API Keys`) or has a qualifier in brackets (`Password (prod)`) is read as the singular is.
+{
+  const T = (h, v) => `| user | ${h} |\n|---|---|\n| kire | ${v} |`;
+  for (const s of [T('Passwords', 'Hunt3r!x9q'), T('API Keys', 'Zx9Kq2Lm8Np4Rt6V'), T('Password (prod)', 'Hunt3r!x9q'), T('DB Password (rotated monthly)', 'Hunt3r!x9q'), '| Passwords | Hunt3r!x9q |', '| Password (prod) | Hunt3r!x9q |', T('Secrets', 'Hunt3r!x9q')]) {
+    const o = redact(s);
+    ok(!/Hunt3r|Zx9Kq2/.test(o) && /\[redacted\]/.test(o) && holdsSecret(s), `a plural or bracketed table label is read: ${JSON.stringify(s)} -> ${JSON.stringify(o)}`);
+  }
+  ok(redact(T('Password', 'Hunt3r!x9q')) === '| user | Password |\n|---|---|\n| kire | [redacted] |', 'the singular header is cut as before');
+  // neighbours: the same labels with plain values, and other plurals, stay.
+  for (const s of [T('Passwords', 'none'), T('Passwords', 'must be 12 chars'), T('Tokens', '4096'), T('Password (prod)', 'n/a'), T('Keys', 'ctrl'), T('Rows', 'Hunt3r!x9q'), T('Compass', 'Hunt3r!x9q'), T('Password policy', 'Hunt3r!x9q'), '| Passwords | n/a |']) {
+    ok(redact(s) === s && !holdsSecret(s), `a table with a plain value or another label stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  const ms = fastest((_, i) => redact(('| Passwords (prod) | ' + 'a b c d '.repeat(5) + '|\n').repeat(2000) + ' '.repeat(i)), { lim: 500 });
+  ok(ms < 500, `plural label rows are read fast (${ms.toFixed(1)} ms)`);
+}
+
+// 1.8.8 R16: a Python triple-quoted value (`password = """X"""`, `'''X'''`) is cut.
+{
+  for (const s of ['password = """Hunt3r!x9q"""', "DB_PASSWORD = '''Hunt3r!x9q'''", "password = '''Hunt3r!x9q'''", 'password: r"""Hunt3r!x9q"""', 'API_KEY = """abc123DEF456ghi789"""', 'password = """Hunt3r!x9q"""\nuser = "bob"']) {
+    const o = redact(s);
+    ok(!/Hunt3r|abc123DEF/.test(o) && /\[redacted\]/.test(o) && holdsSecret(s), `a triple-quoted secret is cut: ${JSON.stringify(s)} -> ${JSON.stringify(o)}`);
+  }
+  ok(redact('password = """Hunt3r!x9q"""') === 'password = """[redacted]"""', 'the quotes are kept around the cut');
+  // neighbours: a placeholder, a reference, prose or a label that is no secret's stays; the single-quoted form is cut as before.
+  for (const s of ['password = """<your password>"""', 'password = """os.environ"""', 'docstring = """Hunt3r!x9q"""', 'password = """"""', 'name = """Hunt3r!x9q"""', 'password = """hashed"""', 'description = """the password is hashed"""']) {
+    ok(redact(s) === s && !holdsSecret(s), `a triple-quoted non-secret stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  ok(redact('password = "Hunt3r!x9q"') === 'password = "[redacted]"', 'the single-quoted control is cut');
+  const ms = fastest((_, i) => redact('password = """' + 'a b '.repeat(8000) + ' '.repeat(i)), { lim: 300 }), ms2 = fastest((_, i) => redact('password = """x""" '.repeat(5000) + ' '.repeat(i)), { lim: 300 });
+  ok(ms < 300 && ms2 < 300, `triple-quote lines are read fast (${ms.toFixed(1)}, ${ms2.toFixed(1)} ms)`);
+}
+
+// 1.8.8 R17: BARE keeps a short ordinary reply (a number list, a version, an issue number, a yes or no, a count) to a question that only mentions a token or a secret.
+{
+  for (const [a, q] of [['yes.', 'I fixed the token refresh bug and the tests pass. Shall I commit?'], ['1,2,4', 'Four wording changes:\n1. the PIN rule\n2. the token list\n3. x\n4. y\nWhich ones?'], ['1.8.8', 'Which release should carry the secret-scanner fix?'],
+    ['8192', 'How many max tokens should the summary use?'], ['#390', 'Which PR moved the token check?'], ['go-ahead', 'Should I rotate the API key handling now?'], ['2,3', 'Which of the secret rules first?']]) {
+    ok(!BARE(a, q), `a plain reply is kept: ${JSON.stringify(a)} to ${JSON.stringify(q.slice(0, 40))}`);
+  }
+  // neighbours: a value answering a question that asks for one is still cut, digits only too after a PIN or password question.
+  for (const [a, q] of [['Zq9!x7', 'Paste your password?'], ['4821', 'What is your PIN?'], ['482193', 'Enter the passcode:'], ['Hunt3r!x9q', 'Which token should I use?'], ['sk-abc123', 'Shall I use the API key?'], ['1.8.8', 'What is your password?'], ['correct horse battery staple', 'Paste your passphrase']]) {
+    ok(BARE(a, q), `a value answering an ask is still cut: ${JSON.stringify(a)} to ${JSON.stringify(q)}`);
+  }
+}
+
+// 1.8.8 R19: a note that names the tag twice on one line (two sentences about it) holds no secret.
+{
+  for (const s of ['Typing <private> hides the turn from the journal. Typing <private-session> hides the whole conversation from it.', 'Typing <private> hides the turn from the journal. Typing <private> again changes nothing at all.', 'Use <private> to hide a turn from the journal. Use <private-session> to hide the whole conversation.']) {
+    ok(!holdsSecret(s), `a note that names the tag twice holds none: ${JSON.stringify(s)}`);
+  }
+  // neighbours: a real value after a mention is still held, also after a second tag.
+  for (const s of ['Typing <private> hides the turn from the journal. Typing <private-session> Hunt3r!x9q', 'Typing <private> hides the turn from the journal. <private> Hunt3r!x9q', '<private> Hunt3r!x9q', 'Typing <private> hides the turn. Typing <private-session> hides it. Login: <private> Hunt3r!x9q', 'DB login <private> Hunt3r!x9q and Typing <private-session> hides it']) {
+    ok(holdsSecret(s), `a real span after a mention is still held: ${JSON.stringify(s)}`);
+  }
+  ok(!holdsSecret('Typing <private> hides the turn from the journal.') && !holdsSecret('Typing <private-session> hides the whole conversation from it.'), 'a single mention holds none (control)');
+  const ms = fastest((_, i) => holdsSecret('Typing <private> hides the turn. '.repeat(3000) + 'x' + ' '.repeat(i)), { lim: 500 });
+  ok(ms < 500, `many mentions are read fast (${ms.toFixed(1)} ms)`);
+}
+
+// 1.8.8 release review F3: the blank copy's cuts are placed by offset. A second secret of several words (a passphrase, a PEM block, a seed phrase) changed the word
+// count, and the glued token was let through; a cut word was also cut inside other words (`port 14821`), and once per word, so many joins took seconds.
+{
+  const GH = ['gh', 'p_', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'].join(''), AWS = 'AKIAIOSFODNN7EXAMPLE', PK = ['RSA PRI', 'VATE KEY'].join('');
+  const PEM = `-----BEGIN ${PK}-----\nMIIEowIBAAKCAQEA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v2W3x4Y\nZ5a6B7c8D9e0F1g2H3i4J5k6L7m8N9o0P1q2R3s4T5u6V7w8X9y0Z1a2B3c4D5e6\n-----END ${PK}-----`;
+  const SEED = 'seed phrase: abandon ability able about above absent absorb abstract absurd abuse access accident';
+  for (const s of [`Here it is\\\n${GH}\npassword: correct horse battery staple`, `Here it is\\\n${GH}\n${PEM}`, `Here it is\\\n${GH}\n${SEED}`, `see\\\n${AWS}\npassword: correct horse battery staple`, `${PEM}\nsee\\\n${AWS}`]) {
+    const o = redact(s);
+    ok(!/ghp_A1b2|AKIAIOSF|MIIEow|horse|abandon/.test(o) && holdsSecret(s), `a glued token beside a multi-word secret is cut: ${JSON.stringify(o)}`);
+  }
+  ok(redact(`Here it is\\\n${GH}\npassword: correct horse battery staple`) === 'Here it is[redacted]\npassword: [redacted]', 'the words around the cuts stay');
+  // neighbours: a cut number is cut where it stands, not inside other words.
+  ok(redact('pin is\\\n4821\nport 14821 and 48210 and build 4821 ok') === 'pin is\\\n[redacted]\nport 14821 and 48210 and build 4821 ok', 'only the PIN itself is cut');
+  ok(redact(`password: Hunt3r!x9q\nsee\\\n${AWS} and ${AWS.slice(0, 12)}x`).endsWith(`and ${AWS.slice(0, 12)}x`), 'a word that holds part of a cut one stays');
+  // Many joins, each before its own token: linear (one pass), not once per word.
+  const build = (n) => { let t = 'password: Hunt3r!x9q\n', i = 0; while (t.length < n) t += `w\\\n${GH.slice(0, -4)}${String(i++).padStart(4, '0')} `; return t; };
+  const small = build(100000), big = build(800000), ts = Math.max(5, fastest((_, i) => redact(vary(small, i)), { runs: 3 })), tb = fastest((_, i) => redact(vary(big, i)), { runs: 3 });
+  ok(tb < 24 * ts, `many joins with a token each are read in linear time (800k ${tb.toFixed(0)} ms, 100k ${ts.toFixed(0)} ms)`);
+}
+
+// 1.8.8 release review R6: a reference whose last name is the secret's word with a known prefix glued on (`apikey`, `dbpassword`, `accesstoken`, `SECRETKEY`) or
+// `authorization` is code, as in 1.8.7.
+{
+  for (const s of ['const token = req.headers.authorization;', 'password: config.APIKEY', 'api_key = settings.apikey', 'password: cfg.dbpassword', 'token = opts.accesstoken', 'secret: env.SECRETKEY', 'token: req.headers.Authorisation', 'password: conf.ClientSecret', 'token: this.refreshtoken']) {
+    ok(redact(s) === s && !holdsSecret(s), `a reference with a glued prefix stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  // neighbours: a word with the secret's word inside another word is still a password.
+  for (const s of ['password: Blue.Monkey', 'secret: Happy.Passport', 'password: Grey.Author', 'password: Old.Dbpassport', 'token: Big.Appkeyring']) {
+    ok(/\[redacted\]/.test(redact(s)) && holdsSecret(s), `a dotted word password is still cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+}
+
+// 1.8.8 release review F8: a list after a plural label whose first item was not cut is a list of plain items unless a later one looks like a secret (a symbol, or letters
+// and digits beyond a plain name and a short number); a count with a unit (`128k`, `1M`) is no value.
+{
+  for (const s of ['tokens: 128k, 200k', 'Context tokens: 100k, 200k, 1M', 'api keys: key1, key2', 'passwords: none, TBD-2', 'tokens are 128k and 200k', 'tokens: 2.5k, 10k', 'secrets: v1, v2-beta']) {
+    ok(redact(s) === s && !holdsSecret(s), `a list of plain items stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  ok(redact('tokens: gpt-4o, o3-mini').endsWith(', o3-mini'), `a model name later in the list stays: ${redact('tokens: gpt-4o, o3-mini')}`);
+  // neighbours: a later item that looks like a secret is still cut, after a plain first item too.
+  for (const s of ['passwords: old, Hunt3r!x9q', 'passwords: abc1, Hunt3r!x9q', 'passwords: none, Summer2024x', 'api keys: none, sk_live_abc123', 'passwords: key1, a1b2c3d4e5', 'tokens: none, Zx9Kq2Lm8Np4']) {
+    const o = redact(s), last = s.slice(s.lastIndexOf(' ') + 1);
+    ok(!o.includes(last) && holdsSecret(s), `a later secret-like item is cut: ${JSON.stringify(s)} -> ${JSON.stringify(o)}`);
+  }
+}
+
+// 1.8.8 release review R16: a triple-quoted value with blanks and 3 words or more is help text, not a password.
+{
+  for (const s of ['PASSWORD_HELP = """Must be 8-64 chars"""', 'SECRET_KEY_DOC = """Set it in .env (32 bytes)"""', 'TOKEN_HELP = """Paste your token here (40 chars)"""', "API_KEY_DOC = '''Get one at example.com, 1 per user'''"]) {
+    ok(redact(s) === s && !holdsSecret(s), `triple-quoted help text stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  // neighbours: a one-line password with no blank, or of two words, is still cut.
+  for (const s of ['password = """Hunt3r!x9q"""', "DB_PASSWORD = '''S3cret#Key'''", 'password = """Hunt3r! x9q"""']) {
+    ok(/\[redacted\]/.test(redact(s)) && !/Hunt3r|S3cret/.test(redact(s)) && holdsSecret(s), `a triple-quoted password is still cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
   }
 }
 

@@ -415,7 +415,7 @@ writeFileSync(join(root, '.gitignore'), '# hand edited\n*.log\n');
 const ignoreId = () => statSync(join(root, '.gitignore'), { bigint: true }).ino;
 const idBefore = ignoreId();
 r = await plain();
-ok(r.status === 0 && !tracked().some((f) => f.endsWith('.jsonl')) && readFileSync(join(root, '.gitignore'), 'utf8').includes('!*/memory/*.md'), 'hand-edited .gitignore is rewritten, jsonl still untracked');
+ok(r.status === 0 && !tracked().some((f) => f.endsWith('.jsonl')) && readFileSync(join(root, '.gitignore'), 'utf8').includes('!*/memory/*.[mM][dD]'), 'hand-edited .gitignore is rewritten, jsonl still untracked');
 // By rename, a new file: another session's `git add -A` reading it half
 // written would stage every transcript (final review, 2026-10-26).
 ok(ignoreId() !== idBefore, '.gitignore is replaced whole, never written in place');
@@ -1407,6 +1407,19 @@ ok(r.status === 0, `--stop: a transcript path that is no string still exits 0 (g
   if (process.platform === 'win32') ok(!/\(kase\.md\)/.test(m8 + a8) && /\(Kase\.md\)/.test(m8), `a line written (Kase.md) is kase.md's: no second line for it (got ${m8} | ${a8})`);
 }
 
+// A note with an upper-case extension (Foo.MD) is a note: it gets an index line like a .md one; the index files still get none.
+{
+  const dU = tempDir('memtier-upper-');
+  const noteU = (file, name) => { writeFileSync(join(dU, file), '---\nname: ' + name + '\ndescription: "desc of ' + name + '"\nmetadata:\n  type: feedback\n---\n\nbody\n'); const t = new Date(Date.now() - 10 * 60000); utimesSync(join(dU, file), t, t); };
+  noteU('Foo.MD', 'foo'); noteU('plain.md', 'plain'); noteU('MEMORY-extra.MD', 'extra');
+  writeFileSync(join(dU, 'MEMORY.md'), '# Index\n\n- [Other](other.md) — o\n');
+  await tierExec(['--dir', dU]);
+  const mU = readFileSync(join(dU, 'MEMORY.md'), 'utf8'), aU = existsSync(join(dU, 'MEMORY-archive.md')) ? readFileSync(join(dU, 'MEMORY-archive.md'), 'utf8') : '';
+  ok(/\(Foo\.MD\)/.test(mU + aU), 'Foo.MD gets an index line (got ' + mU + ' | ' + aU + ')');
+  ok(/\(plain\.md\)/.test(mU + aU), 'a plain .md note gets its line as before');
+  ok(!/\(handoff\.md\)/.test(mU + aU), 'handoff.md still gets no line');
+}
+
 // Round 4. Claude Code loads the first 200 lines of MEMORY.md: 230 short lines
 // under 7 KB are cut to 200, the rest to the archive, marked to come back.
 {
@@ -2208,10 +2221,10 @@ require('node:module').syncBuiltinESMExports();
     const g = await gitHome(), target = join('C--p', 'memory');
     let armed = false, n = 0, fired = false;
     await asHome(g.h, () => swap('node:child_process', 'execFileSync', (exec) => (f, a, ...r) => { if (f === 'git' && Array.isArray(a) && a.includes('add')) armed = true; return exec(f, a, ...r); },
-      () => swap('node:fs', 'realpathSync', (real) => Object.assign((p, ...a) => {
+      () => swap('node:fs', 'realpathSync', (real) => { const inject = (f) => (p, ...a) => {
         if (armed && String(p).endsWith(target) && ++n >= 2) { fired = true; throw Object.assign(new Error('ENOENT: no such file or directory, realpath'), { code: 'ENOENT' }); }
-        return real(p, ...a);
-      }, { native: real.native }), () => call([]))));
+        return f(p, ...a);
+      }; return Object.assign(inject(real), { native: inject(real.native) }); }, () => call([]))));   // the store and snapshot read paths through .native (8.3 names)
     const sh9 = JSON.parse(readFileSync(join(g.r, '.snapshot-health'), 'utf8'));
     // The first call after the add is allStores()'s own (a throw there drops the store before the filter); the filter's later calls are the ones that must fail.
     ok(fired, 'the realpath failure was injected');
@@ -2720,6 +2733,11 @@ ${b}
     const pre = run('PreCompact');
     ok(pre.status === 0 && pre.stdout === '', `PreCompact prints nothing, not the reload notice (got ${pre.stdout.trim()})`);
     ok(run('Stop').stdout.includes('reload-plugins'), 'and the Stop after it still says it');
+    // A StopFailure's output is ignored by Claude Code: the mark spent there would leave the user never told.
+    const fail = (id, e) => spawnSync(process.execPath, [TOOL, '--stop'], { env, encoding: 'utf8', input: JSON.stringify({ hook_event_name: e, cwd: 'C:/nowhere', transcript_path: join(root, 'proj-two', 'session.jsonl'), session_id: id }) });
+    const sf = fail('reload12', 'StopFailure');
+    ok(sf.status === 0 && !sf.stdout.includes('reload-plugins'), `StopFailure prints no reload notice (got ${sf.stdout.trim()})`);
+    ok(fail('reload12', 'Stop').stdout.includes('reload-plugins'), 'and the Stop after a StopFailure still says it');
   }
   // A mark that cannot be written is no notice at all: said at every Stop otherwise.
   installed('99.0.4'); rmSync(join(root, '.nudge'), { recursive: true, force: true }); writeFileSync(join(root, '.nudge'), 'a file where the folder goes');

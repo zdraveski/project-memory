@@ -8,7 +8,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { join, dirname, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert';
-import { ROOT, tool, tempHome, tempDir, storeFor, fastClock, fastest, vary } from './harness.mjs';
+import { ROOT, tool, tempHome, tempDir, storeFor, fastClock, fastest, vary, linearTime } from './harness.mjs';
 
 // A Stop is run as the hook runs it, memory-tier.mjs --stop (its tidy-up inline: harness.mjs); LOG is the module, for its exports.
 const LOG = tool('src/handoff-log.mjs'), BRIEFING = tool('src/briefing.mjs'), TIER = tool('src/memory-tier.mjs'), STOP = [TIER, '--stop'];
@@ -144,7 +144,9 @@ const prior = entries();
 writeFileSync(join(dir, 'handoff.md'), doc().replace(/\n/g, '\r\n'));
 append(tool_(600_000), user('question 14', { ts: '2026-09-11T07:14:00Z' }), asst('answer 14'));
 run();
-ok(entries() === prior + 1 && /question 14/.test(section()), 'CRLF entries survive a merge');
+// This turn is stamped before the entry already there (08:02) and its prompt's predecessor lies beyond the tail: the read goes on to the
+// whole file (R7), which brings back the turns the emptied file lost too, so the entry there stays and this one is added.
+ok(entries() >= prior + 1 && /question 14/.test(section()) && /please keep &lt;!-- auto:start -->/.test(section()), 'CRLF entries survive a merge');
 
 // 10. Damaged inputs: exit 0, no temp file, prose intact.
 // BOM first: `\s` matches U+FEFF in JavaScript, so collapsing whitespace would turn it into a space.
@@ -543,6 +545,14 @@ ok(JSON.parse(readFileSync(join(home, 'hooks-live-node', 'hooks', 'hooks.json'),
   writeFileSync(join(to, '.deployed.json'), JSON.stringify(m));
   install(ROOT, to, 'three');
   ok(JSON.parse(readFileSync(join(to, '.deployed.json'), 'utf8')).commit === 'three' && existsSync(join(to, 'adir', 'keep.txt')) && !existsSync(join(to, 'zfile.txt')), 'a folder named in the old manifest does not abort the deploy');
+  // A release that renamed a file by case only: on a case-insensitive disk the old name is the new file, and is not dropped.
+  if (existsSync(join(to, 'SRC', 'STORE.MJS'))) {
+    m.files = { 'src/Store.mjs': 'x', 'cut-feature.mjs': 'x' }; writeFileSync(join(to, 'cut-feature.mjs'), 'old');
+    writeFileSync(join(to, '.deployed.json'), JSON.stringify(m));
+    let threw = null; try { install(ROOT, to, 'four'); } catch (e) { threw = e; }
+    ok(!threw && existsSync(join(to, 'src', 'store.mjs')) && JSON.parse(readFileSync(join(to, '.deployed.json'), 'utf8')).commit === 'four', `a dropped file that differs from a shipped one only by case is kept, and the manifest is written (${threw?.message})`);
+    ok(!existsSync(join(to, 'cut-feature.mjs')), 'a really dropped file is still removed beside it');
+  }
 }
 // A damaged manifest says nothing, and costs nothing else: thrown, it took the
 // whole startup line with it, the other-session warning too (review, 2026-10-26).
@@ -628,7 +638,7 @@ const gated = join(home, 'gated');
 mkdirSync(gated, { recursive: true });
 mkdirSync(join(gated, 'src'), { recursive: true });
 mkdirSync(join(gated, 'tools'), { recursive: true });
-for (const f of ['tools/deploy.mjs', 'tools/suites.mjs', 'src/store.mjs', 'src/secrets.mjs', 'src/timing.mjs', 'src/handoff-log.mjs', 'src/text.mjs', 'src/privacy.mjs', 'src/transcript.mjs', 'src/snapshot.mjs', 'src/run-records.mjs', 'src/memory.mjs', 'src/notes-health.mjs', 'src/lessons.mjs', 'src/switches.mjs', 'src/mistakes.mjs', 'src/correction.mjs', 'src/recall.mjs', 'src/sessions.mjs', 'src/page.mjs', 'src/compact-gate.mjs', 'src/journal.mjs', 'src/enforce.mjs', 'src/note-checks.mjs', 'src/enforce-hook.mjs']) writeFileSync(join(gated, f), readFileSync(join(ROOT, f)));
+for (const f of ['tools/deploy.mjs', 'tools/suites.mjs', 'src/store.mjs', 'src/secrets.mjs', 'src/timing.mjs', 'src/handoff-log.mjs', 'src/text.mjs', 'src/privacy.mjs', 'src/transcript.mjs', 'src/snapshot.mjs', 'src/run-records.mjs', 'src/memory.mjs', 'src/notes-health.mjs', 'src/lessons.mjs', 'src/switches.mjs', 'src/mistakes.mjs', 'src/correction.mjs', 'src/recall.mjs', 'src/sessions.mjs', 'src/page.mjs', 'src/compact-gate.mjs', 'src/journal.mjs', 'src/enforce.mjs', 'src/note-checks.mjs', 'src/command.mjs', 'src/enforce-hook.mjs']) writeFileSync(join(gated, f), readFileSync(join(ROOT, f)));
 const g = (...a) => execFileSync('git', ['-C', gated, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { env, encoding: 'utf8' });
 g('init', '-q', '-b', 'master'); g('add', '-A'); g('commit', '-qm', 'base'); g('checkout', '-qb', 'other');
 let gate = spawnSync(process.execPath, [join(gated, 'tools', 'deploy.mjs')], { env, encoding: 'utf8' });
@@ -1682,6 +1692,76 @@ if (process.platform === 'win32') {
   ok(asks.length === 10 && new Set(asks).size === 10 && asks.includes('[tzwesttt]: tapir 10'),
     `after a time-zone change a conversation's turns are listed once each, its newest kept (got ${asks.join(', ')})`);
 }
+// A clock moved west and the newest entry's turn lies beyond the read tail (a big tool result): the turns read now are all
+// earlier in the clock than the entry, and the read must go on to the whole file, as for a move east (R7).
+{
+  const tw = join(dirF, 'tzwbig.jsonl'), id = 'tzwbigxx-1';
+  const at = (i, s = '00') => `2026-10-29T08:${String(i).padStart(2, '0')}:${s}Z`;
+  const big = (i) => JSON.stringify({ type: 'user', timestamp: at(i, '10'), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'y'.repeat(600_000) }] } }) + '\n';
+  const turn = (i, n = 0) => [user(`wombat ${i}`, { ts: at(i) }), ...(n ? [big(i).trim()] : []), asst(`fed wombat ${i}`, { ts: at(i, '30') })].join('\n') + '\n';
+  writeFileSync(tw, Array.from({ length: 10 }, (_, i) => turn(i, i === 9)).join(''));
+  const had = [];
+  try {
+    process.env.TZ = 'Europe/Berlin';
+    handoff({ cwd: cwdF, transcript_path: tw, session_id: id });
+    process.env.TZ = 'America/Los_Angeles';
+    for (let i = 10; i < 13; i++) { appendFileSync(tw, turn(i)); had.push(handoff({ cwd: cwdF, transcript_path: tw, session_id: id })); }
+  } finally { process.env.TZ = TZ0; }
+  const asks = fdoc().match(/\[tzwbigxx\]: wombat \d+/g) ?? [];
+  ok(asks.includes('[tzwbigxx]: wombat 10') && asks.includes('[tzwbigxx]: wombat 12') && asks.length === 10 && new Set(asks).size === 10,
+    `a clock moved west, the last entry's turn beyond the tail: the new turns are written (got ${asks.join(', ')})`);
+  // Neighbour: the same turns with no move west and no big turn are written as before.
+  const tn = join(dirF, 'tznorm.jsonl'), idn = 'tznormxx-1';
+  writeFileSync(tn, Array.from({ length: 10 }, (_, i) => turn(i)).join(''));
+  try {
+    process.env.TZ = 'Europe/Berlin';
+    handoff({ cwd: cwdF, transcript_path: tn, session_id: idn });
+    appendFileSync(tn, turn(10)); handoff({ cwd: cwdF, transcript_path: tn, session_id: idn });
+  } finally { process.env.TZ = TZ0; }
+  ok(/\[tznormxx\]: wombat 10/.test(fdoc()), 'with no move of the clock a new turn is written as before');
+}
+// A turn whose ask repeats an earlier one of the same minute, the earlier turn beyond the read tail, does not replace it (R21).
+{
+  const tw = join(dirF, 'sameask.jsonl'), id = 'sameaskk-1';
+  const stop = () => handoff({ cwd: cwdF, transcript_path: tw, session_id: id });
+  writeFileSync(tw, [user('continue', { ts: '2026-10-29T10:05:02Z' }),
+    JSON.stringify({ type: 'user', timestamp: '2026-10-29T10:05:10Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'y'.repeat(600_000) }] } }),
+    asst('Built the parser.', { ts: '2026-10-29T10:05:20Z' })].join('\n') + '\n');
+  stop();
+  appendFileSync(tw, [user('yes', { ts: '2026-10-29T10:05:30Z' }), asst('Committed it.', { ts: '2026-10-29T10:05:35Z' })].join('\n') + '\n');
+  stop();
+  appendFileSync(tw, [user('continue', { ts: '2026-10-29T10:05:40Z' }), asst('Ran the tests: 3 fail.', { ts: '2026-10-29T10:05:55Z' })].join('\n') + '\n');
+  stop();
+  const d = fdoc();
+  ok(/Built the parser\./.test(d) && /Committed it\./.test(d) && /Ran the tests: 3 fail\./.test(d), `two turns with one ask in one minute both stay when the first is beyond the tail (got ${(d.match(/\[sameaskk\].*\n.*did:\*\* .*/g) ?? []).join(' | ')})`);
+  // Neighbour: a turn read again (the open turn's answer changed) still replaces its own line.
+  const t2 = join(dirF, 'sameask2.jsonl'), id2 = 'sameask2-1';
+  writeFileSync(t2, [user('rework it', { ts: '2026-10-29T11:05:02Z' }), asst('Half done.', { ts: '2026-10-29T11:05:20Z' })].join('\n') + '\n');
+  handoff({ cwd: cwdF, transcript_path: t2, session_id: id2 });
+  writeFileSync(t2, [user('rework it', { ts: '2026-10-29T11:05:02Z' }), asst('Half done.', { ts: '2026-10-29T11:05:20Z' }), asst('All done.', { ts: '2026-10-29T11:05:25Z' })].join('\n') + '\n');
+  handoff({ cwd: cwdF, transcript_path: t2, session_id: id2 });
+  const d2 = fdoc();
+  ok((d2.match(/\[sameask2\]: rework it/g) ?? []).length === 1, 'a turn read again is still one line');
+}
+// The same ask twice in a minute with a turn between whose entry is missing (its Stop was busy): the next Stop, reading all three turns
+// but not the whole file, aligns the entries past the gap and lists the first "continue" once, not twice (R21, release review).
+{
+  const tw = join(dirF, 'samegap.jsonl'), id = 'samegapp-1';
+  const stop = () => handoff({ cwd: cwdF, transcript_path: tw, session_id: id });
+  writeFileSync(tw, [JSON.stringify({ type: 'user', timestamp: '2026-10-29T09:00:00Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'y'.repeat(700_000) }] } }),
+    user('continue', { ts: '2026-10-29T12:05:01Z' }), asst('First continue done.', { ts: '2026-10-29T12:05:10Z' }),
+    user('yes', { ts: '2026-10-29T12:05:20Z' }), asst('Yes done.', { ts: '2026-10-29T12:05:25Z' }),
+    user('continue', { ts: '2026-10-29T12:05:30Z' }), asst('Second continue done.', { ts: '2026-10-29T12:05:40Z' })].join('\n') + '\n');
+  stop();
+  const cut = fdoc().replace(/- \*\*asked\*\* \S+ \S+ \[samegapp\]: yes\n {2}\*\*did:\*\* Yes done\.\n/, '');
+  ok(!/\[samegapp\]: yes/.test(cut), 'the busy turn\'s entry is taken out');
+  writeFileSync(join(dirF, 'handoff.md'), cut);
+  appendFileSync(tw, [user('ship it', { ts: '2026-10-29T12:06:00Z' }), asst('Shipped.', { ts: '2026-10-29T12:06:10Z' })].join('\n') + '\n');
+  stop();
+  const got = (fdoc().match(/\[samegapp\]: .*\n.*did:\*\* .*/g) ?? []).map((l) => l.replace(/\n\s*/, ' / '));
+  ok(got.filter((l) => l.includes('First continue done.')).length === 1 && got.length === 4 && got.some((l) => l.includes('Yes done.')) && got.some((l) => l.includes('Shipped.')),
+    `a missing entry between two same-minute asks does not double the first (got ${got.join(' | ')})`);
+}
 // The same in a transcript read in part, with an ask cut at 240 characters in the middle of a code reference (`api_key = process.env.API_KEY`
 // is kept whole, and cut it reads as a secret): the entry as written is not the turn as read, and every turn was listed twice (F15, fuzz 1154192254).
 {
@@ -2143,12 +2223,14 @@ envKept.push('set PATH=C:\\tools', 'set KEY_ALGORITHM=RS256 && run', 'cd app && 
   '"secrets": {"name": "production"}', '"api_key": {"type": "apiKey", "in": "header"}', '"tokens": {"input": "12345678", "output": 5678}');
 const envCut = envKept.filter((s) => red(s) !== s);
 ok(!envCut.length, `a path, a reference, a count, an ordinary name and an Azure key's name are kept (cut: ${envCut.map(red).join(' | ')})`);
-{
-  const [good, how] = linear((m) => {
-    red('secret:'.repeat(3_000 * m)); red('secret: ' + 'a: '.repeat(3_000 * m)); red('secrets:\n' + '  a: b  c: d e:'.repeat(500 * m)); red('secrets:\n' + '  a:\n'.repeat(3_000 * m));
-    red('"secret":{'.repeat(3_000 * m)); red('- name: "'.repeat(3_000 * m)); red('&& A_KEY='.repeat(3_000 * m));
-  }, 1000);
-  ok(good, `a parent key repeated, or a block of 30,000 children, is read in linear time (${how})`);
+// Each shape on its own, by linearTime (harness.mjs): 7,500 and 30,000 parts, the sizes in turn, a fresh text each run. linear() timed
+// its small size on a second call of the same texts, which redact() answers from its cache: its limit was the 1 s floor alone, and
+// all seven at full size under load went past it (TZ=America/New_York in check.mjs, 1101 ms vs "1.2 ms at a tenth").
+for (const [shape, make] of [['secret:', (k) => 'secret:'.repeat(7_500 * k)], ['secret: a: ', (k) => 'secret: ' + 'a: '.repeat(7_500 * k)],
+  ['secrets: a: b  c: d e:', (k) => 'secrets:\n' + '  a: b  c: d e:'.repeat(1_250 * k)], ['secrets: a:', (k) => 'secrets:\n' + '  a:\n'.repeat(7_500 * k)],
+  ['"secret":{', (k) => '"secret":{'.repeat(7_500 * k)], ['- name: "', (k) => '- name: "'.repeat(7_500 * k)], ['&& A_KEY=', (k) => '&& A_KEY='.repeat(7_500 * k)]]) {
+  const { big, small } = linearTime(make, red);
+  ok(big < 1000 && big < 8 * small, `a parent key repeated, or a block of 30,000 children, is read in linear time: ${shape} (30,000 parts ${big.toFixed(0)} ms, 7,500 ${small.toFixed(0)} ms)`);
 }
 
 // Two real turns in one minute, one ask inside the other, the first past the
@@ -2968,8 +3050,17 @@ require('node:module').syncBuiltinESMExports();
       const crowded = startup(10, 899);
       ok(/^- \*\*asked\*\* 2026-10-01 10:09 \[ssssssss\]: ask-9 here/m.test(crowded) && !crowded.includes('ask-0 here') && crowded.split('\n').filter((l) => l.startsWith('- [Pad')).length === 30
         && /Last session here ended 2026-10-01 10:09 on: ask-9 here/.test(crowded), `with the shared index full, the newest exchange is still printed, and every shared lesson stays (${crowded.length} characters)`);
+      // The exchanges' own lines (the list's head and each exchange) against their reserve, not the whole briefing: the room is what the
+      // rest of the startup says plus the reserve, so the whole grows with any other line by design. The test HOME's own snapshots run in
+      // the background (a Stop's tidy-up), and on a loaded machine one that fails puts a health line in (check.mjs, TZ=UTC: 5373 > 5000).
+      const reserve = (t) => { const ls = t.split('\n'), i = ls.indexOf('Its last exchanges, oldest first:'); if (i === -1) return 0; let j = i + 1; while (j < ls.length && /^(?:- \*\*asked\*\*| {2}\*\*)/.test(ls[j])) j++; return ls.slice(i, j).join('\n').length + 1; };
       const heads = crowded.split('\n').filter((l) => /^- \*\*asked\*\*/.test(l)).length;
-      ok(crowded.length <= 4000 + 1000 && heads >= 2 && heads <= 5, `and the exchanges, as headlines, take no more than their reserve (${heads}, ${crowded.length} characters)`);
+      ok(reserve(crowded) <= 1000 && heads >= 2 && heads <= 5, `and the exchanges, as headlines, take no more than their reserve (${heads}, ${reserve(crowded)} of ${crowded.length} characters)`);
+      // A failed snapshot's health line (as a background tidy-up can leave it) makes the briefing longer, never the exchanges' share.
+      const hf = join(root_, '.snapshot-health'), keep = existsSync(hf) ? readFileSync(hf, 'utf8') : null;
+      writeFileSync(hf, JSON.stringify({ failures: 3, lastOk: '2026-09-30T10:00:00Z', error: `git add timed out after 30 s: ${mk(500)}` }));
+      let sick; try { sick = startup(10, 899); } finally { if (keep === null) rmSync(hf, { force: true }); else writeFileSync(hf, keep); }
+      ok(reserve(sick) <= 1000 && sick.split('\n').filter((l) => /^- \*\*asked\*\*/.test(l)).length === heads, `with a health line too, the exchanges keep to their reserve (${reserve(sick)} of ${sick.length} characters)`);
       // The newest exchange alone past the reserve (ask, answer and files each at their cap): none is printed, not that one.
       writeFileSync(join(dP4, 'handoff.md'), docOf(entry('2026-10-01 10:00', 'ssssssss', `ask-0 ${mk(600)}`, `did-0 ${mk(1000)}\n  **changed:** ${mk(1000)}`)));
       const huge = print_(cw4, 'pppppppp-1', 'startup', at4);
@@ -3200,7 +3291,7 @@ require('node:module').syncBuiltinESMExports();
 // can reach the real hooks-live or the real repo.
 {
   const dep = join(home, 'dep'), ctl = join(home, 'deploy-ctl.json'), liveD = join(home, '.claude', 'hooks-live'), src = ROOT;
-  const FILES_ = ['src/store.mjs', 'src/secrets.mjs', 'src/timing.mjs', 'src/handoff-log.mjs', 'src/text.mjs', 'src/privacy.mjs', 'src/transcript.mjs', 'src/snapshot.mjs', 'src/run-records.mjs', 'src/brief.mjs', 'src/briefing.mjs', 'src/journal.mjs', 'src/recall.mjs', 'src/sessions.mjs', 'src/page.mjs', 'src/compact-gate.mjs', 'src/memory-tier.mjs', 'src/memory.mjs', 'src/notes-health.mjs', 'src/lessons.mjs', 'src/switches.mjs', 'src/mistakes.mjs', 'src/correction.mjs', 'src/enforce.mjs', 'src/note-checks.mjs', 'src/enforce-hook.mjs',
+  const FILES_ = ['src/store.mjs', 'src/secrets.mjs', 'src/timing.mjs', 'src/handoff-log.mjs', 'src/text.mjs', 'src/privacy.mjs', 'src/transcript.mjs', 'src/snapshot.mjs', 'src/run-records.mjs', 'src/brief.mjs', 'src/briefing.mjs', 'src/journal.mjs', 'src/recall.mjs', 'src/sessions.mjs', 'src/page.mjs', 'src/compact-gate.mjs', 'src/memory-tier.mjs', 'src/memory.mjs', 'src/notes-health.mjs', 'src/lessons.mjs', 'src/switches.mjs', 'src/mistakes.mjs', 'src/correction.mjs', 'src/enforce.mjs', 'src/note-checks.mjs', 'src/command.mjs', 'src/enforce-hook.mjs',
     '.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'hooks/hooks.json', 'skills/memory/SKILL.md', 'commands/incognito.md', 'commands/memory-off.md', 'commands/memory-on.md', 'tools/deploy.mjs', 'tools/suites.mjs'];
   for (const f of FILES_) { mkdirSync(dirname(join(dep, f)), { recursive: true }); writeFileSync(join(dep, f), readFileSync(join(src, f))); }
   const STUB = `import { readFileSync, writeFileSync, appendFileSync, renameSync } from 'node:fs';
@@ -4470,6 +4561,52 @@ process.exit(s.code || 0);
   ok(/first ask/.test(d) && /second ask/.test(d), 'the real entries are there');
   handoff({ cwd: cwdS, transcript_path: tS, session_id: 'ssssssss-2' });
   ok(readFileSync(file, 'utf8') === d, 'and a write that adds nothing leaves the file as it is');
+}
+// 1.8.8 R1: a message queued into a private turn whose prompt is before the Stop's first tail (a 600 KB tool result between).
+// The tail held the queued message but not the turn it came into, so its turn opened unfrozen and saved the answer to both,
+// which repeated the secret. The turn it came into is looked back for; one not found is unknown, so private.
+{
+  const { write, keptUnder } = await import('../src/journal.mjs');
+  const leaks = (d) => readdirSync(d, { recursive: true }).some((f) => { if (f.endsWith(".jsonl")) return false; try { return /123-45-6789/.test(readFileSync(join(d, f), 'utf8')); } catch { return false; } });
+  const go = (name, ask, kb) => {
+    const cwdQ = `C:\\handoff-queued-${name}`, dirQ = storeFor(home, cwdQ), tq = join(dirQ, `${name}.jsonl`);
+    mkdirSync(dirQ, { recursive: true });
+    writeFileSync(tq, [user(ask, { ts: '2026-09-13T09:00:00Z' }),
+      rec('assistant', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cat form.txt' } }], { ts: '2026-09-13T09:00:05Z' }),
+      rec('user', [{ type: 'tool_result', tool_use_id: 't1', content: 'z'.repeat(kb * 1024) }], { ts: '2026-09-13T09:00:06Z' }),
+      JSON.stringify({ type: 'attachment', timestamp: '2026-09-13T09:00:07Z', attachment: { type: 'queued_command', prompt: 'also check the totals' } }),
+      asst('Your SSN 123-45-6789 matches the form; totals are right.', { ts: '2026-09-13T09:00:20Z' })].join('\n') + '\n');
+    handoff({ cwd: cwdQ, transcript_path: tq, session_id: `${name}-1`, hook_event_name: 'Stop', last_assistant_message: 'Your SSN 123-45-6789 matches the form; totals are right.' }, write, keptUnder);
+    return dirQ;
+  };
+  const big = go('qbig', '<private>my SSN is 123-45-6789</private> check my tax form', 600);
+  ok(!leaks(big), 'a message queued into a private turn whose prompt is past the first tail is not saved with its answer');
+  ok(!leaks(go('qsmall', '<private>my SSN is 123-45-6789</private> check my tax form', 10)), 'nor when the whole file is read');
+  // Neighbour: the same with a plain prompt saves the queued message's answer.
+  const plainQ = go('qplain', 'check my tax form', 600);
+  ok(leaks(plainQ) && /also check the totals/.test(readFileSync(join(plainQ, 'handoff.md'), 'utf8')), 'a message queued into a plain turn past the first tail is still saved');
+  // R1 review: the turn the queued messages came into is not found (over 8 MB of small results between: unknown). Every queued
+  // turn after the cut is frozen, not the first only: a second one saved its answer, the SSN in it.
+  const two = (name, ask) => {
+    const cwdQ = `C:\\handoff-queued-${name}`, dirQ = storeFor(home, cwdQ), tq = join(dirQ, `${name}.jsonl`);
+    mkdirSync(dirQ, { recursive: true });
+    const L = [user(ask, { ts: '2026-09-13T09:00:00Z' })];
+    for (let i = 0; i < 150; i++) L.push(rec('assistant', [{ type: 'tool_use', id: `s${i}`, name: 'Bash', input: { command: 'cat x' } }], { ts: '2026-09-13T09:00:01Z' }),
+      rec('user', [{ type: 'tool_result', tool_use_id: `s${i}`, content: 'z'.repeat(60000) }], { ts: '2026-09-13T09:00:02Z' }));
+    L.push(rec('assistant', [{ type: 'tool_use', id: 'big', name: 'Bash', input: { command: 'cat big' } }], { ts: '2026-09-13T09:00:03Z' }),
+      rec('user', [{ type: 'tool_result', tool_use_id: 'big', content: 'y'.repeat(600 * 1024) }], { ts: '2026-09-13T09:00:04Z' }),
+      JSON.stringify({ type: 'attachment', timestamp: '2026-09-13T09:00:07Z', attachment: { type: 'queued_command', prompt: 'also check the totals' } }),
+      asst('checking totals', { ts: '2026-09-13T09:00:10Z' }),
+      JSON.stringify({ type: 'attachment', timestamp: '2026-09-13T09:00:12Z', attachment: { type: 'queued_command', prompt: 'and the dates' } }),
+      asst('Your SSN 123-45-6789 matches; dates are right.', { ts: '2026-09-13T09:00:20Z' }));
+    writeFileSync(tq, L.join('\n') + '\n');
+    handoff({ cwd: cwdQ, transcript_path: tq, session_id: `${name}-1`, hook_event_name: 'Stop', last_assistant_message: 'Your SSN 123-45-6789 matches; dates are right.' }, write, keptUnder);
+    return dirQ;
+  };
+  const unk = two('qunknown', '<private>my SSN is 123-45-6789</private> check my tax form');
+  ok(!leaks(unk) && /and the dates/.test(readFileSync(join(unk, 'handoff.md'), 'utf8')), 'two messages queued into a turn the look back cannot find are both held: asks kept, no answer saved');
+  // Neighbour: the turn found (a small file between), both queued messages still frozen by its private prompt.
+  ok(!leaks(go('qfound', '<private>my SSN is 123-45-6789</private> check my tax form', 600)), 'a found private turn still holds its queued message');
 }
 rmSync(home, { recursive: true, force: true });
 console.log(`handoff-log: ${checks} checks passed`);

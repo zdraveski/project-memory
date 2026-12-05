@@ -67,7 +67,7 @@ import { join, relative, basename, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { storeOf, sharedStore, isShared, projectsRoot, opener, withLock, replaceIfUnchanged, utf8Only, budgetOf, POINTER, ARCHIVE, isIndex, frontEnd, pointerLine, eolOf, wraps, unmark, overflowWaiting, staleLock, raw, reason, front, allStores, pathKey, same, configDir, autoMemory, local, startCwd, offSince, transcriptKey, writePage, dropPage, dropMistakes, MISTAKES, claimPage, appendCapped } from './store.mjs';
+import { storeOf, sharedStore, isShared, projectsRoot, opener, withLock, replaceIfUnchanged, utf8Only, budgetOf, POINTER, ARCHIVE, isIndex, isNoteFile, frontEnd, pointerLine, eolOf, wraps, unmark, overflowWaiting, staleLock, raw, reason, front, allStores, pathKey, same, configDir, autoMemory, local, startCwd, offSince, transcriptKey, writePage, dropPage, dropMistakes, MISTAKES, claimPage, appendCapped } from './store.mjs';
 import { readText, readJson, plugins, healthOf, lostHandoff, unsaved, stopRan, stopRuns, deployed, deployedCommit, edited, DEPLOYED, moved, movedText } from './run-records.mjs';
 import { busy, BUSY, packOrphans, gitWhy, git, gitBytes, real, tracked, ever, unsnapped, missing, gitInstalled, verdict, isOurs, versionsOf, changedLately, dropDays, daysHolding, scanHistory, scrubHistory, keptCopies, keepReplaced, leftoverPurges } from './snapshot.mjs';
 import { gate, PRIVATE, PRIVATE_SESSION, isOff, switchOff, switchOn, hushed, isHushed, forgotten, FORGOTTEN } from './privacy.mjs';
@@ -86,6 +86,8 @@ import { dropSessions, others, ACTIVE, readSession, sessionsOf } from './session
 import { nudgeWith } from './lessons.mjs';
 // Static: lessons.mjs above imports mistakes.mjs already, so a broken one stops this file either way.
 import { readMistakes, recurring, BUILD_DAYS, RECURS } from './mistakes.mjs';
+// The error ids .mistakes.json holds, for N08; null while that file is missing or damaged, which skips the check (1.8.8 F26).
+const errorIdsOf = (d) => { const m = readMistakes(d); return m ? Object.keys(m.errors) : null; };
 import * as correctionMod from './correction.mjs';
 import { norm } from './store.mjs';
 import { barrierMode } from './switches.mjs';
@@ -237,7 +239,7 @@ export function memories(dir) {
   // One listing for the store: read once a line, a 5 MB index hung status for good.
   const opens = opener(dir, files);
   const hot = new Set([...new Set(targets(readText(join(dir, 'MEMORY.md'))))].map(opens)), cold = new Set([...new Set(targets(readText(join(dir, ARCHIVE))))].map(opens));
-  return files.filter((f) => f.endsWith('.md') && !isIndex(f)).flatMap((file) => {
+  return files.filter((f) => isNoteFile(f) && !isIndex(f)).flatMap((file) => {
     const path = join(dir, file);
     const text = readText(path);
     if (text === null) return [];
@@ -354,7 +356,7 @@ export function search(dirs, query, { since, until, failed, file, asked: mine, c
 }
 
 // What a [[link]] may name: a memory's file name without `.md`, or its `name:`.
-const names = (ms) => ms.flatMap((m) => [m.file.replace(/\.md$/, ''), m.name].filter(Boolean));
+const names = (ms) => ms.flatMap((m) => [m.file.replace(/\.md$/i, ''), m.name].filter(Boolean));
 
 // handoff.md past this is hard to read, for people and for Claude (audit: 89 to 204 KB in real projects, +25 to 35 KB a week).
 const HANDOFF_WARN = 64 * 1024;
@@ -404,7 +406,7 @@ export function status(dir, sharedNames = [], showAll = false, repo) {
   const ch = recent(dir);
   if (ch) lines.push(`  changed in the last ${RECENT_DAYS} days: ${ch}`);
   // The notes' structure (N01-N11) and stale notes (S01, S02): the shared store's notes name no project's paths, so it has no stale check.
-  for (const l of notesHealth(dir, repo, { shared: sharedNames, all: showAll })) lines.push(`  ${l}`); // a loop: a spread of 300,000 lines overflows the stack
+  for (const l of notesHealth(dir, repo, { shared: sharedNames, all: showAll, errorIds: errorIdsOf(dir) })) lines.push(`  ${l}`); // a loop: a spread of 300,000 lines overflows the stack
   return lines;
 }
 
@@ -424,11 +426,11 @@ function recent(dir) {
   for (const [st, p] of ch) {
     const f = p && p.split('/').pop();
     // Nor a journal day: every finished one was listed as a memory added.
-    if (!f || !f.endsWith('.md') || f === 'handoff.md' || isIndex(f) || p.includes('/journal/')) continue;
+    if (!f || !isNoteFile(f) || f === 'handoff.md' || isIndex(f) || p.includes('/journal/')) continue;
     if (!last.has(f)) last.set(f, st);                 // git lists the newest first
     if (st === 'A') born.add(f);
   }
-  const of = (want) => [...last].filter(([f, st]) => want(f, st)).map(([f]) => f.replace(/\.md$/, ''));
+  const of = (want) => [...last].filter(([f, st]) => want(f, st)).map(([f]) => f.replace(/\.md$/i, ''));
   return [['added', of((f, st) => st !== 'D' && born.has(f))], ['edited', of((f, st) => st !== 'D' && !born.has(f))], ['deleted', of((f, st) => st === 'D')]]
     .filter(([, xs]) => xs.length).map(([w, xs]) => `${w} ${more(xs, 6)}`).join(' · ');
 }
@@ -471,8 +473,32 @@ function cwdStore() {
 // written). A process of its own: the briefing is asynchronous and this command line is not, and the one path is the hook's own.
 const PREVIEW = fileURLToPath(new URL('./briefing.mjs', import.meta.url));
 // With --file: the lessons before an edit of that file (lessons.mjs onEdit, dry), for the conversation asking or a fresh one.
-function preview(here, path, prompt, command) {
-  const transcript = session && transcriptOf(session);
+// 1.8.8 R12: the hooks pick the store from the environment (storeOf), so --store is handed to them the way Claude Code names a project: CLAUDE_CODE_PROJECT_DIR_NAME. A store that name cannot reach
+// (--shared, or a folder outside projects/<name>/memory) cannot be previewed, and says so, in place of answering for the cwd's store.
+// A name past 64 characters (most: Claude Code slugs the whole path) is no CLAUDE_CODE_PROJECT_DIR_NAME, which storeOf caps at 64 as Claude
+// Code does: it is reached by a transcript path in its folder (the --session one when it is there; else one that need not exist), and storeOf
+// takes the store from that. From inside another project's repository that path leads to the repository's store: checked, and refused.
+function previewIn(here, explicit, fn) {
+  if (!explicit) return fn({});
+  const name = basename(dirname(here)), under = basename(here) === 'memory' && resolve(dirname(dirname(here))) === resolve(projectsRoot());
+  const plain = /^[A-Za-z0-9_-]{1,64}$/.test(name) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|_shared)$/i.test(name), long = /^[A-Za-z0-9_-]{65,}$/.test(name);
+  if (!under || !(plain || long)) return { ok: false, lines: [`preview cannot judge ${here}: it reads the store of a project, named by its folder under ${projectsRoot()}; use --store <that project's memory folder>, or no store option`] };
+  let transcript;
+  if (long) { const own = session && transcriptOf(session); transcript = own && same(dirname(own), dirname(here)) ? own : join(dirname(here), `${session ? tag(session) : 'preview'}.jsonl`); }
+  // '' and not unset: one set by the caller's own environment would win over the transcript.
+  const env = { CLAUDE_CONFIG_DIR: dirname(projectsRoot()), CLAUDE_CODE_PROJECT_DIR_NAME: long ? '' : name }, was = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  try {
+    const reached = long && storeOf({ transcript_path: transcript, cwd: process.cwd() });
+    if (long && !same(reached, here)) return { ok: false, lines: [`preview cannot judge ${here} from ${process.cwd()}: a conversation here would use ${reached}; run it from that project's folder, or from a folder in no repository`] };
+    return fn(env, transcript);
+  } finally { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+}
+function preview(here, path, prompt, command, explicit = false) {
+  return previewIn(here, explicit, (env, transcript) => previewAt(here, path, prompt, command, env, transcript));
+}
+function previewAt(here, path, prompt, command, env, forced) {
+  const transcript = forced ?? (session && transcriptOf(session));
   if (command !== undefined) {
     if (noEdit) return { ok: false, lines: [`preview --command needs lessons.mjs, which did not load: ${noEdit}`] };
     const { say, shown } = onCommand({ hook_event_name: 'PreToolUse', tool_name: 'Bash', session_id: session || 'preview', cwd: process.cwd(), tool_input: { command }, ...(transcript ? { transcript_path: transcript } : {}) }, familyOf(command), { dry: true });
@@ -488,7 +514,7 @@ function preview(here, path, prompt, command) {
     return { ok: true, lines: [`Before an edit of ${path}: ${shown.length} lesson${shown.length === 1 ? '' : 's'}, ${say.length} characters.`, ...say.split('\n'), ...shown.map((x) => `  why: ${whyPath(x, rel)}`)] };
   }
   const payload = { hook_event_name: 'SessionStart', source: 'startup', session_id: session || 'preview', cwd: process.cwd(), ...(transcript ? { transcript_path: transcript } : {}) };
-  const r = spawnSync(process.execPath, [PREVIEW, '--print', '--dry'], { input: JSON.stringify(payload), encoding: 'utf8', timeout: 30_000, windowsHide: true });
+  const r = spawnSync(process.execPath, [PREVIEW, '--print', '--dry'], { input: JSON.stringify(payload), encoding: 'utf8', timeout: 30_000, windowsHide: true, env: { ...process.env, ...env } });
   if (r.error || r.status !== 0) return { ok: false, lines: [`the startup briefing could not be run: ${r.error ? reason(r.error) : `exit ${r.status}`}`] };
   const left = Number(/^left (\d+)$/m.exec(r.stderr)?.[1] ?? 0);
   const out = [`Startup briefing: ${r.stdout.length.toLocaleString('en-US')} of 3,500 characters; ${left} older exchange${left === 1 ? '' : 's'} left out to fit.`, ...(r.stdout ? r.stdout.replace(/\n$/, '').split('\n') : [])];
@@ -515,7 +541,7 @@ const rescan = (stores, apply, yes) => {
   const root = projectsRoot(), found = [];
   for (const dir of stores) for (const sub of ['', 'journal']) {
     let names = []; try { names = readdirSync(join(dir, sub)); } catch {}
-    for (const n of names.filter((x) => x.endsWith('.md') || (!sub && x === 'handoff.md.prev'))) {
+    for (const n of names.filter((x) => isNoteFile(x) || (!sub && x === 'handoff.md.prev'))) {
       const f = join(dir, sub, n); let text;
       try { text = readFileSync(f, 'utf8'); } catch { continue; }   // a folder named x.md, or a file that cannot be read
       const [to, c] = scrub(text);
@@ -871,7 +897,7 @@ export function doctor(site = sessionStore()) {
     else if (existsSync(file)) say('note', `mistakes: ${file} is damaged (not JSON, or not version 1); the next daily build replaces it`);
     else say(true, 'mistakes: none built yet (the first build runs after a reply, once a day)'); }
   // The notes' structure and stale notes, as status shows them: a PROBLEM line is the only one that changes the exit.
-  for (const l of notesHealth(site, repoOf(site), { shared: names(memories(sharedStore())) })) { lines.push(l); if (l.startsWith('PROBLEM')) bad++; }
+  for (const l of notesHealth(site, isShared(site) ? undefined : repoOf(site), { shared: names(memories(sharedStore())), errorIds: errorIdsOf(site) })) { lines.push(l); if (l.startsWith('PROBLEM')) bad++; }
   const stale = allStores().map((d) => join(d, '.lock')).filter((l) => { try { return staleLock(l); } catch { return false; } });
   if (stale.length) say(true, `locks a killed hook left, taken over at the next write: ${stale.join(', ')}`);
   // No git is a setup the README allows: everything works but the history.
@@ -1351,7 +1377,7 @@ export function main(given) {
         const f = named(dir, basename(k).replace(/(\.md)?$/i, '.md')), text = readText(join(dir, f));
         if (text === null) continue;
         const { name, desc } = front(text), by = isShared(dir) ? ['shared'] : changersOf(dir, f, failed);
-        blocks.push(join(dir, f), `  name: ${name || f.replace(/\.md$/, '')}`, ...(desc ? [`  description: ${desc}`] : []),
+        blocks.push(join(dir, f), `  name: ${name || f.replace(/\.md$/i, '')}`, ...(desc ? [`  description: ${desc}`] : []),
           ...(by.length > 1 ? [`  ${byLine(by[0], 'first by')}`, `  ${byLine(by.at(-1), 'last exchange that changed it')}`] : [`  ${byLine(by[0])}`]));
         if (!rest.includes('--all')) break;
       }
@@ -1386,7 +1412,7 @@ export function main(given) {
   else if (cmd === 'promote' && file) r = promote(here, onDisk(here, file), { force: rest.includes('--force') });
   else if (cmd === 'audit') r = auditCommand(scope, rest.includes('--strict'), store, every);
   else if (cmd === 'doctor') r = doctor(here);
-  else if (cmd === 'preview') r = preview(here, opt('--file'), opt('--prompt'), opt('--command'));
+  else if (cmd === 'preview') r = preview(here, opt('--file'), opt('--prompt'), opt('--command'), rest.includes('--shared') || !!store);
   else if (cmd === 'page') r = page(every(), opt('--days') === undefined ? PAGE_DAYS : opt('--days') === 'all' ? 'all' : Math.min(Number(opt('--days')), PAGE_MAX), opt('--project'), failed);
   // The usage, after why: a misspelt command, or one with no word after it,
   // printed the usage alone.

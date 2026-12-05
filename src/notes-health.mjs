@@ -4,7 +4,7 @@
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { POINTER, ARCHIVE, indexLines, opener, frontEnd, front, foldCase, budgetOf, local, repoRoot, overflowWaiting, norm } from './store.mjs';
+import { POINTER, ARCHIVE, indexLines, opener, frontEnd, front, foldCase, budgetOf, local, repoRoot, overflowWaiting, norm, isShared } from './store.mjs';
 import { notesOf } from './enforce.mjs';
 import { prose, proseAt, findings } from './note-checks.mjs';
 import { redact } from './secrets.mjs';
@@ -78,14 +78,15 @@ export function structure(dir, { errorIds = null, shared = [], all = false } = {
   const known = new Set([...shared, ...OWN.filter((f) => has.has(f)).map((f) => f.replace(/\.md$/, ''))]), seen = [];
   for (const n of notes) {
     const t = text(join(dir, n.file)), { name, desc } = front(t);
-    known.add(n.file.replace(/\.md$/, '')); if (name) known.add(name);
+    known.add(n.file.replace(/\.md$/i, '')); if (name) known.add(name);
     seen.push({ file: n.file, links: linksOf(t), desc });
     if (!indexed.has(n.file)) add('N02', 'note', `${n.file} is in neither MEMORY.md nor ${ARCHIVE}: add a line for it, or let the next Stop do it`);
     if (frontEnd(t) === -1) add('N05', 'PROBLEM', `${n.file} has no front matter, or it is never closed: start the file with --- and end the header with ---`);
   }
-  for (const t of twins(seen.filter((s) => s.desc).map((s) => ({ ...s, w: words(s.desc), set: new Set(words(s.desc)) })))) add('N03', 'note', t);
+  for (const t of twins(seen.filter((s) => words(s.desc ?? '').length).map((s) => ({ ...s, w: words(s.desc), set: new Set(words(s.desc)) })))) add('N03', 'note', t);
   for (const s of seen) for (const l of s.links) if (!known.has(l)) add('N06', 'note', `${s.file} links to [[${l}]], which is no note: write that note, or remove the link`);
-  const ids = errorIds && new Set(errorIds), { notes: counters } = readCounters(dir);
+  // A shared lesson never matches a path (matchPath), only a command (matchFamily): there applies_to and path or file words cannot make a note fire.
+  const ids = errorIds && new Set(errorIds), { notes: counters } = readCounters(dir), sharedDir = isShared(dir);
   for (const n of notes) {
     const l = n.l;
     if (l?.bad) { add('N07', 'note', `${n.file} has a lesson key that is not read: ${l.bad}`); continue; }
@@ -93,9 +94,9 @@ export function structure(dir, { errorIds = null, shared = [], all = false } = {
     const { hidden, resolves, to, when, named, type } = l.lesson, retired = isRetired(counters[n.file], l.lesson, n.r?.rule) && counters[n.file].retired;
     if (hidden || retired) { add('N10', 'note', `the lesson ${n.file} is not shown: ${hidden || `retired (${retired})`}`); continue; }
     if (ids) for (const id of resolves) if (!ids.has(id)) add('N08', 'note', `${n.file} resolves ${id}, which no recorded error has: fix the id, or remove the line`);
-    if (type === 'feedback' && !n.r && !to.length && !when.length && !named.paths.length && !named.files.length && !named.families.length) bare.push(n.file);
+    if (type === 'feedback' && !n.r && !when.length && !named.families.length && (sharedDir || (!to.length && !named.paths.length && !named.files.length))) bare.push(n.file);
   }
-  if (bare.length) add('N09', 'note', `${bare.length} feedback note${bare.length === 1 ? '' : 's'} can never fire: no applies_to, no applies_when, and no path, file or command word in the name or description. Add applies_to: or applies_when:${all ? ` (${bare.join(', ')})` : ' (status --all names them)'}`);
+  if (bare.length) add('N09', 'note', `${bare.length} feedback note${bare.length === 1 ? '' : 's'} can never fire: ${sharedDir ? 'no applies_when, and no command word in the name or description (the shared store matches commands only, never a path). Add applies_when:' : 'no applies_to, no applies_when, and no path, file or command word in the name or description. Add applies_to: or applies_when:'}${all ? ` (${bare.join(', ')})` : ' (status --all names them)'}`);
   const size = Buffer.byteLength(text(join(dir, 'MEMORY.md')));
   if (size > budgetOf(dir)) {
     const w = overflowWaiting(dir);

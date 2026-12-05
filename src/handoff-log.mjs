@@ -67,6 +67,16 @@ const shown = (t) => {
   // As render writes it: an ask that quotes [private] has no answer either (I2, R36).
   return { ask, did: gone || ask.includes('[private]') ? '[private]' : answer(userText(t), t.did, DID) };
 };
+// The turns of a tail whose first queued message came into a turn not found: behind a private prompt frozen by a private
+// message, then that head turn taken out, from the list and from what the read says was opened and open.
+const HEAD = 'project-memory-unknown-head';
+const unknownHead = (tail, ms) => {
+  const at = new Date(Number.isFinite(ms) ? ms : 0).toISOString();
+  const all = turns(`${JSON.stringify({ type: 'user', uuid: HEAD, timestamp: at, message: { role: 'user', content: '<private></private>' } })}\n`
+    + `${JSON.stringify({ type: 'attachment', timestamp: at, attachment: { type: 'queued_command', prompt: '<private></private>' } })}\n${tail}`);
+  const out = all.filter((t) => t.id !== HEAD);
+  return Object.assign(out, { hush: all.hush, open: all.open?.id === HEAD ? null : all.open, opened: all.opened.filter((t) => t.id !== HEAD) });
+};
 // `all`: on to the whole file whatever the tail holds, for a hint that would not read (F21).
 function latest(path, since = null, all) {
   for (let bytes = TAIL; ; bytes *= 4) {
@@ -80,12 +90,21 @@ function latest(path, since = null, all) {
     // back: read in part, a long one listed each turn twice (fuzz, review,
     // 2026-10-30). Not at its own minute too: two identical exchanges are no move.
     const moved = since && !there && got.some(same);
-    const back = !moved && (!since || got[0]?.at < since.at || there);
+    // R7: a read is enough only once it reaches the newest entry's time. shortcut: after the clock moves west, every
+    // Stop reads on (0.5, 2, 8, 32 MB) until the clock passes that entry again: an hour a year for daylight saving,
+    // longer after travel west; in a transcript past 32 MB each of those Stops reads 32 MB.
+    const back = !moved && (!since || (got[0]?.at < since.at && got.at(-1).at >= since.at) || there);
     if ((got.length && back && !all) || whole || bytes >= 32e6) {
       // 32 MB read and no prompt in them: the turn's prompt is further back (a long browser task's screenshots), and its
       // own Stops never wrote it (audit H-F6). Found by a look back, and read with the tail: its tools are the tail's.
       const p = !whole && !got.open ? promptBefore(path, bytes) : null;
-      const out = p ? turns(`${p}\n${tail}`) : got;
+      // A read whose first turn a queued message opened holds that message but not the turn it came into: a private one froze
+      // it, and the answer to both, which repeated the secret, was saved (1.8.8 R1). That turn is looked back for, with every
+      // record from its prompt to the tail; one not found is unknown, so the queued turn is private.
+      const q = !whole && got.opened[0]?.queued ? got.opened[0] : null, pq = q ? promptBefore(path, bytes, q.ms) : null;
+      // Unknown: read again behind a private turn of its own, frozen as journal.mjs's `so` freezes one, so every message queued
+      // after the cut inherits the freeze, not the first only (a second one saved its answer, R1 review); that head is dropped.
+      const out = p ? turns(`${p}\n${tail}`) : pq ? turns(`${pq}\n${tail}`) : q ? unknownHead(tail, q.ms) : got;
       // Given up: 32 MB read, no turn in them and no prompt before. Thrown, so the Stop records the failure and the briefing says so.
       if (!whole && !out.length) throw new Error(`no turn found in the last ${Math.round(bytes / 1e6)} MB of ${path}`);
       out.whole = whole; return out;
@@ -233,7 +252,21 @@ function build(before, fresh, drop = null, me = fresh[0]?.s, whole = false, note
   // line of the key lost the first when only the second was read again.
   const uniq = have.filter((t) => last.get(whole1(t)) === t), left = new Map(), gone = new Set();
   for (const f of fresh) left.set(key(f), (left.get(key(f)) ?? 0) + 1);
-  for (const t of [...uniq].reverse()) { const n = left.get(key(t)); if (n) { gone.add(t); left.set(key(t), n - 1); } }
+  // Read in part, the read is the end of the transcript: the entries it reads again are the newest of the session, in the same order
+  // as the turns, the oldest of them first. An older entry of the same key is another turn: "continue" at 10:05 twice, the first
+  // beyond the tail, was taken for the second read again and dropped (R21). Aligned from the oldest fresh turn; none aligned, as before.
+  // A turn whose Stop was busy has no entry: then the entries are the turns in order with a gap. Aligned across a gap only when each
+  // entry's answer is its turn's too, so "continue", "yes" (no entry), "continue" in one minute is not the first "continue" twice
+  // (R21, release review), and a first "continue" beyond the tail, the turn read being another, is still not taken for it.
+  const again = new Set(), one = (t, f) => key(t) === key(f) && clip(t.did, DID) === clip(f.did, DID);
+  for (const s of new Set(fresh.map((f) => f.s))) {
+    const U = uniq.filter((t) => t.s === s), F = fresh.filter((f) => f.s === s);
+    // The oldest entry is the oldest fresh turn; each later one a later turn (j: the turn the last entry was).
+    const gap = (B) => { let j = -1; return B.every((t, i) => (j = i ? F.findIndex((f, k) => k > j && one(t, f)) : one(t, F[0]) ? 0 : -1) >= 0); };
+    let m = whole ? 0 : Math.min(U.length, F.length);
+    while (m > 0 && !U.slice(-m).every((t, i) => key(t) === key(F[i])) && !gap(U.slice(-m))) m--;    for (const t of m ? U.slice(-m) : U) again.add(t);
+  }
+  for (const t of [...uniq].reverse()) { const n = again.has(t) ? left.get(key(t)) : 0; if (n) { gone.add(t); left.set(key(t), n - 1); } }
   // Read whole, the writer's turns are all fresh: an entry of its own left over
   // is no turn now, as a clock moved to another time zone leaves every minute.
   // Kept, each turn was listed twice, and the old zone's later-sorting minutes

@@ -1,5 +1,63 @@
 # Changelog
 
+## 1.8.8 (2026-12-05): improvements
+
+The last patch before 1.9.0: every bug from two Opus bug hunts is fixed, private turns stay out of saved memory in more cases, one command reader now serves lessons, rules and the Stop judge, and new function checks and an update-path test come with the repo.
+
+### Private turns stay private
+
+- **A helper report from a private turn is not saved** (F1), even once the conversation has moved past the last 512 KB, and a resumed helper is judged by the turn it was resumed from (R3).
+- **A message queued during a private turn is not saved with its answer** (R1), even when several are queued after the part of the conversation that was read, and neither is a queued image (F16, R14).
+- **A `<private>` block closed by a quoted end tag stays private**, and a turn that quotes an IDE selection is still saved.
+- **A peer message or a helper report that quotes `<private>` or `<private-session>` no longer marks the conversation private** (F5, R2).
+
+### Secrets
+
+- **Long number arrays no longer take seconds to read** (F2).
+- **Secrets are cut in more places** (F3, F7, F8, R4, R5, R6, R15, R16, R19): a qualifier in brackets or with a dot (`password for a@b.com is X`), later items in a list, plural or bracketed table columns, Python triple-quoted strings, dotted passwords, a backslash line join.
+- **A token glued on by a backslash line join is cut whatever else the text holds**, and the words around it stay.
+- **Plain words are kept** (F6, R17, R18): token counts, short replies such as `yes.` or `1.8.8`, and words like "read-only" or "SHA-256" after "is"; code references such as `req.headers.authorization`, plain lists such as `tokens: 128k, 200k`, and Python help text such as `PASSWORD_HELP = """Must be 8-64 chars"""`.
+
+### One command reader
+
+- **Lessons, enforce rules, the Stop judge and failure targets read commands the same way** (`src/command.mjs`), so a command one of them saw is no longer missed by another.
+- **More forms are read** (F4, F11, F12, F13, F22, R9, R10, R22, R23, R24): PowerShell `-NonInteractive` and short parameters, `C:\dir\` paths, `timeout`/`uv run`/`sudo -u`/`env -C`/`cmd /c` before a command, a quoted path to `bash.exe` or `git.exe`, PowerShell's `del`/`ri`/`rd` with `-Recurse`, nested `bash -c`, `nohup` and `xargs` before a command, a path to a script, a Windows PowerShell 5.1 line after a PowerShell 7-only parameter, and commands run through context-mode's `ctx_execute`.
+- **Notes are read again after the update**, so the fixes below reach lessons and rules saved under 1.8.7.
+- **Lesson and rule front matter** (F21, F23, R26, R27): a YAML comment no longer makes a lesson bad, an indented `enforce:` in a description is text, and a next-line `instead:` is checked.
+
+### Lessons and checks
+
+- **The stuck-streak lesson finds a multi-line error** (R8), and the claim check skips a negated claim such as "Not all tests pass" (R25) but still catches "No regressions and tests pass".
+- **`status` and `doctor` report an unknown `resolves:` id** (F26) and no false S00 for `--shared`; N09 names only `applies_when:` for shared-store notes.
+- **A lone invisible character no longer hides a lesson in silence**: the audit flags it (F27), and a long slash path is no longer taken for encoded text (R30). The write barrier counts encoded text added to a note's front matter.
+- **`preview --file` and `--command` follow `--store`** (R12), for a project folder name of any length.
+
+### Search
+
+- **Word forms** (F14, F24, R11, R28, R29): `embed` finds `embeds`, `notes` no longer matches `not`, `using` finds `use`, `trying` finds `try`, `update` finds `updating`, `news` no longer finds `new`, while `document` still finds `documented`.
+- **File paths in session lines are printed safely** (F25), in the startup briefing too.
+
+### Startup briefing and handoff
+
+- **After a compaction, other sessions and the exchanges stay** (F10, F20), with private exchanges held back.
+- **After the clock moves west, new exchanges are still written** (R7), and the same ask twice in one minute keeps both entries without writing either twice (R21).
+
+### Snapshots and notes
+
+- **A `.MD` note counts as a note everywhere** (F9, F17): held for a key, indexed, snapshotted on Linux too; on Linux a note named `Handoff.md` is checked for keys like any other.
+- **A store reached through an 8.3 short name is snapshotted once** (F18), with no false "left out" warning; a macOS note with a decomposed name gets no second pointer (F19); another session's snapshot no longer clears a busy session's pending mark (R20).
+
+### Deploy and release tools
+
+- **Deploy keeps a file renamed only by case** (F15).
+- **`release.mjs ready` finishes once the PR has left draft** (R13), and a patch heading can name its kind, as this release does.
+- **A failed Stop no longer uses up the `/reload-plugins` notice** after an upgrade.
+
+### Tests and checks
+
+- **New function checks**: `tools/try-cli.mjs`, `try-hooks.mjs`, `try-live.mjs`, and `try-update.mjs` (installs the last version, builds data, updates, and checks that nothing was lost).
+- **Flaky timing and clock tests are steady** on all three systems.
+
 ## 1.8.7 (2026-12-05)
 
 A bug-fix release for the release tool and the docs: `release.mjs` checks the changelog it merges, gets past lost CI jobs and a fixed master on its own, and the docs now say what the code does.

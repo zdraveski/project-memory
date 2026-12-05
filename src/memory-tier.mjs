@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process';
 import * as T from './timing.mjs';
 import { isOff } from './privacy.mjs';
 import { snapshot, owed, GIT_TIMEOUT, BATCH } from './snapshot.mjs';
-import { storeOf, withLock, lockBudget, sweepTemps, replaceIfUnchanged, projectsRoot, opener, sleep, same, BUSY, sharedStore, isShared, budgetOf, POINTER, ARCHIVE, isIndex, pointerLine, indexLines, eolOf, wraps, archiveLine, mark, unmark, allStores, front, raw, memoryOff, reason, tagOf, mistakesOwed } from './store.mjs';
+import { storeOf, withLock, lockBudget, sweepTemps, replaceIfUnchanged, projectsRoot, opener, sleep, same, BUSY, sharedStore, isShared, budgetOf, POINTER, ARCHIVE, isIndex, isNoteFile, pointerLine, indexLines, eolOf, wraps, archiveLine, mark, unmark, allStores, front, raw, memoryOff, reason, tagOf, mistakesOwed } from './store.mjs';
 import { redact } from './secrets.mjs';
 import { handoffFailed, handoffSaved, health, stopRecord, stopRan, plugins } from './run-records.mjs';
 
@@ -211,7 +211,7 @@ function tier(dir, now, seen = null, { dry = false, pause = 0 } = {}) {
   // still on disk with nothing to recall them by. Give each one a pointer built
   // from its own `description:`, hot or archived by the note's age.
   for (const f of readdirSync(dir)) {
-    if (!f.endsWith('.md') || isIndex(f) || placed.has(key(f))) continue;
+    if (!isNoteFile(f) || isIndex(f) || placed.has(key(f))) continue;
     // Its writer is about to point at it. A recovered line placed now would
     // beat the hand-written one to the index. Not handoff.md: this same Stop
     // just rewrote it, and its writer never adds a pointer. Nor journal.md's.
@@ -447,8 +447,8 @@ async function save(input, dry) {
     // once so memory is written first (compact-gate.mjs). Printed alone --
     // a Stop hook's output is JSON on stdout, and the tiering lines below would
     // break it; tiering waits for the next turn, which redoes it anyway.
-    // Not a PreCompact's: its stdout becomes the compaction's instructions, and the mark would be spent unseen.
-    let notice = null; try { notice = payload && payload.hook_event_name !== 'PreCompact' && reloadNotice(payload); } catch {}
+    // Not a PreCompact's: its stdout becomes the compaction's instructions, and the mark would be spent unseen. Nor a StopFailure's: Claude Code ignores its output.
+    let notice = null; try { notice = payload && !['PreCompact', 'StopFailure'].includes(payload.hook_event_name) && reloadNotice(payload); } catch {}
     const nudge = payload && (await import(new URL('./compact-gate.mjs', import.meta.url))).nudge(payload);
     T.mark('notice');
     // The lessons of the turn judged (L13, L4); a failure here costs only that. Its words, if any, are the Stop's feedback when nothing else is.
@@ -476,7 +476,7 @@ function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap
   const stampOf = (d) => join(d, '.tiered');
   // Each note is stat'ed once a Stop: the gate, the pass and its stamp each did it, three stats of every note (audit H-F2).
   // One that cannot be stat'ed (a dangling link) is left out, or the store was never stamped and re-tiered on every turn.
-  const scan = (d) => new Map(readdirSync(d).filter((f) => f.endsWith('.md') && f !== 'handoff.md')
+  const scan = (d) => new Map(readdirSync(d).filter((f) => isNoteFile(f) && f !== 'handoff.md')
     .flatMap((f) => { try { return [[f, statSync(join(d, f))]]; } catch { return []; } }));
   const fingerprint = (s) => new Date().toDateString() + JSON.stringify([...s].map(([f, st]) => [f, st.size, st.mtimeMs]).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
   const seen = new Map();

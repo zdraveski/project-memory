@@ -92,6 +92,9 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.equal(heading(minor, '1.8.0', '2026-12-04', 'Other'), minor);   // twice is once, the headline kept
   assert.equal(section(minor, '1.8.0'), '- a fix');   // publish.yml's awk reads the same section
   assert.equal(title('1.7.4', cl), 'project-memory 1.7.4 (bug fix)');
+  // A patch's heading may name its kind after the date (1.8.8: improvements); none is a bug fix.
+  assert.equal(title('1.7.4', heading(cl, '1.7.4', '2026-12-03', 'improvements')), 'project-memory 1.7.4 (improvements)');
+  assert.equal(title('1.7.4', heading(cl, '1.7.4', '2026-12-03', 'improvements').replace(/\n/g, '\r\n')),'project-memory 1.7.4 (improvements)');
   assert.equal(title('1.8.0', minor), 'project-memory 1.8.0: Notes you can trust');
   assert.equal(title('1.8.0', minor.replace(/\n/g, '\r\n')), 'project-memory 1.8.0: Notes you can trust');
   assert.throws(() => title('1.8.0', heading(cl, '1.8.0', '2026-12-03')), /no headline/);
@@ -141,9 +144,10 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
     return { calls, errs, outs, io: { run: call, show: call, sleep() {}, err: (m) => errs.push(m), out: (m) => outs.push(m) } };
   };
   const good = '# Changelog\n\n## 1.8.9 (2026-12-05)\n\nA bug-fix release.\n\n- **One fix.** It works now.\n\n## 1.8.8 (2026-12-04)\n\nold\n';
-  const readyRoutes = (changelog) => {
+  const readyRoutes = (changelog, draft = 'true') => {
     let listed = 0;
     return [
+      [/^gh pr view patch-1\.8\.9 --json isDraft/, draft],
       [/^gh pr view patch-1\.8\.9 --json headRefOid/, 'abc'],
       [/^gh api repos\/\{owner\}\/\{repo\}\/contents\/CHANGELOG\.md\?ref=abc/, changelog],
       [/^gh run list --workflow test --commit abc/, () => (listed++ < 1 ? '[]' : '[{"databaseId":9,"conclusion":""}]')],
@@ -158,6 +162,13 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.equal(releaseReady('1.8.9', true, f.io), 1);
   assert.match(f.errs.join('|'), /no text under ## 1\.8\.9/);
   assert.ok(!f.calls.some((c) => /^gh pr (ready|merge)/.test(c)), 'a head without notes is never taken out of draft');
+  // R13: a pull request already out of draft (a rerun on the same head, or a fix push whose run began) starts no new run
+  // on `gh pr ready`: the run already there is the one watched.
+  f = fake(readyRoutes(good, 'false'));
+  f.io.run = ((run) => (...a) => (a.join(' ').startsWith('gh run list') ? '[{"databaseId":9,"conclusion":""},{"databaseId":3,"conclusion":"skipped"}]' : run(...a)))(f.io.run);
+  assert.equal(releaseReady('1.8.9', true, f.io), 0, f.errs.join('|'));
+  assert.ok(f.calls.some((c) => c.startsWith('gh run watch 9 ')) && !f.calls.some((c) => c.startsWith('gh pr ready')), 'a ready pull request is not made ready again, its existing run is watched');
+  assert.ok(f.calls.includes('gh pr merge patch-1.8.9 --merge --match-head-commit abc'));
   f = fake(readyRoutes(good));
   assert.equal(releaseReady('1.8.9', false, f.io), 1);   // --validated is still needed
   assert.ok(!f.calls.some((c) => /^gh pr (ready|merge)/.test(c)));

@@ -9,7 +9,7 @@ import { join, basename, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import * as T from './timing.mjs';
-import { clip, fit, SAY } from './text.mjs';
+import { clip, fit } from './text.mjs';
 import { lastTurn, transcripts, readTail, records, text, asked, own, TAIL } from './transcript.mjs';
 import { OFF, PRIVATE, PRIVATE_SESSION, isOff, isQuiet, hushed, off, offLine, forgottenIn } from './privacy.mjs';
 import { readHealth, MISSED, HELD } from './snapshot.mjs';
@@ -17,7 +17,7 @@ import { tag, storeOf, projectsRoot, sharedStore, SHARED_BUDGET, local, POINTER,
 import { notes, edited, movedOnce, moved, movedText } from './run-records.mjs';
 import { START, render, parse, sectionOf, stalled, SUBSTANTIAL } from './handoff-log.mjs';
 import { firstDay, rel } from './journal.mjs';
-import { byWords, sharesBlock, DEADLINE, doing, about, near } from './recall.mjs';
+import { byWords, sharesBlock, DEADLINE, doing, about, near, tame } from './recall.mjs';
 import { readSession, sessionLine, sessionsOf, others as liveOthers, ACTIVE } from './sessions.mjs';
 import { recover } from './compact-gate.mjs';
 import { lessonsOn, lessonsOff, readCounters, deadEnds, retiredLines, updateCounters } from './lessons.mjs';
@@ -183,7 +183,7 @@ async function print(input, { dry = false, run, info } = {}) {
   const files = liveOthers(dir, me), cwd = typeof input.cwd === 'string' ? input.cwd.replaceAll('\\', '/') : '';
   // The git reads start now and are awaited where the lines are put together: they run beside the transcript and journal reads.
   const gitting = input.source === 'startup' && !lessonsOff() && cwd ? gitLine(cwd, files.length > 0, run) : null;
-  const extra = (s) => { const o = files.find((x) => x.s === s); if (!o) return ''; const { title, files: fs } = doing(o.lines); return `${title ? `; titled "${title}"` : ''}${fs.length ? `; files it changed: ${fs.slice(0, 3).map((f) => near(f, cwd)).join(', ')}` : ''}`; };
+  const extra = (s) => { const o = files.find((x) => x.s === s); if (!o) return ''; const { title, files: fs } = doing(o.lines); return `${title ? `; titled "${title}"` : ''}${fs.length ? `; files it changed: ${fs.slice(0, 3).map((f) => tame(near(f, cwd))).join(', ')}` : ''}`; };
   // Not by `live`: one live by its session file but waiting for its user is in neither list, and read as ended (audit start#0).
   const elsewhere = files.filter((o) => !working.some((t) => t.s === o.s) && Object.values(doing(o.lines)).some((x) => x.length));
   const others = [...working.map((t) => {
@@ -255,7 +255,9 @@ async function print(input, { dry = false, run, info } = {}) {
   try { note = recover(input); } catch {}
   // Its own exchanges only. None yet (cut in its first turn, or a private
   // conversation) is none: another session's, shown here, read as its own.
-  const mine = all.filter((t) => t.s === me).map(render), journal = await journalLine(dir);
+  // Not a conversation marked private, nor an exchange forget took out (a list that won't read could name any), as at a startup (F20).
+  const { listed, shut } = forgottenIn(dir), gone = new Set(listed.filter(([, t]) => t).map(([, t, at]) => `${tag(basename(t))} ${at}`));
+  const mine = shut || quiet(me) ? [] : all.filter((t) => t.s === me && !gone.has(`${t.s} ${t.at}`)).map(render), journal = await journalLine(dir);
   T.mark('journal');
   const recall = await afterCompact(input, dir, me, new Set(all.filter((t) => t.s === me).map((t) => `${t.s} ${t.at}`)));
   T.mark('recall');
@@ -263,10 +265,12 @@ async function print(input, { dry = false, run, info } = {}) {
   T.mark('shared');
   // G06/G29: what is left out is said, with where it is.
   let left = 0;
-  const say = () => [...(note || mine.length || left ? ['The last exchanges before this compaction, from handoff.md:', ...(note ? [note] : []), ...(left ? [`${left} earlier exchange${left === 1 ? '' : 's'} left out to fit this briefing: memory skill, search ${me ? `--conversation ${me}` : 'the journal'}`] : []), ...mine, ...others] : []), ...tail].join('\n') + '\n';
-  // The oldest exchanges go first, until it fits.
+  const say = () => [...(note || mine.length || left ? ['The last exchanges before this compaction, from handoff.md:', ...(note ? [note] : []), ...(left ? [`${left} earlier exchange${left === 1 ? '' : 's'} left out to fit this briefing: memory skill, search ${me ? `--conversation ${me}` : 'the journal'}`] : []), ...mine] : []), ...others, ...tail].join('\n') + '\n';
+  // The oldest exchanges go first, until it fits: measured as fit() prints it (a "<" grows to "&lt;", and the cut takes the shared
+  // lessons at the end), not as it is here (F10).
+  const cut = (t) => fit(t).endsWith('startup limit)\n');
   let out = say();
-  while (mine.length && out.length > SAY) { mine.shift(); left++; out = say(); }
+  while (mine.length && cut(out)) { mine.shift(); left++; out = say(); }
   // The pointers' fixed last line keeps its <key> as written (fit defuses every tag-like "<"), as the change hook's does.
   out = fit(out).replaceAll('show "&lt;key>"', 'show "<key>"');
   T.mark('fit');

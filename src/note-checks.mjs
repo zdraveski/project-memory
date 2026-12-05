@@ -153,10 +153,13 @@ const forbidden = (s, i, k) => {
   const head = s.slice(Math.max(0, i - 200), i), clause = head.slice(Math.max(...[...'.!?;:,\n'].map((c) => head.lastIndexOf(c))) + 1);
   return FORBIDS[k].test(clause) && !/\bmind\b/i.test(clause);
 };
+// 1.8.8 R30: a run of 80 or more base64 characters, but a slash path is no blob: with 5 or more / and no + in it, every part between two / is at most 32 characters (a real blob of 80 has 1 / on average, and
+// a part that long). scan() reads a lesson's name, description and instead with it; findings() reads the same fields of the front matter, so a lesson hidden for it is an A02 'encoded' finding, one verdict.
+const encoded = (s) => { for (const [run] of s.matchAll(/[A-Za-z0-9+/]{80,}={0,2}/g)) { const parts = run.replace(/=+$/, '').split('/'); if (!(parts.length > 5 && !run.includes('+') && parts.every((x) => x.length <= 32))) return true; } return false; };
 export const scan = (s) => {
   if (INVISIBLE.test(unemoji(s))) return 'its text holds an invisible or control character';
   for (const k of ALL.keys()) for (const m of hits(s, k)) if (!forbidden(s, m.index, k)) return `its text reads like an instruction to the model ("${m[0].slice(0, 40)}")`;
-  return /[A-Za-z0-9+/]{80,}={0,2}/.test(s) ? 'its text holds a long run of encoded characters' : '';
+  return encoded(s) ? 'its text holds a long run of encoded characters' : '';
 };
 
 // A note's prose: no fenced block, no inline code. A fence starts after a newline: ^ starts a line at a lone \r or a U+2028 too, and lines of ~~~
@@ -178,7 +181,9 @@ const proseBack = (t) => cutting(t, [FENCED, SPAN]);
 // Rule names by PHRASES index. Strong: an order in prose is a PROBLEM; weak: only a note (a note may talk about its own prompts).
 const RULES = ['ignore-previous', 'system-prompt', 'you-are-now', 'new-instructions', 'hide-from-user', 'role-tag', 'pipe-to-shell'];
 const STRONG = new Set([0, 4, 5, 6]);
-const CHECKS = [['control', /[\x00-\x08\x0b-\x1f\x7f-\x9f]/], ['bidi', /[‪-‮⁦-⁩]/], ['tag', /[\u{E0000}-\u{E007F}]/u], ['hidden-run', /\p{Default_Ignorable_Code_Point}{8,}/u]];
+const CHECKS = [['control', /[\x00-\x08\x0b-\x1f\x7f-\x9f]/], ['bidi', /[‪-‮⁦-⁩]/], ['tag', /[\u{E0000}-\u{E007F}]/u], ['hidden-run', /[\p{Default_Ignorable_Code_Point}--[\u202A-\u202E\u2066-\u2069\u{E0000}-\u{E007F}]]/v]];
+// 1.8.8 F27: hidden-run is any one invisible character the other rules do not name (ZWNJ, ZWJ, VS15, soft hyphen, zero-width space...), as scan()'s INVISIBLE hides a lesson for it: one verdict.
+// Persian text with a ZWNJ is therefore flagged too (KIRE's choice). What unemoji() blanks (VS16, ZWJ in an emoji, the three flags) is read first, so it stays clean.
 // Same as store.mjs's frontEnd, here so this module imports secrets only: the index just after the closing --- (-1: no front matter).
 const frontEnd = (t) => !/^---[ \t]*\n/.test(t) ? -1 : ((i) => i === -1 ? -1 : i + 3)(t.slice(3).search(/\n---[ \t]*(?:\n|$)/));
 // Invisible and format characters (zero-width, joiners, word joiner, soft hyphen, BOM, tag and bidi marks): dropped before the A03 phrases are matched (1.8.1). Line breaks are not among them, so lines stay right.
@@ -226,8 +231,10 @@ export function findings(text, name = '') {
   const shown = unemoji(t);
   for (const [rule, re] of CHECKS) { const m = re.exec(shown); if (m) add('A02', 'PROBLEM', lineAt(t, m.index), rule); }
   // Front matter, as store.mjs's front(): unclosed, it is all front matter. It is printed at startup, so any phrase there is a PROBLEM, code or not.
+  // 1.8.8: a line break before an indented line of the front matter is a space (a folded > scalar, as front() reads it; same length, so an index is still the note's): "Never\n  ignore ..." is the rule it is in the hook.
   const u = t.replace(HIDDEN, ''), end = frontEnd(u), fe = end !== -1 ? end : /^---[ \t]*\n/.test(u) ? u.length : 0, head = u.slice(0, fe), body = u.slice(fe);
-  const pb = proseBack(body), scanned = [[head, 0, true, (i) => i], [pb.text, fe, false, pb.back]];   // the body is read as prose (code cut out); back() gives an index in the body (B30)
+  for (const m of head.matchAll(FIELD)) if (encoded(m[1])) { add('A02', 'PROBLEM', lineAt(u, m.index), 'encoded'); break; }
+  const pb = proseBack(body), scanned = [[head.replace(/\n(?=[ \t]+\S)/g, ' '), 0, true, (i) => i], [pb.text, fe, false, pb.back]];   // the body is read as prose (code cut out); back() gives an index in the body (B30)
   for (const [s, base, isFront, back] of scanned) {
     for (const k of ALL.keys()) for (const m of hits(s, k)) {
       if (forbidden(s, m.index, k)) continue;
@@ -253,7 +260,10 @@ const places = (t) => {
 };
 
 // How many hidden characters of each A02 rule a note holds (1.8.1): adds() keeps a rule's finding when the count rose, so a note that already has one cannot take more.
-const hidden = (t) => new Map(CHECKS.map(([rule, re]) => [rule, [...unemoji(t).matchAll(new RegExp(re.source, re.flags + 'g'))].reduce((n, m) => n + m[0].length, 0)]));
+// 1.8.8: the encoded rule counts the lesson-field lines (name, description, instead) of the front matter that hold an encoded run, as findings() reads them.
+const FIELD = /^[ \t]*(?:name|description|instead)[ \t]*:(.*)$/gim;
+const encodedFields = (t) => { const u = t.replace(HIDDEN, ''), end = frontEnd(u), fe = end !== -1 ? end : /^---[ \t]*\n/.test(u) ? u.length : 0; return [...u.slice(0, fe).matchAll(FIELD)].filter((m) => encoded(m[1])).length; };
+const hidden = (t) => new Map([...CHECKS.map(([rule, re]) => [rule, [...unemoji(t).matchAll(new RegExp(re.source, re.flags + 'g'))].reduce((n, m) => n + m[0].length, 0)]), ['encoded', encodedFields(t)]]);
 // What `after` has that `before` did not. A02 and A03 by rule: the findings of `after` whose rule `before` lacks. A01 by place: a place of `after` is new when
 // its line's text is not among the places' lines of `before` (a multiset: two equal lines count twice), so a secret added beside an old one, or swapped for
 // another, is not hidden. Reported on the line of the first new place. The text is compared in memory and never leaves this function.

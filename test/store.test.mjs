@@ -65,6 +65,16 @@ if (process.platform === 'win32') {
   symlinkSync(join(home, 'SYNCED19', 'MEMORY'), join(root, 'C--b19', 'memory'), 'junction');
   ok(allStores().filter((d) => /C--[ab]19/.test(d)).length === 1, 'two links to one folder spelt in two cases are one store');
 }
+// A junction whose target is spelt with its 8.3 short name leads to the same store: one, not two (realpathSync keeps the short spelling).
+if (process.platform === 'win32') {
+  const short = (p) => { try { return execFileSync('powershell', ['-NoProfile', '-Command', '(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:PM_LONG).ShortPath'], { encoding: 'utf8', env: { ...process.env, PM_LONG: p } }).trim(); } catch { return ''; } };
+  const own = join(root, 'C--own83', 'memory'); mkdirSync(own, { recursive: true }); writeFileSync(join(own, 'MEMORY.md'), '');
+  const s83 = short(own);
+  if (s83 && s83.toLowerCase() !== own.toLowerCase()) {
+    mkdirSync(join(root, 'C--via83')); symlinkSync(s83, join(root, 'C--via83', 'memory'), 'junction');
+    ok(allStores().filter((d) => /C--(own83|via83)/.test(d)).length === 1, 'a store reached by a junction spelt with an 8.3 name is listed once (got ' + allStores().filter((d) => /C--(own83|via83)/.test(d)).join(' | ') + ')');
+  } else console.log('skip: this machine has no 8.3 names');
+}
 
 // A held lock is given up on, not spun on. In a child on a fast clock, so a loop that never ends fails here in seconds, not by
 // the suite's own time-out (a catch that swallowed every refusal did that).
@@ -1102,6 +1112,26 @@ ok(tag('abcdefghij') === 'abcdefgh' && tag('abcdefgh') === 'abcdefgh' && tag('ab
     ok(none === 1 && reads === 1, `a "cannot tell" answer is kept: the folder is listed once, not on every call (listed ${none}, then ${reads})`);
     ok(pathKey('A') === (process.platform === 'win32' || process.platform === 'darwin' ? 'a' : 'A'), 'and the platform habit answers');
   } finally { fs.readdirSync = real; syncBuiltinESMExports(); if (here === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = here; }
+}
+
+// macOS (normalization-insensitive APFS / HFS+): a note listed with a decomposed (NFD) name and linked with a composed (NFC) one is one file,
+// so opener() reads the line's name as the listed one. Emulated: the disk here keeps the two apart, so stat answers for the NFC name with the NFD file's.
+{
+  const d = join(home, 'nfd-dir'); mkdirSync(d, { recursive: true });
+  const nfc = 'caf\u00e9.md', nfd = nfc.normalize('NFD'), other = 'plain.md';
+  writeFileSync(join(d, nfd), 'x'); writeFileSync(join(d, other), 'y');
+  const realStat = fs.statSync;
+  fs.statSync = (p, o) => realStat(typeof p === 'string' && basename(p) === nfc ? join(dirname(p), nfd) : p, o); syncBuiltinESMExports();
+  try {
+    const open = opener(d, [nfd, other]);
+    ok(open(nfc) === nfd, 'opener: an NFC link opens the NFD-listed file');
+    ok(open(nfd) === nfd && open(other) === other && open('gone.md') === 'gone.md', 'opener: the listed names, and a name nothing lists, are as before');
+  } finally { fs.statSync = realStat; syncBuiltinESMExports(); }
+  // Real disk, no stand-in: asked first whether it folds the two forms (macOS APFS / HFS+ does, so stat of the NFC name finds the NFD file).
+  const e = join(home, 'nfd-linux'); mkdirSync(e, { recursive: true }); writeFileSync(join(e, nfd), 'x');
+  const folds = existsSync(join(e, nfc));
+  if (folds) ok(opener(e, [nfd])(nfc) === nfd, 'opener: where the disk folds NFC and NFD (stat finds the NFD file for the NFC name), they are one file');
+  else ok(opener(e, [nfd])(nfc) === nfc, 'opener: where the disk keeps NFC and NFD apart (stat finds no NFC file), they are two files');
 }
 
 console.log(`store: ${checks} checks passed`);

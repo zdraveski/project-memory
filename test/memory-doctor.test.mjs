@@ -183,6 +183,27 @@ ok(/^ok +the plugin runs the last deploy, bbb \(v9\.9\.9\), from/m.test((await c
   ok(await line() === `mistakes: ${mfile} is damaged (not JSON, or not version 1); the next daily build replaces it`, 'doctor: a damaged file is named, not read as none built');
   rmSync(mfile);
 }
+// 1.8.8 F26: N08 reaches status and doctor. A resolves: id that no recorded error has is named once .mistakes.json exists; an id it has is quiet; no file, no check.
+{
+  const mfile = join(dir, '.mistakes.json'), note = join(dir, 'n08-probe.md');
+  const n08 = async (cmd) => (await cli(cmd)).stdout.split('\n').filter((l) => /N08/.test(l));
+  writeFileSync(note, '---\nname: n08-probe\ndescription: "Never edit src/a.js by hand"\nmetadata:\n  type: feedback\napplies_to: [src/a.js]\nresolves: [deadbeef]\n---\n\nbody\n');
+  ok((await n08('status')).length === 0 && (await n08('doctor')).length === 0, 'N08: no .mistakes.json, no check');
+  writeFileSync(mfile, JSON.stringify({ v: 1, errors: { cafecafe: {} } }));
+  for (const cmd of ['status', 'doctor']) { const l = await n08(cmd); ok(l.length === 1 && /n08-probe\.md resolves deadbeef, which no recorded error has/.test(l[0]), `N08: ${cmd} names an id no recorded error has (got ${JSON.stringify(l)})`); }
+  writeFileSync(mfile, JSON.stringify({ v: 1, errors: { deadbeef: {} } }));
+  ok((await n08('status')).length === 0 && (await n08('doctor')).length === 0, 'N08: an id a recorded error has is quiet');
+  rmSync(mfile); rmSync(note);
+}
+// 1.8.8: doctor --shared has no stale check (the shared store's notes name no project's paths), so it never says "stale check skipped: another project's store" for it.
+{
+  mkdirSync(shared, { recursive: true });
+  const note = join(shared, 's00-probe.md');
+  writeFileSync(note, '---\nname: s00-probe\ndescription: "Never force push"\nmetadata:\n  type: feedback\napplies_to: [src/a.js]\n---\n\nbody\n');
+  const r = await cli('doctor', '--shared');
+  ok(!/S00/.test(r.stdout), `doctor --shared: no S00 line for the shared store (got ${r.stdout.split("\n").filter((l) => /S00/.test(l))})`);
+  rmSync(note);
+}
 // The hooks' times, from .timing (timing.mjs): one note per hook that ran, never a problem.
 {
   const tfile = join(root, '.timing'), put = (...ls) => writeFileSync(tfile, ls.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('\n') + '\n');
@@ -808,7 +829,7 @@ lemur lemur lemur lemur
   // A journal.mjs that will not load costs search the journal, said, never the rest of the CLI.
   const nj = join(home, 'cli-nojournal');
   mkdirSync(nj, { recursive: true });
-  for (const f of ['memory.mjs', 'recall.mjs', 'sessions.mjs', 'page.mjs', 'store.mjs', 'secrets.mjs', 'timing.mjs', 'handoff-log.mjs', 'text.mjs', 'privacy.mjs', 'transcript.mjs', 'snapshot.mjs', 'run-records.mjs', 'enforce.mjs', 'note-checks.mjs', 'compact-gate.mjs', 'notes-health.mjs', 'lessons.mjs', 'mistakes.mjs', 'switches.mjs', 'correction.mjs']) writeFileSync(join(nj, f), readFileSync(tool(`src/${f}`)));
+  for (const f of ['memory.mjs', 'recall.mjs', 'sessions.mjs', 'page.mjs', 'store.mjs', 'secrets.mjs', 'timing.mjs', 'handoff-log.mjs', 'text.mjs', 'privacy.mjs', 'transcript.mjs', 'snapshot.mjs', 'run-records.mjs', 'command.mjs', 'enforce.mjs', 'note-checks.mjs', 'compact-gate.mjs', 'notes-health.mjs', 'lessons.mjs', 'mistakes.mjs', 'switches.mjs', 'correction.mjs']) writeFileSync(join(nj, f), readFileSync(tool(`src/${f}`)));
   writeFileSync(join(nj, 'journal.mjs'), 'this is not javascript (');
   const njs = spawnSync(process.execPath, [join(nj, 'memory.mjs'), 'status', '--store', jd], { env, encoding: 'utf8' });
   r = spawnSync(process.execPath, [join(nj, 'memory.mjs'), 'search', 'deploy', '--store', jd], { env, encoding: 'utf8' });

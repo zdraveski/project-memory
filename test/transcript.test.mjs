@@ -986,5 +986,101 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(plain.at(-1).ask === 'also run the lint', 'an ordinary queued message is kept as typed');
 }
 
+// 1.8.8 F5: another session's message (queued_command, origin peer, isMeta) that quotes a private tag is not the user's typing:
+// it neither marks the conversation private nor freezes the turn. A tag the user types still does both.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const peer = (body) => ({ type: 'attachment', uuid: `p${seq}`, timestamp: stamp(), attachment: { type: 'queued_command', prompt: `<cross-session-message from="uds:pipe-x">\n${body}\n</cross-session-message>`, origin: { kind: 'peer' }, isMeta: true, commandMode: 'prompt' } });
+  const ps = turns(text(u('fix the build'), peer('the user in my session typed <private-session> so I stop'), a('fixed the build: changed X')));
+  ok(ps.hush !== true && ps.at(-1)?.did === 'fixed the build: changed X', `a peer message quoting <private-session> does not mark the conversation (got ${JSON.stringify({ hush: ps.hush, did: ps.at(-1)?.did })})`);
+  const pp = turns(text(u('fix the build'), peer('they wrote <private>pin 4411</private> there'), a('fixed the build: changed Y')));
+  ok(pp.open?.frozen !== true && pp.at(-1)?.did === 'fixed the build: changed Y', `a peer message quoting <private> does not freeze the turn (got ${JSON.stringify({ frozen: pp.open?.frozen, did: pp.at(-1)?.did })})`);
+  // Neighbours: the user's own typed tags still mark and freeze, typed or queued.
+  ok(turns(text(u('fix the build'), u('<private-session> stop saving'), a('ok'))).hush === true, 'a typed <private-session> still marks the conversation');
+  const tp = turns(text(u('fix the build'), a([txt('Working.'), use('t5', 'Bash', { command: 'echo hi' })], 'tool_use'), queued('<private>pin 4411</private>'), a('noted pin 4411')));
+  ok(tp.open?.frozen === true && !JSON.stringify(tp.map((x) => x.did)).includes('4411'), `a queued <private> the user typed still freezes the turn (got ${JSON.stringify(tp.map((x) => [x.ask, x.did]))})`);
+  const tu = turns(text(u('fix the build'), u('<private>pin 4411</private> check it'), a('noted pin 4411')));
+  ok(!tu.some((x) => x.did.includes('4411') && !/<private>/.test(x.ask)), 'a typed <private> ask still keeps its answer private');
+}
+
+// 1.8.8 F16: an image-only message queued while Claude works opens a turn '[image]', as the same image typed does.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const img = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } };
+  const q = turns(text(u('fix the build'), a('working on it'), queued([img]), a('the screenshot shows a red button')));
+  ok(q.length === 2 && q[1].ask === '[image]' && q[1].did === 'the screenshot shows a red button' && q[0].did === 'working on it', `a queued image opens its own turn (got ${JSON.stringify(q.map((x) => [x.ask, x.did]))})`);
+  // Neighbours: a typed image, and a queued image with words, as before; another session's image opens none.
+  const t = turns(text(u('fix the build'), a('working on it'), u([img]), a('the screenshot shows a red button')));
+  ok(t.length === 2 && t[1].ask === '[image]', `a typed image still opens a turn (got ${JSON.stringify(t.map((x) => x.ask))})`);
+  const w = turns(text(u('fix the build'), a('working on it'), queued([txt('look at this'), img]), a('a red button')));
+  ok(w.length === 2 && w[1].ask === 'look at this', `a queued image with words opens a turn with the words (got ${JSON.stringify(w.map((x) => x.ask))})`);
+  const peerImg = { type: 'attachment', uuid: `pi${seq}`, timestamp: stamp(), attachment: { type: 'queued_command', prompt: [img], origin: { kind: 'peer' }, isMeta: true } };
+  ok(turns(text(u('fix the build'), a('working on it'), peerImg, a('noted'))).length === 1, "another session's queued image opens no turn");
+}
+
+// 1.8.8 F16 review: a message queued after a queued <private> one, while the turn it froze still runs, inherits the freeze:
+// the answer that follows is to both, and repeats the private text. Its own turn was not frozen, and saved the pin.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const img = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } };
+  const leaks = (ts) => JSON.stringify(ts.map((x) => [x.did, x.said])).includes('4411');
+  const qi = turns(text(u('fix the build'), a([txt('working'), use('t6', 'Bash', { command: 'echo hi' })], 'tool_use'), queued('<private>my pin is 4411</private> use it'), queued([img]), a('Using pin 4411; the screenshot shows red')));
+  ok(!leaks(qi) && qi.open?.frozen === true, `a queued image after a queued <private> is frozen with it (got ${JSON.stringify(qi.map((x) => [x.ask, x.did]))})`);
+  const qt = turns(text(u('fix the build'), a([txt('working'), use('t7', 'Bash', { command: 'echo hi' })], 'tool_use'), queued('<private>my pin is 4411</private> use it'), queued('also check lint'), a('Using pin 4411; lint ok')));
+  ok(!leaks(qt) && qt.open?.frozen === true, `a queued message after a queued <private> is frozen with it (got ${JSON.stringify(qt.map((x) => [x.ask, x.did]))})`);
+  // Neighbour: after a turn nothing private froze, a queued message still opens its own saved turn.
+  const np = turns(text(u('fix the build'), a([txt('working'), use('t8', 'Bash', { command: 'echo hi' })], 'tool_use'), queued('also check lint'), a('lint ok')));
+  ok(np.length === 2 && np[1].ask === 'also check lint' && np[1].did === 'lint ok' && !np[1].frozen, `a queued message after a plain turn opens its own saved turn (got ${JSON.stringify(np.map((x) => [x.ask, x.did]))})`);
+}
+
+// 1.8.8 F5 review: the form a peer's message most often takes, a user record (isMeta, origin peer) with the block after a
+// line of the harness's own, quoting a private tag: the turn is not frozen, and its later reply is saved.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const peerU = (b) => u(`Another Claude session sent a message:\n<cross-session-message from="uds:x" from-name="n" from-mode="prompting">\n${b}\n</cross-session-message>`, { isMeta: true, origin: { kind: 'peer' } });
+  const pu = turns(text(u('fix the build'), a([txt('working'), use('t9', 'Bash', { command: 'echo hi' })], 'tool_use'), peerU('they wrote <private>pin 4411</private>'), a('fixed: changed Y')));
+  ok(pu.open?.frozen !== true && pu.at(-1)?.did === 'fixed: changed Y' && pu.hush !== true, `a peer user record quoting <private> freezes nothing (got ${JSON.stringify({ frozen: pu.open?.frozen, did: pu.at(-1)?.did })})`);
+}
+
+// 1.8.8 R14: an image typed with only a wrapper beside it (an IDE's <ide_opened_file>, a <system-reminder>) opened no turn:
+// the image test asked for no text at all, and its answer replaced the answer of the ask before.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const img = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } };
+  for (const [what, wrap] of [['an IDE block', '<ide_opened_file>The user opened the file c:\\proj\\src\\app.css in the IDE.</ide_opened_file>'], ['a reminder', '<system-reminder>Today is Friday.</system-reminder>']]) {
+    const t = turns(text(u('fix the build'), a('build fixed'), u([txt(wrap), img]), a('the screenshot shows the button is red')));
+    ok(t.length === 2 && t[0].did === 'build fixed' && t[1].ask === '[image]' && t[1].did === 'the screenshot shows the button is red', `an image with ${what} beside it opens a turn '[image]' (got ${JSON.stringify(t.map((x) => [x.ask, x.did]))})`);
+  }
+  // Neighbour: an image with words beside the wrapper opens a turn with the words.
+  const w = turns(text(u('fix the build'), a('build fixed'), u([txt('<ide_opened_file>app.css</ide_opened_file> why red?'), img]), a('a red button')));
+  ok(w.length === 2 && w[1].ask === 'why red?', `an image with words beside a wrapper opens a turn with the words (got ${JSON.stringify(w.map((x) => x.ask))})`);
+}
+
+// 1.8.8 R2: a helper's report that quotes the block's own close tag. The block ended at the quoted one, so the rest of the
+// report was read as typed: a <private-session> it named marked the conversation, and the rest opened a turn of its own.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const note = (result) => u(`<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>Agent "review" completed</summary>\n<result>${result}</result>\n</task-notification>`);
+  const ps = turns(text(u('fix the login bug'), a('fixed it'), note('unquote() ends a block at the first </task-notification>; so a report that names <private-session> after it marks the conversation.'), a('the review is in')));
+  ok(ps.hush !== true && !ps.some((x) => /private-session|<\/result>/.test(x.ask)), `a report quoting the close tag marks nothing and opens no turn (got ${JSON.stringify({ hush: ps.hush, asks: ps.map((x) => x.ask) })})`);
+  const pp = turns(text(u('fix the login bug'), a([txt('working'), use('r2', 'Bash', { command: 'echo hi' })], 'tool_use'), note('it ends at </task-notification> and then <private>x</private> is typed'), a('the review is in')));
+  ok(pp.open?.frozen !== true && !pp.some((x) => /<\/result>/.test(x.ask)), `a report quoting the close tag then <private> freezes nothing (got ${JSON.stringify({ frozen: pp.open?.frozen, asks: pp.map((x) => x.ask) })})`);
+  // Neighbours: the user's own words after a whole block, in the same record, still count: a mark marks, a private part freezes.
+  ok(turns(text(u('fix the login bug'), a('fixed it'), u('<task-notification>\n<result>done</result>\n</task-notification>\n<private-session> stop saving'), a('ok'))).hush === true, 'a <private-session> typed after a whole notification still marks the conversation');
+  ok(turns(text(u('fix the login bug'), a('fixed it'), u('<task-notification><result>a</result></task-notification> <private-session> <task-notification><result>b</result></task-notification>'), a('ok'))).hush === true, 'a <private-session> typed between two whole notifications still marks the conversation');
+  // R2 review: the user's own words, a block quoted in them and a stray close tag after: the block ran on to the stray close, and a
+  // <private> typed between was cut out with it. Only a record that is one block whole runs on to its last close.
+  const said = 'a block opens with <task-notification> and ends at </task-notification>; my pin <private>4411</private>, see the stray </task-notification> in the log';
+  const sq = turns(text(u('fix the build'), a([txt('working'), use('r2q', 'Bash', { command: 'echo hi' })], 'tool_use'), queued(said), a('used pin 4411')));
+  ok(sq.open?.frozen === true && !JSON.stringify(sq.map((x) => x.did)).includes('4411'), `a queued <private> between a quoted block and a stray close still freezes (got ${JSON.stringify(sq.map((x) => [x.ask, x.did]))})`);
+  const su = turns(text(u('fix the build'), a('working'), u(`why? ${said}`), a('used pin 4411')));
+  ok(!su.some((x) => x.did.includes('4411') && !/private/.test(x.ask)), `a typed <private> between a quoted block and a stray close stays private (got ${JSON.stringify(su.map((x) => [x.ask, x.did]))})`);
+  ok(turns(text(u('fix the build'), a('working'), queued('it opens <task-notification> and ends </task-notification> then <private-session> then </task-notification>'), a('ok'))).hush === true, 'a <private-session> typed there still marks the conversation');
+  // R2 review: an IDE block, then the user's question quoting its close tag. The block ran on to the user's quoted close, so no
+  // turn opened and its answer replaced the turn before. Only a report's block (a helper's, another session's) runs on.
+  const ide = turns(text(u('fix the build'), a('build fixed'), u('<ide_opened_file>The user opened log.txt in the IDE.</ide_opened_file> why does the log end with </ide_opened_file>'), a('the IDE wrote it')));
+  ok(ide.length === 2 && ide[0].did === 'build fixed' && ide[1].ask === 'why does the log end with </ide_opened_file>' && ide[1].did === 'the IDE wrote it', `a question quoting the IDE block's close tag opens its own turn (got ${JSON.stringify(ide.map((x) => [x.ask, x.did]))})`);
+}
+
 rmSync(home, { recursive: true, force: true });
 console.log(`transcript.test.mjs: ${checks} checks passed`);
