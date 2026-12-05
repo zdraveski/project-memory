@@ -4,10 +4,9 @@
 // The history line holds numbers, the plugin version and fixed field names: no prompt, path, command or file name ever enters it.
 import { GATE_A, strip } from './correction.mjs';
 import { unquote } from './transcript.mjs';
-import { stats } from './timing.mjs';
+import { stats, HOOKS } from './timing.mjs';
 
-// The hooks timing.mjs names (its HOOKS list): a field name in the history line is one of these, never a word from a file.
-const HOOKS = ['save', 'tidy', 'brief', 'enforce', 'gate', 'recall', 'prompt', 'end', 'lesson', 'fail'];
+// HOOKS (timing.mjs): a field name in the history line is one of these, never a word from a file.
 export const DAYS_MAX = 365;
 // correction.mjs's F3-long: over 500 characters, or past its 100,000-character read cap, is a paste.
 const LONG = 500, LONG_CAP = 100_000;
