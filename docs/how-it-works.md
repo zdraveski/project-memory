@@ -1342,16 +1342,25 @@ engine reads, and what `replay` reads in saved commands.
 
 It does not see:
 
-- Git commands that never start the hook, because Claude Code's `if` filter
-  (`Bash(git *)`) skips them: `env FOO=1 git add -A`, `command git add -A`,
-  `/usr/bin/git add -A`, `git.exe add -A`, `rtk git add -A`. A live Claude
-  Code run confirmed this for Bash; the `PowerShell(git *)` filter was not
-  tried. In 30 days of one user's real commands, about 0.4% of git calls
-  were of these forms. `replay` reads the saved commands, so it does see
-  them, and the log will show fewer hits than `replay` does for them.
-- `$(...)` inside quotes, and words after `--` (`git add -- -A`); git
-  aliases and scripts; joined short flags (`-Av`); `#` comments; and a rule
-  with `unless:` words that a comment holds.
+- Commands that never start the hook. Claude Code starts it only when a
+  command matches one of the plugin's `if` filters: `*git *`, `*git.exe *`,
+  `*gh *`, `*docker *`, `*kubectl *`, `*twine *`, `*rm *` and their `.exe`
+  twins, `*publish*`, `*deploy*` and `*release.mjs*`, in both shells;
+  `*Remove-Item *` in both; `*Deploy*` in Bash; and `*del *`, `*ri *`,
+  `*erase *`, `*rd *` and `*rmdir *` in PowerShell. A Bash filter is
+  case-sensitive and a PowerShell one is not, so under Bash `Git push -f`,
+  a quoted path (`"C:/Program Files/Git/bin/git.exe" push -f`) and a tab
+  after `git` start no hook, and neither does `pwsh -c "del -Recurse x"`.
+  `replay` reads the saved commands, so it does see them, and the log will
+  show fewer hits than `replay` does for them.
+- Wrappers that are not on the reader's list (`doas git push -f`), and
+  `env -S "git push -f"`, whose string `env` splits into a command.
+- `cmd`'s own `rd /s` and `del /s`: only PowerShell's `-Recurse` counts as
+  destroy.
+- A shell inside a shell inside a shell, past 8 levels.
+- `$(...)` inside quotes, `Invoke-Expression` (`iex`) and `Start-Process`;
+  words after `--` (`git add -- -A`); git aliases, shell aliases, functions
+  and scripts; and joined short flags (`-Av`).
 
 ### The honest numbers
 
