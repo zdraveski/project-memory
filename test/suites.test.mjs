@@ -3,7 +3,7 @@
 import assert from 'node:assert';
 import { writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { runOne } from '../tools/suites.mjs';
+import { runOne, sourceSuites } from '../tools/suites.mjs';
 import { tempDir } from './harness.mjs';
 
 let checks = 0;
@@ -26,4 +26,6 @@ try {
   const failed = await runOne('fail.test.mjs', dir, 30);
   ok(failed.failure && failed.failure.includes('boom') && !failed.failure.startsWith('timed out'), 'a failing suite shows its output, not a timeout');
 } finally { rmSync(dir, { recursive: true, force: true }); }
+// N5 (1.8.8): the command reader feeds the hook and the golden replay too, so a change to it runs their suites.
+for (const t of ['test/enforce-hook.test.mjs', 'test/golden.test.mjs']) ok(sourceSuites['src/command.mjs'].includes(t), `src/command.mjs runs ${t}`);
 console.log(`suites: ${checks} checks pass`);

@@ -382,7 +382,8 @@ export function turns(tail, { sidechain = false } = {}) {
   const hold = (p) => { if (p.frozen !== true) { p.frozen = 'nudge'; p.ended = false; } };
   const heard = toolAnswers();
   // A turn with edits or commands but no reply (Escape, an API error) is still saved: what it changed is true.
-  // A refused call is nulled in ran/base/ids (indexes stay put for `look`) and filtered out once at the end.
+  // tools: the tool of each ran command, in memory only (the Stop judge reads a PowerShell command as PowerShell; the journal does not keep it).
+  // A refused call is nulled in ran/base/ids/tools (indexes stay put for `look`) and filtered out once at the end.
   const look = new WeakMap(), slot = (p) => look.get(p) ?? look.set(p, { id: new Map(), cmd: new Map() }).get(p);
   // `failed`: the turn ended in an API error (1.8.3 G02), so it is kept with its ask though it ran and changed nothing.
   const keep = (p, failed = false) => { if (p && !p.frozen && (failed || p.changed.length || p.ran.some((c) => c !== null)) && out[out.length - 1] !== p) { p.did ||= '[stopped before a reply]'; out.push(p); } };
@@ -397,7 +398,7 @@ export function turns(tail, { sidechain = false } = {}) {
       for (const b of r.message.content) {
         // Frozen: only a forget is kept, so a turn that ran one still says nothing (F14); a quiet turn lists no commands.
         const cmd = ranOf(b);
-        if (cmd && (!pending.frozen || FORGETS.test(cmd))) { const m = slot(pending), n = pending.ids.push(b.id) - 1; pending.ran.push(cmd); pending.base.push(cmd); if (!m.id.has(b.id)) m.id.set(b.id, n); (m.cmd.get(cmd) ?? m.cmd.set(cmd, []).get(cmd)).push(n); }
+        if (cmd && (!pending.frozen || FORGETS.test(cmd))) { const m = slot(pending), n = pending.ids.push(b.id) - 1; pending.ran.push(cmd); pending.base.push(cmd); pending.tools.push(b.name); if (!m.id.has(b.id)) m.id.set(b.id, n); (m.cmd.get(cmd) ?? m.cmd.set(cmd, []).get(cmd)).push(n); }
         const f = pending.frozen ? null : editedFile(b);
         if (!f) continue;
         pending.edits.set(b.id, String(f));
@@ -414,7 +415,7 @@ export function turns(tail, { sidechain = false } = {}) {
       if (b?.type !== 'tool_result') continue;
       const m = slot(pending), i = m.id.get(b.tool_use_id) ?? -1, err = b.is_error === true;
       if (i !== -1) {
-        if (refused(r, b)) { m.id.delete(b.tool_use_id); pending.ids[i] = pending.base[i] = pending.ran[i] = null; }
+        if (refused(r, b)) { m.id.delete(b.tool_use_id); pending.ids[i] = pending.base[i] = pending.ran[i] = pending.tools[i] = null; }
         else {
           for (const j of m.cmd.get(pending.base[i])) if (pending.ran[j] !== null) pending.ran[j] = pending.base[i];   // the earlier tries' tails go: only the last result counts
           if (err) pending.ran[i] = `${pending.base[i]} → failed: ${clip(resultText(b).slice(-20000), Infinity).slice(-300)}`;
@@ -478,7 +479,7 @@ export function turns(tail, { sidechain = false } = {}) {
     if (ask) { pending = { at: local(r.timestamp), ms: Date.parse(r.timestamp), ask, raw: unwrap(n), queued: !!q, did: '', changed: [], ran: [], base: [], ids: [], edits: new Map(), said: '', picked: [],
       id: r.uuid || '', branch: r.gitBranch && r.gitBranch !== 'HEAD' ? r.gitBranch : '', cwd: r.cwd || '', ...(inherit && { frozen: true }),
       // A scripted session (`claude -p`): Claude Code writes entrypoint "sdk-cli" on its records, "cli" on a typed one (1.8.3 G42).
-      ...(r.entrypoint === 'sdk-cli' && { headless: true }) }; opened.push(pending); }
+      ...(r.entrypoint === 'sdk-cli' && { headless: true }) }; Object.defineProperty(pending, 'tools', { value: [], writable: true }); opened.push(pending); }
     // A nudge, or a private message that is no ask: the answer after it is not
     // this turn's, and it is not saved.
     // Not a skill's body (isMeta, opens "Base directory for this skill:"): it names <private> in its own text, and froze the turn
@@ -494,7 +495,7 @@ export function turns(tail, { sidechain = false } = {}) {
   }
   // A turn saved: the strict cut, redacted (its blocks were cut at twice this, unredacted).
   for (const p of out) if (p.said.length > SAID_KEEP) p.said = tailOf(p.said, SAID_KEEP);
-  for (const p of opened) for (const k of ['ran', 'base', 'ids']) p[k] = p[k].filter((c) => c !== null);
+  for (const p of opened) for (const k of ['ran', 'base', 'ids', 'tools']) p[k] = p[k].filter((c) => c !== null);
   out.open = pending;   // the turn the transcript ends in
   out.opened = opened;  // every turn a prompt opened, replied or not (a subagent's start turn)
   return out;

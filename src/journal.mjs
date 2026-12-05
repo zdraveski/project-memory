@@ -732,8 +732,11 @@ const ours = (dir, p) => same(storeOf({ transcript_path: p }), dir);
 // shortcut: the cut is found by the prompt record's uuid, which Claude Code
 // writes; in a transcript without one an exchange can be cut at a segment's
 // end (its rest unread), and only a transcript of 64 MB has two segments.
-const so = (t) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [
-  ...t.ran.map((command) => ({ type: 'tool_use', name: 'Bash', input: { command } })),
+// The open turn carried into the next segment, as records turns() reads: a PowerShell command as PowerShell (F12), any other (Bash,
+// context-mode's ctx_execute or ctx_batch, whose code ranOf reads under another key) as Bash, in memory only; the journal's format
+// is the same. Exported for its test.
+export const carriedOver = (t) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [
+  ...t.ran.map((command, k) => ({ type: 'tool_use', name: t.tools?.[k] === 'PowerShell' ? 'PowerShell' : 'Bash', input: { command } })),
   ...t.changed.map((file_path) => ({ type: 'tool_use', name: 'Edit', input: { file_path } })), { type: 'text', text: t.said || t.did }] } }) + '\n'
   // Its freeze (a private message queued meanwhile, or a nudge's memory update) too, or the reply to it is journaled (F17, R40).
   + (t.frozen === true ? JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', prompt: '<private></private>' } }) + '\n'
@@ -749,7 +752,7 @@ function* segments(fd, at, seg, size, cap) {
     const id = got.open?.id, i = id ? b.buf.lastIndexOf(`"uuid":"${id}"`) : -1, cut = i === -1 ? -1 : b.buf.lastIndexOf(10, i) + 1;
     if (cut > 0 || (cut === 0 && prompt)) { prompt = head = ''; at = b.pos + cut; yield { got: got.filter((t) => t !== got.open), next: at }; continue; }
     if (cut === 0) prompt = b.buf.subarray(0, b.buf.indexOf(10) + 1).toString('utf8');
-    if (prompt) head = prompt + so(got.open);
+    if (prompt) head = prompt + carriedOver(got.open);
     at = next;
     yield { got, next: prompt ? null : at };
   }

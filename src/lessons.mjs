@@ -375,10 +375,10 @@ const COUNT = { f: 'followed', b: 'broken', n: 'na', u: 'unknown' };
 const fresh = (rev) => ({ rev, shown: 0, followed: 0, broken: 0, na: 0, unknown: 0, sessions: [], last: '', retired: '', told: false });
 const lose = (c) => { const n = c.shown - c.na; if (n > 0 && (c.broken >= 3 || wilson(c.broken, n)[0] >= 0.25)) c.retired = `broken ${c.broken} of ${n}`; };
 function judge(on, turn, cwd, rule) {
-  const i = on.indexOf(':'), kind = on.slice(0, i), arg = on.slice(i + 1), ran = (turn.ran ?? []).map((c) => c.split(' → failed: ')[0]), changed = (turn.changed ?? []).map((p) => relPath(p, cwd));
+  const i = on.indexOf(':'), kind = on.slice(0, i), arg = on.slice(i + 1), ran = (turn.ran ?? []).map((c) => c.split(' → failed: ')[0]), tool = (k) => turn.tools?.[k] ?? '', changed = (turn.changed ?? []).map((p) => relPath(p, cwd));
   if (kind === 'pair') return changed.includes(foldCase(arg)) ? 'f' : 'u';
-  if (kind === 'edit' ? !changed.includes(arg) : !ran.some((c) => familyOf(c).includes(arg))) return 'n';
-  const seen = rule ? ran.map((c) => hits(rule, c)) : [];
+  if (kind === 'edit' ? !changed.includes(arg) : !ran.some((c, k) => familyOf(c, tool(k)).includes(arg))) return 'n';
+  const seen = rule ? ran.map((c, k) => hits(rule, c, tool(k))) : [];
   return seen.some((h) => h.hit) ? 'b' : seen.some((h) => h.on) ? 'f' : 'u';
 }
 // L6 and L9, the Stop's one piece of feedback: the claim check first, the co-change check only when it said nothing. Each writes its session

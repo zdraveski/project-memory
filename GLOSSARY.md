@@ -269,9 +269,30 @@ in the same project (1.6.0 headline 4). Shown without the opt-in;
 
 **Enforce rule**: an `enforce:` block in a note's front matter that names a git
 command (`on`, `has`, `unless`). `src/enforce.mjs` reads and matches it, and
-the PreToolUse hook (`src/enforce-hook.mjs`) logs which note matched. It
-watches only: it blocks nothing and prints nothing (a trial).
-_Avoid_: enforced, blocked (it does neither).
+the PreToolUse hook (`src/enforce-hook.mjs`) logs which note matched. With an
+`instead:` line it also tells Claude that line. It stops the command only once
+the user allowed it with `enforce block`, and even then not when the user's
+latest request names the command, in a private turn, after 3 blocked calls in a
+turn, or when the rule changed since it was allowed.
+_Avoid_: enforced (it watches unless allowed to block).
+
+**Command line**: the whole text one Bash or PowerShell call ran, as Claude
+sent it. It may hold several commands.
+_Avoid_: command (that is one program call inside it).
+
+**Command**: one program call inside a command line, read once its wrappers are
+stripped: in `timeout 300 git push --force`, the command is `git push --force`.
+
+**Wrapper**: a word that runs the command after it and adds nothing to what it
+is about: `timeout`, `sudo`, `env`, `uv run`, `cmd /c`, a shell's `-c`. Only
+wrappers on a fixed list count; any other word is the command itself.
+
+**Command family**: what a command is about, for lessons and rules: push,
+merge, publish, release, deploy or destroy. A command can be in several
+(`git push --force` is push and destroy) or none.
+
+**Target**: the key a failed command is counted under, so the same failure on
+another day is seen as the same one: `npm test`, `npm run build`, `git push`.
 
 ## The memory command
 
