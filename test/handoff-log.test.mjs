@@ -543,6 +543,14 @@ ok(JSON.parse(readFileSync(join(home, 'hooks-live-node', 'hooks', 'hooks.json'),
   writeFileSync(join(to, '.deployed.json'), JSON.stringify(m));
   install(ROOT, to, 'three');
   ok(JSON.parse(readFileSync(join(to, '.deployed.json'), 'utf8')).commit === 'three' && existsSync(join(to, 'adir', 'keep.txt')) && !existsSync(join(to, 'zfile.txt')), 'a folder named in the old manifest does not abort the deploy');
+  // A release that renamed a file by case only: on a case-insensitive disk the old name is the new file, and is not dropped.
+  if (existsSync(join(to, 'SRC', 'STORE.MJS'))) {
+    m.files = { 'src/Store.mjs': 'x', 'cut-feature.mjs': 'x' }; writeFileSync(join(to, 'cut-feature.mjs'), 'old');
+    writeFileSync(join(to, '.deployed.json'), JSON.stringify(m));
+    let threw = null; try { install(ROOT, to, 'four'); } catch (e) { threw = e; }
+    ok(!threw && existsSync(join(to, 'src', 'store.mjs')) && JSON.parse(readFileSync(join(to, '.deployed.json'), 'utf8')).commit === 'four', `a dropped file that differs from a shipped one only by case is kept, and the manifest is written (${threw?.message})`);
+    ok(!existsSync(join(to, 'cut-feature.mjs')), 'a really dropped file is still removed beside it');
+  }
 }
 // A damaged manifest says nothing, and costs nothing else: thrown, it took the
 // whole startup line with it, the other-session warning too (review, 2026-10-26).
