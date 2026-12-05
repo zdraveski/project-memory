@@ -1,13 +1,13 @@
 // Self-check for rulings.mjs (1.9.0 step H3a): the ruling detector over fixture turns, the store, and the Stop capture.
 // Expected values are worked by hand from the fixtures. Run: node test/rulings.test.mjs
 import assert from 'node:assert';
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { tempHome, tool, storeFor } from './harness.mjs';
 
 const { home, env } = tempHome('rulings Дом  x-');
-const { rulingsOf, readRulings, writeRulings, VERSION } = await import('../src/rulings.mjs');
+const { rulingsOf, readRulings, writeRulings, captureRulings, VERSION } = await import('../src/rulings.mjs');
 const { turns } = await import('../src/transcript.mjs');
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -150,7 +150,7 @@ const card = (over = {}) => ({ key: 'k1', question: 'Which one, A or B?', answer
 const cwd = 'C:\\rulings-selftest';
 const dir = storeFor(home, cwd);
 mkdirSync(dir, { recursive: true });
-const transcript = join(dir, 'transcript.jsonl');
+let transcript = join(dir, 'transcript.jsonl');
 const stop = (extra = {}) => execFileSync(process.execPath, [tool('src/memory-tier.mjs'), '--stop'], { input: JSON.stringify({ cwd, transcript_path: transcript, session_id: 'sess-1', hook_event_name: 'Stop', ...extra }), env });
 const log = (...lines) => writeFileSync(transcript, lines.join('\n') + '\n');
 const rulingsAt = () => (existsSync(join(dir, 'rulings.md')) ? readRulings(dir) : []);
@@ -161,9 +161,11 @@ const rulingsAt = () => (existsSync(join(dir, 'rulings.md')) ? readRulings(dir) 
   stop();
   eq(rulingsAt().length, 1, 'a second Stop on the same turns writes none again');
   // No capture backwards: a ruling more than two turns back in the tail is not one this Stop captures.
+  transcript = join(dir, 'old.jsonl');
   log(user('x'), asst('Which one, A or B?'), user('A'), asst('ok'), user('next'), asst('ok'), user('next again'), asst('ok'), user('and again'), asst('ok'));
   stop();
-  eq(rulingsAt().length, 1, 'an old ruling in the tail, found at no Stop of its own, is not captured later');
+  transcript = join(dir, 'transcript.jsonl');
+  eq(rulingsAt().length, 1, 'a conversation with no mark yet captures from its last two turns only: an old ruling in the tail is not captured later');
   // Private: the prompt, and the whole conversation.
   log(user('x'), asst('Which one, A or B?'), user('<private>C</private>'), asst('ok'));
   stop({ session_id: 'sess-2' });
@@ -178,4 +180,62 @@ const rulingsAt = () => (existsSync(join(dir, 'rulings.md')) ? readRulings(dir) 
   eq(rulingsAt().map((c) => c.answer), ['B', 'Blue'], 'an AskUserQuestion pick at the Stop: a card');
   ok(/rulings\.md/.test(readFileSync(join(dir, 'MEMORY.md'), 'utf8')), 'rulings.md has its index line');
 }
+
+// ---- H3a fix round 1 ----
+const exchange = (q, a) => [user('work'), asst(q), user(a), asst('ok')];
+const pickLines = (id, q, a) => [asst('').replace(/"content":\[[^\]]*\]/, `"content":[${JSON.stringify({ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions: [{ question: q }] } })}]`), rec({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'answered' }] }, toolUseResult: { answers: { [q]: a } } })];
+const mk = (name) => { const d = join(home, name); mkdirSync(join(d, 'journal'), { recursive: true }); return d; };
+
+// 1. A turn asked while the project was off (.off-periods) is no card; a list that cannot be read is no card either.
+{
+  const d = mk('store-off'), path = join(d, 's1.jsonl');
+  const list = T(...exchange('Which one, A or B?', 'B'));
+  writeFileSync(join(d, '.off-periods'), `0 ${Number.MAX_SAFE_INTEGER}\n`);
+  eq(captureRulings(d, path, list, { quiet: false }), 0, 'an answer inside an .off-periods window: no card');
+  ok(!existsSync(join(d, 'rulings.md')), 'and no file');
+  rmSync(join(d, '.off-periods'));
+  mkdirSync(join(d, '.off-periods'));
+  eq(captureRulings(d, path, list, { quiet: false }), 0, '.off-periods that cannot be read: nothing captured (fails closed)');
+  rmSync(join(d, '.off-periods'), { recursive: true });
+  const scripted = T(user('work', { entrypoint: 'sdk-cli' }), asst('Which one, A or B?'), user('B', { entrypoint: 'sdk-cli' }), asst('ok'));
+  eq(captureRulings(d, path, scripted, { quiet: false }), 0, 'a scripted turn: no card');
+  eq(captureRulings(d, join(d, 's2.jsonl'), list, { quiet: false }), 1, 'with the window gone, the same turns give their card (a conversation with no mark)');
+}
+// 2. The decisive words as written: "не го користи" and "ne go koristi" have no comma; "no idea, you pick" decides nothing.
+{
+  for (const r of ['не го користи', 'ne go koristi']) eq(rulingsOf(T(...exchange('Дали да користам А или Б?', r))).map((c) => c.answer), [r], `"${r}" counts`);
+  eq(rulingsOf(T(...exchange('Which one, A or B?', 'no idea, you pick'))), [], '"no idea, you pick" decides nothing');
+}
+// 3. A private mark the journal's sink found (the list now names the conversation) stops the capture, though the Stop's own read said quiet: false.
+{
+  const d = mk('store-hush'), path = join(d, 'sess-9.jsonl');
+  writeFileSync(join(d, '.private-sessions'), 'sess-9\n');
+  eq(captureRulings(d, path, T(...exchange('Which one, A or B?', 'B')), { quiet: false }), 0, 'a conversation hushed meanwhile: no card');
+  rmSync(join(d, '.private-sessions'));
+  mkdirSync(join(d, '.private-sessions'));
+  eq(captureRulings(d, path, T(...exchange('Which one, A or B?', 'B')), { quiet: false }), 0, 'a private list that cannot be read counts as private');
+}
+// 4. Every turn since the last capture counts, not a fixed last two; a single long turn is still read.
+{
+  const d = mk('store-since'), path = join(d, 's1.jsonl');
+  const all = T(...exchange('Which one, A or B?', 'A'), ...exchange('Keep the cache?', 'yes'), ...exchange('Use tabs?', 'no'), ...exchange('Ship it now?', 'no'));
+  eq(all.length, 8, 'the fixture holds 8 turns');
+  eq(captureRulings(d, path, all.slice(0, 2), { quiet: false }), 1, 'a first Stop captures from the last two turns');
+  eq(captureRulings(d, path, all, { quiet: false }), 3, 'the next Stop, 6 turns later, captures all 3 rulings of them');
+  eq(captureRulings(d, path, all, { quiet: false }), 0, 'and the one after captures none again');
+  eq(readRulings(d).map((c) => c.answer), ['A', 'yes', 'no', 'no'], 'in order');
+  const e = mk('store-huge');
+  const one = T(user('pick it'), ...pickLines('h1', 'Which database?', 'PostgreSQL'), asst('x'.repeat(200000)));
+  eq([one.length, captureRulings(e, path, one, { quiet: false })], [1, 1], 'a single turn that fills the tail still gives its pick');
+}
+// 5. A chosen option that falls outside the 400-character tail stays in the card.
+{
+  const q = `I can do this three ways:\n1. rewrite the parser\n2. ${'patch the lexer and every caller that touches it '.repeat(6)}\n3. ${'leave it as it is and document the limits '.repeat(6)}\nPick one.`;
+  ok(q.length > 600 && q.indexOf('1. rewrite') < q.length - 400, 'the fixture puts option 1 before the last 400 characters');
+  const [c] = rulingsOf(T(...exchange(q, '1')));
+  ok(c.question.includes('1. rewrite the parser') && c.question.endsWith('Pick one.'), `option 1 is kept in the question (got ${c.question.slice(0, 60)}…)`);
+  const [d] = rulingsOf(T(...exchange(q, 'option 3')));
+  ok(d.question.includes('3. leave it') && d.question.endsWith('Pick one.'), 'an option in the tail stays as it is');
+}
+
 console.log(`rulings.test.mjs: ${checks} checks passed`);

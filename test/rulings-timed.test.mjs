@@ -6,8 +6,12 @@ import { join } from 'node:path';
 import { tempHome, fastest } from './harness.mjs';
 
 const { home } = tempHome('rulings-timed-');
-const { captureRulings, writeRulings, readRulings } = await import('../src/rulings.mjs');
+// The modules a Stop has loaded by then (the handoff and journal use them); rulings.mjs and correction.mjs are what the capture adds.
 const { turns } = await import('../src/transcript.mjs');
+await import('../src/store.mjs'); await import('../src/privacy.mjs'); await import('../src/secrets.mjs');
+const t0 = performance.now();
+const { captureRulings, writeRulings, readRulings } = await import('../src/rulings.mjs');
+const cold = performance.now() - t0;
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
 
@@ -26,8 +30,8 @@ const make = (i) => {
   return { store, list };
 };
 const got = [];
-const ms = fastest(({ store, list }) => got.push(captureRulings(store, path, list, { quiet: false })), { lim: 50, setup: make });
+const ms = fastest(({ store, list }) => got.push(captureRulings(store, path, list, { quiet: false })), { lim: 50 - cold, setup: make });
 ok(got.every((g) => g === 1), `each timed run wrote its card (got ${got})`);
-ok(ms <= 50, `the capture adds at most 50 ms to the Stop save on 200 cards and 50 KB replies (fastest of ${got.length} runs: ${ms.toFixed(1)} ms)`);
+ok(cold + ms <= 50, `the capture adds at most 50 ms to the Stop save, its cold import included (${cold.toFixed(1)} ms), on 200 cards and 50 KB replies (fastest of ${got.length} runs: ${ms.toFixed(1)} ms)`);
 ok(readRulings(make(99).store).length === 200, 'the fixture holds 200 cards');
-console.log(`rulings-timed.test.mjs: ${checks} checks passed (capture ${ms.toFixed(1)} ms)`);
+console.log(`rulings-timed.test.mjs: ${checks} checks passed (capture ${ms.toFixed(1)} ms, cold import ${cold.toFixed(1)} ms)`);

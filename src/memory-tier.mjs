@@ -504,7 +504,7 @@ async function save(input, dry) {
     let capture = null;
     try { ({ captureRulings: capture } = await import(new URL('./rulings.mjs', import.meta.url))); } catch {}
     const tap = (sink || capture) && ((d, t, got, o) => {
-      seen.got = got; seen.quiet = o?.quiet;
+      if (sink) { seen.got = got; seen.quiet = o?.quiet; }   // as before: set only where the journal ran
       const r = sink?.(d, t, got, o);
       if (capture) try { capture(d, t, got, o); } catch {}
       return r;
