@@ -238,4 +238,18 @@ const mk = (name) => { const d = join(home, name); mkdirSync(join(d, 'journal'),
   ok(d.question.includes('3. leave it') && d.question.endsWith('Pick one.'), 'an option in the tail stays as it is');
 }
 
+
+// 6. KIRE 2026-12-05 "drop go-aheads": an option that only says to act now, or a yes to a permission question, is no card.
+{
+  eq(rulingsOf(T(...exchange('Your move:\n1. Run X\n2. Park', '1'))), [], '"1" to "1. Run X / 2. Park": no card');
+  eq(rulingsOf(T(...exchange('Your move:\n1. Run X\n2. Park', '2'))), [], 'a parked option is a go-ahead too');
+  eq(rulingsOf(T(...exchange('Shall I mark them?', 'Yes, you mark them'))), [], '"Yes, you mark them" to "Shall I mark them?": no card');
+  eq(rulingsOf(T(...exchange('Want me to push it?', 'ok'))), [], 'a bare ok to "want me to": no card');
+  eq(rulingsOf(T(...exchange('Which cap?\n1. Keep the 4,000 cap\n2. Raise it to 6,000', '2'))).map((c) => c.answer), ['2'], '"2" to a choice of designs: a card');
+  eq(rulingsOf(T(...exchange('A or B?', 'B'))).map((c) => c.answer), ['B'], '"B" to "A or B?": still a card');
+  eq(rulingsOf(T(...exchange('Shall I use tabs?', 'No, use spaces please and keep the width at four'))).map((c) => c.answer.slice(0, 2)), ['No'], 'a no to a permission question is a decision');
+  eq(rulingsOf(T(user('go'), ...pickLines('g1', 'Next step?', 'Run the tests'), asst('x'))), [], 'an AskUserQuestion pick of "Run the tests": no card');
+  eq(rulingsOf(T(user('go'), ...pickLines('g2', 'Which database?', 'PostgreSQL'), asst('x'))).length, 1, 'a pick of a design: a card');
+}
+
 console.log(`rulings.test.mjs: ${checks} checks passed`);

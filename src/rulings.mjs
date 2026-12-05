@@ -62,6 +62,20 @@ const tailOf = (m, answer = '') => {
   const line = s.split('\n').find((l) => new RegExp(`^\\s*(?:[-*]\\s+)?(?:\\*\\*)?\\(?(?:option\\s+)?${label}[.):]`, 'i').test(l));
   return line && !tail.includes(line.trim()) ? `${line.trim().slice(0, 200)}\n…\n${tail}` : tail;
 };
+// KIRE 2026-12-05, "drop go-aheads": no card when the option picked, or the yes, only says to act now. An option that opens with one of
+// these verbs ("1. Run X", "2. Park"), or a bare yes to a permission question ("Shall I mark them?"), is a go-ahead, not a decision.
+const GO_VERB = /^[*_`"'(]*(?:(?:run|ship|mark|merge|push|park|continue|go(?!\s+with)|proceed|start|retry|stop|wait|resume|стартувај|пушти|продолжи|чекај|запри|паркирај|продолжуваме|startuj|pushti|prodolzi|cekaj|zapri|parkiraj)|(?:yes|ok|okay|да|ајде),?\s+(?:run|ship|mark|merge|push|park|go|proceed|start))(?![\p{L}\p{N}])/iu;
+const PERMISSION = /(?:may\s+i|shall\s+i|should\s+i|can\s+i|want\s+me\s+to|(?:ok|okay)\s+to|смеам\s+ли|сакаш\s+ли)[^?]{0,120}[?？]\s*[*_`"'”’)\]]*$/iu;
+const YES = /^[\s"'(]*(?:yes|yep|yeah|yup|ok|okay|sure|да|секако|da)(?![\p{L}\p{N}])/iu;
+const goAhead = (message, answer) => {
+  if (GO_VERB.test(answer)) return true;
+  if (YES.test(answer) && PERMISSION.test(message.trim()) && answer.split(/\s+/).length <= 5) return true;
+  const label = chosen(answer);
+  if (!label) return false;
+  const at = new RegExp(`^\\s*(?:[-*]\\s+)?(?:\\*\\*)?\\(?(?:option\\s+)?${label}[.):]\\s*(.*)`, 'i');
+  const text = message.split('\n').map((l) => at.exec(l)?.[1]).find((m) => m !== undefined);
+  return !!text && GO_VERB.test(text);
+};
 const ANSWER = (a) => { const s = redact(String(a)).trim(); return s && s.length <= ANSWER_MAX ? s : ''; };
 
 // The cards the turns hold: { key, question, answer, at, source: 'user-said', status: 'active' }. `session`: the conversation's tag, for a
@@ -77,13 +91,13 @@ export function rulingsOf(list, { session = '', from = 0, skip = () => false } =
       // A pick of AskUserQuestion always qualifies: the question and the label chosen (transcript.mjs, turn.picks).
       for (const { q, a } of Array.isArray(t.picks) ? t.picks : []) {
         const question = typeof q === 'string' ? tailOf(q) : '', answer = a === '[redacted]' ? '' : ANSWER(a);
-        if (question && answer) out.push(card(t, question, answer));
+        if (question && answer && !GO_VERB.test(answer)) out.push(card(t, question, answer));
       }
       // A typed reply to the message just before it.
       const p = list[i - 1];
       if (i === 0 || t.queued || t.ask === '[redacted]' || !open(p) || skip(p) || !askedIn(p.did) || !decisive(t.ask)) return;
       const answer = ANSWER(t.ask), question = tailOf(p.did, answer);
-      if (answer && question) out.push(card(t, question, answer));
+      if (answer && question && !goAhead(p.did, answer)) out.push(card(t, question, answer));
     });
     return out;
   } catch { return []; }
