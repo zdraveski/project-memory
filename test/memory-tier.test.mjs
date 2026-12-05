@@ -1697,12 +1697,12 @@ ok(r.status === 0, `--stop: a transcript path that is no string still exits 0 (g
 }
 
 // H1b: `.left` and `.ci`, the run records the Open block reads (open-work.mjs). recordLeft and refreshCi are the tidy-up's writers.
-const { recordLeft, refreshCi } = await import(pathToFileURL(TOOL).href);
+const { recordLeft, refreshCi, headOf } = await import(pathToFileURL(TOOL).href);
 const eq = (a, b, msg) => { assert.deepStrictEqual(a, b, msg); checks++; };
 const A = 'a'.repeat(40), B = 'b'.repeat(40), NOW = Date.UTC(2026, 11, 4, 20, 0);
 
 // 17. recordLeft: HEAD sha, branch and time from .git files, no git process: a plain repo with CRLF files, a worktree whose .git is a file,
-// a detached HEAD, a packed ref. The path has two spaces and Cyrillic letters.
+// a detached HEAD, a packed ref, odd and large .git files. The path has two spaces and Cyrillic letters.
 {
   const root = tempDir('ow-left-'), w = (p, t) => { mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, t); };
   const read = (store) => JSON.parse(readFileSync(join(store, '.left'), 'utf8').trim());
@@ -1715,6 +1715,18 @@ const A = 'a'.repeat(40), B = 'b'.repeat(40), NOW = Date.UTC(2026, 11, 4, 20, 0)
   w(join(repo, '.git', 'HEAD'), 'ref: refs/heads/packed\n'); w(join(repo, '.git', 'packed-refs'), `# pack-refs\r\n${B} refs/heads/packed\r\n`);
   recordLeft(store, repo, { now: 1 });
   eq(read(store), { sha: B, branch: 'packed', at: 1 }, 'a packed ref');
+  // Over 1 MB a .git file reads as missing: a packed-refs that big is not read for a loose ref that is there, nor when it is not.
+  w(join(repo, '.git', 'packed-refs'), `${B} refs/heads/feat\n${'# pad\n'.repeat(200000)}`);
+  w(join(repo, '.git', 'HEAD'), 'ref: refs/heads/feat\n');
+  eq(headOf(repo), { sha: A, branch: 'feat' }, 'a loose ref wins over a packed-refs of 1.2 MB that names another sha');
+  w(join(repo, '.git', 'HEAD'), 'ref: refs/heads/gone\n'); w(join(repo, '.git', 'packed-refs'), `${B} refs/heads/gone\n${'# pad\n'.repeat(200000)}`);
+  eq(headOf(repo), null, 'a packed-refs over 1 MB is not read when the loose ref is missing');
+  w(join(repo, '.git', 'packed-refs'), `${B} refs/heads/gone\n`);
+  eq(headOf(repo), { sha: B, branch: 'gone' }, 'the same file under 1 MB is');
+  w(join(repo, '.git', 'HEAD'), `ref: refs/heads/feat\n${'x'.repeat(1 << 21)}`);
+  eq(headOf(repo), null, 'a HEAD over 1 MB reads as none');
+  w(join(repo, '.git', 'HEAD'), 'ref: refs/heads/../../x\n');
+  eq(headOf(repo), null, 'a branch with .. in it reads as none');
   w(join(repo, '.git', 'HEAD'), `${A}\n`);
   recordLeft(store, repo, { now: 2 });
   eq(read(store), { sha: A, branch: '', at: 2 }, 'a detached HEAD has no branch');
@@ -1725,13 +1737,21 @@ const A = 'a'.repeat(40), B = 'b'.repeat(40), NOW = Date.UTC(2026, 11, 4, 20, 0)
   const store2 = join(root, 'store2'); mkdirSync(store2);
   recordLeft(store2, wt, { now: 3 });
   eq(read(store2), { sha: B, branch: 'wb', at: 3 }, 'a worktree whose .git is a file');
+  w(join(wt, '.git'), 'not a pointer\n');
+  eq(headOf(wt), null, 'a .git file that points nowhere reads as none');
+  // No repository: nothing is written, with the same store taking a record from a repository (so the store is not what stopped it).
   const store3 = join(root, 'store3'); mkdirSync(store3);
-  recordLeft(store3, root, { now: 4 });
-  ok(!existsSync(join(store3, '.left')), 'no repository: nothing written, no throw');
+  const bare = join(root, 'plain folder'); mkdirSync(bare);
+  eq(headOf(bare), null, 'a folder in no repository has no HEAD');
+  recordLeft(store3, bare, { now: 4 });
+  ok(!existsSync(join(store3, '.left')), 'no repository: nothing written');
+  recordLeft(store3, repo, { now: 4 });
+  ok(existsSync(join(store3, '.left')), 'the same store takes a record from a repository');
   recordLeft(join(root, 'no-such-store'), repo, { now: 5 });
+  ok(!existsSync(join(root, 'no-such-store')), 'a store that is not there is not made, and nothing throws');
 }
 
-// 18. refreshCi: nothing under 10 minutes or with no remote; else one gh run list with a 3 s timeout; its failures are told, never thrown.
+// 18. refreshCi: nothing under 10 minutes or with no github.com remote; else one gh run list with a 3 s timeout; failures are told, never thrown.
 {
   const root = tempDir('ow-ci-'), store = join(root, 'store'), repo = join(root, 'repo');
   mkdirSync(store); mkdirSync(join(repo, '.git', 'refs', 'heads'), { recursive: true });
@@ -1740,14 +1760,18 @@ const A = 'a'.repeat(40), B = 'b'.repeat(40), NOW = Date.UTC(2026, 11, 4, 20, 0)
   const io = { run: (f, a, o) => { calls.push([f, a, o]); return runs; } };
   refreshCi(store, repo, { io, now: NOW });
   ok(calls.length === 0 && !existsSync(join(store, '.ci')), 'no remote: nothing runs, nothing is written');
-  writeFileSync(join(repo, '.git', 'config'), '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://github.com/o/r.git\r\n');
-  writeFileSync(join(store, '.ci'), JSON.stringify({ checked: NOW - 9 * 60000, branch: 'main', conclusion: 'success' }) + '\n');
+  writeFileSync(join(repo, '.git', 'config'), '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://gitlab.example.com/o/r.git\n');
   refreshCi(store, repo, { io, now: NOW });
-  ok(calls.length === 0, 'the last check 9 minutes old: nothing runs');
+  ok(calls.length === 0 && !existsSync(join(store, '.ci')), 'a remote not on github.com: nothing runs, no .ci, so no "Not checked" line either');
+  writeFileSync(join(repo, '.git', 'config'), '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://github.com/o/r.git\r\n');
+  const nine = JSON.stringify({ checked: NOW - 9 * 60000, branch: 'main', conclusion: 'success' }) + '\n';
+  writeFileSync(join(store, '.ci'), nine);
+  refreshCi(store, repo, { io, now: NOW });
+  ok(calls.length === 0 && readFileSync(join(store, '.ci'), 'utf8') === nine, 'the last check 9 minutes old: nothing runs, the record is as it was');
   writeFileSync(join(store, '.ci'), JSON.stringify({ checked: NOW - 11 * 60000, branch: 'main', conclusion: 'success' }) + '\n');
   refreshCi(store, repo, { io, now: NOW });
   const [f, a, o] = calls[0] ?? [];
-  ok(calls.length === 1 && f === 'gh' && a.slice(0, 2).join(' ') === 'run list' && a.join(' ').includes('--branch main --limit 1 --json') && o.timeout === 3000 && o.windowsHide === true && o.cwd === repo, `one gh run list with a 3 s timeout (got ${JSON.stringify(calls)})`);
+  ok(calls.length === 1 && f === 'gh' && a.slice(0, 2).join(' ') === 'run list' && a.includes('--branch=main') && a.join(' ').includes('--limit 1 --json') && o.timeout === 3000 && o.windowsHide === true && o.cwd === repo, `one gh run list with a 3 s timeout (got ${JSON.stringify(calls)})`);
   const rec = JSON.parse(readFileSync(join(store, '.ci'), 'utf8').trim());
   eq(rec, { checked: NOW, branch: 'main', conclusion: 'failure', name: 'test', url: 'https://github.com/o/r/actions/runs/9', sha: B, at: Date.parse('2026-12-04T19:50:00Z') }, 'the record holds the conclusion, workflow, url, sha and time');
   eq(readdirSync(store).sort(), ['.ci'], 'written by rename');
@@ -1755,6 +1779,9 @@ const A = 'a'.repeat(40), B = 'b'.repeat(40), NOW = Date.UTC(2026, 11, 4, 20, 0)
   eq(JSON.parse(readFileSync(join(store, '.ci'), 'utf8').trim()), { checked: NOW + 11 * 60000, branch: 'main', why: 'gh not found' }, 'gh absent is recorded, so it is not tried again for 10 minutes');
   refreshCi(store, repo, { io: { run: () => { throw new Error('gh: not logged in'); } }, now: NOW + 30 * 60000 });
   eq(JSON.parse(readFileSync(join(store, '.ci'), 'utf8').trim()).why, 'gh failed', 'any other failure is "gh failed"');
+  const n = calls.length;
+  refreshCi(store, repo, { io, now: NOW + 31 * 60000, force: true });
+  ok(calls.length === n + 1, 'forced (the Stop that started this process touched .ci): asked at once');
 }
 
 // H1b: a Stop records .left (and asks gh at most once in ten minutes, in the process that tidies); the child is handed the checkout.
@@ -1763,27 +1790,46 @@ const A = 'a'.repeat(40), B = 'b'.repeat(40), NOW = Date.UTC(2026, 11, 4, 20, 0)
   mkdirSync(join(repo, '.git', 'refs', 'heads'), { recursive: true }); mkdirSync(me, { recursive: true }); writeFileSync(join(pe, 's.jsonl'), '');
   writeFileSync(join(repo, '.git', 'HEAD'), 'ref: refs/heads/main\n'); writeFileSync(join(repo, '.git', 'refs', 'heads', 'main'), A + '\n');
   writeFileSync(join(repo, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/o/r.git\n');
-  const stopIn = (cwd) => JSON.stringify({ transcript_path: join(pe, 's.jsonl'), session_id: 'left', hook_event_name: 'Stop', ...(cwd && { cwd }) });
+  const stopIn = (cwd, event = 'Stop') => JSON.stringify({ transcript_path: join(pe, 's.jsonl'), session_id: 'left', hook_event_name: event, ...(cwd && { cwd }) });
   const gh = [], fakeGh = (real) => (f, a, o) => (f === 'gh' ? (gh.push(a), JSON.stringify([{ conclusion: 'failure', name: 'test', url: 'https://github.com/o/r/actions/runs/9', headSha: B, updatedAt: '2026-12-04T19:50:00Z' }])) : real(f, a, o));
-  await call(['--stop'], stopIn(null));
-  ok(!existsSync(join(me, '.left')) && !existsSync(join(me, '.ci')), 'a Stop with no cwd records nothing');
-  await call(['--stop', '--dry-run'], stopIn(repo));
-  ok(!existsSync(join(me, '.left')), 'a --dry-run Stop records nothing');
-  await swap('node:child_process', 'execFileSync', fakeGh, () => call(['--stop'], stopIn(repo)));
+  const withGh = (fn) => swap('node:child_process', 'execFileSync', fakeGh, fn);
+  const none = () => !existsSync(join(me, '.left')) && !existsSync(join(me, '.ci'));
+  await withGh(() => call(['--stop'], stopIn(null)));
+  ok(none() && gh.length === 0, 'a Stop with no cwd records nothing and asks gh nothing');
+  await withGh(() => call(['--stop', '--dry-run'], stopIn(repo)));
+  ok(none() && gh.length === 0, 'a --dry-run Stop records nothing and asks gh nothing');
+  await withGh(() => call(['--stop'], stopIn(repo, 'PreCompact')));
+  ok(none() && gh.length === 0, 'a manual PreCompact records nothing and asks gh nothing, even tidying in its own process');
+  await withGh(() => call(['--stop'], stopIn(repo)));
   eq(JSON.parse(readFileSync(join(me, '.left'), 'utf8')).sha, A, "a Stop writes .left from the payload's cwd");
   eq(JSON.parse(readFileSync(join(me, '.ci'), 'utf8')).conclusion, 'failure', 'the tidy-up in the same process wrote .ci');
-  await swap('node:child_process', 'execFileSync', fakeGh, () => call(['--stop'], stopIn(repo)));
+  await withGh(() => call(['--stop'], stopIn(repo)));
   ok(gh.length === 1 && gh[0].includes('run') && gh[0].includes('list'), `a second Stop within ten minutes does not ask gh again (calls: ${gh.length})`);
-  // With the tidy-up handed on: the Stop itself writes .left, spawns the child with the checkout, and the child asks gh.
+  // With the tidy-up handed on: the Stop itself writes .left, records the CI attempt and spawns the child with the checkout.
   rmSync(join(me, '.left')); rmSync(join(me, '.ci'));
   const spawned = [], fakeSpawn = () => (...a) => { spawned.push(a); return { on() { return this; }, unref() {} }; };
-  delete process.env.PROJECT_MEMORY_TIDY;
-  try { await swap('node:child_process', 'spawn', fakeSpawn, () => call(['--stop'], stopIn(repo))); } finally { process.env.PROJECT_MEMORY_TIDY = 'inline'; }
-  ok(existsSync(join(me, '.left')) && !existsSync(join(me, '.ci')), 'the handing Stop writes .left itself and leaves .ci to the child');
-  ok(spawned.length === 1 && spawned[0][1][1] === '--tidy' && spawned[0][1][3] === '--cwd' && spawned[0][1][4] === repo, `the child is given the checkout (got ${JSON.stringify(spawned[0]?.[1])})`);
-  rmSync(join(me, '.tidy-running'), { force: true });
-  await swap('node:child_process', 'execFileSync', fakeGh, () => call(['--tidy', me, '--cwd', repo]));
-  ok(existsSync(join(me, '.ci')), 'the --tidy child writes .ci');
+  const handing = async (cwd) => { delete process.env.PROJECT_MEMORY_TIDY; try { await swap('node:child_process', 'spawn', fakeSpawn, () => call(['--stop'], stopIn(cwd))); } finally { process.env.PROJECT_MEMORY_TIDY = 'inline'; } rmSync(join(me, '.tidy-running'), { force: true }); };
+  await handing(repo);
+  ok(existsSync(join(me, '.left')), 'the handing Stop writes .left itself');
+  ok(spawned.length === 1 && spawned[0][1][1] === '--tidy' && spawned[0][1][3] === '--cwd' && spawned[0][1][4] === repo && spawned[0][1][5] === '--ci', `the child is given the checkout and told the check is due (got ${JSON.stringify(spawned[0]?.[1])})`);
+  eq(Object.keys(JSON.parse(readFileSync(join(me, '.ci'), 'utf8'))), ['checked'], 'the Stop recorded the attempt in .ci before the spawn; the child has not run');
+  const before = gh.length;
+  await withGh(() => call(['--tidy', me, '--cwd', repo, '--ci']));
+  ok(gh.length === before + 1 && JSON.parse(readFileSync(join(me, '.ci'), 'utf8')).conclusion === 'failure', 'the --tidy child, told --ci, asks gh at once and writes .ci');
+  // A spawn that comes from the CI check alone: with the child done and the check 5 minutes old nothing is owed; at 11 minutes it is.
+  const was = spawned.length;
+  await handing(repo);
+  ok(spawned.length === was, `5 minutes after the attempt a Stop starts no child (spawned ${spawned.length - was} more)`);
+  const old = JSON.parse(readFileSync(join(me, '.ci'), 'utf8'));
+  writeFileSync(join(me, '.ci'), JSON.stringify({ ...old, checked: Date.now() - 11 * 60000 }) + '\n');
+  await handing(repo);
+  ok(spawned.length === was + 1 && spawned.at(-1)[1].includes('--ci'), `11 minutes after it, the due check alone starts a child (spawned ${spawned.length - was})`);
+  // A store that cannot take `.ci` (here a folder where the file goes): no attempt can be recorded, so no child is started for it at any Stop.
+  rmSync(join(me, '.ci')); mkdirSync(join(me, '.ci'));
+  const blocked = spawned.length;
+  await handing(repo); await handing(repo);
+  ok(spawned.slice(blocked).every((s) => !s[1].includes('--ci')), 'a .ci that cannot be written starts no child for the CI check');
+  rmSync(join(me, '.ci'), { recursive: true });
 }
 
 
