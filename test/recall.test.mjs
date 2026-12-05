@@ -99,6 +99,13 @@ for (const [q, text] of [['embed', 'embedding the font'], ['embed', 'two embeds'
   ok(hits(text, q)[0][0], `${q} finds "${text}"`);
 }
 ok(!hits('a embargo', 'embed')[0][0] && !hits('the specs', 'speed')[0][0] && !hits('a biathlon', 'bias')[0][0], 'and still no prefix match');
+// 1.8.8 (F24): a root of 4 letters or fewer cut from -ment(s) or -ation(s) is not a word start either
+for (const [q, text] of [['statement', 'fixed the status page'], ['statement', 'a static file'], ['formation', 'format the json'], ['formation', 'a formal spec'], ['operations', 'opera singer'], ['animation', 'animal names'], ['document', 'docusaurus site']]) {
+  ok(!hits(text, q)[0][0], `${q} does not find "${text}"`);
+}
+for (const [q, text] of [['statement', 'two statements'], ['statement', 'it stated so'], ['formation', 'the formation'], ['formation', 'a form'], ['document', 'the documents'], ['operations', 'an operation'], ['migration', 'we migrate it'], ['replacement', 'replace it']]) {
+  ok(hits(text, q)[0][0], `${q} finds "${text}"`);
+}
 // 1.8.6 (B32): a contraction is its words, not a word and a fragment
 for (const q of ["isn't", 'isn’t', "didn't", "doesn't", "we've", "you're", "they'll", 'we’ve', 'you’re', 'they’ll']) {
   ok(words(`the webhook ${q} firing`).join(' ') === 'webhook fir', `${q} adds no search word`);

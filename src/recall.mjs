@@ -78,13 +78,15 @@ export const plain = (t) => t.length > 2 || /^[\p{scx=Han}\p{scx=Hiragana}\p{scx
 export const starts = (t, w = t) => {
   const [r, f, d] = /^[a-z]+$/.test(w) ? cutEn(w) : [], B = `(?<!${NC}[\\p{L}\\p{N}])`;
   const ure = f === 'ure' || f === 'ures';   // a 4-letter root cut from -ure(s) is a root of its forms too: feature is not feather
-  if (!r || r.length > 4 || !(f ? INFL.has(f) || ure : r.length === 3)) {
+  const nom = f === 'ment' || f === 'ments' || f === 'ation' || f === 'ations';   // and from -ment(s), -ation(s): statement is not status
+  if (!r || r.length > 4 || !(f ? INFL.has(f) || ure || nom : r.length === 3)) {
     // An uncut consonant + y word also finds its plural and past: library, libraries; story, stories (not store).
     const y = !f && /[^aeiou]y$/.test(t) ? `|${t.slice(0, -1)}i(?:es|ed)` : '';
     return new RegExp(`${B}(?:${t}${y})`, 'gu');
   }
   const l = r.at(-1), o = [`e?(?:s|es|d|ed|ing|ings|ies|ied|${l}ed|${l}ing|${l}ings)`];
   if (ure) o.push('ures?');
+  if (nom) o.push(f.startsWith('ment') ? `${d}ments?` : 'ations?|at(?:e|es|ed|ing)');   // migration: migrate, migrated
   if (f === 'ies' || f === 'ied') o.push('y');   // queries: query
   if (!d && !(f === 'ed' && r.endsWith('e'))) o.push(['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
   // A word that only looks inflected (embed, alias, speed, bias) also has its own forms: embeds, embedding, embedded.
