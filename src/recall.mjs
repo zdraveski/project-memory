@@ -1,7 +1,7 @@
 // How a query is read and matched: the word splitter and the tests on a journal entry that search and the hooks share.
 // Also the recall hooks' look-ups and handlers (1.6.0 headlines 1b, 1c and 4), over the session file (sessions.mjs). The
 // journal is loaded inside the look-ups that read it, so memory.mjs and the hook's "already seen" path never pay for it.
-import { appendFileSync, writeFileSync, renameSync, unlinkSync, mkdirSync, statSync } from 'node:fs';
+import { appendFileSync, writeFileSync, renameSync, unlinkSync, mkdirSync, statSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { foldCase, projectsRoot, tag, norm, local } from './store.mjs';
 import { gate, PRIVATE, PRIVATE_SESSION } from './privacy.mjs';
@@ -286,7 +286,29 @@ export const MORE = 'project-memory: more files changed in this turn have earlie
 // Pointers only with PROJECT_MEMORY_RECALL=1. Stops, writing nothing, when recall is off (PROJECT_MEMORY_RECALL=0), memory or the project is off, the conversation is
 // private, or this turn is (the newest prompt line is `quiet`). Inside a helper (agent_id) its lines carry its id, and the
 // first-change and never-twice checks count only the lines of the same writer.
-export async function onChange(input, { deadline = performance.now() + DEADLINE, now = Date.now() } = {}) {
+// H4b (ADR 0008): the other-session note is one line of at most 300 characters, outside the 3 hints and 800.
+const NOTE_MAX = 300;
+// Fix round 1: several sessions make one line, each given an equal share of the 300, so no session's warning is dropped.
+const noteOf = (say) => {
+  const ls = say ? say.split('\n').filter(Boolean) : [];
+  return ls.length < 2 ? clip(ls[0] ?? '', NOTE_MAX) : ls.map((l) => clip(l, Math.floor((NOTE_MAX - ls.length + 1) / ls.length))).join(' ');
+};
+// H4b: a prompt is silent (no hint) when it has under 3 words; a CJK token counts as 3 (builder choice: those scripts have no spaces).
+const fewWords = (text) => text.split(/\s+/).filter(Boolean).reduce((n, w) => n + (/[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/u.test(w) ? 3 : 1), 0) < 3;
+// H4b, probe P4: a cron or loop prompt is marked in the transcript record of the same prompt (`promptId` = the payload's prompt_id) by
+// turnOrigin "scheduled", never in the payload. Only that field is keyed on (isMeta is set for other system prompts). When the record is not
+// found or the transcript will not read, the fallback is the same text already asked in this session within 24 hours.
+export function cronPrompt(input, lines, text, readTail, now = Date.now()) {
+  const id = typeof input?.prompt_id === 'string' ? input.prompt_id : '', file = input?.transcript_path;
+  if (id && typeof file === 'string') {
+    try { for (const l of readTail(file, 256 * 1024).text.split('\n').reverse()) { if (!l.includes(id) || !l.startsWith('{')) continue; const r = JSON.parse(l); if (r?.promptId === id) return r.turnOrigin === 'scheduled'; } } catch {}
+  }
+  const same = clip(text, ASKED);
+  return (lines ?? []).some((l) => l.kind === 'asked' && l.rest === same && now - Date.parse(l.at) < 864e5);
+}
+// `defer` (fix round 1, the hook's): the `told` lines are not written; the result's `commit()` writes them, and the hook calls it only for a pointer
+// allow kept, so a hint that was dropped is not marked told.
+export async function onChange(input, { deadline = performance.now() + DEADLINE, now = Date.now(), defer = false } = {}) {
   const none = { say: '', n: 0 };
   if (process.env.PROJECT_MEMORY_RECALL === '0' || !/^(?:Edit|Write|NotebookEdit)$/.test(input?.tool_name)) return none;
   const given = input.tool_input?.file_path ?? input.tool_input?.notebook_path, s = tag(input.session_id);
@@ -316,7 +338,9 @@ export async function onChange(input, { deadline = performance.now() + DEADLINE,
   if (w.saw.length) write(w.saw.map((o) => sessionLine('saw', `${o} ${key}`, by, new Date(now).toISOString())).join(''));
   // Pointers are opt-in until the eval measures them (PROJECT_MEMORY_RECALL=1); the session lines and the warning stay on.
   const r = process.env.PROJECT_MEMORY_RECALL === '1' ? await pointers() : none;
-  return w.say ? { say: [w.say, r.say].filter(Boolean).join('\n\n'), n: r.n } : r;
+  // H4b: `parts` for the hook's allow call: the other-session note (outside the allowance, one line of 300 at most) and the pointer with its keys.
+  const parts = { store, note: noteOf(w.say), hint: r.say, keys: r.keys ?? [], commit: r.commit };
+  return w.say ? { say: [w.say, r.say].filter(Boolean).join('\n\n'), n: r.n, parts } : { ...r, parts };
   async function pointers() {
     // The common case: this conversation changed the file already. It ends here, before the journal is loaded.
     if (seen.length && !late) return none;
@@ -336,12 +360,12 @@ export async function onChange(input, { deadline = performance.now() + DEADLINE,
     found = found.filter(shares);
     if (!found.length) return none;
     const t = new Date(now).toISOString();
-    if (blocks >= BLOCKS) { write(sessionLine('told', 'more', by, t)); return { say: MORE, n: 0 }; }
+    const later = (text) => (defer ? () => write(text) : (write(text), undefined));
+    if (blocks >= BLOCKS) return { say: MORE, n: 0, keys: [`more ${t}`], commit: later(sessionLine('told', 'more', by, t)) };
     const { rel } = await import('./journal.mjs'), shown = pick(found), say = block(shown, found.length - shown.length, rel(file, cwd));
     if (!say) return none;
     // One time for the block's lines: rule 11 counts blocks by it.
-    write(shown.map((e) => sessionLine('told', e.key, by, t)).join(''));
-    return { say, n: shown.length };
+    return { say, n: shown.length, keys: shown.map((e) => e.key), commit: later(shown.map((e) => sessionLine('told', e.key, by, t)).join('')) };
   }
 }
 
@@ -401,7 +425,7 @@ export const PROMPT_BYTES = 2 * 1024 * 1024, ASKED = 120, SESSION_MAX = 64 * 102
 // <private> block appends it, the <private-session> mark cuts the file down to it (the save after the reply then deletes the
 // file). Otherwise the `asked` line (redacted, then cut) goes last, after the `told` lines of the pointer: the change hook counts
 // its blocks from the newest prompt line on, so a prompt's pointer uses up none of them.
-export async function onPrompt(input, { deadline = performance.now() + DEADLINE, now = Date.now(), read = readSession } = {}) {
+export async function onPrompt(input, { deadline = performance.now() + DEADLINE, now = Date.now(), read = readSession, defer = false } = {}) {
   const none = { say: '', n: 0 }, s = tag(input?.session_id);
   if (process.env.PROJECT_MEMORY_RECALL === '0' || input?.agent_id != null || typeof input?.prompt !== 'string' || !/^[\w-]+$/.test(s)) return none;
   const { why, store } = gate(input, s, 1);
@@ -425,6 +449,8 @@ export async function onPrompt(input, { deadline = performance.now() + DEADLINE,
   const text = own(input.prompt), c = lines.findLastIndex((l) => l.kind === 'compact');
   const told = new Set(lines.slice(c + 1).filter((l) => l.by === '' && l.kind === 'told').map((l) => l.rest));
   // "go" and "yes" end inside byWords, before any day file is read.
+  // H4b: a silent prompt gets no hint: it still writes its lines, but no `told` line, so a later prompt can still show the pointer.
+  const silent = fewWords(text) || cronPrompt(input, lines, text, readTail, now);
   const found = process.env.PROJECT_MEMORY_RECALL !== '1' ? null : await byWords(store, text, String(input.session_id), { deadline, since: lines[c]?.at ?? '', told, max: PROMPT_BYTES, now }).catch(() => null);
   let say = '', shown = [];
   for (let k = found?.length ?? 0; k && !say; k--) say = sharesBlock(shown = found.slice(0, k));
@@ -432,10 +458,16 @@ export async function onPrompt(input, { deadline = performance.now() + DEADLINE,
   // Headline 4: the title, when the user set one or changed it, and each other live session not looked at since it became live.
   const name = clip(titleOf(input.transcript_path, readTail, TITLE_BYTES), TITLE), named = name && name !== lines.findLast((l) => l.kind === 'title')?.rest;
   const o = newOthers(store, s, lines, typeof input.cwd === 'string' ? input.cwd.replaceAll('\\', '/') : '', now);
-  write((named ? sessionLine('title', name, '', t) : '') + shown.map((e) => sessionLine('told', e.key, '', t)).join('') + sessionLine('asked', clip(text, ASKED), '', t) +
+  write((named ? sessionLine('title', name, '', t) : '') + (silent || defer ? '' : shown.map((e) => sessionLine('told', e.key, '', t)).join('')) + sessionLine('asked', clip(text, ASKED), '', t) +
     o.saw.map((x) => sessionLine('saw', x, '', t)).join(''));
   // ctx: what the correction nudge (lessons.mjs) reads; `lines` are those read before this prompt's own were written.
-  return { say: [o.say, say].filter(Boolean).join('\n\n'), n: shown.length, ctx: { store, at, lines, s } };
+  return { say: [o.say, say].filter(Boolean).join('\n\n'), n: shown.length, ctx: { store, at, lines, s },
+    parts: { store, note: noteOf(o.say), hint: say, keys: shown.map((e) => e.key), silent,
+      // Deferred: the `told` lines go in just before this prompt's `asked` line, where they were written before.
+      commit: !defer || silent || !shown.length ? undefined : () => { try {
+        const f = readFileSync(at, 'utf8'), m = [...f.matchAll(/^asked /gm)].at(-1);
+        if (m) write(f.slice(0, m.index) + shown.map((e) => sessionLine('told', e.key, '', t)).join('') + f.slice(m.index), true);
+      } catch {} } } };
 }
 // The title the user gave this conversation (/rename): the newest `custom-title` record in its last TITLE_BYTES, '' for none.
 // shortcut: /rename appends its record just before the next prompt, so 64 KB holds it then; a title that only a resumed
