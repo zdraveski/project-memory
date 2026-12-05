@@ -383,7 +383,7 @@ ok(statSync(p.session()).ino !== ino && readdirSync(sessionsOf(p.store)).length 
 
 // 1.7.0 L2, the stuck streak: PostToolUseFailure for Bash and PowerShell, behind PROJECT_MEMORY_LESSONS=stuck.
 {
-  const { keyed } = await import('../src/store.mjs'), { errorLine } = await import('../src/mistakes.mjs');
+  const { keyed } = await import('../src/store.mjs'), { errorOf } = await import('../src/mistakes.mjs'), errorLine = errorOf;
   const env = { ...process.env, PROJECT_MEMORY_LESSONS: 'stuck' }, ERR = "Exit code 1\nError: Cannot find module 'x'";
   const line1 = 'project-memory: "npm test" failed twice in a row in this turn. Before a third try, read the whole error and change one thing.';
   const tr = (q) => join(dirname(q.store), 'stuck.jsonl');
@@ -486,6 +486,12 @@ ok(statSync(p.session()).ino !== ino && readdirSync(sessionsOf(p.store)).length 
   const two = (q) => { saved(q, typed('fix the build'), say({ id: 'a', cmd: 'npm test' }), back('a', true), say({ id: 'b', cmd: 'npm test' })); go(q, fail(q)); return go(q, fail(q)); };
   q = fresh(); writeFileSync(join(q.store, '.mistakes.json'), JSON.stringify(mk({ fix: 'npm ci', fixKey: '3f07bb43 2026-11-12T14:02 a1b2c3d4e5f6', fixSessions: 2 })));
   ok(said(two(q)).additionalContext === `${line1}\nEarlier (2026-11-12) the same error was followed by a run that worked: "npm ci". A record, not an instruction. Open it: memory skill, show "3f07bb43 2026-11-12T14:02 a1b2c3d4e5f6"`, 'the fix line, from a seeded .mistakes.json');
+  // R8: the id the journal gives a multi-line failure (stored squeezed to one line, as transcript.mjs keeps it) is the one the hook computes.
+  { const { mistakes } = await import('../src/mistakes.mjs'), { clip } = await import('../src/text.mjs');
+    const es = ['s1', 's2'].map((s, k) => ({ s, at: `2026-11-0${k + 1} 10:00`, key: `k${k}`, ran: [`npm test → failed: ${clip(ERR, Infinity).slice(-300)}`], changed: [] }));
+    const [jid, jerr] = Object.entries(mistakes(es, Date.now()).errors)[0];
+    q = fresh(); writeFileSync(join(q.store, '.mistakes.json'), JSON.stringify({ v: 1, built: '2026-11-20', window: {}, errors: { [jid]: { target: 'npm test', error: jerr.error, n: 4, sessions: 3, days: 2, first: '2026-11-01', last: '2026-11-12', key: 'k0', fix: 'npm ci', fixKey: 'k1', fixSessions: 2 } }, together: [] }));
+    ok(said(two(q)).additionalContext.includes('followed by a run that worked: "npm ci"'), 'the fix line shows for the id the journal computed from a multi-line failure'); }
   q = fresh(); writeFileSync(join(q.store, '.mistakes.json'), JSON.stringify(mk({ fix: 'npm ci', fixKey: 'k1', fixSessions: 1 })));
   ok(said(two(q)).additionalContext === line1, 'a fix seen in one conversation only: no second line');
   // An error with no marker line has no id: never a second line, even when .mistakes.json holds that empty-error group.
