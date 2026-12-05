@@ -562,7 +562,7 @@ const SECRETS = [
   // "password IT" with no verb, when IT has a letter and a digit.
   // 1.8.2 L3: the label may carry a suffix (`password_root is X`, `passwordDb was X`, `token-prod is X`), read by sfxOk.
   // Round 2 (3a): a prefix before the label (`db_password is X`) is read too; a number under a count's name (`max_token is 4096`) is no secret, nor a lifetime (`access_token is 1h-lived`, as in a table cell).
-  [new RegExp(String.raw`(?<![A-Za-z0-9])((?:password|passwd|passphrase|api[ _-]?key|token|secret)(?:${LABEL_SFX})?(?:[ \t]?\([\w .,/-]{1,30}\))?(?:\s{1,5}(?:for|of|to)\s{1,5}[^.,;:\n]{1,40}?)?${LABEL_LINK}\s{1,5})["']?(?=\S*[0-9!@#$%^&*_+=-])([^\s"',;]{3,}[^\s"',;.])`, 'gi'),
+  [new RegExp(String.raw`(?<![A-Za-z0-9])((?:password|passwd|passphrase|api[ _-]?key|token|secret)(?:${LABEL_SFX})?(?:[ \t]?\([\w .,/-]{1,30}\))?(?:\s{1,5}(?:for|of|to)\s{1,5}(?:[^.,;:\n]|\.(?=[\w-])){1,40}?)?${LABEL_LINK}\s{1,5})["']?(?=\S*[0-9!@#$%^&*_+=-])([^\s"',;]{3,}[^\s"',;.])`, 'gi'),
     // One word of letters and a closing `!*+` is prose only when the word is (`is expired!`, `is wrong!`); `is letmein!` is a password.
     (m, pre, v, at, all) => (!sfxOk(pre, v) || !/\s(?:is|was):?\s+$/i.test(pre) && linkProse(v) || counted(/[A-Za-z0-9_]{0,40}$/.exec(all.slice(Math.max(0, at - 40), at))[0] + pre.replace(/\s[^]*$/, ''), v) || /^\d{1,3}[A-Za-z]{0,3}-\p{L}+$/u.test(v) || /^[A-Za-z]+[!*+]+$/.test(v) && ((w) => FUNC.has(w) || /^(?:wrong|out|valid|bad|empty|missing|weak|short|correct|ok|set|none)$/.test(w))(v.replace(/[!*+]+$/, '').toLowerCase()) ? m : `${pre}[redacted]`)],
   [/\b((?:password|passwd)\s{1,3}(?:(?:=>|-)\s{1,3}["']?)?)(?=[^\s"',;]{0,200}\d)(?=[^\s"',;]{0,200}[A-Za-z])[^\s"',;:]{6,}/gi, '$1[redacted]'],

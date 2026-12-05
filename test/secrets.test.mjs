@@ -1312,4 +1312,18 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(ms < 300 && ms2 < 300, `a long list is read fast (${ms.toFixed(1)}, ${ms2.toFixed(1)} ms)`);
 }
 
+// 1.8.8 R5: a `for <host or email>` qualifier holds dots (`bob@example.com`, `db.prod`, `10.0.0.5`); only a dot that ends a sentence ends it.
+{
+  for (const s of ['the password for bob@example.com is Hunt3r!x9q', 'the password for db.prod is Hunt3r!x9q', 'password for 10.0.0.5 is Hunt3r!x9q', 'the token for api.github.com is abcd1234efgh5678', 'the api key for example.com was Hunt3r!x9q']) {
+    const o = redact(s);
+    ok(!/Hunt3r|abcd1234/.test(o) && holdsSecret(s), `a dotted qualifier before is/was: ${JSON.stringify(s)} -> ${JSON.stringify(o)}`);
+  }
+  ok(redact('the password for the prod db is Hunt3r!x9q') === 'the password for the prod db is [redacted]', 'an undotted qualifier is still cut');
+  for (const s of ['the password for bob. It is required', 'Reset the password for example.com. Then log in again', 'the password for db.prod is in the vault', 'the token for api.github.com is valid', 'the password for bob@example.com is stored hashed']) {
+    ok(redact(s) === s && !holdsSecret(s), `prose around a dotted qualifier stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  const ms = fastest((_, i) => redact('password for ' + 'a.'.repeat(30) + ' is '.repeat(300) + ' '.repeat(i)), { lim: 300 }), ms2 = fastest((_, i) => redact('the password for ' + 'a.b '.repeat(5000) + ' '.repeat(i)), { lim: 300 });
+  ok(ms < 300 && ms2 < 300, `a long dotted qualifier is read fast (${ms.toFixed(1)}, ${ms2.toFixed(1)} ms)`);
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
