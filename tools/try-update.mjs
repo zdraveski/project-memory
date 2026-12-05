@@ -5,8 +5,8 @@
 // Phase A runs the old version's hooks (from its hooks/hooks.json) and CLI over a fake transcript, in a sandbox HOME.
 // Phase B runs the new version over the same sandbox and checks nothing was lost. The real ~/.claude is never touched.
 // Exit 0: no FAIL. A SKIP is a command the old version does not have.
-import { mkdirSync, writeFileSync, readFileSync, appendFileSync, existsSync, readdirSync, statSync, rmSync, realpathSync, mkdtempSync, utimesSync, unlinkSync } from 'node:fs';
-import { join, relative, dirname, sep } from 'node:path';
+import { mkdirSync, writeFileSync, readFileSync, appendFileSync, existsSync, readdirSync, rmSync, realpathSync, mkdtempSync, utimesSync, unlinkSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

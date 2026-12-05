@@ -5,7 +5,7 @@
 // so a command that no filter selects fires nothing. Prints PASS/FAIL per check with expected vs got; exit 1 on any FAIL.
 // Run: node tools/try-hooks.mjs [--verbose]
 import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync, mkdtempSync, realpathSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
