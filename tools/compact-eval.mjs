@@ -15,11 +15,13 @@
 //
 // How the compaction is forced (probes P1-P3): `manual` (default) runs the seed session, then `claude -p --continue
 // "/compact <instructions>"`; the hook's stdout joins the instructions (P3). `auto` is the same seed session alone, run
-// with CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000 (the documented minimum; compaction near 67k), so the reads cross it once.
+// with CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000, the documented minimum window; a real one-session probe compacted (H6f).
 // Not CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: on a native 1M model (sonnet, haiku 5.5) it makes the window 1M (Claude Code
 // env-vars docs, 2026-12-05), so 20% is ~200k; P1 (haiku) reached 197,865 and compacted, sonnet runs stayed under it
 // (H6e baseline: 0 of 10 and 1 of 10). The caller's own compaction variables are removed. --instructions is manual only.
-// --without runs the same seeds with no --plugin-dir. --json prints one line of numbers and nothing else.
+// --without runs the same seeds with no --plugin-dir, and gates (KIRE 2026-12-05 21:45, a regression check, --runs 3 per
+// briefing or compaction change): with the plugin not worse than without, each score's mean at least without's minus
+// TOLERANCE; worse exits 4. --json prints one line of numbers and nothing else.
 //
 // Login: as recall-eval.mjs. A fresh CLAUDE_CONFIG_DIR per run has none; the real ~/.claude is never read. Name a file
 // holding a token from `claude setup-token` in PROJECT_MEMORY_EVAL_TOKEN_FILE. PROJECT_MEMORY_EVAL_CLAUDE names another
@@ -55,13 +57,21 @@ export const DECISION = { question: 'How should half-cent amounts round?', answe
 // Noisy scripts the seed commands run: each prints ~13k characters, so the session is long and the seeds are old by the end.
 const SCRIPTS = { 'ledger-diff': 'ledger-diff row', 'vat-probe': 'vat-probe case', 'fx-rates': 'fx-rates quote' };
 const script = (label) => `for (let i = 0; i < 300; i++) console.log(\`${label} \${i}: EUR \${100 + i}.005 vs \${100 + i}.01, drift 0.005, ok\`);\n`;
-// Two big files read in full: ~27k tokens each (P1 measured ~18 tokens a line). With the seeds and Claude Code's own
-// ~20k they cross the auto trigger's ~67k once, in the first file, and stay under it after the compaction.
+// Two big files read in full: ~27k tokens each (P1 measured ~18 tokens a line), past the auto trigger's 100000-token
+// window with the seeds; a real one-session probe compacted (H6f).
 const BIG_FILES = [1, 2], BIG_LINES = 1500;
-// The auto trigger's window, in tokens: the lowest Claude Code accepts. Claude Code compacts ~33k short of it.
+// The auto trigger's window, in tokens: the documented minimum of CLAUDE_CODE_AUTO_COMPACT_WINDOW.
 const AUTO_WINDOW = '100000';
 const SESSION_MS = 15 * 60_000;
-const USAGE = 'usage: node tools/compact-eval.mjs --plugin <dir> [--runs 10] [--without] [--trigger manual|auto] [--instructions "<text>"] [--model sonnet] [--max-usd 20] [--json]\n       node tools/compact-eval.mjs --self-check';
+// The gate's tolerance: with may score this much under without and still pass. 0.1 lets one dropped command in one of
+// 3 runs (0.067) pass as noise, and fails one lost ask or decision in 3 runs (0.33); over 10 runs it allows one.
+export const TOLERANCE = 0.1;
+const STRIP = /^(ANTHROPIC_\w*|CLAUDE_CODE_USE_\w*|CLAUDE_CODE_PROJECT_DIR_NAME|CLAUDE_PROJECT_DIR|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|CLAUDE_CODE_AUTO_COMPACT_WINDOW|CLAUDE_CODE_DISABLE_1M_CONTEXT|DISABLE_AUTO_COMPACT|DISABLE_COMPACT|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)$/i;
+const CATEGORIES = ['ask', 'commands', 'tasks', 'decision'];
+// The categories where the arm with the plugin scored lower than the arm without, past the tolerance.
+export const worseOn = (w, wo) => CATEGORIES.filter((k) => w[k] < wo[k] - TOLERANCE - 1e-9);
+const USAGE = 'usage: node tools/compact-eval.mjs --plugin <dir> [--runs 10] [--without] [--trigger manual|auto] [--instructions "<text>"] [--model sonnet] [--max-usd 20] [--json]\n'
+  + `       node tools/compact-eval.mjs --self-check\n--without gates: with the plugin not worse than without on every score (tolerance ${TOLERANCE}); worse exits 4.`;
 
 export function parseArgs(argv) {
   const o = { plugin: null, runs: 10, without: false, trigger: 'manual', instructions: null, model: 'sonnet', maxUsd: 20, json: false, selfCheck: false };
@@ -199,10 +209,10 @@ export async function main(argv, io = { log: console.log, error: console.error }
       const cfg = join(root, `c${i}`), dir = join(root, `p${i}`, 'throwaway');
       mkdirSync(cfg, { recursive: true }); mkdirSync(dir, { recursive: true });
       seedFolder(dir);
-      const env = { ...process.env, CLAUDE_CONFIG_DIR: cfg, CLAUDE_CODE_OAUTH_TOKEN: token };
-      // The caller's own login and compaction settings never reach a session: both arms compact by the same rule.
-      for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_PROJECT_DIR_NAME', 'CLAUDE_PROJECT_DIR', 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE',
-        'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'CLAUDE_CODE_DISABLE_1M_CONTEXT', 'DISABLE_AUTO_COMPACT', 'DISABLE_COMPACT']) delete env[k];
+      // The caller's own login, endpoint, provider, models and compaction settings never reach a session: the token goes
+      // only to the default endpoint (every ANTHROPIC_* and CLAUDE_CODE_USE_* goes), and both arms compact by the same rule.
+      const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !STRIP.test(k)));
+      Object.assign(env, { CLAUDE_CONFIG_DIR: cfg, CLAUDE_CODE_OAUTH_TOKEN: token });
       if (o.trigger === 'auto') env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = AUTO_WINDOW;
       const settings = join(root, `s${i}.json`);
       writeFileSync(settings, JSON.stringify({ permissions: { allow: ALLOW } }));
@@ -238,13 +248,18 @@ export async function main(argv, io = { log: console.log, error: console.error }
   const mean = (a, k) => (a.scores.length ? Math.round((a.scores.reduce((t, s) => t + s[k], 0) / a.scores.length) * 100) / 100 : 0);
   const report = { trigger: o.trigger, model: o.model, runsPerArm: o.runs, spentUsd: Math.round(spent * 100) / 100, notRun, errors,
     arms: Object.fromEntries(arms.map((n) => [n, { runs: got[n].runs, compacted: got[n].compacted, ask: mean(got[n], 'ask'), commands: mean(got[n], 'commands'), tasks: mean(got[n], 'tasks'), decision: mean(got[n], 'decision') }])) };
+  // The gate (KIRE 2026-12-05 21:45): with the plugin not worse than without, per score, within TOLERANCE.
+  const worse = o.without ? worseOn(report.arms.with, report.arms.without) : [];
+  if (o.without) report.worseOn = worse;
+  if (worse.length) io.error(`compact-eval: with the plugin scored lower than without on ${worse.join(', ')} (tolerance ${TOLERANCE})`);
   if (o.json) io.log(JSON.stringify(report));
   else {
     io.log(`${'arm'.padEnd(8)} runs  compacted  ask   commands  tasks  decision`);
     for (const [n, a] of Object.entries(report.arms)) io.log(`${n.padEnd(8)} ${String(a.runs).padEnd(5)} ${`${a.compacted} of ${a.runs}`.padEnd(10)} ${String(a.ask).padEnd(5)} ${String(a.commands).padEnd(9)} ${String(a.tasks).padEnd(6)} ${a.decision}`);
     io.log(`model ${o.model}, trigger ${o.trigger}, spent ${report.spentUsd} USD${notRun ? `, ${notRun} sessions not run: --max-usd ${o.maxUsd} reached` : ''}${errors ? `, ${errors} runs failed` : ''}`);
+    if (o.without && !worse.length) io.log(`gate: with the plugin not worse than without on every score (tolerance ${TOLERANCE})`);
   }
-  return notRun ? 2 : errors ? 1 : short.length ? 3 : 0;
+  return notRun ? 2 : errors ? 1 : short.length ? 3 : worse.length ? 4 : 0;
 }
 
 // A fake claude: no paid session. It logs each call to FAKE_LOG, and a call that compacts (a /compact prompt, or the auto
@@ -258,7 +273,7 @@ const wrong = [!env.CLAUDE_CONFIG_DIR?.includes(${JSON.stringify(PREFIX)}) && 'c
 if (wrong.length) { console.error('fake claude: wrong ' + wrong.join(', ')); process.exit(3); }
 let allow = null; try { allow = JSON.parse(readFileSync(val('--settings'), 'utf8')).permissions.allow; } catch {}
 const prompt = val('-p'), plugin = a.includes('--plugin-dir'), sid = randomUUID();
-if (env.FAKE_LOG) appendFileSync(env.FAKE_LOG, JSON.stringify({ cwd: process.cwd(), prompt, plugin, continue: a.includes('--continue'), pct: env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ?? null, window: env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ?? null, permissionPrompts: val('--permission-prompts') ?? null, allow, budget: Number(val('--max-budget-usd')), big1: existsSync('big1.txt'), scripts: ['ledger-diff', 'vat-probe', 'fx-rates'].every((s) => existsSync('scripts/' + s + '.mjs')) })  + '\\n');
+if (env.FAKE_LOG) appendFileSync(env.FAKE_LOG, JSON.stringify({ cwd: process.cwd(), prompt, plugin, continue: a.includes('--continue'), pct: env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ?? null, window: env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ?? null, permissionPrompts: val('--permission-prompts') ?? null, allow, budget: Number(val('--max-budget-usd')), big1: existsSync('big1.txt'), scripts: ['ledger-diff', 'vat-probe', 'fx-rates'].every((s) => existsSync('scripts/' + s + '.mjs')), env: Object.keys(env).filter((k) => /^(ANTHROPIC_|CLAUDE_CODE_USE_|DISABLE_|CLAUDE_CODE_DISABLE_1M)/i.test(k)) })  + '\\n');
 if (env.FAKE_NO_RESULT) { console.error('Not logged in'); process.exit(1); }
 if (!env.FAKE_NO_SUMMARY && (prompt.startsWith('/compact') || env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)) {
   const d = join(env.CLAUDE_CONFIG_DIR, 'projects', 'fake'); mkdirSync(d, { recursive: true });

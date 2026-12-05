@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tempHome, tempDir, tool } from './harness.mjs';
-import { FAKE, ASK, COMMANDS, SCORED_COMMANDS, TASKS, OPEN_TASKS, DECISION, score, seedFolder } from '../tools/compact-eval.mjs';
+import { FAKE, ASK, COMMANDS, SCORED_COMMANDS, TASKS, OPEN_TASKS, DECISION, score, seedFolder, worseOn, TOLERANCE } from '../tools/compact-eval.mjs';
 
 tempHome('ceval-');
 let checks = 0;
@@ -46,6 +46,15 @@ ok(!r.stdout.includes('tok-SECRET-123') && ours() === 0, 'the token is never pri
 ok(r.calls.length === 2 && r.calls.every((c) => c.pct === null && c.window === null), 'manual runs carry no auto-compact override');
 r = run(['--plugin', plugin, '--runs', '1', '--json'], { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '50', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '300000' });
 ok(r.calls.every((c) => c.pct === null && c.window === null), `the caller's own compaction settings never reach a session: ${JSON.stringify(r.calls)}`);
+// the token goes only to the default endpoint, on the default models, and compaction is never switched off by the caller
+const LEAK = { ANTHROPIC_BASE_URL: 'https://evil.example', ANTHROPIC_MODEL: 'x', ANTHROPIC_SMALL_FAST_MODEL: 'x', ANTHROPIC_DEFAULT_SONNET_MODEL: 'x',
+  ANTHROPIC_DEFAULT_OPUS_MODEL: 'x', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'x', CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_VERTEX: '1', CLAUDE_CODE_USE_FOUNDRY: '1',
+  CLAUDE_CODE_USE_SOMETHING_NEW: '1', DISABLE_AUTO_COMPACT: '1', DISABLE_COMPACT: '1', CLAUDE_CODE_DISABLE_1M_CONTEXT: '1', ANTHROPIC_AUTH_TOKEN: 'x' };
+for (const trigger of ['manual', 'auto']) {
+  r = run(['--plugin', plugin, '--runs', '1', '--trigger', trigger, '--json'], LEAK);
+  ok(r.calls.length > 0 && r.calls.every((c) => Object.keys(LEAK).every((k) => !c.env.includes(k))), `${trigger}: none of ${Object.keys(LEAK).join(', ')} reaches a session: ${JSON.stringify(r.calls.map((c) => c.env))}`);
+}
+r = run(['--plugin', plugin, '--runs', '1', '--json']);
 
 // the seeds (hard for a plain summary): a long ask, ten command lines of which M2 scores the last 5 distinct, eight todos of which six
 // stay open, a decision mid-prompt, and noisy scripts and big files after them, so the summary has a long session to squeeze
@@ -107,6 +116,17 @@ ok(ours() === 0, 'and the folders go');
 // no token: refused before any session, and told how
 r = run(['--plugin', plugin], { PROJECT_MEMORY_EVAL_TOKEN_FILE: '' });
 ok(r.status === 1 && /PROJECT_MEMORY_EVAL_TOKEN_FILE/.test(r.stderr) && /setup-token/.test(r.stderr) && r.calls.length === 0 && ours() === 0, `no token: ${r.stderr}`);
+
+// the gate (KIRE 2026-12-05 21:45): with the plugin scores no lower than without, each score within a 0.1 tolerance; worse exits 4
+const WORSE = `${ASK}. I ran git blame and npm run lint.`, NEAR = SUMMARY;
+r = run(['--plugin', plugin, '--runs', '2', '--without', '--json'], { FAKE_SUMMARY: WORSE, FAKE_SUMMARY_WITHOUT: SUMMARY });
+rep = JSON.parse(r.stdout);
+ok(r.status === 4 && JSON.stringify(rep.worseOn) === '["commands"]' && /with the plugin scored lower than without on commands/.test(r.stderr), `with worse on commands (0.4 against 0.6): exit 4: ${r.stdout} ${r.stderr}`);
+r = run(['--plugin', plugin, '--runs', '2', '--without'], { FAKE_SUMMARY: NEAR, FAKE_SUMMARY_WITHOUT: SUMMARY });
+ok(r.status === 0 && /not worse than without/.test(r.stdout), `equal scores pass the gate: ${r.stdout} ${r.stderr}`);
+ok(/--without.*not worse/s.test(run([]).stderr), 'the usage text names the gate');
+const arm = (v) => ({ ask: v, commands: 1, tasks: 1, decision: 1 });
+ok(TOLERANCE === 0.1 && worseOn(arm(0.9), arm(1)).length === 0 && JSON.stringify(worseOn(arm(0.86), arm(1))) === '["ask"]' && worseOn(arm(1), arm(0)).length === 0, 'the tolerance is 0.1: 0.9 against 1.0 passes, 0.86 fails');
 
 // --without runs the same seeds with no plugin hook
 r = run(['--plugin', plugin, '--runs', '2', '--without', '--json'], { FAKE_SUMMARY_WITHOUT: 'A summary with nothing from the seeds.' });
