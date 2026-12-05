@@ -293,8 +293,9 @@ export const FORGETS = { test(s) {
 // The harness's blocks that quote others: an agent's message, a task's end, a
 // command's output. What they quote is not the user's, and a red-team report
 // quoting <private-session> marked the conversation that read it private.
+// Another session's message too (cross-session-message): one quoting a private tag marked or froze this one (1.8.8 F5).
 // By index, at most 50 blocks: linear on any input.
-const QUOTES = /<(task-notification|agent-message|teammate-message|local-command-std(?:out|err)|bash-std(?:out|err))\b[^>]{0,200}>/gi;
+const QUOTES = /<(task-notification|agent-message|teammate-message|cross-session-message|local-command-std(?:out|err)|bash-std(?:out|err))\b[^>]{0,200}>/gi;
 // A queued message's words: its prompt is a string, or blocks (text beside
 // an image). Read as a string, blocks were "[object Object]" and a private
 // tag in them went unseen.

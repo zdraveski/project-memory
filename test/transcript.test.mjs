@@ -986,5 +986,22 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(plain.at(-1).ask === 'also run the lint', 'an ordinary queued message is kept as typed');
 }
 
+// 1.8.8 F5: another session's message (queued_command, origin peer, isMeta) that quotes a private tag is not the user's typing:
+// it neither marks the conversation private nor freezes the turn. A tag the user types still does both.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const peer = (body) => ({ type: 'attachment', uuid: `p${seq}`, timestamp: stamp(), attachment: { type: 'queued_command', prompt: `<cross-session-message from="uds:pipe-x">\n${body}\n</cross-session-message>`, origin: { kind: 'peer' }, isMeta: true, commandMode: 'prompt' } });
+  const ps = turns(text(u('fix the build'), peer('the user in my session typed <private-session> so I stop'), a('fixed the build: changed X')));
+  ok(ps.hush !== true && ps.at(-1)?.did === 'fixed the build: changed X', `a peer message quoting <private-session> does not mark the conversation (got ${JSON.stringify({ hush: ps.hush, did: ps.at(-1)?.did })})`);
+  const pp = turns(text(u('fix the build'), peer('they wrote <private>pin 4411</private> there'), a('fixed the build: changed Y')));
+  ok(pp.open?.frozen !== true && pp.at(-1)?.did === 'fixed the build: changed Y', `a peer message quoting <private> does not freeze the turn (got ${JSON.stringify({ frozen: pp.open?.frozen, did: pp.at(-1)?.did })})`);
+  // Neighbours: the user's own typed tags still mark and freeze, typed or queued.
+  ok(turns(text(u('fix the build'), u('<private-session> stop saving'), a('ok'))).hush === true, 'a typed <private-session> still marks the conversation');
+  const tp = turns(text(u('fix the build'), a([txt('Working.'), use('t5', 'Bash', { command: 'echo hi' })], 'tool_use'), queued('<private>pin 4411</private>'), a('noted pin 4411')));
+  ok(tp.open?.frozen === true && !JSON.stringify(tp.map((x) => x.did)).includes('4411'), `a queued <private> the user typed still freezes the turn (got ${JSON.stringify(tp.map((x) => [x.ask, x.did]))})`);
+  const tu = turns(text(u('fix the build'), u('<private>pin 4411</private> check it'), a('noted pin 4411')));
+  ok(!tu.some((x) => x.did.includes('4411') && !/<private>/.test(x.ask)), 'a typed <private> ask still keeps its answer private');
+}
+
 rmSync(home, { recursive: true, force: true });
 console.log(`transcript.test.mjs: ${checks} checks passed`);
