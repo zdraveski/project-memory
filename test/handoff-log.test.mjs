@@ -3051,7 +3051,8 @@ require('node:module').syncBuiltinESMExports();
       // The shared index at its 3,000 B ceiling takes the 3,500 characters; the exchanges have a reserve of their own (1,000), the
       // oldest dropped first, so the newest is printed and every lesson stays (1.5.0 audit: the exchanges almost never showed).
       const crowded = startup(10, 899);
-      ok(/^- \*\*asked\*\* 2026-10-01 10:09 \[ssssssss\]: ask-9 here/m.test(crowded) && !crowded.includes('ask-0 here') && crowded.split('\n').filter((l) => l.startsWith('- [Pad')).length >= 15
+      // H1d: the Open block's one Gap line (a store with no transcript) takes the room of one lesson line: 14 stay, not 15.
+      ok(/^- \*\*asked\*\* 2026-10-01 10:09 \[ssssssss\]: ask-9 here/m.test(crowded) && !crowded.includes('ask-0 here') && crowded.split('\n').filter((l) => l.startsWith('- [Pad')).length >= 14
         && /Last session here ended 2026-10-01 10:09 on: ask-9 here/.test(crowded), `with the shared index full, the newest exchange is still printed, and most shared lessons stay (${crowded.length} characters)`);
       // The exchanges' own lines (the list's head and each exchange) against their reserve, not the whole briefing: the room is what the
       // rest of the startup says plus the reserve, so the whole grows with any other line by design. The test HOME's own snapshots run in
