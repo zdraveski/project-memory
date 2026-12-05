@@ -2,6 +2,23 @@
 
 ## 1.8.7 (2026-12-05)
 
+A bug-fix release for the release tool and the docs: `release.mjs` checks the changelog it merges, gets past lost CI jobs and a fixed master on its own, and the docs now say what the code does.
+
+### Release tool
+
+- **`ready` checks the changelog on the pull request's head** (G117), not the local copy, and merges only that head.
+- **`after` passes once a newer master run is green** (G118) after a fix, and names the commit that run tested; a failed publish job is re-run, not skipped.
+- **A job lost with "not acquired by Runner" is re-run once** (R1); a real red still stops.
+- **With no master run of its own, the release pull request's green run counts** when master's tree is the same (R2); while master's run has not started yet, `after` says to try again.
+
+### Docs say what the code does
+
+- **Snapshots** need Git and are taken after a reply that changed a note (G60).
+- **The compaction reminder** only asks to wait when the compaction window is set below a 1M model's window (G86).
+- **Timings match recorded runs**: the briefing's time (G96), a Stop that now runs in the background (G98), the cost of recall pointers (G99) and the 1-second SessionEnd limit (G122).
+- **Updates** need `/reload-plugins` (G109); the recall helper runs on its own model (G115); no briefing on resume (G121).
+- **PRIVACY.md** lists every setting and environment variable read, with the right counts and what each one decides (G116).
+
 ## 1.8.6 (2026-12-05)
 
 A bug-fix release for the startup briefing and for search: the briefing names the last session that did real work, says what it left out, and keeps the shared lessons; search finds more word forms and fewer wrong ones; project folders with long names or on a case-sensitive disk are found.
