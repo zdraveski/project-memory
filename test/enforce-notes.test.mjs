@@ -24,4 +24,23 @@ const note = (keys) => `---\nname: stage\ndescription: stage by name\ntype: feed
   ok(ruleOf('---\nname: s\ndescription: |\n  text\n  enforce: x\ntype: feedback\nmetadata:\n  enforce:\n---\n')?.bad, 'F23: an indented enforce: after the block ends is still told');
   ok(ruleOf('---\nname: s\ndescription: |\n  enforce: x\nenforce:\n  on: git add\n  has: [-A]\n---\n')?.rule?.on === 'add', 'F23: a real enforce: after the block is read'); }
 
+// R26: a comment line of its own is skipped, in an enforce block and in a block list.
+{
+  ok(ruleOf(note('enforce:\n  # never stage everything\n  on: git add\n  has: [-A]\n'))?.rule?.has?.join() === '-A', 'R26: an indented comment line inside enforce:');
+  ok(ruleOf(note('enforce:\n  on: git add\n# all of them\n  has: [-A]\n'))?.rule?.has?.join() === '-A', 'R26: a comment at column 0 does not end the enforce block');
+  const l = lessonOf(note('applies_to:\n  - src/a.mjs\n  # - src/b.mjs\n  - src/c.mjs\n'));
+  ok(!l.bad && l.lesson.to.join() === 'src/a.mjs,src/c.mjs', `R26: a comment between block-list items drops no later item (got ${JSON.stringify(l)})`);
+  const m = lessonOf(note('applies_to:\n  - src/a.mjs\n# - src/b.mjs\n  - src/c.mjs\n'));
+  ok(!m.bad && m.lesson.to.join() === 'src/a.mjs,src/c.mjs', 'R26: nor a comment at column 0');
+}
+
+// R27: an instead: value on the next indented line is trimmed, so the "say what to do" check sees it.
+{
+  const bad = lessonOf(note("instead:\n  Don't stage everything with -A\n"));
+  ok(bad.bad?.includes('say what to do'), `R27: a next-line value that starts with Don't is refused (got ${JSON.stringify(bad)})`);
+  const good = lessonOf(note('instead:\n  Stage files by name with git add\n'));
+  ok(good.lesson?.instead === 'Stage files by name with git add', `R27: a next-line value has no leading blank (got ${JSON.stringify(good.lesson?.instead)})`);
+  ok(lessonOf(note("instead: Don't stage everything with -A\n")).bad?.includes('say what to do'), 'R27: the same text on the key line is refused as before');
+}
+
 console.log(`enforce-notes: ${checks} checks passed`);

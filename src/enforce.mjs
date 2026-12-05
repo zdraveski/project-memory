@@ -47,7 +47,7 @@ export function ruleOf(text) {
   if (!/^enforce:[ \t]*$/.test(lines[at])) return { bad: 'write `enforce:` alone on its line, with on:, has: indented below it' };
   const got = {};
   for (const l of lines.slice(at + 1)) {
-    if (!/\S/.test(l)) continue;
+    if (!/\S/.test(l) || /^[ \t]*#/.test(l)) continue; // a blank line, or a comment line of its own
     if (!/^[ \t]/.test(l)) break;
     const m = l.match(/^[ \t]+([^:\s]+):[ \t]*(.*)$/);
     if (!m) return { bad: l.trim().startsWith('-') ? 'a block list is not read; write a flow list like [a, b]' : `cannot read the line "${l.trim().slice(0, 40)}"` };
@@ -132,7 +132,7 @@ export function lessonOf(text) {
       block = false;
       const d = /^([ \t]*)description:[ \t]*[>|]/.exec(l);
       if (d) { block = d[1].length; return; }
-      if (/\S/.test(l) && !/^[ \t]/.test(l)) { inMeta = /^metadata:[ \t]*$/.test(l); kids = null; } // Claude Code's memory writer moves the keys under metadata:
+      if (/\S/.test(l) && !/^[ \t#]/.test(l)) { inMeta = /^metadata:[ \t]*$/.test(l); kids = null; } // Claude Code's memory writer moves the keys under metadata:
       else if (inMeta && kids === null && /\S/.test(l) && !/^[ \t]*(?:-|#)/.test(l)) kids = /^[ \t]*/.exec(l)[0];
       const m = /^([ \t]*)(applies_to|applies_when|instead|resolves):[ \t]*(.*)$/.exec(l);
       if (!m) return;
@@ -150,7 +150,7 @@ export function lessonOf(text) {
       let w;
       if (v === '') { // a block list: the `- word` lines below the key
         w = [];
-        for (const l of lines.slice(g.at + 1)) { if (!/\S/.test(l)) continue; const m = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(l); if (!m) break; w.push(noComment(m[1] ?? '').trim()); }
+        for (const l of lines.slice(g.at + 1)) { if (!/\S/.test(l) || /^[ \t]*#/.test(l)) continue; const m = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(l); if (!m) break; w.push(noComment(m[1] ?? '').trim()); }
         if (!w.length) return [];
       } else {
         if (v.startsWith('[') && !v.endsWith(']')) return { bad: `\`${key}\` list is not closed with ]` };
@@ -173,9 +173,9 @@ export function lessonOf(text) {
     let v = got.instead?.v ?? '';
     if (got.instead) {
       const g = got.instead, more = [];
-      for (const l of lines.slice(g.at + 1)) { if (!/\S/.test(l)) continue; if (/^[ \t]*/.exec(l)[0].length <= g.ind) break; more.push(l.trim()); }
+      for (const l of lines.slice(g.at + 1)) { if (!/\S/.test(l) || /^[ \t]*#/.test(l)) continue; if (/^[ \t]*/.exec(l)[0].length <= g.ind) break; more.push(l.trim()); }
       if (/^[>|][+-]?\d*$/.test(v)) v = more.join(' ');
-      else if (more.length) v = noComment([v, ...more].join(' ')).trimEnd();
+      else if (more.length) v = noComment([v, ...more].filter(Boolean).join(' ')).trim(); // the value may start on the next line: no leading blank, or "don't" would pass the check below
     }
     const instead = v.match(/^(["'])(.*)\1$/)?.[2] ?? v;
     if (instead !== '' && (instead.length < 10 || instead.length > 200)) return { bad: '`instead` must be 10 to 200 characters' };
