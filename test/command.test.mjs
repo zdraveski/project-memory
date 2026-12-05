@@ -178,6 +178,14 @@ for (const c of [`pwsh -c 'git commit -m "a b"; git push -f'`, `powershell -Comm
 ok(show(commandsIn('pwsh -c Write-Output "a b"; echo x', 'Bash')) === 'pwsh -c Write-Output a b | write-output a b | echo x', 'B1: several words after -c are joined with blanks, quotes dropped, as PowerShell does');
 ok(show(commandsIn('pwsh -c git commit -m "x; git push -f"', 'Bash')).endsWith('git commit -m x | git push -f'), 'B1: a ; in a word of several is a command break, as PowerShell reads the joined line');
 
+// S1: a quoted command line after cmd /c that starts with an absolute path is a command line, not one program path; a spaced path stays one.
+for (const [c, fam] of [['cmd /c "/usr/bin/git push -f origin a/b"', 'push,destroy'], ['cmd /c "C:/Git/bin/git.exe push --force origin HEAD:refs/heads/main"', 'push,destroy'], ['cmd /c "C:\\Git\\bin\\git.exe push -f origin feat\\x"', 'push,destroy'], ['cmd /c "/bin/rm -rf /tmp/x"', 'destroy']]) {
+  ok(familyOf(c).join() === fam && (fam === 'destroy' || hits(forced, c).hit), `S1: ${c} is ${fam} (got ${familyOf(c)})`);
+}
+for (const [c, want] of [['"C:\\Program Files\\Git\\bin\\git.exe" push -f', 'git push -f'], ['"C:\\Program Files (x86)\\Git\\bin\\git.exe" push', 'git push'], ['"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" .', 'code .'], ['"C:/My Tools/x-y/git.exe" push', 'git push']]) {
+  ok(show(commandsIn(c)) === want, `S1: ${c} is one program path (got ${show(commandsIn(c))})`);
+}
+
 // F22: PowerShell's aliases of Remove-Item with -Recurse are destroy.
 for (const c of ['rm -Recurse -Force build', 'Remove-Item -Recurse -Force build', 'del -Recurse -Force build', 'ri -Recurse build', 'rd -Recurse -Force build', 'rmdir -Recurse build', 'erase -Recurse build']) {
   ok(familyOf(c, 'PowerShell').includes('destroy'), `F22: ${c} is destroy`);

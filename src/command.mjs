@@ -68,9 +68,13 @@ const WRAP = {
 const UV_VALUE = ['--with', '--with-requirements', '--python', '-p', '--project', '--directory', '--package', '--env-file', '--group', '--extra'], TIMEOUT_VALUE = ['-s', '--signal', '-k', '--kill-after'];
 const PNPM_VALUE = ['--filter', '--filter-prod', '-F', '-C', '--dir', '--workspace-dir'];
 const SHELL = /^(?:(?:ba|z|da)?sh|pwsh|powershell)$/;
-// A shell word that is the path of a program, spaces and all (`"C:\Program Files\Git\bin\git.exe"`): its last part has no blank. Any other
-// word with a blank is a command line a shell was handed in quotes (`cmd /c "git add -A"`).
-const PATH_WORD = /^(?:[A-Za-z]:|[\\/]|\.{1,2}[\\/]|~)[^]*[\\/][^\s\\/]+$/;
+// A shell word that is the path of a program, spaces and all (`"C:\Program Files\Git\bin\git.exe"`): its last part has no blank, and no
+// folder part reads as a command and its words (S1: `cmd /c "/usr/bin/git push -f origin a/b"`): a folder name has no blank at an end,
+// no word starting with - or +, and no program (`git.exe push`) before another word. Any other word with a blank is a command line a
+// shell was handed in quotes (`cmd /c "git add -A"`).
+const PATH_SHAPE = /^(?:[A-Za-z]:|[\\/]|\.{1,2}[\\/]|~)[^]*[\\/][^\s\\/]+$/;
+const isPathWord = (w) => PATH_SHAPE.test(w) && w.split(/[\\/]/).slice(0, -1).every((p) => !/\s/.test(p)
+  || (p === p.trim() && !/\s[-+]/.test(p) && !/\.(?:exe|cmd|bat|com|ps1|sh)\s/i.test(p)));
 
 // The command a shell is told to run: the word after -c, an option group with a c (-lc, -ce, -cwa) or -Command, found among the shell's
 // own leading options (`powershell -ExecutionPolicy Bypass -Command "..."`), else ''. The walk stops at the script (the first bare word)
@@ -127,7 +131,7 @@ function read(toks, seg, tool, out, depth) {
     i = j;
   }
   const word = toks[i], prog = progOf(word);
-  if (/\s/.test(word) && !PATH_WORD.test(word)) { if (depth < 8) for (const c of commandsIn(word, tool, depth + 1)) out.push(c); return; }
+  if (/\s/.test(word) && !isPathWord(word)) { if (depth < 8) for (const c of commandsIn(word, tool, depth + 1)) out.push(c); return; }
   out.push({ prog, word, words: toks.slice(i + 1), seg });
   if (SHELL.test(prog) && depth < 8) { const q = shellCmd(toks.slice(i + 1), prog); if (q) for (const c of commandsIn(q, /^(?:pwsh|powershell)$/.test(prog) ? 'PowerShell' : 'Bash', depth + 1)) out.push(c); }
 }
