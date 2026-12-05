@@ -866,11 +866,18 @@ rmSync(join(root, '.stop-ran'), { force: true });
   process.env.PROJECT_MEMORY_LESSONS = 'edit,command';
   const away = join(home, 'no-repo-long'), here = process.cwd(), ceiling = process.env.GIT_CEILING_DIRECTORIES;
   mkdirSync(away, { recursive: true }); process.chdir(away); process.env.GIT_CEILING_DIRECTORIES = home;
-  let f, c, s;
+  // The other project's repository is made here, not taken from the checkout running the test: a conversation goes to the transcript's
+  // own folder when it starts at a repository's top folder, and to the repository's store from a subfolder or a worktree. A test run
+  // from a worktree passed on this PC; CI runs from a clone's top folder, which the transcript path does reach (1.8.8 CI).
+  const repo = join(home, 'other-repo-long'), sub = join(repo, 'src');
+  mkdirSync(join(repo, '.git'), { recursive: true }); mkdirSync(sub, { recursive: true });
+  let f, c, s, inRepo, atTop;
   try {
     f = await run(['preview', '--file', 'src/a.mjs', '--store', mem]);
     c = await run(['preview', '--command', 'git push --force', '--store', mem]);
     s = await run(['preview', '--store', mem]);
+    process.chdir(sub); inRepo = await run(['preview', '--file', 'src/a.mjs', '--store', mem]);
+    process.chdir(repo); atTop = await run(['preview', '--file', 'src/a.mjs', '--store', mem]);
   } finally {
     process.chdir(here);
     if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES; else process.env.GIT_CEILING_DIRECTORIES = ceiling;
@@ -878,8 +885,8 @@ rmSync(join(root, '.stop-ran'), { force: true });
   ok(f.status === 0 && /^Before an edit of src\/a\.mjs: 1 lesson,/.test(f.stdout) && /long-a/.test(f.stdout), `preview --file --store judges a store named past 64 characters (got ${f.stdout}${f.stderr})`);
   ok(c.status === 0 && /: 1 lesson,/.test(c.stdout) && /long-push/.test(c.stdout), `preview --command --store judges a store named past 64 characters (got ${c.stdout}${c.stderr})`);
   ok(s.status === 0 && /^Startup briefing:/.test(s.stdout) && /long-store ask/.test(s.stdout), `preview --store prints that store's briefing, its handoff (got ${s.stdout}${s.stderr})`);
-  const inRepo = await run(['preview', '--file', 'src/a.mjs', '--store', mem]);
   ok(inRepo.status !== 0 && /cannot judge/.test(inRepo.stdout + inRepo.stderr) && !/nothing would be shown/.test(inRepo.stdout + inRepo.stderr), `from another project's repository it is refused, not answered for that repository's store (got ${inRepo.stdout}${inRepo.stderr})`);
+  ok(atTop.status === 0 && /^Before an edit of src\/a\.mjs: 1 lesson,/.test(atTop.stdout) && /long-a/.test(atTop.stdout), `from a repository's top folder the transcript path reaches the store, which is judged (got ${atTop.stdout}${atTop.stderr})`);
   if (was === undefined) delete process.env.PROJECT_MEMORY_LESSONS; else process.env.PROJECT_MEMORY_LESSONS = was;
 }
 
