@@ -4494,6 +4494,28 @@ process.exit(s.code || 0);
   // Neighbour: the same with a plain prompt saves the queued message's answer.
   const plainQ = go('qplain', 'check my tax form', 600);
   ok(leaks(plainQ) && /also check the totals/.test(readFileSync(join(plainQ, 'handoff.md'), 'utf8')), 'a message queued into a plain turn past the first tail is still saved');
+  // R1 review: the turn the queued messages came into is not found (over 8 MB of small results between: unknown). Every queued
+  // turn after the cut is frozen, not the first only: a second one saved its answer, the SSN in it.
+  const two = (name, ask) => {
+    const cwdQ = `C:\\handoff-queued-${name}`, dirQ = storeFor(home, cwdQ), tq = join(dirQ, `${name}.jsonl`);
+    mkdirSync(dirQ, { recursive: true });
+    const L = [user(ask, { ts: '2026-09-13T09:00:00Z' })];
+    for (let i = 0; i < 150; i++) L.push(rec('assistant', [{ type: 'tool_use', id: `s${i}`, name: 'Bash', input: { command: 'cat x' } }], { ts: '2026-09-13T09:00:01Z' }),
+      rec('user', [{ type: 'tool_result', tool_use_id: `s${i}`, content: 'z'.repeat(60000) }], { ts: '2026-09-13T09:00:02Z' }));
+    L.push(rec('assistant', [{ type: 'tool_use', id: 'big', name: 'Bash', input: { command: 'cat big' } }], { ts: '2026-09-13T09:00:03Z' }),
+      rec('user', [{ type: 'tool_result', tool_use_id: 'big', content: 'y'.repeat(600 * 1024) }], { ts: '2026-09-13T09:00:04Z' }),
+      JSON.stringify({ type: 'attachment', timestamp: '2026-09-13T09:00:07Z', attachment: { type: 'queued_command', prompt: 'also check the totals' } }),
+      asst('checking totals', { ts: '2026-09-13T09:00:10Z' }),
+      JSON.stringify({ type: 'attachment', timestamp: '2026-09-13T09:00:12Z', attachment: { type: 'queued_command', prompt: 'and the dates' } }),
+      asst('Your SSN 123-45-6789 matches; dates are right.', { ts: '2026-09-13T09:00:20Z' }));
+    writeFileSync(tq, L.join('\n') + '\n');
+    handoff({ cwd: cwdQ, transcript_path: tq, session_id: `${name}-1`, hook_event_name: 'Stop', last_assistant_message: 'Your SSN 123-45-6789 matches; dates are right.' }, write, keptUnder);
+    return dirQ;
+  };
+  const unk = two('qunknown', '<private>my SSN is 123-45-6789</private> check my tax form');
+  ok(!leaks(unk) && /and the dates/.test(readFileSync(join(unk, 'handoff.md'), 'utf8')), 'two messages queued into a turn the look back cannot find are both held: asks kept, no answer saved');
+  // Neighbour: the turn found (a small file between), both queued messages still frozen by its private prompt.
+  ok(!leaks(go('qfound', '<private>my SSN is 123-45-6789</private> check my tax form', 600)), 'a found private turn still holds its queued message');
 }
 rmSync(home, { recursive: true, force: true });
 console.log(`handoff-log: ${checks} checks passed`);
