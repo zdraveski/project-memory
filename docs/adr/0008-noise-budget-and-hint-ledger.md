@@ -10,19 +10,27 @@ briefing and the measures agree. It is the format record for 1.9.0's H4 (noise b
 
 All hints between one typed prompt and the next share one allowance: **3 hints and 800 characters**. Hints are recall
 pointers, the correction nudge, stuck-streak lines, dead-end and recurring lessons, and co-change and claim lines.
-When more want in, the highest-ranked that fit are kept, in the order the hooks already use (`order` in
-`src/lessons.mjs`). The rest are dropped and the reason is recorded in the ledger.
+When more want in, they are taken in the order the hooks already use (`order` in `src/lessons.mjs`): **a lower `rank`
+number wins** (rank 1 is first). Each candidate in turn is kept if it fits both the remaining hints and the remaining
+characters; **one that does not fit is dropped and the next is tried**, so a short low-ranked hint can still fill the
+room a long one could not. It does not stop at the first misfit. Ties keep input order. Every drop is recorded in the
+ledger with its reason.
 
 One function, `allow(payload, candidates, { io, now })` in `src/budget.mjs`, decides. A candidate is
 `{ kind, key, text, rank }`. The recall hook and the enforce hook call it once each, just before they write
 `additionalContext`; callers stop counting on their own.
+
+**The other-session note and the 800.** The note does **not** count toward the 3 hints or the 800 characters: the
+800 and the 3 bound the hints only. So `additionalContext` of a prompt is at most 800 characters of hints plus the
+note's at most 300, 1,100 in all. The H4b test "never passes 800 characters or 3 hints" measures the hint part
+(additionalContext with the note's line removed), and a separate check bounds the note at 300.
 
 ## Silent prompts
 
 No hint on a prompt that is a report block (a `<task-notification>` and the like, `REPORTS` in `src/transcript.mjs`),
 a cron or loop prompt, or a prompt of fewer than 3 words.
 
-**Cron marker (probe P4).** Claude Code puts no marker in the UserPromptSubmit payload: a typed prompt and a cron
+**Cron marker (probe P4).** The value to key on is `turnOrigin: "scheduled"`. Claude Code puts no marker in the UserPromptSubmit payload: a typed prompt and a cron
 prompt carry the same keys and plain text. The marker is in the transcript record of the same prompt, joined by
 `prompt_id` = `promptId`: `turnOrigin:"scheduled"`, `isMeta:true`, `promptSource:"system"`, against `turnOrigin:"sdk"`
 for a typed one. The transcript line is written before the hook runs. So the silent rule reads the marker from the
@@ -34,6 +42,12 @@ itself, and whether an interactive terminal session shows the same values (only 
 
 At most **2 lines**, and **once per file** (edits) or **per command family** (commands) **per session**, kept across a
 compaction. Today the rule is once per lesson per context, so a compaction resets it; under 1.9.0 it does not.
+
+**Tracked how.** A `hint` line of kind `edit` (or `cmd`) carries the key's 12 hex, where the key is the file path
+(or the command family) hashed. `allow` looks for that hash in the `hint` lines of the whole session file, not only
+the current turn, ignoring `compact` lines, so a compaction does not reset it. The session file is rewritten only past
+`SESSION_MAX`; the rewrite keeps `hint` lines of these kinds. **When several drop reasons apply to one candidate,
+the first in this order is recorded:** `silent`, `edit-once`, `repeat`, `turn-cap`.
 
 ## No repeat for 14 days
 
@@ -52,11 +66,13 @@ Two places, each safe under parallel sessions by design.
 **This turn: the session file.** A new line kind **`hint`**, `told` left exactly as it is (gap K2, decided by KIRE
 2026-12-05). The line is `hint <ISO time> [agent:<id>] <kind> <chars> <12 hex>`: the hint's kind, its character
 count, and the first 12 hex of the SHA-256 of its key. A turn begins at the last `asked` line, and `allow` sums the
-`hint` lines after it.
+`hint` lines after it. `recall.mjs` :435 writes the title, the `told` lines and then the `asked` line in one write; the
+`hint` lines of that prompt are written **after** `asked`, so they belong to the turn it opens, and the `hint` lines
+written after an edit or command in the same turn count toward the same allowance.
 
 Why not trailing fields on `told`. Probe P6 ran 1.8.8's readers against extended lines. `readSession` keeps the whole
-tail after the time in `rest`, and four readers use that `rest` as the entry key (`recall.mjs` :323, :331, :424;
-`briefing.mjs` :143). A `told` line with trailing fields (`2026-12-01 abcdef score=0.7`) no longer equals the key
+tail after the time in `rest`, and three readers use that `rest` (`recall.mjs` :323, :331 and :426; the
+mention at `briefing.mjs` :143 is a comment, not a reader). A `told` line with trailing fields (`2026-12-01 abcdef score=0.7`) no longer equals the key
 `2026-12-01 abcdef`, so a 1.8.8 reader, in a conversation that spans an update or after a downgrade, would show the
 pointer again; and a line `more x=1` counts as a block where `more` does not. Every 1.8.8 reader filters by kind, so
 an unknown kind is ignored. Same P6 run: `.timing` is tolerant of extra fields and unknown hook names, so its lines
@@ -75,6 +91,11 @@ cap the oldest lines are cut first.
 is skipped for that call; never a crash. `allow` throwing: the hook exits 0 and prints nothing. Two sessions appending
 to `.hints` at once: a line may be lost, at the cost of one possible repeat. First run after the upgrade: an empty
 ledger, so nothing counts as a repeat yet.
+
+**Builder choices.** The spec names no drop reasons and no field order. The reason names (`turn-cap`, `repeat`,
+`silent`, `edit-once`), their precedence above, and the field order of the `hint` line and of a `.hints` line are
+choices made here, which the H4a builder may refine as long as the formats stay one-line, space-separated and ordered
+as documented once released.
 
 ## The briefing budget and ladder
 
