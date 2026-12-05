@@ -94,7 +94,9 @@ const CORE = 'run|ship|mark|merge|push|park|continue|go(?!\\s+with)|proceed|star
 const ONE_OFF = 'save|log|let|have\\s+me|plan|approve|confirm|check|review|re-?review|look|test|try|trim|tidy|prune|list|restore|revert|undo|squash|copy|paste|draft|sketch|audit|explore|critique|compare|tell|hold|done|nothing|say\\s+(?=["“\'`])|say\\s+yes'
   + '|update|upgrade|put|tag|compact|snapshot|change|delete|shorten|grab|type|reply|ask|decide|order|retro|later|meanwhile|optional|i|i[\'’]ll|i\\s+will|first|set\\s+(?:the\\s+)?order|keep\\s+(?!(?:every|any|some|no)thing)\\p{L}+ing'
   + '|merged|deployed|shipped|pushed|released|published|committed';
-const VERBS = `${CORE}|${ONE_OFF}`;
+// Option text and picks only, never a typed reply: "Have the other session check it", "Ignore it", "Leave the snapshots for now".
+const OPTION_ONLY = 'have|ignore|leave(?=[^.:*\\n]{0,40}for\\s+now)';
+const VERBS = `${CORE}|${ONE_OFF}|${OPTION_ONLY}`;
 const SKIP = '[\\s*_`"\'(\\p{Extended_Pictographic}\\u{FE0E}\\u{FE0F}\\u{200D}\\u{20E3}\\p{Emoji_Modifier}]*';
 const goVerb = (verbs) => new RegExp(`^${SKIP}(?:or\\s+)?(?:(?:${verbs})|(?:yes|ok|okay|да|ајде),?\\s+(?:run|ship|mark|merge|push|park|go|proceed|start|launch))(?![\\p{L}\\p{N}])`, 'iu');
 // GO_VERB judges option text, picks and what follows a yes. A typed reply is a go-ahead with a core verb, or with a one-off verb and nothing
@@ -104,7 +106,9 @@ const BARE = new RegExp(`^${SKIP}(?!keep\\s)(?:${ONE_OFF})(?:\\s+(?:it|them|this
 const goTyped = (a) => GO_CORE.test(a) || BARE.test(a);
 // A permission question about acting now: "may I / shall I / can I / should I / want me to / OK to" followed by a go verb ("Shall I mark
 // them?", "Can I run push-gate.js mark ...?"). "Should I touch the other files too?" names no go verb: its yes is a scope decision.
-const PERMISSION = new RegExp(`(?:(?:may|shall|can|could|should)\\s+i|want\\s+me\\s+to|(?:ok|okay)\\s+to|(?:ok|okay|approve)\\s+the|смеам\\s+ли\\s+да|сакаш\\s+ли\\s+да)\\s+(?:(?:go\\s+ahead\\s+and|now|just|also)\\s+)?(?:${VERBS})(?![\\p{L}\\p{N}])[^?]{0,120}[?？]\\s*[*_\`"'”’)\\]]*$`, 'iu');
+// A pick's question may go on after the ask ("May I mark H1b? I mark each only after Ship."): PERMISSION_ANY finds it anywhere.
+const ASK = `(?:(?:may|shall|can|could|should)\\s+i|want\\s+me\\s+to|(?:ok|okay)\\s+to|(?:ok|okay|approve)\\s+the|смеам\\s+ли\\s+да|сакаш\\s+ли\\s+да)\\s+(?:(?:go\\s+ahead\\s+and|now|just|also)\\s+)?(?:${VERBS})(?![\\p{L}\\p{N}])[^?]{0,120}[?？]`;
+const PERMISSION = new RegExp(`${ASK}\\s*[*_\`"'”’)\\]]*$`, 'iu'), PERMISSION_ANY = new RegExp(ASK, 'iu');
 const YES = /^[\s"'(]*(?:yes|yep|yeah|yup|ok|okay|sure|да|секако|da)(?![\p{L}\p{N}])/iu;
 const OPEN_WH = /(?:^|[.!?\n]\s*)(?:what|why|how|when|where|who)(?![\p{L}\p{N}])[^?]*[?？][*_`"'”’)\]\s]*$/iu;
 // A reply to an open wh-question that still decides: it opens with a choice word or a number ("use 40", "only Windows", "3 at most").
@@ -130,7 +134,7 @@ const goAhead = (message, answer, { pick = false } = {}) => {
   if (YES.test(answer) && /\bnow\s*[?？][*_`"'”’)\]\s]*$/i.test(message.trim()) && answer.split(/\s+/).length <= 5) return true;
   if (!pick && OPEN_WH.test(message.trim()) && !/\bor\b|[а-я]+ или /iu.test(message) && message.split('\n').filter((l) => OPTION_LINE.test(l)).length < 2
     && !WH_LEAD.test(strip(answer))) return true;
-  if (YES.test(answer) && PERMISSION.test(message.trim()) && answer.split(/\s+/).length <= 5) return true;
+  if (YES.test(answer) && (pick ? PERMISSION_ANY : PERMISSION).test(message.trim()) && answer.split(/\s+/).length <= 5) return true;
   const label = pick ? '' : chosen(answer);
   if (!label) return false;
   // The option list's line (optionLine): the same one tailOf shows in the card.

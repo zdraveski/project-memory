@@ -330,6 +330,19 @@ const mk = (name) => { const d = join(home, name); mkdirSync(join(d, 'journal'),
   }
   eq(rulingsOf(T(...exchange('Your move:\n1. ✅ **Keep the first, drop the second**\n2. ⏸️ **Stop here**', '1'))).length, 1, '"Keep the first, drop the second": a card');
 }
+// 12. Round 4: a yes picked on a permission question, wherever the question sits; have / ignore / leave … for now as option verbs.
+{
+  for (const [id, q] of [['r1', 'May I mark H1b, H6d and H2b? I mark each one only after its review says Ship.'], ['r2', 'OK to push the three branches?'],
+    ['r3', 'Want me to merge all three once CI is green? Nothing else changes.']]) {
+    eq(rulingsOf(T(user('go'), ...pickLines(id, q, 'Yes, all three'), asst('x'))), [], `a pick "Yes, all three" to "${q.slice(0, 30)}…": no card`);
+  }
+  eq(rulingsOf(T(user('go'), ...pickLines('r4', 'Should the cache stay on? I can measure it later.', 'Yes, keep it on'), asst('x'))).length, 1, 'a yes pick to a design question: a card');
+  for (const opt of ['🤝 **Have the other session check it**', '🙈 **Ignore it**: it clears on the next update', '⏸️ **Leave the snapshots for now**']) {
+    eq(rulingsOf(T(...exchange(`Your move:\n1. ${opt}\n2. 🔧 **Fix it**`, '1'))), [], `"1" to "${opt}": no card`);
+  }
+  eq(rulingsOf(T(...exchange('Your move:\n1. ✅ **Leave all 8 as they are**\n2. 🔧 **Fix them**', '1'))).length, 1, '"Leave all 8 as they are" (no "for now"): a card');
+  eq(rulingsOf(T(...exchange('Which tests?', 'leave the snapshots for now, add the unit tests'))).length, 1, 'a typed "leave … for now" with more in it: a card');
+}
 // 11. The option list is the one under "Your move" (or a like lead-in), else the last before the final question; never a findings list after it.
 {
   const pad = 'The background to this choice, at some length so the options fall before the clipped tail. '.repeat(4);
