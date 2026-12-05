@@ -25,13 +25,25 @@ function noComment(v) {
   return v;
 }
 
+// The lines of a front matter that are not the text of a `description: |` or `>` block (lessonOf skips them the same way).
+function keysOnly(lines) {
+  let block = false;
+  return lines.filter((l) => {
+    if (block !== false && (!/\S/.test(l) || /^[ \t]*/.exec(l)[0].length > block)) return false;
+    block = false;
+    const d = /^([ \t]*)description:[ \t]*[>|]/.exec(l);
+    if (d) block = d[1].length;
+    return true;
+  });
+}
+
 // The note's rule: { rule: { on, has, unless } }, { bad: reason }, or null when it has no enforce: block.
 // Only the front matter is read. Never throws.
 export function ruleOf(text) {
   const t = String(text).replace(/^﻿/, '').replace(/\r\n?/g, '\n'), end = frontEnd(t);
   if (end === -1) return null;
   const lines = t.slice(0, end).split('\n'), at = lines.findIndex((l) => /^enforce:/.test(l));
-  if (at === -1) return lines.some((l) => /^[ 	]+enforce:/.test(l)) ? { bad: 'write `enforce:` at the start of a line, not under metadata:' } : null;
+  if (at === -1) return keysOnly(lines).some((l) => /^[ 	]+enforce:/.test(l)) ? { bad: 'write `enforce:` at the start of a line, not under metadata:' } : null;
   if (!/^enforce:[ \t]*$/.test(lines[at])) return { bad: 'write `enforce:` alone on its line, with on:, has: indented below it' };
   const got = {};
   for (const l of lines.slice(at + 1)) {
