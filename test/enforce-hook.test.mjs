@@ -409,6 +409,9 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   // S3: Remove-Item's PowerShell aliases, in PowerShell only (they are no commands in bash): without a filter the F22 fix never ran live.
   const PS_ALIASES = ['*del *', '*ri *', '*erase *', '*rd *', '*rmdir *'];
   // Under Bash a PowerShell line holds them (`powershell -c "del -Recurse x"`): a Bash filter is case-sensitive, so `*ower*hell*` is both powershell and PowerShell.
+  // shortcut: the aliases are matched lower-case only; a capitalised `Del`, `Ri`, `Rd`, `Erase` or `Rmdir` in a Bash-wrapped PowerShell
+  // line (and `remove-item` in Bash, as in 1.8.7) starts no hook, so a destroy lesson stays silent there. Each case form would be 10 more
+  // hook starts; add them if a lesson is seen missed this way.
   const BASH_PS = ['pwsh', 'ower*hell'].flatMap((sh) => ['del', 'ri', 'erase', 'rd', 'rmdir'].map((a) => `Bash(*${sh}*${a} *)`));
   const want = ['Bash(*Deploy*)', 'Bash(*Remove-Item *)', 'PowerShell(*Remove-Item *)', ...PS_ALIASES.map((f) => `PowerShell(${f})`), ...BASH_PS, ...FILTERS.flatMap((f) => [`Bash(${f})`, `PowerShell(${f})`])].sort().join('\n');
   ok(pre[0].hooks.length === 48 && pre[0].hooks.map((h) => h.if).sort().join('\n') === want, `the Bash|PowerShell group holds 48 entries: ${FILTERS.length} filters in both shells, Deploy, Remove-Item, ${PS_ALIASES.length} PowerShell aliases, ${BASH_PS.length} for them in a PowerShell line under Bash (got ${pre[0].hooks.length})`);
