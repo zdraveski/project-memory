@@ -4684,6 +4684,22 @@ process.exit(s.code || 0);
   for (const f of ['handoff.md', 'handoff-archive.md']) utimesSync(join(d, f), old, old);
   spawnSync(process.execPath, [TIER, '--tidy', d], { env, encoding: 'utf8' });
   ok(!/handoff-archive/.test(read(d, 'MEMORY.md') ?? '') && !/handoff-archive/.test(read(d, 'MEMORY-archive.md') ?? ''), 'the archive note takes no index line');
+
+  // Another write lands on handoff.md after archiveHandoff read it (a clock that edits the file when asked the time):
+  // nothing moves, and the archive is back to its old bytes.
+  const ARCHIVE_OLD = FM.replace('name: handoff', 'name: handoff-archive').replace('tier: hot', 'tier: archived') + 'moved from handoff.md on 2026-11-30\n\n## Older (2026-10-01)\n\ndone\n';
+  const racing = (dir) => { let hit = false; return { valueOf() { if (!hit) { hit = true; writeFileSync(join(dir, 'handoff.md'), read(dir, 'handoff.md') + 'a later line\n'); } return NOW; } }; };
+  d = fresh('k', doc(fill(700), CLOSED, AUTO));
+  ok(archiveHandoff(d, { now: racing(d) }) === 'changed' && read(d, 'handoff-archive.md') === null && read(d, 'handoff.md').includes(CLOSED), 'a handoff.md that changed after the read: nothing moves, and a new archive is removed again');
+  d = fresh('l', doc(fill(700), CLOSED, AUTO));
+  writeFileSync(join(d, 'handoff-archive.md'), ARCHIVE_OLD);
+  ok(archiveHandoff(d, { now: racing(d) }) === 'changed' && read(d, 'handoff-archive.md') === ARCHIVE_OLD, 'and an old archive is back to its old bytes');
+
+  // A crash between the two writes left the section in both files: the retry takes it from handoff.md and files it once.
+  d = fresh('m', doc(fill(700), CLOSED, AUTO));
+  writeFileSync(join(d, 'handoff-archive.md'), ARCHIVE_OLD + LINE + CLOSED);
+  const crashed = read(d, 'handoff-archive.md');
+  ok(archiveHandoff(d, { now: NOW }) === 1 && !read(d, 'handoff.md').includes(CLOSED) && read(d, 'handoff-archive.md') === crashed, 'a section already in the archive word for word is not appended twice');
 }
 rmSync(home, { recursive: true, force: true });
 console.log(`handoff-log: ${checks} checks passed`);

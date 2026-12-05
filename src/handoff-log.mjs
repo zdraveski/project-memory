@@ -485,12 +485,14 @@ export function archiveHandoff(store, { now = Date.now() } = {}) {
     const next = bom + doc.slice(0, at[0]) + chunks.filter((c) => !gone.includes(c)).join('');
     const was = raw(dest), line = `moved from handoff.md on ${local(now).slice(0, 10)}\n\n`;
     const held = was === null || was === '' ? ARCHIVE_FRONT : was.endsWith('\n') ? was : `${was}\n`;
-    const added = `${held}${line}${gone.map((c) => (c.endsWith('\n') ? c : `${c}\n`)).join('')}`;
+    // A section a crash left in both files is in the archive already: not filed twice.
+    const fresh = gone.filter((c) => !(was ?? '').includes(c));
+    const added = `${held}${line}${fresh.map((c) => (c.endsWith('\n') ? c : `${c}\n`)).join('')}`;
     // The archive first: a crash between the two writes leaves a section in both files, never in neither.
-    if (replaceIfUnchanged(dest, was, added) === 'conflict') return 'changed';
+    if (fresh.length && replaceIfUnchanged(dest, was, added) === 'conflict') return 'changed';
     if (replaceIfUnchanged(file, before, next) === 'conflict') {
       // Put the archive back, so a retry does not file the section twice.
-      try { if (was === null) rmSync(dest, { force: true }); else replaceIfUnchanged(dest, added, was); } catch {}
+      try { if (fresh.length) { if (was === null) rmSync(dest, { force: true }); else replaceIfUnchanged(dest, added, was); } } catch {}
       return 'changed';
     }
     return gone.length;
