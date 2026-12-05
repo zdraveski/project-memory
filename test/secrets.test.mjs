@@ -1270,4 +1270,17 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(ms < 100, `hard-break text is read fast (${ms.toFixed(1)} ms)`);
 }
 
+// 1.8.8 F6: the plural rules of 1.8.4 B2 cut plain counts (`Input tokens were 15000 and output 3000.`); a plain number, a range or an issue number is no value.
+{
+  for (const s of ['Input tokens were 15000 and output 3000.', 'tokens are 4096 and 8192', 'Passwords are 8-64 chars', 'tokens are #123 and #456', 'tokens: 4096, 8192', 'tokens are 1,000 and 2.5', 'tokens: 4096, 8192, 16384', 'tokens are 4096-8192']) {
+    ok(redact(s) === s && !holdsSecret(s), `a count after a plural label is kept: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  // neighbours: a real value after the same labels is still cut, also after a count.
+  for (const s of ['Passwords are Hunt3r!x9q and Summer24!', 'tokens are 4096 and Hunt3r!x9q', 'passwords: Hunt3r!x9q, Summer24!', 'Secrets are Hunt3r!x9q, Summer24!', 'passwords are 12345678 and 87654321']) {
+    ok(!/Hunt3r|Summer24|12345678|87654321/.test(redact(s)) && holdsSecret(s), `a value after a plural label is still cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  const ms = fastest((_, i) => redact('tokens are 4096 and 8192, '.repeat(200) + 'x' + ' '.repeat(i)), { lim: 200 });
+  ok(ms < 200, `a long run of counts is read fast (${ms.toFixed(1)} ms)`);
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
