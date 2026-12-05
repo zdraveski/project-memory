@@ -3,6 +3,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tempDir, tempHome } from './harness.mjs';
 
 const { home } = tempHome('projid-');
@@ -32,13 +33,31 @@ eq(projectId(repo('https://user:tok@github.com/a/b')), GH, 'an https remote with
 eq(projectId(repo('ssh://git@github.com/A/B/')), GH, 'an ssh:// remote with a trailing slash gives the same id');
 eq(projectId(repo('https://github.com/a/b.git/')), GH, 'a trailing .git and slash are dropped');
 ok(ID.test(projectId(repo('https://example.com/x/y'))) && projectId(repo('https://example.com/x/y')) !== GH, 'another repository gives another id');
-ok(!/tok/.test(projectId(repo('https://user:tok@github.com/a/b'))), 'the credentials are in no part of the id');
+eq(projectId(repo('https://user:tok@github.com/a/b')), projectId(repo('https://github.com/a/b')), 'the credentials are in no part of the id: the same id as the url without them');
+// Credentials with `/`, `@`, `:` and `%40` in the password: everything up to the last `@` of the authority goes.
+for (const pw of ['p/w', 'p@w', 'p:w', 'p%40w', 'a/b@c:d']) eq(projectId(repo(`https://user:${pw}@github.com/a/b`)), GH, `a password of ${pw} stays out of the id`);
+// A query and a fragment are no part of the repository.
+eq(projectId(repo('https://github.com/a/b?x')), GH, 'a query is dropped');
+eq(projectId(repo('https://github.com/a/b.git#frag')), GH, 'a fragment is dropped');
+eq(projectId(repo('https://github.com/a/b.git?x=1#f')), GH, 'both are dropped');
+// Default ports: https 443, http 80, ssh 22.
+eq(projectId(repo('https://github.com:443/a/b')), GH, 'the default https port is dropped');
+eq(projectId(repo('ssh://git@github.com:22/a/b')), GH, 'the default ssh port is dropped');
+eq(projectId(repo('http://github.com:80/a/b')), GH, 'the default http port is dropped');
+ok(projectId(repo('https://github.com:8443/a/b')) !== GH, 'another port is another repository');
 
-// --- no remote, no git ---
-eq(projectId(repo(null)), null, 'a repository with no remote gives null');
-eq(projectId(repo(null, { text: '[remote "upstream"]\n\turl = https://github.com/a/b\n' })), null, 'a remote that is not origin gives null');
-eq(projectId(join(base, 'nowhere')), null, 'a folder in no repository gives null');
-eq(projectId(base), null, 'a folder with no .git up the tree gives null');
+// --- no remote, no git: each null beside a non-null control of the same fixture shape ---
+{
+  const withUrl = repo('https://github.com/a/b');
+  eq(projectId(withUrl), GH, 'control: the fixture with an origin has an id');
+  eq(projectId(repo(null)), null, 'a repository with no remote gives null');
+  const other = repo(null, { text: '[remote "upstream"]\n\turl = https://github.com/a/b\n[remote "origin"]\n\turl = https://github.com/a/b\n' });
+  eq(projectId(other), GH, 'control: origin beside upstream gives the id');
+  eq(projectId(repo(null, { text: '[remote "upstream"]\n\turl = https://github.com/a/b\n' })), null, 'a remote that is not origin gives null');
+  eq(projectId(join(withUrl, 'sub-not-made')), GH, 'control: a folder that does not exist yet, inside a repository, gives its id');
+  eq(projectId(join(base, 'nowhere')), null, 'a folder in no repository gives null');
+  eq(projectId(base), null, 'a folder with no .git up the tree gives null');
+}
 
 // --- config shapes ---
 eq(projectId(repo('git@github.com:A/B.git', { eol: '\r\n' })), GH, 'a CRLF config');
@@ -46,6 +65,9 @@ eq(projectId(repo(null, { text: '\ufeff[remote "origin"]\r\n\turl = https://gith
 eq(projectId(repo(null, { text: '[REMOTE "origin"]\nURL=https://github.com/a/b\n' })), GH, 'the section and key in capitals, no spaces');
 eq(projectId(repo(null, { text: '[remote "origin"]\n\turl = "https://github.com/a/b"\n' })), GH, 'a quoted url');
 eq(projectId(repo(null, { text: '[remote "origin"]\n\t# url = https://x.example/no\n\turl = https://github.com/a/b\n' })), GH, 'a commented url is skipped');
+eq(projectId(repo(null, { text: '[remote "origin"]\n\turl = https://github.com/a/b # the main one\n' })), GH, 'an unquoted inline # comment is dropped');
+eq(projectId(repo(null, { text: '[remote "origin"]\n\turl = https://github.com/a/b ; the main one\n' })), GH, 'an unquoted inline ; comment is dropped');
+eq(projectId(repo(null, { text: '[remote "origin"]\n\turl = "https://github.com/a/b" # note\n' })), GH, 'a quoted url followed by a comment');
 eq(projectId(repo(null, { text: '[url "git@github.com:"]\n\tinsteadOf = gh:\n[remote "origin"]\n\turl = gh:A/B\n' })), projectId(repo('gh:A/B')), 'insteadOf is not followed');
 
 // --- a local path: case-folded, backslashes become slashes ---
@@ -71,6 +93,29 @@ eq(projectId(repo('c:/srv/repos/proj/')), LOCAL, 'the same path with slashes and
   mkdirSync(fake, { recursive: true });
   writeFileSync(join(fake, '.git'), `gitdir: ${join(base, 'elsewhere')}\n`);
   eq(projectId(fake), null, 'a .git file that points nowhere gives null');
+  // A real submodule shape: the .git file names <super>/.git/modules/x, which holds a config with an origin. Not read: the id of a
+  // submodule is not the superproject's, and it is its own repository for Claude Code.
+  const sup = repo('git@github.com:A/B.git');
+  const modGd = join(sup, '.git', 'modules', 'x');
+  mkdirSync(modGd, { recursive: true });
+  writeFileSync(join(modGd, 'config'), config('https://example.com/sub/mod'));
+  const sub = join(sup, 'x');
+  mkdirSync(sub, { recursive: true });
+  writeFileSync(join(sub, '.git'), 'gitdir: ../.git/modules/x\n');
+  eq(projectId(sub), null, 'a submodule (gitdir: ../.git/modules/x) gives null');
+  eq(projectId(sup), GH, 'control: its superproject has its id');
+  // A repository made with --separate-git-dir: the .git file names a gitdir that is no worktrees/ or modules/ folder.
+  const sepGd = join(base, 'separate-gitdir');
+  mkdirSync(sepGd, { recursive: true });
+  writeFileSync(join(sepGd, 'config'), config('git@github.com:A/B.git'));
+  const sep = join(base, 'separate-work');
+  mkdirSync(sep, { recursive: true });
+  writeFileSync(join(sep, '.git'), `gitdir: ${sepGd}\n`);
+  eq(projectId(sep), GH, 'a --separate-git-dir repository gets its id from <gitdir>/config');
+  const sepRel = join(base, 'separate-rel');
+  mkdirSync(sepRel, { recursive: true });
+  writeFileSync(join(sepRel, '.git'), 'gitdir: ../separate-gitdir\n');
+  eq(projectId(sepRel), GH, 'a relative gitdir is resolved against the work tree');
 }
 
 // --- a bare repository's worktree ---
@@ -123,10 +168,35 @@ eq(projectId(repo('c:/srv/repos/proj/')), LOCAL, 'the same path with slashes and
   store('C--other', 'git:000000000000\nC:\\work\\o\n'); store('C--bare');
   store('_shared', `${GH}\nshould never match\n`);
   eq(sameProject(GH).sort(), [a, b].sort(), 'the stores that hold the id, LF or CRLF; the shared store, other ids and marker-less stores do not');
+  // Each empty answer is beside the same call that finds the two stores.
+  eq(sameProject(GH).length, 2, 'control: the id the stores hold finds both');
   eq(sameProject('git:111111111111'), [], 'an id nobody holds');
   eq(sameProject(null), [], 'no id, no stores');
   eq(sameProject(GH, { io: { list: () => [] } }), [], 'an io that lists nothing');
+  eq(sameProject(GH, { io: { list: () => ['C--a'] } }), [a], 'control: an io that lists one store finds that one');
   delete process.env.CLAUDE_CONFIG_DIR;
+}
+
+// --- stampMarker: a .project-id that is a folder is skipped before any lock is taken ---
+{
+  const { stampMarker } = await import('../src/project-id.mjs');
+  const require = createRequire(import.meta.url), fs = require('node:fs'), real = fs.mkdirSync;
+  const r = repo('https://github.com/a/b');
+  const mk = (name) => { const d = join(base, name); mkdirSync(d, { recursive: true }); return d; };
+  const locks = [];
+  fs.mkdirSync = (p, ...a) => { if (String(p).endsWith('.lock')) locks.push(String(p)); return real(p, ...a); };
+  syncBuiltinESMExports();
+  let dirRes, okRes;
+  try {
+    const withDir = mk('store-dir'); mkdirSync(join(withDir, '.project-id'));
+    dirRes = stampMarker(withDir, r);
+    const dirLocks = locks.length;
+    okRes = stampMarker(mk('store-ok'), r);
+    ok(dirLocks === 0, `a marker that is a folder takes no lock (took ${dirLocks})`);
+    ok(locks.length === 1, 'control: a store without one takes the lock to write it');
+  } finally { fs.mkdirSync = real; syncBuiltinESMExports(); }
+  eq(dirRes, null, 'a marker that is a folder is skipped');
+  eq(okRes, 'written', 'control: the same call on a store without one writes');
 }
 
 console.log(`project-id: ${checks} checks passed`);
