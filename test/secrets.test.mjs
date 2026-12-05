@@ -1326,4 +1326,15 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(ms < 300 && ms2 < 300, `a long dotted qualifier is read fast (${ms.toFixed(1)}, ${ms2.toFixed(1)} ms)`);
 }
 
+// 1.8.8 R18: after a plain `is`/`was` an algorithm or encoding name and a hyphen word of a trait (`read-only`, `base64-encoded`) is prose, as after `stays`, `now` and `are`.
+{
+  for (const s of ['the api key is read-only', 'The token is base64-encoded.', 'the password is SHA-256 hashed', 'the secret is AES-256 encrypted', 'the token is OAuth2', 'the token was bcrypt hashed', 'the password is write-only']) {
+    ok(redact(s) === s && !holdsSecret(s), `prose after is/was stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  // neighbours: a real value after the same links is still cut, also a hyphen word that is no trait.
+  for (const s of ['the password is Hunt3r!x9q', 'the token is correct-horse-battery9', 'the password is letmein!', 'the api key is read-only9x', 'the password is SHA-256!Hunt3r', 'the secret was Blue-Monkey7']) {
+    ok(holdsSecret(s) && /\[redacted\]/.test(redact(s)), `a value after is/was is still cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);

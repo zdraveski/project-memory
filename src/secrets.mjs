@@ -168,6 +168,8 @@ const listVal = (v, loose) => v.length >= 4 && !arg(v) && !code(v) && !passProse
 // encoding name (`AES-256`, `SHA-256`, `base64-encoded`, `argon2id`, `OAuth2`). All of them were clear on master.
 const ALGO = /^(?:(?:aes|sha|rsa|hmac|des|ecdsa|chacha)[-_]?\d{1,4}(?:-[A-Za-z]+)*|base\d{2}(?:-[A-Za-z]+)*|argon2(?:id|i|d)?|oauth\d?|bcrypt|scrypt|pbkdf2|md5)$/i;
 const linkProse = (v) => /^[A-Za-z]+(?:-[A-Za-z]+)+$/.test(v) || ALGO.test(v) || passProse(v);
+// 1.8.8 R18: after a plain `is`/`was` (where `is correct-horse` may be a passphrase) only an algorithm or encoding name and a hyphen word of a trait (`read-only`, `base64-encoded`) is prose.
+const isProse = (v) => ALGO.test(v) || /^[A-Za-z]+-(?:only|based|encoded|encrypted|hashed|protected|safe|free|less|like|lived|scoped|bound|side)$/i.test(v);
 const pinNoPin =(pre, v) => /(?<![A-Za-z0-9])pin(?:[ _-]?(?:code|number))?(?:['’]s)?\s{1,5}(?:\w+\s{1,5}){0,3}(?:to|as|is|was):?\s{1,5}["']?$/i.test(pre) && (/^v?\d+(?:\.\d+){1,3}$/.test(v) || /^(?:GPIO|GP|IO)\d{1,2}$/i.test(v));
 // Fix round 2: only the word RIGHT before `pin` counts (`delivery pincode`, `GPIO pin number`), no board or address word further back (`LED panel PIN 4821`, `my city bank pin code`), and a file only
 // for `pin_number=N` in a firmware source. shortcut: `Arduino pin number 1000` and a glued `pincode 560001 Bangalore` are cut (no city list; a leaked PIN costs more than a held note).
@@ -564,7 +566,7 @@ const SECRETS = [
   // Round 2 (3a): a prefix before the label (`db_password is X`) is read too; a number under a count's name (`max_token is 4096`) is no secret, nor a lifetime (`access_token is 1h-lived`, as in a table cell).
   [new RegExp(String.raw`(?<![A-Za-z0-9])((?:password|passwd|passphrase|api[ _-]?key|token|secret)(?:${LABEL_SFX})?(?:[ \t]?\([\w .,/-]{1,30}\))?(?:\s{1,5}(?:for|of|to)\s{1,5}(?:[^.,;:\n]|\.(?=[\w-])){1,40}?)?${LABEL_LINK}\s{1,5})["']?(?=\S*[0-9!@#$%^&*_+=-])([^\s"',;]{3,}[^\s"',;.])`, 'gi'),
     // One word of letters and a closing `!*+` is prose only when the word is (`is expired!`, `is wrong!`); `is letmein!` is a password.
-    (m, pre, v, at, all) => (!sfxOk(pre, v) || !/\s(?:is|was):?\s+$/i.test(pre) && linkProse(v) || counted(/[A-Za-z0-9_]{0,40}$/.exec(all.slice(Math.max(0, at - 40), at))[0] + pre.replace(/\s[^]*$/, ''), v) || /^\d{1,3}[A-Za-z]{0,3}-\p{L}+$/u.test(v) || /^[A-Za-z]+[!*+]+$/.test(v) && ((w) => FUNC.has(w) || /^(?:wrong|out|valid|bad|empty|missing|weak|short|correct|ok|set|none)$/.test(w))(v.replace(/[!*+]+$/, '').toLowerCase()) ? m : `${pre}[redacted]`)],
+    (m, pre, v, at, all) => (!sfxOk(pre, v) || (/\s(?:is|was):?\s+$/i.test(pre) ? isProse(v) : linkProse(v)) || counted(/[A-Za-z0-9_]{0,40}$/.exec(all.slice(Math.max(0, at - 40), at))[0] + pre.replace(/\s[^]*$/, ''), v) || /^\d{1,3}[A-Za-z]{0,3}-\p{L}+$/u.test(v) || /^[A-Za-z]+[!*+]+$/.test(v) && ((w) => FUNC.has(w) || /^(?:wrong|out|valid|bad|empty|missing|weak|short|correct|ok|set|none)$/.test(w))(v.replace(/[!*+]+$/, '').toLowerCase()) ? m : `${pre}[redacted]`)],
   [/\b((?:password|passwd)\s{1,3}(?:(?:=>|-)\s{1,3}["']?)?)(?=[^\s"',;]{0,200}\d)(?=[^\s"',;]{0,200}[A-Za-z])[^\s"',;:]{6,}/gi, '$1[redacted]'],
   // 1.4.1 H: prose and chat (redaction-corpus-39, secret-paths-7). Each value has a digit or a symbol, as a password has.
   // "set the password to X", "change my pw to X", "the PIN is X".
