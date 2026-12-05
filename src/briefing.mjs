@@ -9,7 +9,7 @@ import { join, basename, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import * as T from './timing.mjs';
-import { clip, fit, SAY } from './text.mjs';
+import { clip, fit } from './text.mjs';
 import { lastTurn, transcripts, readTail, records, text, asked, own, TAIL } from './transcript.mjs';
 import { OFF, PRIVATE, PRIVATE_SESSION, isOff, isQuiet, hushed, off, offLine, forgottenIn } from './privacy.mjs';
 import { readHealth, MISSED, HELD } from './snapshot.mjs';
@@ -264,9 +264,11 @@ async function print(input, { dry = false, run, info } = {}) {
   // G06/G29: what is left out is said, with where it is.
   let left = 0;
   const say = () => [...(note || mine.length || left ? ['The last exchanges before this compaction, from handoff.md:', ...(note ? [note] : []), ...(left ? [`${left} earlier exchange${left === 1 ? '' : 's'} left out to fit this briefing: memory skill, search ${me ? `--conversation ${me}` : 'the journal'}`] : []), ...mine, ...others] : []), ...tail].join('\n') + '\n';
-  // The oldest exchanges go first, until it fits.
+  // The oldest exchanges go first, until it fits: measured as fit() prints it (a "<" grows to "&lt;", and the cut takes the shared
+  // lessons at the end), not as it is here (F10).
+  const cut = (t) => fit(t).endsWith('startup limit)\n');
   let out = say();
-  while (mine.length && out.length > SAY) { mine.shift(); left++; out = say(); }
+  while (mine.length && cut(out)) { mine.shift(); left++; out = say(); }
   // The pointers' fixed last line keeps its <key> as written (fit defuses every tag-like "<"), as the change hook's does.
   out = fit(out).replaceAll('show "&lt;key>"', 'show "<key>"');
   T.mark('fit');

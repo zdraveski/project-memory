@@ -295,4 +295,29 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   env(undefined);
 }
 
+// F10 (1.8.8): after a compaction the oldest exchanges go until the DEFUSED briefing fits: the shared index grows when its
+// "<" become "&lt;", and it was measured before. The lessons at its end stay whenever an exchange is shown.
+{
+  const p = project();
+  env('0');
+  const sh = sharedStore(); mkdirSync(sh, { recursive: true });
+  writeFileSync(join(sh, 'MEMORY.md'), Array.from({ length: 12 }, (_, i) => `- [Lesson ${i}](lesson-${i}.md) — wrap with <b> <i> <code> <div> <span> <em> <ul> <li> <p> <a> tags ${i}`).join('\n') + '\n- [LAST-SHARED](last.md) — the final shared lesson\n');
+  const stamp = (m) => new Date(Date.now() - 3600e3 + m * 60000).toLocaleString('sv-SE').slice(0, 16);
+  let bad = 0, seen = 0;
+  for (let k = 0; k < 40; k++) {
+    const entries = Array.from({ length: 8 }, (_, i) => `- **asked** ${stamp(i)} [aaaaaaaa]: ${`request ${i} `.repeat(30)}\n  **did:** ${'x'.repeat(700 + k * 10)}`);
+    writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${entries.join('\n')}\n<!-- auto:end -->\n`);
+    const out = await start(p, 'compact');
+    const shown = (out.match(/\*\*asked\*\*/g) ?? []).length;
+    if (shown) seen++;
+    if ((shown && !out.includes('LAST-SHARED')) || out.length > 9500) bad++;
+  }
+  ok(seen > 0 && bad === 0, `a compaction keeps the last shared lesson and the limit whenever an exchange is shown (bad ${bad} of 40, with exchanges ${seen})`);
+  // No compaction, a short briefing: nothing is left out.
+  writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n- **asked** ${stamp(1)} [aaaaaaaa]: small ask\n  **did:** small answer\n<!-- auto:end -->\n`);
+  const small = await start(p, 'compact');
+  ok(small.includes('small ask') && small.includes('LAST-SHARED') && !small.includes('left out'), 'a briefing that fits is unchanged: no exchange left out');
+  env(undefined);
+}
+
 console.log(`briefing.test.mjs: ${checks} checks passed`);
