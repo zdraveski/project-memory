@@ -1231,4 +1231,22 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   }
 }
 
+// 1.8.8 F2: the byte-array rule read 10 to 19 two ways, so a long array whose `]` failed (trailing comma, a value over 255, a float,
+// no closer) backtracked 2^n (26 items took about 3 s). Each number now has one reading.
+{
+  const arr = (n, v = '12') => Array.from({ length: n }, () => v).join(', ');
+  for (const [name, s] of [['trailing comma', `[${arr(40)},]`], ['value over 255', `[${arr(40)}, 256]`], ['float', `[${arr(40)}, 1.5]`], ['no closer', `[${arr(40)}`], ['small numbers', `[${arr(40, '1')},]`]]) {
+    const ms = fastest((_, i) => redact(s + ' '.repeat(i)), { lim: 2000 });
+    ok(ms < 100, `byte array with ${name} is read in linear time (${Math.round(ms)} ms)`);
+  }
+  // neighbours: a real 32-number array is still cut, with every number shape; a short one and prose stay.
+  const edge = ['0', '9', '10', '19', '99', '100', '199', '200', '249', '250', '255', '7', '17'];
+  const real = `[${Array.from({ length: 39 }, (_, i) => edge[i % edge.length]).join(',')}]`;
+  ok(redact(`key = ${real}`) === 'key = [redacted]', 'a 39-number array of every shape is cut');
+  ok(redact(`[${arr(32, '10')}]`) === '[redacted]', '32 two-digit numbers are cut');
+  ok(redact(`[ ${Array.from({ length: 64 }, (_, i) => (i * 4) % 256).join(' ,\n ')} ]`) === '[redacted]', 'spaces and newlines around commas still cut');
+  ok(redact(`[${arr(31)}]`) === `[${arr(31)}]`, 'an array of 31 numbers is kept');
+  ok(redact(`[${arr(40, '256')}]`) === `[${arr(40, '256')}]`, 'numbers over 255 are kept');
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
