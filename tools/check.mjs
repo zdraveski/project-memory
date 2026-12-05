@@ -21,7 +21,7 @@ import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
 import { srcFiles, pluginFiles, plan, pool, isTimed, sourceSuites, testsOf } from './suites.mjs';
 import { decide } from './pretested.mjs';
-import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge } from './release.mjs';
+import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter } from './release.mjs';
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
@@ -127,6 +127,112 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   // start: the merge command for group pull requests, never --auto.
   assert.match(groupMerge('1.8.3'), /gh pr checks N --watch && gh pr merge N --merge/);
   assert.match(groupMerge('1.8.3'), /dco only/);
+}
+// release.mjs ready and after, run against a fake gh (never the real repository): each call is matched, in order, by a route.
+{
+  const fake = (routes) => {
+    const calls = [], errs = [], outs = [];
+    const call = (bin, ...a) => {
+      const line = [bin, ...a].join(' ');
+      calls.push(line);
+      for (const [re, res] of routes) if (re.test(line)) { const r = typeof res === 'function' ? res(line) : res; if (r instanceof Error) throw r; return r; }
+      throw new Error(`unexpected call: ${line}`);
+    };
+    return { calls, errs, outs, io: { run: call, show: call, sleep() {}, err: (m) => errs.push(m), out: (m) => outs.push(m) } };
+  };
+  const good = '# Changelog\n\n## 1.8.9 (2026-12-05)\n\nA bug-fix release.\n\n- **One fix.** It works now.\n\n## 1.8.8 (2026-12-04)\n\nold\n';
+  const readyRoutes = (changelog) => {
+    let listed = 0;
+    return [
+      [/^gh pr view patch-1\.8\.9 --json headRefOid/, 'abc'],
+      [/^gh api repos\/\{owner\}\/\{repo\}\/contents\/CHANGELOG\.md\?ref=abc/, changelog],
+      [/^gh run list --workflow test --commit abc/, () => (listed++ < 1 ? '[]' : '[{"databaseId":9,"conclusion":""}]')],
+      [/^gh (pr ready|run watch|pr checks|pr merge)/, ''],
+    ];
+  };
+  // G117: ready reads the pull request head's changelog, not the local checkout's (which has no ## 1.8.9 here).
+  let f = fake(readyRoutes(good));
+  assert.equal(releaseReady('1.8.9', true, f.io), 0, f.errs.join('|'));
+  assert.ok(f.calls.includes('gh pr merge patch-1.8.9 --merge --match-head-commit abc'));
+  f = fake(readyRoutes('# Changelog\n\n## 1.8.9 (2026-12-05)\n\n## 1.8.8 (2026-12-04)\n\nold\n'));
+  assert.equal(releaseReady('1.8.9', true, f.io), 1);
+  assert.match(f.errs.join('|'), /no text under ## 1\.8\.9/);
+  assert.ok(!f.calls.some((c) => /^gh pr (ready|merge)/.test(c)), 'a head without notes is never taken out of draft');
+  f = fake(readyRoutes(good));
+  assert.equal(releaseReady('1.8.9', false, f.io), 1);   // --validated is still needed
+  assert.ok(!f.calls.some((c) => /^gh pr (ready|merge)/.test(c)));
+
+  const sha = 'm1', jobsOf = (...j) => JSON.stringify({ jobs: j });
+  const master = (runs) => [/^gh run list --workflow test --branch master --event push/, JSON.stringify(runs)];
+  const base = [
+    [/^gh pr view patch-1\.8\.9 --json mergeCommit,headRefOid/, '{"mergeCommit":{"oid":"m1"},"headRefOid":"h1"}'],
+    [/^gh release view v1\.8\.9 --json assets/, JSON.stringify({ assets: ['project-memory-v1.8.9.tar.gz', 'project-memory-v1.8.9.zip', 'SHA256SUMS'].map((name) => ({ name })) })],
+  ];
+  const red = new Error('run failed');
+  const watched = (id, results) => { let n = 0; return [new RegExp(`^gh run watch ${id} --exit-status`), () => results[Math.min(n++, results.length - 1)]]; };
+  const lostJob = { name: 'test (macos-latest, 26)', conclusion: 'cancelled', databaseId: 21 };
+  const notAcq = [/^gh api repos\/\{owner\}\/\{repo\}\/check-runs\/21\/annotations/, '[{"message":"The job was not acquired by Runner of type hosted"}]'];
+  // after, green: the three files, then the deploy line.
+  f = fake([...base, master([{ databaseId: 7, conclusion: 'success', headSha: sha }]), watched(7, [''])]);
+  assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
+  assert.match(f.outs.join('|'), /has its three files/);
+  // G118: the old run is red, a fix pull request made a newer green run: not stuck on the old one.
+  f = fake([...base, master([{ databaseId: 8, conclusion: 'success', headSha: 'm2' }, { databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]),
+    [/^gh run view 7 --json jobs/, jobsOf({ name: 'test (ubuntu-latest, 22)', conclusion: 'failure', databaseId: 5 })], [/^gh api .*annotations/, '[]']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
+  assert.match(f.outs.join('|'), /has its three files/);
+  assert.match(f.outs.join('|'), /commit is m2$/, 'the deploy line names the commit the green run tested, not the red merge commit');
+  assert.ok(!f.calls.some((c) => /rerun/.test(c)));
+  // G118: the old run's tests were green but its publish job failed: a newer green run does not hide that; the job is re-run.
+  f = fake([...base, master([{ databaseId: 8, conclusion: 'success', headSha: 'm2' }, { databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]),
+    [/^gh run view 7 --json jobs/, jobsOf({ name: 'test (ubuntu-latest, 22)', conclusion: 'success', databaseId: 5 }, { name: 'publish / publish', conclusion: 'failure', databaseId: 30 })], [/^gh api .*annotations/, '[]'],
+    [/^gh run rerun --job 30/, '']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);
+  assert.ok(f.calls.includes('gh run rerun --job 30'), 'the failed publish job is re-run');
+  assert.deepEqual(f.outs, []);
+  // ...but a newer run that is not green does not rescue a red one.
+  f = fake([...base, master([{ databaseId: 8, conclusion: 'failure', headSha: 'm2' }, { databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]),
+    [/^gh run view 7 --json jobs/, jobsOf({ name: 'test (ubuntu-latest, 22)', conclusion: 'failure', databaseId: 5 })], [/^gh api .*annotations/, '[]']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);
+  // R1: a job never started ("not acquired by Runner") is re-run once, the re-run watched, and master then green.
+  f = fake([...base, master([{ databaseId: 7, conclusion: 'cancelled', headSha: sha }]), watched(7, [red, '']),
+    [/^gh run view 7 --json jobs/, jobsOf(lostJob)], notAcq, [/^gh run view 7 --json status/, '{"status":"in_progress"}'], [/^gh run rerun 7 --failed/, '']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
+  assert.equal(f.calls.filter((c) => /^gh run rerun/.test(c)).length, 1);
+  assert.match(f.outs.join('|'), /has its three files/);
+  // R1: only once; a job lost again after the re-run stops.
+  f = fake([...base, master([{ databaseId: 7, conclusion: 'cancelled', headSha: sha }]), watched(7, [red]),
+    [/^gh run view 7 --json jobs/, jobsOf(lostJob)], notAcq, [/^gh run view 7 --json status/, '{"status":"in_progress"}'], [/^gh run rerun 7 --failed/, '']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);
+  assert.equal(f.calls.filter((c) => /^gh run rerun/.test(c)).length, 1);
+  // R1: a real red (failure, or a cancel without the annotation) is never re-run.
+  for (const job of [{ name: 'test (macos-latest, 26)', conclusion: 'failure', databaseId: 21 }, lostJob]) {
+    f = fake([...base, master([{ databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]),
+      [/^gh run view 7 --json jobs/, jobsOf(job)], [/^gh api .*annotations/, job.conclusion === 'cancelled' ? '[{"message":"The operation was canceled."}]' : '[]']]);
+    assert.equal(releaseAfter('1.8.9', f.io), 1);
+    assert.ok(!f.calls.some((c) => /^gh run rerun/.test(c)));
+    assert.match(f.errs.join('|'), /master run failed in test \(macos-latest, 26\)/);
+  }
+  // R2: no master run, but the pull request head's run is green and master's tree is the head's tree: accepted.
+  const noMaster = [...base, master([]), [/^gh run list --workflow test --commit h1 --event pull_request/, '[{"databaseId":3,"conclusion":"success"}]']];
+  const tree = (m, h) => [/^gh api repos\/\{owner\}\/\{repo\}\/commits\/(m1|h1) --jq/, (l) => (/commits\/m1/.test(l) ? m : h)];
+  f = fake([...noMaster, tree('t1', 't1')]);
+  assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
+  assert.match(f.outs.join('|'), /has its three files/);
+  // R2: right after ready merges there is no master run and no release yet: say publish has not run, never "though master is green".
+  f = fake([[/^gh release view v1\.8\.9 --json assets/, '{"assets":[]}'], ...noMaster, tree('t1', 't1')]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);
+  assert.match(f.errs.join('|'), /publish has not run yet: try again in a minute/);
+  assert.doesNotMatch(f.errs.join('|'), /though master is green/);
+  f = fake([...noMaster, tree('t1', 't2')]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);
+  assert.match(f.errs.join('|'), /no test run on master/);
+  f = fake([...base, master([]), [/^gh run list --workflow test --commit h1 --event pull_request/, '[{"databaseId":3,"conclusion":"failure"}]'], tree('t1', 't1')]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);   // the head's own run was red: not accepted
+  // not merged yet.
+  f = fake([[/^gh pr view patch-1\.8\.9 --json mergeCommit,headRefOid/, '{"mergeCommit":null,"headRefOid":"h1"}']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);
+  assert.match(f.errs.join('|'), /not merged yet/);
 }
 // The suites' order: biggest first in a pool a core narrower than the machine, the timed files after, alone; never no pool at all.
 assert.deepEqual(plan([{ file: 'a.test.mjs', size: 1 }, { file: 'b-timed.test.mjs', size: 9 }, { file: 'c.test.mjs', size: 5 }, { file: 'd-timed.test.mjs', size: 2 }], 4),
