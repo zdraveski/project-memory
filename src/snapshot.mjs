@@ -86,11 +86,11 @@ export function gitignore() {
   // A journal day follows once it is over: today's file grows with every reply,
   // and each version would stay in the history. The line changes at midnight.
   const today = local().slice(0, 10);
-  return ['*', '!*/', '!*/memory/*.md', '*/memory/handoff.md', '!*/memory/journal/*.md', `*/memory/journal/${today}.md`, '!.gitignore', ...linked].join('\n') + '\n';
+  return ['*', '!*/', '!*/memory/*.[mM][dD]', '*/memory/handoff.md', '!*/memory/journal/*.[mM][dD]', `*/memory/journal/${today}.md`, '!.gitignore', ...linked].join('\n') + '\n';
 }
 // What this tool's .gitignore starts with: a repository that has it is one
 // this tool made before it marked them.
-const IGNORE_HEAD = '*\n!*/\n!*/memory/*.md\n';
+const IGNORE_HEADS = ['*\n!*/\n!*/memory/*.md\n', '*\n!*/\n!*/memory/*.[mM][dD]\n'];   // older repositories start with the case-sensitive form
 // A repository this tool made: snapshot() marks its config when it makes or adopts one. One the user made there is theirs.
 export const isOurs = () => { try { return /^\[project-memory\]/m.test(readFileSync(join(projectsRoot(), '.git', 'config'), 'utf8')); } catch { return false; } };
 // The message of a history's first commit (snapshot(), below), which took in what was already there.
@@ -158,7 +158,7 @@ function take(gitWait, batch) {
     // Only a repository this tool made: one the user made there is theirs, and
     // its .gitignore, its lock, its index and its history are not this tool's.
     const ours = isOurs();
-    if (!ours && !(raw(ignorePath) ?? '').startsWith(IGNORE_HEAD)) return said({ off: `${root} is a git repository project-memory did not make, so it commits nothing there` });
+    if (!ours && !IGNORE_HEADS.some((h) => (raw(ignorePath) ?? '').startsWith(h))) return said({ off: `${root} is a git repository project-memory did not make, so it commits nothing there` });
     // An install from before the modes: its .git is still open to others, so the files are too. Tightened once, when found so.
     if (process.platform !== 'win32' && (statSync(join(root, '.git')).mode & 0o077)) {
       const to = (p, m) => { try { chmodSync(p, m); } catch {} };

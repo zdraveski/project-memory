@@ -415,7 +415,7 @@ writeFileSync(join(root, '.gitignore'), '# hand edited\n*.log\n');
 const ignoreId = () => statSync(join(root, '.gitignore'), { bigint: true }).ino;
 const idBefore = ignoreId();
 r = await plain();
-ok(r.status === 0 && !tracked().some((f) => f.endsWith('.jsonl')) && readFileSync(join(root, '.gitignore'), 'utf8').includes('!*/memory/*.md'), 'hand-edited .gitignore is rewritten, jsonl still untracked');
+ok(r.status === 0 && !tracked().some((f) => f.endsWith('.jsonl')) && readFileSync(join(root, '.gitignore'), 'utf8').includes('!*/memory/*.[mM][dD]'), 'hand-edited .gitignore is rewritten, jsonl still untracked');
 // By rename, a new file: another session's `git add -A` reading it half
 // written would stage every transcript (final review, 2026-10-26).
 ok(ignoreId() !== idBefore, '.gitignore is replaced whole, never written in place');

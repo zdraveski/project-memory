@@ -71,3 +71,17 @@ test('F9: a note with an upper-case extension is held for a key, and one without
   assert.ok(show('Clean.MD').includes('no secret here'), 'a .MD note without a key is snapshotted');
   assert.ok(dir);
 });
+test('md case: on a case-sensitive git (core.ignorecase=false) a Foo.MD note and a Day.MD journal day are still snapshotted', () => {
+  const dir = note('C--cs', 'MEMORY.md', '- [x](x.md) — x\n'); note('C--cs', 'x.md', 'clean\n');
+  assert.ok(!/failed|off:/.test(String(snapshot())), 'first snapshot ok');
+  spawnSync('git', ['-C', root, 'config', 'core.ignorecase', 'false'], { env });
+  note('C--cs', 'Foo.MD', 'upper ext note\n'); note('C--cs', 'plain.md', 'plain note\n');
+  mkdirSync(join(dir, 'journal'), { recursive: true }); writeFileSync(join(dir, 'journal', '2020-01-01.MD'), 'old day\n'); writeFileSync(join(dir, 'journal', '2020-01-02.md'), 'old day 2\n');
+  snapshot();
+  const show = (f) => spawnSync('git', ['-C', root, 'show', `HEAD:C--cs/memory/${f}`], { env, encoding: 'utf8' }).stdout;
+  assert.ok(show('plain.md').includes('plain note'), 'a plain .md note is snapshotted');
+  assert.ok(show('journal/2020-01-02.md').includes('old day 2'), 'a plain .md journal day is snapshotted');
+  assert.ok(show('Foo.MD').includes('upper ext note'), 'Foo.MD must reach the snapshot');
+  assert.ok(show('journal/2020-01-01.MD').includes('old day'), 'a .MD journal day must reach the snapshot');
+  assert.ok(!show('handoff.md'), 'no handoff.md here');
+});
