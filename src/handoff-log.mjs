@@ -80,7 +80,7 @@ function latest(path, since = null, all) {
     // back: read in part, a long one listed each turn twice (fuzz, review,
     // 2026-10-30). Not at its own minute too: two identical exchanges are no move.
     const moved = since && !there && got.some(same);
-    const back = !moved && (!since || got[0]?.at < since.at || there);
+    const back = !moved && (!since || (got[0]?.at < since.at && got.at(-1).at >= since.at) || there);
     if ((got.length && back && !all) || whole || bytes >= 32e6) {
       // 32 MB read and no prompt in them: the turn's prompt is further back (a long browser task's screenshots), and its
       // own Stops never wrote it (audit H-F6). Found by a look back, and read with the tail: its tools are the tail's.

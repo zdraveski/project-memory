@@ -144,7 +144,9 @@ const prior = entries();
 writeFileSync(join(dir, 'handoff.md'), doc().replace(/\n/g, '\r\n'));
 append(tool_(600_000), user('question 14', { ts: '2026-09-11T07:14:00Z' }), asst('answer 14'));
 run();
-ok(entries() === prior + 1 && /question 14/.test(section()), 'CRLF entries survive a merge');
+// This turn is stamped before the entry already there (08:02) and its prompt's predecessor lies beyond the tail: the read goes on to the
+// whole file (R7), which brings back the turns the emptied file lost too, so the entry there stays and this one is added.
+ok(entries() >= prior + 1 && /question 14/.test(section()) && /please keep &lt;!-- auto:start -->/.test(section()), 'CRLF entries survive a merge');
 
 // 10. Damaged inputs: exit 0, no temp file, prose intact.
 // BOM first: `\s` matches U+FEFF in JavaScript, so collapsing whitespace would turn it into a space.
@@ -1681,6 +1683,34 @@ if (process.platform === 'win32') {
   const asks = fdoc().match(/\[tzwesttt\]: tapir \d+/g) ?? [];
   ok(asks.length === 10 && new Set(asks).size === 10 && asks.includes('[tzwesttt]: tapir 10'),
     `after a time-zone change a conversation's turns are listed once each, its newest kept (got ${asks.join(', ')})`);
+}
+// A clock moved west and the newest entry's turn lies beyond the read tail (a big tool result): the turns read now are all
+// earlier in the clock than the entry, and the read must go on to the whole file, as for a move east (R7).
+{
+  const tw = join(dirF, 'tzwbig.jsonl'), id = 'tzwbigxx-1';
+  const at = (i, s = '00') => `2026-10-29T08:${String(i).padStart(2, '0')}:${s}Z`;
+  const big = (i) => JSON.stringify({ type: 'user', timestamp: at(i, '10'), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'y'.repeat(600_000) }] } }) + '\n';
+  const turn = (i, n = 0) => [user(`wombat ${i}`, { ts: at(i) }), ...(n ? [big(i).trim()] : []), asst(`fed wombat ${i}`, { ts: at(i, '30') })].join('\n') + '\n';
+  writeFileSync(tw, Array.from({ length: 10 }, (_, i) => turn(i, i === 9)).join(''));
+  const had = [];
+  try {
+    process.env.TZ = 'Europe/Berlin';
+    handoff({ cwd: cwdF, transcript_path: tw, session_id: id });
+    process.env.TZ = 'America/Los_Angeles';
+    for (let i = 10; i < 13; i++) { appendFileSync(tw, turn(i)); had.push(handoff({ cwd: cwdF, transcript_path: tw, session_id: id })); }
+  } finally { process.env.TZ = TZ0; }
+  const asks = fdoc().match(/\[tzwbigxx\]: wombat \d+/g) ?? [];
+  ok(asks.includes('[tzwbigxx]: wombat 10') && asks.includes('[tzwbigxx]: wombat 12') && asks.length === 10 && new Set(asks).size === 10,
+    `a clock moved west, the last entry's turn beyond the tail: the new turns are written (got ${asks.join(', ')})`);
+  // Neighbour: the same turns with no move west and no big turn are written as before.
+  const tn = join(dirF, 'tznorm.jsonl'), idn = 'tznormxx-1';
+  writeFileSync(tn, Array.from({ length: 10 }, (_, i) => turn(i)).join(''));
+  try {
+    process.env.TZ = 'Europe/Berlin';
+    handoff({ cwd: cwdF, transcript_path: tn, session_id: idn });
+    appendFileSync(tn, turn(10)); handoff({ cwd: cwdF, transcript_path: tn, session_id: idn });
+  } finally { process.env.TZ = TZ0; }
+  ok(/\[tznormxx\]: wombat 10/.test(fdoc()), 'with no move of the clock a new turn is written as before');
 }
 // The same in a transcript read in part, with an ask cut at 240 characters in the middle of a code reference (`api_key = process.env.API_KEY`
 // is kept whole, and cut it reads as a secret): the entry as written is not the turn as read, and every turn was listed twice (F15, fuzz 1154192254).
