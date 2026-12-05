@@ -134,6 +134,13 @@ ok(codes(store([A, B], { files: { 'handoff.md': 'no front matter here', 'journal
   ok(f.map((x) => x.code).join() === 'N08' && f[0].text === 'alpha.md resolves deadbeef, which no recorded error has: fix the id, or remove the line', `N08 (got ${JSON.stringify(f)})`);
   ok(codes(d, { errorIds: new Set(['cafecafe', 'deadbeef']) }) === '', 'known ids give none; a Set is read too');
 }
+// N03 reads descriptions by their words: two with no letter or digit have none to share
+{
+  const d = store([['alpha', '!!!', '', 'feedback'], ['beta', '???', '', 'feedback']]);
+  ok(!codes(d).includes('N03'), 'N03: two descriptions with no letter or digit are not the same description');
+  const e = store([['alpha', 'Check the build output first', '', 'feedback'], ['beta', 'Check the build output first', '', 'feedback']]);
+  ok(codes(e).includes('N03'), 'N03: two equal descriptions still are');
+}
 // N09: feedback notes that can never fire: one line with the count, names under all
 {
   const d = store([['alpha', 'Be careful always', '', 'feedback'], ['beta', 'Quarterly numbers for the second unrelated subject', '', 'feedback'], ['gamma', 'Check src/store.mjs first', '', 'feedback'], ['delta', 'Never push on red', '', 'feedback'], ['eps', 'Be polite to the user', 'applies_to: [docs/]\n', 'feedback'], ['zeta', 'Be kind in all work', 'enforce:\n  on: git push\n  has: [force]\n', 'feedback']]);

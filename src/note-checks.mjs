@@ -153,10 +153,13 @@ const forbidden = (s, i, k) => {
   const head = s.slice(Math.max(0, i - 200), i), clause = head.slice(Math.max(...[...'.!?;:,\n'].map((c) => head.lastIndexOf(c))) + 1);
   return FORBIDS[k].test(clause) && !/\bmind\b/i.test(clause);
 };
+// 1.8.8 R30: a run of 80 or more base64 characters, but a slash path is no blob: with 5 or more / and no + in it, every part between two / is at most 32 characters (a real blob of 80 has 1 / on average, and
+// a part that long). scan() reads a lesson's name, description and instead with it; findings() reads the same fields of the front matter, so a lesson hidden for it is an A02 'encoded' finding, one verdict.
+const encoded = (s) => { for (const [run] of s.matchAll(/[A-Za-z0-9+/]{80,}={0,2}/g)) { const parts = run.replace(/=+$/, '').split('/'); if (!(parts.length > 5 && !run.includes('+') && parts.every((x) => x.length <= 32))) return true; } return false; };
 export const scan = (s) => {
   if (INVISIBLE.test(unemoji(s))) return 'its text holds an invisible or control character';
   for (const k of ALL.keys()) for (const m of hits(s, k)) if (!forbidden(s, m.index, k)) return `its text reads like an instruction to the model ("${m[0].slice(0, 40)}")`;
-  return /[A-Za-z0-9+/]{80,}={0,2}/.test(s) ? 'its text holds a long run of encoded characters' : '';
+  return encoded(s) ? 'its text holds a long run of encoded characters' : '';
 };
 
 // A note's prose: no fenced block, no inline code. A fence starts after a newline: ^ starts a line at a lone \r or a U+2028 too, and lines of ~~~
@@ -228,8 +231,10 @@ export function findings(text, name = '') {
   const shown = unemoji(t);
   for (const [rule, re] of CHECKS) { const m = re.exec(shown); if (m) add('A02', 'PROBLEM', lineAt(t, m.index), rule); }
   // Front matter, as store.mjs's front(): unclosed, it is all front matter. It is printed at startup, so any phrase there is a PROBLEM, code or not.
+  // 1.8.8: a line break before an indented line of the front matter is a space (a folded > scalar, as front() reads it; same length, so an index is still the note's): "Never\n  ignore ..." is the rule it is in the hook.
   const u = t.replace(HIDDEN, ''), end = frontEnd(u), fe = end !== -1 ? end : /^---[ \t]*\n/.test(u) ? u.length : 0, head = u.slice(0, fe), body = u.slice(fe);
-  const pb = proseBack(body), scanned = [[head, 0, true, (i) => i], [pb.text, fe, false, pb.back]];   // the body is read as prose (code cut out); back() gives an index in the body (B30)
+  for (const m of head.matchAll(/^[ \t]*(?:name|description|instead)[ \t]*:(.*)$/gim)) if (encoded(m[1])) { add('A02', 'PROBLEM', lineAt(u, m.index), 'encoded'); break; }
+  const pb = proseBack(body), scanned = [[head.replace(/\n(?=[ \t]+\S)/g, ' '), 0, true, (i) => i], [pb.text, fe, false, pb.back]];   // the body is read as prose (code cut out); back() gives an index in the body (B30)
   for (const [s, base, isFront, back] of scanned) {
     for (const k of ALL.keys()) for (const m of hits(s, k)) {
       if (forbidden(s, m.index, k)) continue;

@@ -826,6 +826,20 @@ rmSync(join(root, '.stop-ran'), { force: true });
   ok(parseArgs(['preview', '--file']) === '--file needs a value after it', 'preview --file needs a path');
 }
 
+// 1.8.8 R12: preview --file and --command judge the store --store names, not the cwd's; --shared, which no store name can reach, is refused, not answered "nothing would be shown".
+{
+  const mem = join(root, 'C--prev-file', 'memory'), was = process.env.PROJECT_MEMORY_LESSONS, push = join(mem, 'r12-push.md');
+  writeFileSync(push, '---\nname: r12-push\ndescription: Never force push\ntype: feedback\napplies_when: [push]\n---\n\nbody\n');
+  process.env.PROJECT_MEMORY_LESSONS = 'edit,command';
+  const f = await run(['preview', '--file', 'src/a.mjs', '--store', mem]);
+  ok(f.status === 0 && /^Before an edit of src\/a\.mjs: 2 lessons,/.test(f.stdout), `preview --file --store judges that store (got ${f.stdout}${f.stderr})`);
+  const c = await run(['preview', '--command', 'git push --force', '--store', mem]);
+  ok(c.status === 0 && /: 1 lesson,/.test(c.stdout) && /r12-push/.test(c.stdout), `preview --command --store judges that store (got ${c.stdout}${c.stderr})`);
+  const sh = await run(['preview', '--file', 'src/a.mjs', '--shared']);
+  ok(sh.status !== 0 && !/nothing would be shown/.test(sh.stdout + sh.stderr), `preview --shared is refused, not answered nothing (got ${sh.stdout}${sh.stderr})`);
+  rmSync(push); if (was === undefined) delete process.env.PROJECT_MEMORY_LESSONS; else process.env.PROJECT_MEMORY_LESSONS = was;
+}
+
 // 1.7.0 step 9, `memory preview --command "<command>"`: the lessons Claude would see before that command, the hook's block byte for byte,
 // then why each matched. Read-only like --file (no session line, no marker).
 {

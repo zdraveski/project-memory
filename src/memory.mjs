@@ -473,7 +473,20 @@ function cwdStore() {
 // written). A process of its own: the briefing is asynchronous and this command line is not, and the one path is the hook's own.
 const PREVIEW = fileURLToPath(new URL('./briefing.mjs', import.meta.url));
 // With --file: the lessons before an edit of that file (lessons.mjs onEdit, dry), for the conversation asking or a fresh one.
-function preview(here, path, prompt, command) {
+// 1.8.8 R12: the hooks pick the store from the environment (storeOf), so --store is handed to them the way Claude Code names a project: CLAUDE_CODE_PROJECT_DIR_NAME. A store that name cannot reach
+// (--shared, or a folder outside projects/<name>/memory) cannot be previewed, and says so, in place of answering for the cwd's store.
+function previewIn(here, explicit, fn) {
+  if (!explicit) return fn({});
+  const name = basename(dirname(here)), reach = basename(here) === 'memory' && resolve(dirname(dirname(here))) === resolve(projectsRoot()) && /^[A-Za-z0-9_-]{1,64}$/.test(name) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|_shared)$/i.test(name);
+  if (!reach) return { ok: false, lines: [`preview cannot judge ${here}: it reads the store of a project, named by its folder under ${projectsRoot()}; use --store <that project's memory folder>, or no store option`] };
+  const env = { CLAUDE_CONFIG_DIR: dirname(projectsRoot()), CLAUDE_CODE_PROJECT_DIR_NAME: name }, was = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  try { return fn(env); } finally { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+}
+function preview(here, path, prompt, command, explicit = false) {
+  return previewIn(here, explicit, (env) => previewAt(here, path, prompt, command, env));
+}
+function previewAt(here, path, prompt, command, env) {
   const transcript = session && transcriptOf(session);
   if (command !== undefined) {
     if (noEdit) return { ok: false, lines: [`preview --command needs lessons.mjs, which did not load: ${noEdit}`] };
@@ -490,7 +503,7 @@ function preview(here, path, prompt, command) {
     return { ok: true, lines: [`Before an edit of ${path}: ${shown.length} lesson${shown.length === 1 ? '' : 's'}, ${say.length} characters.`, ...say.split('\n'), ...shown.map((x) => `  why: ${whyPath(x, rel)}`)] };
   }
   const payload = { hook_event_name: 'SessionStart', source: 'startup', session_id: session || 'preview', cwd: process.cwd(), ...(transcript ? { transcript_path: transcript } : {}) };
-  const r = spawnSync(process.execPath, [PREVIEW, '--print', '--dry'], { input: JSON.stringify(payload), encoding: 'utf8', timeout: 30_000, windowsHide: true });
+  const r = spawnSync(process.execPath, [PREVIEW, '--print', '--dry'], { input: JSON.stringify(payload), encoding: 'utf8', timeout: 30_000, windowsHide: true, env: { ...process.env, ...env } });
   if (r.error || r.status !== 0) return { ok: false, lines: [`the startup briefing could not be run: ${r.error ? reason(r.error) : `exit ${r.status}`}`] };
   const left = Number(/^left (\d+)$/m.exec(r.stderr)?.[1] ?? 0);
   const out = [`Startup briefing: ${r.stdout.length.toLocaleString('en-US')} of 3,500 characters; ${left} older exchange${left === 1 ? '' : 's'} left out to fit.`, ...(r.stdout ? r.stdout.replace(/\n$/, '').split('\n') : [])];
@@ -873,7 +886,7 @@ export function doctor(site = sessionStore()) {
     else if (existsSync(file)) say('note', `mistakes: ${file} is damaged (not JSON, or not version 1); the next daily build replaces it`);
     else say(true, 'mistakes: none built yet (the first build runs after a reply, once a day)'); }
   // The notes' structure and stale notes, as status shows them: a PROBLEM line is the only one that changes the exit.
-  for (const l of notesHealth(site, repoOf(site), { shared: names(memories(sharedStore())), errorIds: errorIdsOf(site) })) { lines.push(l); if (l.startsWith('PROBLEM')) bad++; }
+  for (const l of notesHealth(site, isShared(site) ? undefined : repoOf(site), { shared: names(memories(sharedStore())), errorIds: errorIdsOf(site) })) { lines.push(l); if (l.startsWith('PROBLEM')) bad++; }
   const stale = allStores().map((d) => join(d, '.lock')).filter((l) => { try { return staleLock(l); } catch { return false; } });
   if (stale.length) say(true, `locks a killed hook left, taken over at the next write: ${stale.join(', ')}`);
   // No git is a setup the README allows: everything works but the history.
@@ -1388,7 +1401,7 @@ export function main(given) {
   else if (cmd === 'promote' && file) r = promote(here, onDisk(here, file), { force: rest.includes('--force') });
   else if (cmd === 'audit') r = auditCommand(scope, rest.includes('--strict'), store, every);
   else if (cmd === 'doctor') r = doctor(here);
-  else if (cmd === 'preview') r = preview(here, opt('--file'), opt('--prompt'), opt('--command'));
+  else if (cmd === 'preview') r = preview(here, opt('--file'), opt('--prompt'), opt('--command'), rest.includes('--shared') || !!store);
   else if (cmd === 'page') r = page(every(), opt('--days') === undefined ? PAGE_DAYS : opt('--days') === 'all' ? 'all' : Math.min(Number(opt('--days')), PAGE_MAX), opt('--project'), failed);
   // The usage, after why: a misspelt command, or one with no word after it,
   // printed the usage alone.

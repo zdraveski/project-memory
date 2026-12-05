@@ -83,7 +83,7 @@ export function structure(dir, { errorIds = null, shared = [], all = false } = {
     if (!indexed.has(n.file)) add('N02', 'note', `${n.file} is in neither MEMORY.md nor ${ARCHIVE}: add a line for it, or let the next Stop do it`);
     if (frontEnd(t) === -1) add('N05', 'PROBLEM', `${n.file} has no front matter, or it is never closed: start the file with --- and end the header with ---`);
   }
-  for (const t of twins(seen.filter((s) => s.desc).map((s) => ({ ...s, w: words(s.desc), set: new Set(words(s.desc)) })))) add('N03', 'note', t);
+  for (const t of twins(seen.filter((s) => words(s.desc ?? '').length).map((s) => ({ ...s, w: words(s.desc), set: new Set(words(s.desc)) })))) add('N03', 'note', t);
   for (const s of seen) for (const l of s.links) if (!known.has(l)) add('N06', 'note', `${s.file} links to [[${l}]], which is no note: write that note, or remove the link`);
   // A shared lesson never matches a path (matchPath), only a command (matchFamily): there applies_to and path or file words cannot make a note fire.
   const ids = errorIds && new Set(errorIds), { notes: counters } = readCounters(dir), sharedDir = isShared(dir);
