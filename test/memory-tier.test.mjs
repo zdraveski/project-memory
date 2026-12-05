@@ -825,21 +825,37 @@ require('node:module').syncBuiltinESMExports();
   ok((await call(['--stop'], JSON.stringify({ transcript_path: mainT, hook_event_name: 'SubagentStop', agent_type: 'x', agent_transcript_path: join(root, 'nope') }))).status === 0, 'SubagentStop: a missing transcript and no message is a quiet exit 0');
 }
 // PreCompact's stdout becomes the compaction's instructions, so the tidy-up's report must not reach it.
+// A manual PreCompact prints the keep list (H2c): with no ask or task in the transcript it is the lead alone, and never the save's report.
+const onlyLead = (t) => t === '' || (t.startsWith('Keep the sections below') && t.trimEnd().split('\n').length === 1);
 const preCompact = (proj = 'proj-two') => call(['--stop'], JSON.stringify({ cwd: 'C:\\nowhere', transcript_path: join(root, proj, 'session.jsonl'), session_id: 'tst', hook_event_name: 'PreCompact', trigger: 'manual' }));
 note('proj-two', 'pc1');
 r = await preCompact();
-ok(r.status === 0 && r.stdout === '' && tracked().includes('proj-two/memory/pc1.md'), `PreCompact: a recovered pointer and a snapshot print nothing, and the work still happens (got ${JSON.stringify(r.stdout)})`);
+ok(r.status === 0 && onlyLead(r.stdout) && tracked().includes('proj-two/memory/pc1.md'), `PreCompact: a recovered pointer and a snapshot print nothing, and the work still happens (got ${JSON.stringify(r.stdout)})`);
 note('proj-two', 'pc2');
 writeFileSync(join(root, '.git', 'index.lock'), '');
 r = await preCompact();
-ok(r.status === 0 && r.stdout === '', `PreCompact: a busy snapshot prints nothing (got ${JSON.stringify(r.stdout)})`);
+ok(r.status === 0 && onlyLead(r.stdout), `PreCompact: a busy snapshot prints nothing (got ${JSON.stringify(r.stdout)})`);
 unlinkSync(join(root, '.git', 'index.lock'));
 rmSync(join(root, 'proj-two', 'memory', 'MEMORY.md'));
 mkdirSync(join(root, 'proj-two', 'memory', 'MEMORY.md'));
 r = await preCompact();
-ok(r.status === 0 && r.stdout === '', `PreCompact: a store that throws prints nothing (got ${JSON.stringify(r.stdout)})`);
+ok(r.status === 0 && onlyLead(r.stdout), `PreCompact: a store that throws prints nothing (got ${JSON.stringify(r.stdout)})`);
 rmSync(join(root, 'proj-two', 'memory', 'MEMORY.md'), { recursive: true });
 writeFileSync(join(root, 'proj-two', 'memory', 'MEMORY.md'), '# Index\n\n- [a](a.md) — a\n');
+// H2c: a manual PreCompact saves, then prints the keep list; an auto one prints nothing through this script (compact-gate.mjs prints its own).
+{
+  const tr = join(root, 'proj-two', 'session.jsonl');
+  const line = (type, content, extra = {}) => JSON.stringify({ type, timestamp: '2026-09-13T13:00:00Z', message: { role: type, content, ...extra } });
+  writeFileSync(tr, [line('user', 'Fix the invoice rounding bug'), line('assistant', [{ type: 'tool_use', id: 'td', name: 'TodoWrite', input: { todos: [{ content: 'fix the rounding', status: 'in_progress', activeForm: 'x' }] } }], { stop_reason: 'tool_use' })].join('\n') + '\n');
+  note('proj-two', 'pc3');
+  r = await preCompact();
+  ok(r.status === 0 && tracked().includes('proj-two/memory/pc3.md'), 'a manual PreCompact still saves and snapshots');
+  ok(/^Keep the sections below/.test(r.stdout) && r.stdout.includes('ASK: Fix the invoice rounding bug') && /OPEN TASKS:\n- fix the rounding/.test(r.stdout), `and then prints the keep list (got ${JSON.stringify(r.stdout.slice(0, 200))})`);
+  ok(!/MEMORY\.md|hot \/|snapshot/.test(r.stdout), 'and nothing of the save report');
+  r = await call(['--stop'], JSON.stringify({ cwd: 'C:\\nowhere', transcript_path: tr, session_id: 'tst', hook_event_name: 'PreCompact', trigger: 'auto' }));
+  ok(r.status === 0 && r.stdout === '', 'an auto payload through this script prints no keep list');
+  unlinkSync(tr);
+}
 await stop('proj-two');
 // A Stop killed while git runs: made by a preload whose git takes the lock like a real one and never returns.
 // The journal and handoff.md are written before the snapshot, so the kill loses nothing; the next Stop is busy, and

@@ -250,20 +250,19 @@ ${t}`;
   },
 };
 
-/** The keep list for a PreCompact payload, as the text to print: '' for a quiet or private conversation, or when there is nothing.
- *  io: { read(path) -> the transcript's tail, quiet(payload) -> boolean, git(cwd) -> { branch, files } | null }, each optional. */
-export function keepList(payload, { io = {}, now = Date.now() } = {}) {
-  void now;
-  const x = { ...real, ...io };
+// What the keep list and the compact briefing both read from a transcript: the ask (`[private]` for a private turn's), the open and
+// finished tasks, the commands run, the files edited and the helpers running. null for a quiet conversation or no transcript; a lead-only
+// result for a helper's file with no record of the helper. Every privacy rule lives here, so no reader repeats one.
+function gather(payload, x) {
   const path = payload?.transcript_path;
-  if (typeof path !== 'string' || !path || !existsSync(path)) return '';
-  if (x.quiet(payload)) return '';
+  if (typeof path !== 'string' || !path || !existsSync(path)) return null;
+  if (x.quiet(payload)) return null;
   const agent = payload.agent_id ? String(payload.agent_id) : null;
   const s = state(path, { agent });
   const tail = x.read(path, agent);
   const recs = [...records(tail, { sidechain: !!agent, types: TYPES })].filter((r) => !agent || mine(r, agent));
   // A helper's file with no record of this helper (another's, or none naming an agent): the lead only.
-  if (agent && !recs.length && !s.ask) return fit(LEAD);
+  if (agent && !recs.length && !s.ask) return { lead: true };
   // Exchanges forget took out, as open-work.mjs reads them: by conversation and minute; a list that will not read could name any.
   const me = tag(payload.session_id || basename(path, '.jsonl'));
   const { listed, shut } = forgottenIn(storeOf(payload));
@@ -295,6 +294,18 @@ export function keepList(payload, { io = {}, now = Date.now() } = {}) {
   const files = [];
   for (const t of visible.toReversed()) for (const f of t.changed.toReversed()) { const n = String(f).split(/[\\/]/).pop(); if (!files.includes(n)) files.push(n); }
 
+  return { s, ask, open, done, ran, files };
+}
+
+/** The keep list for a PreCompact payload, as the text to print: '' for a quiet or private conversation, or when there is nothing.
+ *  io: { read(path) -> the transcript's tail, quiet(payload) -> boolean, git(cwd) -> { branch, files } | null }, each optional. */
+export function keepList(payload, { io = {}, now = Date.now() } = {}) {
+  void now;
+  const x = { ...real, ...io };
+  const got = gather(payload, x);
+  if (!got) return '';
+  if (got.lead) return fit(LEAD);
+  const { s, ask, open, done, ran, files } = got;
   const g = x.git(payload.cwd);
   const sections = [
     { lines: [LEAD], fixed: true },
@@ -315,4 +326,14 @@ export function keepList(payload, { io = {}, now = Date.now() } = {}) {
     if (sections[i].lines.length > 2) sections[i].lines.pop(); else sections.splice(i, 1);
   }
   return fit(sections.flatMap((sec) => sec.lines).join('\n'));
+}
+
+/** The compact briefing's share of the same read: the ask in progress (`[private]` for a private turn's) and the open tasks, as lines;
+ *  { ask: '', open: [] } for a quiet conversation, none or a read that fails (never throws). No git, no commands: the briefing wants the two. */
+export function openAfter(payload, { io = {} } = {}) {
+  try {
+    const got = gather(payload, { ...real, ...io });
+    if (!got || got.lead) return { ask: '', open: [] };
+    return { ask: got.ask, open: got.open.slice(0, OPEN).map((t) => fit(`- ${clip(t.subject, OPEN_MAX)}`)) };
+  } catch { return { ask: '', open: [] }; }
 }

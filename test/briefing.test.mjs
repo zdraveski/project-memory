@@ -654,6 +654,46 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
     ok(shownOf(out) >= 1 && /Earlier work in this project since|memory skill/.test(out), `and the exchanges and the pointers still print (shown ${shownOf(out)})`);
   }
 
+  // H2c: the compact briefing's note by presence, its open tasks and the P2 fallback.
+  {
+    const rec = (type, content, extra = {}) => JSON.stringify({ type, timestamp: '2026-09-11T07:00:00Z', message: { role: type, content, ...extra } });
+    const ASKED = 'finish the invoice rounding fix';
+    // A turn that ended (end_turn): the transcript alone shows no cut turn, so only the note in handoff.md can be "present".
+    const finished = (name) => {
+      const tr = join(home, name);
+      writeFileSync(tr, [rec('user', ASKED),
+        rec('assistant', [{ type: 'text', text: 'planning' }, { type: 'tool_use', id: 'td', name: 'TodoWrite', input: { todos: [{ content: 'fix the rounding', status: 'in_progress', activeForm: 'x' }, { content: 'update the docs', status: 'pending', activeForm: 'y' }, { content: 'write the test', status: 'completed', activeForm: 'z' }] } }], { stop_reason: 'tool_use', usage: { input_tokens: 3, cache_read_input_tokens: 90000, cache_creation_input_tokens: 0, output_tokens: 9 } }),
+        rec('user', [{ type: 'tool_result', tool_use_id: 'td', content: 'ok' }]),
+        rec('assistant', [{ type: 'text', text: 'all done.' }], { stop_reason: 'end_turn', usage: { input_tokens: 3, cache_read_input_tokens: 91000, cache_creation_input_tokens: 0, output_tokens: 9 } })].join('\n') + '\n');
+      return tr;
+    };
+    const cut = (tag, said = 'halfway through the change') => `- **cut mid-turn** [${tag}] 2026-09-11 07:30 at 700k tokens, asked 2026-09-11 07:00: ${ASKED}\n  **last said:** ${said}\n  **still running (each output file holds its result; a rerun repeats the work):** none\n  **edited this turn:** billing.mjs`;
+    const p = project(); lessons(2);
+    handoff(p, [...entries(2, 'aaaaaaaa'), cut('aaaaaaaa'), cut('zzzzzzzz', 'ANOTHER-SESSIONS-WORDS')]);
+    const tr = finished('h2c1.jsonl');
+    const out = await briefing({ cwd: p.cwd, session_id: 'aaaaaaaa-1', source: 'compact', transcript_path: tr });
+    ok(out.includes('- **cut mid-turn** [aaaaaaaa]') && out.includes('halfway through the change') && !out.includes('ANOTHER-SESSIONS-WORDS'), `the compact briefing prints this session's in-flight note on a second compaction, not another's (got ${JSON.stringify(out.slice(0, 300))})`);
+    ok(/Open tasks:\n- fix the rounding\n- update the docs/.test(out) && !out.includes('write the test'), 'then the open tasks, not the finished one');
+    ok(!out.includes('The request in progress:'), 'the ask is not printed again when a note holds it');
+    ok(out.indexOf('Open tasks:') < out.indexOf('- **cut mid-turn**') && out.indexOf('- **cut mid-turn**') < out.indexOf('**asked**'), 'order: open tasks, the note, the exchanges');
+    // A 1.8.8-written note reads the same; a 3,000-character one keeps its first 1,400, the open tasks and an exchange of its own.
+    const long = cut('aaaaaaaa', 'W'.repeat(2600));
+    handoff(p, [...entries(2, 'aaaaaaaa'), long]);
+    const big = await briefing({ cwd: p.cwd, session_id: 'aaaaaaaa-1', source: 'compact', transcript_path: tr });
+    const at = big.indexOf('- **cut mid-turn**');
+    ok(at !== -1 && big.slice(at).startsWith(long.slice(0, 1000)), 'a 3,000-character note keeps its first characters');
+    ok(big.includes('Open tasks:') && shownOf(big) >= 1 && big.length <= 3500, `and the open tasks and an own exchange, within 3,500 (len ${big.length}, shown ${shownOf(big)})`);
+    // P2 fallback: no note for this session (PreCompact never ran): the ask and the open tasks come from the transcript.
+    handoff(p, entries(1, 'aaaaaaaa'));
+    const fb = await briefing({ cwd: p.cwd, session_id: 'aaaaaaaa-1', source: 'compact', transcript_path: tr });
+    ok(fb.includes(`The request in progress: ${ASKED}`) && /Open tasks:\n- fix the rounding/.test(fb), `no note: the ask and open tasks from the transcript (got ${JSON.stringify(fb.slice(0, 300))})`);
+    // A private conversation prints no ask and no task.
+    const q = join(home, 'h2c-private.jsonl');
+    writeFileSync(q, [rec('user', '<private-session> secret plan'), rec('assistant', [{ type: 'tool_use', id: 'td', name: 'TodoWrite', input: { todos: [{ content: 'hidden task', status: 'pending', activeForm: 'x' }] } }], { stop_reason: 'end_turn' })].join('\n') + '\n');
+    const hid = await briefing({ cwd: p.cwd, session_id: 'aaaaaaaa-1', source: 'compact', transcript_path: q });
+    ok(!hid.includes('hidden task') && !hid.includes('secret plan'), 'a private conversation: no open task and no ask');
+  }
+
   // The shared index: its head names the full path, and when the limit bites its tail goes, lines in order, no gap.
   {
     const p = project(); handoff(p, entries(5)); journal(p);
