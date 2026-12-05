@@ -169,6 +169,15 @@ for (const [c, tool] of [['powershell -exec bypass -Command "git push --force"',
   ['timeout 60 git push --force', 'Bash'], ['nice git push --force', 'Bash'], ['xargs git push --force', 'Bash'], ['powershell "git push --force"', 'Bash'], ['powershell git push --force', 'Bash'],
   ['cmd /s /c "git push --force"', 'Bash'], ['cmd /d /c git push --force', 'Bash']]) ok(hits(rule, c, tool).hit && familyOf(c, tool).join() === 'push,destroy', `R9-R23: ${c} is a forced push (got ${JSON.stringify(hits(rule, c, tool))} ${familyOf(c, tool)})`);
 
+const forced = { on: 'push', has: ['--force', '-f'], unless: [] };
+// B1: PowerShell joins the words after -Command with blanks, quotes dropped; one word is the command as it is. Wrapping a word
+// that held a blank in more quotes put the `;` inside a string, and the push after it was lost.
+for (const c of [`pwsh -c 'git commit -m "a b"; git push -f'`, `powershell -Command 'git commit -m "fix bug"; git push --force'`, 'pwsh -c "Get-Item \\"a b\\"; git push -f"', `pwsh -NoProfile -c 'Write-Host "hi there"; git push -f'`]) {
+  for (const tool of ['Bash', 'PowerShell']) ok(hits(forced, c, tool).hit && familyOf(c, tool).join() === 'push,destroy', `B1: ${tool}: ${c} is a forced push (got ${familyOf(c, tool)})`);
+}
+ok(show(commandsIn('pwsh -c Write-Output "a b"; echo x', 'Bash')) === 'pwsh -c Write-Output a b | write-output a b | echo x', 'B1: several words after -c are joined with blanks, quotes dropped, as PowerShell does');
+ok(show(commandsIn('pwsh -c git commit -m "x; git push -f"', 'Bash')).endsWith('git commit -m x | git push -f'), 'B1: a ; in a word of several is a command break, as PowerShell reads the joined line');
+
 // F22: PowerShell's aliases of Remove-Item with -Recurse are destroy.
 for (const c of ['rm -Recurse -Force build', 'Remove-Item -Recurse -Force build', 'del -Recurse -Force build', 'ri -Recurse build', 'rd -Recurse -Force build', 'rmdir -Recurse build', 'erase -Recurse build']) {
   ok(familyOf(c, 'PowerShell').includes('destroy'), `F22: ${c} is destroy`);

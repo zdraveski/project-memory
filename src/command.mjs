@@ -76,14 +76,15 @@ const PATH_WORD = /^(?:[A-Za-z]:|[\\/]|\.{1,2}[\\/]|~)[^]*[\\/][^\s\\/]+$/;
 // own leading options (`powershell -ExecutionPolicy Bypass -Command "..."`), else ''. The walk stops at the script (the first bare word)
 // or -File: what follows is the script's, so `bash deploy.sh -c "prod eu"` has no command. A valued option's next word is its value.
 // PowerShell takes any unique prefix of a parameter name: -exec and -WorkingDir take a value, -NonI takes none (-NonInteractive has a c in it),
-// and the rest of a group with a c (-c, -Com, -Command, -cwa) is -Command. PowerShell reads every word after -Command as the command, so they are joined.
+// and the rest of a group with a c (-c, -Com, -Command, -cwa) is -Command. PowerShell reads every word after -Command as the command,
+// joined with blanks and their quotes gone (`pwsh -c Write-Output "a b"` writes a and b), so one word is the command as it is (B1).
 // Windows PowerShell (powershell) runs a bare first word as its command too; pwsh runs it as a file.
 const SHELL_VALUED = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file', '-ep', '-wd', '-w', '-of', '-if', '-version', '-v']);
 const PS_VALUED = ['executionpolicy', 'workingdirectory', 'windowstyle', 'outputformat', 'inputformat', 'configurationname', 'psconsolefile', 'custompipename', 'settingsfile', 'executiontimeout'];
 const NO_VALUE = ['noninteractive', 'noprofile', 'nologo', 'noexit', 'mta', 'sta']; // PowerShell switches with no value, in full or as a prefix (-NonI)
 const prefix = (names, t, min) => t.length > min && names.some((n) => n.startsWith(t.slice(1).toLowerCase()));
 const shellCmd = (args, shell = '') => {
-  const ps = /pwsh|powershell/i.test(shell), joined = (rest) => (ps ? rest.map((w) => (/\s/.test(w) ? `"${w}"` : w)).join(' ') : rest[0] ?? '');
+  const ps = /pwsh|powershell/i.test(shell), joined = (rest) => (ps ? rest.join(' ') : rest[0] ?? '');
   let j = 0;
   for (; j < args.length && /^[-+]/.test(args[j]); j++) {
     const t = args[j], valued = SHELL_VALUED.has(t) || SHELL_VALUED.has(t.toLowerCase()) || (ps && prefix(PS_VALUED, t, 2) && !/^-com/i.test(t));
