@@ -1,10 +1,13 @@
 // Self-check for rulings.mjs (1.9.0 step H3a): the ruling detector over fixture turns, the store, and the Stop capture.
 // Expected values are worked by hand from the fixtures. Run: node test/rulings.test.mjs
 import assert from 'node:assert';
-import { tempHome } from './harness.mjs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { tempHome, tool, storeFor } from './harness.mjs';
 
-tempHome('rulings Дом  x-');
-const { rulingsOf, VERSION } = await import('../src/rulings.mjs');
+const { home, env } = tempHome('rulings Дом  x-');
+const { rulingsOf, readRulings, writeRulings, VERSION } = await import('../src/rulings.mjs');
 const { turns } = await import('../src/transcript.mjs');
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -102,5 +105,77 @@ ok(VERSION === 1, 'the detector has a version of its own');
   const tok = 'ghp_' + 'a'.repeat(36);
   const [c] = rulingsOf(T(user('x'), asst(`Use the token ${tok} or the default?`), user('yes'), asst('ok')));
   ok(c && !c.question.includes(tok), `a secret in the question is redacted (got ${c?.question})`);
+}
+
+// The store: rulings.md, a note with `tier: hot` front matter, one card a ruling (ADR 0007), under the store lock.
+const store = join(home, 'store-a');
+mkdirSync(join(store, 'journal'), { recursive: true });
+const card = (over = {}) => ({ key: 'k1', question: 'Which one, A or B?', answer: 'B', at: '2026-12-05 11:50', source: 'user-said', status: 'active', ...over });
+{
+  eq(readRulings(store), [], 'no rulings.md: no cards, no throw');
+  eq(writeRulings(store, { add: [card()] }), 1, 'a card is written');
+  const text = readFileSync(join(store, 'rulings.md'), 'utf8');
+  ok(/^---\r?\n[\s\S]*?\btier: hot\b[\s\S]*?---/.test(text), 'rulings.md is a note with tier: hot front matter');
+  const [c] = readRulings(store);
+  ok(/^R-\d{8}-[0-9a-f]{4}$/.test(c.id), `the id is R-<yyyymmdd>-<4 hex> (got ${c.id})`);
+  eq({ ...c, id: undefined }, { ...card(), id: undefined }, 'it reads back with its question, answer, time, key, source and status');
+  ok(text.includes(`> Which one, A or B?`) && text.includes('> B') && text.includes(c.id), 'the words are in the file as written');
+  eq(writeRulings(store, { add: [card()] }), 0, 'the same card again adds nothing (the Stop reads the same turns every time)');
+  eq(readRulings(store).length, 1, 'still one card');
+  eq(writeRulings(store, { add: [card({ key: 'k2', question: 'Q1\n\nQ2 with a blank line above?', answer: 'yes' })] }), 1, 'a second exchange is a second card');
+  const two = readRulings(store);
+  eq([two.length, two[1].question, two[0].id !== two[1].id], [2, 'Q1\n\nQ2 with a blank line above?', true], 'a question of two paragraphs reads back whole, with an id of its own');
+  // A card whose exchange was forgotten is not brought back by a Stop that reads the turn again.
+  writeFileSync(join(store, 'journal', '.forgotten'), 'k3\n');
+  eq(writeRulings(store, { add: [card({ key: 'k3' })] }), 0, 'a forgotten exchange gets no card');
+  // The words are redacted before they are stored.
+  const tok = 'ghp_' + 'a'.repeat(36);
+  writeRulings(store, { add: [card({ key: 'k4', question: `Use ${tok}?`, answer: `yes ${tok}` })] });
+  ok(!readFileSync(join(store, 'rulings.md'), 'utf8').includes(tok), 'a secret never reaches rulings.md');
+}
+
+// A CRLF rulings.md (saved by an editor on Windows) reads back the same cards, and a write keeps its line ends.
+{
+  const before = readRulings(store);
+  const file = join(store, 'rulings.md');
+  writeFileSync(file, readFileSync(file, 'utf8').replace(/\r?\n/g, '\r\n'));
+  eq(readRulings(store), before, 'a CRLF rulings.md reads back the same cards');
+  eq(writeRulings(store, { add: [card({ key: 'k5', answer: 'A' })] }), 1, 'a card is added to it');
+  const after = readFileSync(file, 'utf8');
+  ok(!/[^\r]\n/.test(after), 'and the file is CRLF all through, not mixed');
+  eq(readRulings(store).map((c) => c.key), [...before.map((c) => c.key), 'k5'], 'the old cards and the new one read back');
+}
+
+// The Stop: memory-tier.mjs --stop reads the turns it already has and writes the cards. Never in a private or quiet conversation.
+const cwd = 'C:\\rulings-selftest';
+const dir = storeFor(home, cwd);
+mkdirSync(dir, { recursive: true });
+const transcript = join(dir, 'transcript.jsonl');
+const stop = (extra = {}) => execFileSync(process.execPath, [tool('src/memory-tier.mjs'), '--stop'], { input: JSON.stringify({ cwd, transcript_path: transcript, session_id: 'sess-1', hook_event_name: 'Stop', ...extra }), env });
+const log = (...lines) => writeFileSync(transcript, lines.join('\n') + '\n');
+const rulingsAt = () => (existsSync(join(dir, 'rulings.md')) ? readRulings(dir) : []);
+{
+  log(user('set up the database'), asst('Which one, A or B?'), user('B'), asst('Done.'));
+  stop();
+  eq(rulingsAt().map((c) => [c.question, c.answer, c.source]), [['Which one, A or B?', 'B', 'user-said']], 'a Stop writes the card of the exchange it saved');
+  stop();
+  eq(rulingsAt().length, 1, 'a second Stop on the same turns writes none again');
+  // No capture backwards: a ruling more than two turns back in the tail is not one this Stop captures.
+  log(user('x'), asst('Which one, A or B?'), user('A'), asst('ok'), user('next'), asst('ok'), user('next again'), asst('ok'), user('and again'), asst('ok'));
+  stop();
+  eq(rulingsAt().length, 1, 'an old ruling in the tail, found at no Stop of its own, is not captured later');
+  // Private: the prompt, and the whole conversation.
+  log(user('x'), asst('Which one, A or B?'), user('<private>C</private>'), asst('ok'));
+  stop({ session_id: 'sess-2' });
+  eq(rulingsAt().length, 1, 'a <private> answer at the Stop: no card');
+  writeFileSync(join(dir, '.private-sessions'), 'sess-3\n');
+  log(user('x'), asst('Which one, A or B?'), user('C'), asst('ok'));
+  stop({ session_id: 'sess-3' });
+  eq(rulingsAt().length, 1, 'a quiet conversation (.private-sessions): no card');
+  const pick = (id, q, a) => [asst('', {}).replace(/"content":\[[^\]]*\]/, `"content":[${JSON.stringify({ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions: [{ question: q }] } })}]`), rec({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'answered' }] }, toolUseResult: { answers: { [q]: a } } })];
+  log(user('pick a color'), ...pick('p1', 'Which color?', 'Blue'), asst('Blue it is.'));
+  stop({ session_id: 'sess-4' });
+  eq(rulingsAt().map((c) => c.answer), ['B', 'Blue'], 'an AskUserQuestion pick at the Stop: a card');
+  ok(/rulings\.md/.test(readFileSync(join(dir, 'MEMORY.md'), 'utf8')), 'rulings.md has its index line');
 }
 console.log(`rulings.test.mjs: ${checks} checks passed`);
