@@ -2,7 +2,10 @@
 // session the last start should pick up, with `missing` naming what could not be read. Seam: openWork with io fakes (the handoff
 // entries, the transcript list and reads, the privacy list). Run: node open-work.test.mjs
 import assert from 'node:assert';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { openWork } from '../src/open-work.mjs';
+import { tempDir } from './harness.mjs';
 
 let n = 0;
 const ok = (cond, msg) => { assert(cond, msg); n++; };
@@ -148,8 +151,7 @@ const solid = (s) => [entry(s, '2026-12-01 10:00'), entry(s, '2026-12-01 10:05')
 }
 
 // ---- Fix round 1 ----
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+
 import { tmpdir } from 'node:os';
 const minuteOf = (r) => r.timestamp.slice(0, 16).replace('T', ' ');
 const helper = (d) => call('Agent', { description: d, prompt: 'p' });
@@ -350,6 +352,80 @@ const pad = () => bash('cat big', 'x'.repeat(700_000));
   shows(onDisk('beside-ctl', recs), 'a plain prompt beside it');
   ok(onDisk('beside-forgot', recs, [minuteOf(z)]).length === 1, 'the turn a prompt beside a 70 KB result opened, forgotten, adds nothing');
   shows(onDisk('beside-other', recs, [minuteOf(recs[2])]), 'the turn before it forgotten');
+}
+
+// ---- H1b: .left and .ci ----
+const A = 'a'.repeat(40), B = 'b'.repeat(40);
+const solid1 = world({ s1: [user('go'), say('done')] }, solid('s1'));
+const at = (io, o = {}) => run({ ...solid1, ...io }, o);
+
+// 11. .ci: a failure 10 minutes old shows, 25 hours old does not, a success does not (acceptance 4).
+{
+  const ci = (conclusion, ago) => ({ checked: NOW - 60000, branch: 'main', conclusion, name: 'test', url: 'https://github.com/o/r/actions/runs/9', sha: B, at: NOW - ago });
+  const head = () => ({ sha: B, branch: 'main' });
+  const red = at({ head, left: () => null, ci: () => ci('failure', 10 * 60000) }).lines.filter((l) => /^CI /.test(l));
+  ok(red.length === 1 && /^CI red on main: test \(as of \d\d:\d\d\) https:\/\/github\.com\/o\/r\/actions\/runs\/9$/.test(red[0]), `a failure 10 minutes old shows (got ${JSON.stringify(red)})`);
+  ok(!at({ head, left: () => null, ci: () => ci('failure', 25 * 3600000) }).lines.some((l) => /^CI /.test(l)), 'a failure 25 hours old does not show');
+  ok(!at({ head, left: () => null, ci: () => ci('success', 10 * 60000) }).lines.some((l) => /^CI /.test(l)), 'a success does not show');
+  ok(!at({ head: () => ({ sha: B, branch: 'other' }), left: () => null, ci: () => ci('failure', 10 * 60000) }).lines.some((l) => /^CI /.test(l)), 'a run on another branch than the current one does not show');
+}
+
+// 12. Since you left: an older sha and a log of 4 commits gives the count and 3 subjects (acceptance 5); the log starts at the old sha.
+{
+  const asked = [];
+  const r = at({ head: () => ({ sha: B, branch: 'main' }), left: () => ({ sha: A, branch: 'main', at: NOW - 3600000 }), ci: () => null, log: (cwd, from) => { asked.push([cwd, from]); return ['fix four', 'fix three', 'fix two', 'fix one']; } });
+  const i = r.lines.indexOf('4 commits since you left:');
+  ok(i !== -1 && r.lines.slice(i + 1, i + 4).join('|') === '- fix four|- fix three|- fix two' && !r.lines.some((l) => /fix one/.test(l)), `count and 3 subjects (got ${JSON.stringify(r.lines)})`);
+  ok(asked.length === 1 && asked[0][0] === '/proj' && asked[0][1] === A, 'one log, from the old sha, in the cwd');
+  const one = at({ head: () => ({ sha: B, branch: 'main' }), left: () => ({ sha: A, branch: 'main', at: 1 }), ci: () => null, log: () => ['only'] }).lines;
+  ok(one.includes('1 commit since you left:') && one.includes('- only'), 'one commit is singular');
+  ok(!at({ head: () => ({ sha: B, branch: 'main' }), left: () => ({ sha: A, branch: 'main', at: 1 }), ci: () => null, log: () => { throw new Error('git: timeout'); } }).lines.some((l) => /since you left/.test(l)), 'a log that fails gives no line, no throw');
+}
+
+// 13. HEAD equal to .left: no git and no gh process starts (acceptance 6), counted through io.
+{
+  let procs = 0;
+  const r = at({ head: () => ({ sha: A, branch: 'main' }), left: () => ({ sha: A, branch: 'main', at: 1 }), ci: () => null, log: () => { procs++; return []; }, run: () => { procs++; return ''; } });
+  ok(procs === 0 && !r.lines.some((l) => /since you left/i.test(l)), 'HEAD equals .left: nothing started, no Since line');
+  // The counter counts: the same io with HEAD one commit on starts exactly one process (the log), and never gh.
+  const gh = [];
+  at({ head: () => ({ sha: B, branch: 'main' }), left: () => ({ sha: A, branch: 'main', at: 1 }), ci: () => null, log: () => { procs++; return ['x']; }, run: (file) => { gh.push(file); return ''; } });
+  ok(procs === 1 && gh.length === 0, `HEAD moved: one log, no gh (log ${procs}, gh ${gh.length})`);
+}
+
+// 14. The branch changed: the line names the old one, with or without new commits.
+{
+  const base = { ci: () => null, left: () => ({ sha: A, branch: 'feat', at: 1 }) };
+  const r = at({ ...base, head: () => ({ sha: B, branch: 'main' }), log: () => ['c1', 'c2'] }).lines;
+  ok(r.includes('Since you left: branch changed from feat') && r.includes('2 commits since you left:'), `new commits and a new branch (got ${JSON.stringify(r)})`);
+  let procs = 0;
+  const same = at({ ...base, head: () => ({ sha: A, branch: 'main' }), log: () => { procs++; return []; } }).lines;
+  ok(same.includes('Since you left: branch changed from feat') && procs === 0, 'same sha, other branch: the line, still no process');
+  ok(!at({ ...base, head: () => ({ sha: A, branch: 'feat' }) }).lines.some((l) => /branch changed/.test(l)), 'same branch: no such line');
+}
+
+// 15. gh absent: one "Not checked: CI (gh not found)" line, and the same in missing.
+{
+  const r = at({ head: () => ({ sha: B, branch: 'main' }), left: () => null, ci: () => ({ checked: NOW - 1000, why: 'gh not found' }) });
+  ok(r.lines.filter((l) => l === 'Not checked: CI (gh not found)').length === 1 && r.missing.includes('CI (gh not found)'), `one Missing line (got ${JSON.stringify(r)})`);
+}
+
+// 16. First start after the upgrade: no .left and no .ci in the real store, so no Since line and no Missing line for them.
+{
+  const store = tempDir('ow-up-');
+  const r = openWork({ store, cwd: '/proj', now: NOW, io: { ...solid1, head: () => ({ sha: B, branch: 'main' }) } });
+  ok(r.lines.length >= 1 && !r.lines.some((l) => /ince you left|Not checked|^CI /.test(l)) && r.missing.length === 0, `no .left, no .ci: only the old lines (got ${JSON.stringify(r)})`);
+  // The same store with the records in it, through the real readers: the lines come (so the absence above was the missing files).
+  writeFileSync(join(store, '.left'), JSON.stringify({ sha: A, branch: 'feat', at: 1 }) + '\n');
+  writeFileSync(join(store, '.ci'), JSON.stringify({ checked: NOW, branch: 'main', conclusion: 'cancelled', name: 'test', url: 'https://github.com/o/r/actions/runs/9', sha: B, at: NOW - 60000 }) + '\n');
+  const full = openWork({ store, cwd: '/proj', now: NOW, io: { ...solid1, head: () => ({ sha: B, branch: 'main' }), log: () => ['one'] } }).lines;
+  ok(full.some((l) => /^CI red on main: test/.test(l)) && full.includes('Since you left: branch changed from feat') && full.includes('1 commit since you left:'), `with .left and .ci present the real readers give the lines (got ${JSON.stringify(full)})`);
+  // Red is any conclusion that is not green: cancelled counts, a run still going or skipped does not.
+  const reds = (c) => at({ head: () => ({ sha: B, branch: 'main' }), left: () => null, ci: () => ({ checked: NOW, branch: 'main', conclusion: c, name: 't', url: '', sha: B, at: NOW - 60000 }) }).lines.some((l) => /^CI red/.test(l));
+  ok(['failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure'].every(reds) && !['success', 'skipped', 'neutral', ''].some(reds), 'every conclusion but success, skipped, neutral and none is red');
+  // skip: the session that is starting is never the one read.
+  const w = world({ s1: [user('go'), say('x')], s0: [user('old'), say('older')] }, [...solid('s0'), ...solid('s1')]);
+  ok(/\[s0\]/.test(openWork({ store, cwd: '/proj', now: NOW, io: { ...w, head: () => null }, skip: ['s1'] }).lines[0]), 'skip keeps the starting session out');
 }
 
 console.log(`open-work.test.mjs: ${n} checks passed`);

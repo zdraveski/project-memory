@@ -1137,6 +1137,35 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   const wide = put([u('ask'), a([use('t3', 'Bash', { command: 'cat f' })], 'tool_use'), u([res('t3', 'y'.repeat(200000)), { type: 'text', text: '<private> beside' }]), a('end')]);
   const slim = turnBefore(f, Buffer.byteLength(wide.at(-1)) + 1);
   ok(slim?.includes('<private> beside') && !slim.includes('yyyy') && slim.length < 2000, `words beside a 200 KB result kept, its output cut (got ${slim?.length} bytes)`);
+  const cutAt = (lines) => Buffer.byteLength(lines.at(-1)) + 1;
+  // Typed words among a record's results are kept wherever they sit (before, between or after the results), whichever key order the
+  // results are written in: the real one has "tool_use_id" first (A), others have it last (B). Text inside a result is not told from them.
+  const shapeA = (id) => `{"tool_use_id":"${id}","type":"tool_result","content":[{"type":"text","text":"AGENTMARK ${'w'.repeat(5000)}"}]}`;
+  const shapeB = (id) => `{"type":"tool_result","content":[{"type":"text","text":"AGENTMARK ${'w'.repeat(5000)}"}],"is_error":false,"tool_use_id":"${id}"}`;
+  const typedAt = (blocks) => `{"type":"user","uuid":"n${++seq}","timestamp":"${stamp()}","message":{"role":"user","content":[${blocks.join(',')}]}}`;
+  const TYPED = '{"type":"text","text":"<private> MIDTEXT"}';
+  for (const [name, shape] of [['A', shapeA], ['B', shapeB]]) {
+    for (const [where, blocks] of [['between two results', [shape('t1'), TYPED, shape('t2')]], ['after the results', [shape('t1'), shape('t2'), TYPED]], ['before the results', [TYPED, shape('t1'), shape('t2')]]]) {
+      const lines = [JSON.stringify(u('ask')), JSON.stringify(a([use('t1', 'Agent', { prompt: 'p' }), use('t2', 'Agent', { prompt: 'q' })], 'tool_use')), typedAt(blocks), JSON.stringify(a('end'))];
+      writeFileSync(f, lines.join('\n') + '\n');
+      const got = turnBefore(f, cutAt(lines));
+      ok(got?.includes('<private> MIDTEXT') && !got.includes('AGENTMARK'), `shape ${name}: typed words ${where} are kept, the tools' text is not (got ${got?.length} chars)`);
+    }
+  }
+  // H1a leftover 2: of a failure's output walk() reads the last 300 characters; the end of it is what is kept.
+  const fail = put([u('ask'), a([use('t5', 'Bash', { command: 'make' })], 'tool_use'), u([res('t5', `${'S'.repeat(30000)}END-OF-FAILURE`, true), { type: 'text', text: 'typed beside' }]), a('end')]);
+  const failed = turnBefore(f, cutAt(fail));
+  ok(failed?.includes('END-OF-FAILURE') && failed.length < 25000, `the end of a failure is kept, not its start (got ${failed?.length} chars)`);
+  // A failure over 20000 characters that starts with a refusal stays a refusal: its first 512 characters are kept with its last 20000.
+  const refuse = put([u('ask'), a([use('t6', 'Bash', { command: 'make' })], 'tool_use'), u([res('t6', `The user doesn't want to proceed with this tool use. ${'R'.repeat(30000)}END-R`, true), { type: 'text', text: 'typed beside' }]), a('end')]);
+  const refused6 = turnBefore(f, cutAt(refuse)), c6 = refused6 && JSON.parse(refused6.split(String.fromCharCode(10)).find((x) => x.includes('t6') && x.includes('tool_result'))).message.content[0].content;
+  ok(c6?.startsWith("The user doesn't want to proceed") && c6.endsWith('END-R') && c6.length < 21000, `a long failure that starts with a refusal keeps its start and its end (got ${c6?.length})`);
+  // H1a leftover 3: an answered question's output is cut when toolUseResult.answers holds what walk() reads; without answers it stays.
+  const asked = (answers) => put([u('ask'), a([use('qa', 'AskUserQuestion', { questions: [{ question: 'Pick one?' }] })], 'tool_use'), { ...u([res('qa', `ANSWERED Pick one? ${'ECHO '.repeat(200)}`)]), ...(answers && { toolUseResult: { answers: { 'Pick one?': 'Option B' } } }) }, a('end')]);
+  const withA = asked(true), kept = turnBefore(f, cutAt(withA));
+  ok(kept?.includes('Option B') && !kept.includes('ECHO'), `an answered question keeps its picks and not its echoed output (got ${kept?.length} chars)`);
+  const noA = asked(false), whole = turnBefore(f, cutAt(noA));
+  ok(whole?.includes('ECHO ECHO'), 'without answers the result is kept whole');
 }
 
 // turnBefore, on random transcripts: read behind what it gives, every record of the tail is as private as the whole file reads it,

@@ -8,10 +8,10 @@
 // As the Stop hook (and before a manual /compact) it runs with `--stop`, the
 // payload on stdin, and tiers that session's own store (a Stop hands that to a `--tidy` process of its own); a manual run walks them all.
 
-import { mkdirSync, readFileSync, writeFileSync, writeSync, unlinkSync, readdirSync, existsSync, statSync, realpathSync, openSync, readSync, closeSync } from 'node:fs';
-import { join, dirname, basename } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync, writeSync, unlinkSync, readdirSync, existsSync, statSync, realpathSync, openSync, readSync, closeSync, renameSync } from 'node:fs';
+import { join, dirname, basename, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import * as T from './timing.mjs';
 import { isOff } from './privacy.mjs';
 import { snapshot, owed, GIT_TIMEOUT, BATCH } from './snapshot.mjs';
@@ -44,6 +44,96 @@ const ORPHAN_GRACE = 2 * 60000;
 const RULE_SHARE = 0.5;
 const LINES = 200;   // of MEMORY.md, all Claude Code loads at a session's start
 const DAY = 86400000;
+
+// --- H1b: `.left` and `.ci`, the run records the Open block reads (open-work.mjs). Each is one JSON line, overwritten whole by rename
+// (last writer wins). They hold shas, branch names, workflow names, URLs and times, never conversation text.
+const SHA = /^[0-9a-f]{40,64}$/;
+// A .git file is small: one over 1 MB (a packed-refs of a huge repository, a planted file) reads as missing, never slurped into a Stop.
+const GIT_FILE_MAX = 1 << 20;
+const gitText = (p) => { try { if (statSync(p).size > GIT_FILE_MAX) return null; return readFileSync(p, 'utf8').replace(/^﻿/, ''); } catch { return null; } };
+// The repository `cwd` is in, from `.git` files alone: `dir` holds this checkout's own HEAD (a worktree's `.git` is a file that names it),
+// `common` the refs and config every worktree shares (its `commondir`). Not through store.mjs's worktreeMain, which names the main
+// repository only and is not exported; the read here costs a name and a sha, so no .git file is trusted for more.
+function gitOf(cwd) {
+  try {
+    if (typeof cwd !== 'string' || !isAbsolute(cwd)) return null;
+    for (let d = resolve(cwd); ; d = dirname(d)) {
+      let st = null; try { st = statSync(join(d, '.git')); } catch {}
+      if (st?.isDirectory()) return { dir: join(d, '.git'), common: join(d, '.git') };
+      if (st?.isFile()) {
+        const m = /^gitdir:\s*(.+?)\s*$/m.exec(gitText(join(d, '.git')) ?? '');
+        if (!m) return null;
+        const dir = resolve(d, m[1]), c = (gitText(join(dir, 'commondir')) ?? '').trim();
+        return { dir, common: c ? resolve(dir, c) : dir };
+      }
+      if (dirname(d) === d) return null;
+    }
+  } catch { return null; }
+}
+// { sha, branch } of HEAD (branch '' when detached), or null: no repository, an unborn branch, a file that does not read. The packed refs
+// are read only when the loose ref is not there.
+function headIn(g) {
+  try {
+    const head = g && gitText(join(g.dir, 'HEAD'));
+    if (!head) return null;
+    const ref = /^ref:\s*refs\/heads\/(\S+)\s*$/m.exec(head);
+    if (!ref) { const sha = head.trim(); return SHA.test(sha) ? { sha, branch: '' } : null; }
+    const branch = ref[1];
+    if (branch.split('/').includes('..')) return null;
+    let sha = (gitText(join(g.common, 'refs', 'heads', ...branch.split('/'))) ?? '').trim();
+    if (!SHA.test(sha)) sha = (gitText(join(g.common, 'packed-refs')) ?? '').split(/\r?\n/).map((l) => l.split(' ')).find((p) => p[1] === `refs/heads/${branch}`)?.[0];
+    return SHA.test(sha ?? '') ? { sha, branch } : null;
+  } catch { return null; }
+}
+export const headOf = (cwd) => headIn(gitOf(cwd));
+// What a Stop needs of the checkout, read once: HEAD, and whether a remote on github.com is set (the only place `gh run list` is asked).
+export function lookAt(cwd) {
+  const g = gitOf(cwd), head = headIn(g);
+  const config = head?.branch ? gitText(join(g.common, 'config')) ?? '' : '';
+  const github = /^\s*\[remote\s+"/m.test(config) && /^\s*url\s*=\s*\S*github\.com[:/]/im.test(config);
+  return { head, github };
+}
+// One line, written beside its target and renamed over it (the temp name is the sweeper's, store.mjs: `<name>.tmp<pid>`). Any failure
+// leaves the old record. True when the record is in place.
+function putRecord(store, name, rec) {
+  const to = join(store, name), tmp = `${to}.tmp${process.pid}`;
+  try { writeFileSync(tmp, `${JSON.stringify(rec)}\n`, { mode: 0o600 }); renameSync(tmp, to); return true; } catch { try { unlinkSync(tmp); } catch {} return false; }
+}
+const recordOf = (store, name) => { try { const r = JSON.parse(gitText(join(store, name))); return r && typeof r === 'object' ? r : null; } catch { return null; } };
+// At each Stop: where the repository stood as the session ended, for the next start's "Since you left". `look`: lookAt(cwd), when the
+// caller has it already.
+export function recordLeft(store, cwd, { now = Date.now(), look = lookAt(cwd) } = {}) {
+  const h = look.head;
+  if (h) putRecord(store, '.left', { sha: h.sha, branch: h.branch, at: now });
+}
+const CI_EVERY = 10 * 60000, CI_TIMEOUT = 3000;
+// Whether refreshCi would ask gh: a branch, a github.com remote, and the last check over ten minutes ago.
+export function ciDue(store, cwd, now = Date.now(), look = lookAt(cwd)) {
+  if (!look.head?.branch || !look.github) return false;
+  const last = recordOf(store, '.ci')?.checked;
+  return !(Number.isFinite(last) && now - last < CI_EVERY && now >= last);
+}
+// The attempt, written before the child that makes it is started: `.ci` keeps what it held and takes the time, so the ten minutes count
+// from the attempt and a store that cannot be written is never asked again at every Stop. True when it is in place.
+export function touchCi(store, now = Date.now()) {
+  return putRecord(store, '.ci', { ...recordOf(store, '.ci'), checked: now });
+}
+// The newest run on the current branch, from one `gh run list`. gh missing or failing is recorded in words (`why`), so the Open block
+// can say what it did not check and the next ten minutes do not ask again. `io.run(file, args, opts)` gives stdout or throws. `force`:
+// the Stop that started this process has just touched `.ci` and found the check due.
+export function refreshCi(store, cwd, { io = {}, now = Date.now(), force = false, look = lookAt(cwd) } = {}) {
+  try {
+    if (!look.head?.branch || !look.github || !(force || ciDue(store, cwd, now, look))) return;
+    const { branch } = look.head, run = io.run ?? execFileSync;
+    let rec;
+    try {
+      const out = run('gh', ['run', 'list', `--branch=${branch}`, '--limit', '1', '--json', 'conclusion,name,url,headSha,updatedAt'], { cwd, timeout: CI_TIMEOUT, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GH_PROMPT_DISABLED: '1' } });
+      const r = JSON.parse(String(out))[0];
+      rec = r ? { checked: now, branch, conclusion: String(r.conclusion ?? ''), name: String(r.name ?? ''), url: String(r.url ?? ''), sha: String(r.headSha ?? ''), at: Date.parse(r.updatedAt) } : { checked: now, branch };
+    } catch (e) { rec = { checked: now, branch, why: e?.code === 'ENOENT' ? 'gh not found' : 'gh failed' }; }
+    putRecord(store, '.ci', rec);
+  } catch {}
+}
 
 // A line Claude Code's own backfill of the index adds for a journal day; the journal is searched, never listed.
 const DEBRIS = /^- \[[^\]]*\]\(journal\/\d{4}-\d\d-\d\d\.md\)\s*$/;
@@ -467,7 +557,7 @@ async function save(input, dry) {
 // `gated` (a Stop's or --tidy's): only a store changed since its stamp, and the stamps written; `handTo`: the store a Stop
 // hands the work to, in a `--tidy` process of its own; `snap`: snapshots too (not for --dir); `say`: where its lines go.
 // `batch` and `gitWait` (test-only, as `--batch <files>` and `--git-timeout <ms>`): a part of a first snapshot, and git's timeout.
-function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap, say }) {
+function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap, say, cwd, ci, undoCi }) {
   // Then only do the rest when a memory in the store changed. handoff.md changes
   // every turn and is left out; every other file's name, size and mtime is the
   // fingerprint. The pass plus git cost a median 600 ms under load, and on most
@@ -503,11 +593,11 @@ function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap
     const running = join(handTo, '.tidy-running');
     // Created with `wx`, so of two Stops at the same moment one wins; a stale one is removed first. The child gets the marker's
     // id and removes only a marker that holds it: one that ended first left the marker of the child still running.
-    try { if (Math.abs(Date.now() - statSync(running).mtimeMs) < 2 * gitWait + 10_000) return 0; else unlinkSync(running); } catch {}
+    try { if (Math.abs(Date.now() - statSync(running).mtimeMs) < 2 * gitWait + 10_000) { undoCi?.(); return 0; } else unlinkSync(running); } catch {}
     const id = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
-    try { writeFileSync(running, id, { flag: 'wx' }); } catch (e) { if (e.code === 'EEXIST') return 0; }
+    try { writeFileSync(running, id, { flag: 'wx' }); } catch (e) { if (e.code === 'EEXIST') { undoCi?.(); return 0; } }
     try {
-      spawn(process.execPath, [fileURLToPath(import.meta.url), '--tidy', handTo], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, PROJECT_MEMORY_TIDY_ID: id } })
+      spawn(process.execPath, [fileURLToPath(import.meta.url), '--tidy', handTo, ...(cwd ? ['--cwd', cwd] : []), ...(ci ? ['--ci'] : [])], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, PROJECT_MEMORY_TIDY_ID: id } })
         .on('error', () => {}).unref();
       T.mark('spawn');
       return 0;
@@ -628,12 +718,25 @@ export async function main(argv, input) {
   // it only sees (one small file read) that today is not yet tried, which keeps the child from being skipped when nothing else changed.
   const mine = !dry && own && dirs.includes(own);
   const m = mine && tidyAt !== -1 ? await import('./mistakes.mjs') : null;
-  const owes = !!(mine && handTo === own && mistakesOwed(handTo, now));
+  // The checkout the session was in (a Stop's payload; the tidy-up child is handed it): where .left and .ci are read.
+  const cwdAt = argv.indexOf('--cwd'), here = cwdAt !== -1 ? argv[cwdAt + 1] : payload?.cwd, cwd = typeof here === 'string' && isAbsolute(here) ? here : null;
+  // Read once for the Stop: .left, the CI check and the child's due-ness all work from it. A due CI check is recorded as tried (touchCi)
+  // before the child is started for it: the child is told (--ci), and a store that cannot take the record starts no child at every Stop.
+  const look = mine && cwd ? lookAt(cwd) : null;
+  // The Stop that finds a child already running spawns nothing: tidy() puts `.ci` back (undoCi), the check is still due next time.
+  const prevCi = look ? recordOf(own, '.ci') : null;
+  const ci = !!(look && handTo === own && ciDue(own, cwd, now, look) && touchCi(own, now));
+  const undoCi = ci ? () => { if (prevCi) putRecord(own, '.ci', prevCi); else try { unlinkSync(join(own, '.ci')); } catch {} } : null;
+  const owes = !!(mine && handTo === own && (mistakesOwed(handTo, now) || ci));
   try {
     // Over 16 KB, the closed old sections of handoff.md go to handoff-archive.md. In the background --tidy child (or the hook itself under PROJECT_MEMORY_TIDY=inline), never in the Stop the user waits for; a failure costs the move only.
     // Before tidy(): the same pass snapshots the archive and stamps it, so a move costs no second tidy-up.
     if (mine && !handTo) try { (await import(new URL('./handoff-log.mjs', import.meta.url))).archiveHandoff(own); } catch {}
-    const code = tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap: dirAt === -1, say });
+    // H1b: a Stop records where the repository stands (a few small file reads); the one that tidies asks gh for the CI state, once in ten minutes.
+    if (mine && cwd && stop && ['Stop', 'StopFailure'].includes(payload?.hook_event_name)) recordLeft(own, cwd, { now, look });
+    // Not a manual PreCompact: the tidy-up child, or the Stop that tidies in its own process (PROJECT_MEMORY_TIDY=inline).
+    if (look && !handTo && (tidyAt !== -1 || (stop && ['Stop', 'StopFailure'].includes(payload?.hook_event_name) && process.env.PROJECT_MEMORY_TIDY === 'inline'))) refreshCi(own, cwd, { now, look, force: argv.includes('--ci') });
+    const code = tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap: dirAt === -1, say, cwd, ci, undoCi });
     if (m && tidyAt !== -1 && !dry) await m.buildMistakes(own, now);
     return code;
   }
