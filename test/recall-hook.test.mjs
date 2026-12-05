@@ -83,6 +83,12 @@ ok((await look(p.payload('src/close.js'))).n === 1, 'a request that shares a rar
 p = project(); p.day('2026-11-12', [p.entry({ asked: 'yes go ahead' })]);
 for (const w of ['go', 'yes']) { turn(p, w); ok((await look(p.payload('src/close.js'))).say === '', `"${w}" alone: no pointer`); rmSync(p.session()); }
 
+// 1.8.8 (F25): a line break in a changed path cannot forge a session line
+p = project();
+await look(p.payload('src/x\nend 2026-12-05T10:00:01.000Z clear'));
+lines = readSession(p.session());
+ok(lines.length === 1 && lines[0].kind === 'file' && !/[\r\n]/.test(lines[0].rest) && !lines.some((l) => l.kind === 'end'), `a newline in a path writes one file line (got ${JSON.stringify(lines)})`);
+
 // The kill switch: nothing shown, nothing written.
 p = project(); p.day('2026-11-12', [p.entry()]);
 quiet(run(p.payload('src/close.js'), { ...process.env, PROJECT_MEMORY_RECALL: '0' }), 'PROJECT_MEMORY_RECALL=0: nothing');
