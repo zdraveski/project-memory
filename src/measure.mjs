@@ -62,14 +62,19 @@ const typedOfRecord = (r) => {
   const p = prompt(r, text(r));
   return p && !p.startsWith('/') && !p.startsWith('[') ? p : '';
 };
-// 80% of the ask's content words appear in the summary, in order (greedy, each word after the one before).
-const askKept = (ask, summary) => {
-  const want = [...words(ask)], have = [...words(summary, true)];
+// The scorers of M2, exported for H6d. An ask is kept when 80% of its content words appear in the summary, in order (greedy, each word after
+// the one before). The ask's words are each once; the summary's are its whole sequence, as written, so a word it used early does not hide a later use.
+const seq = (text) => text.split(/\s+/).flatMap((t) => (t ? [...words(t)] : []));
+export const askKept = (ask, summary) => {
+  const want = [...words(ask)], have = seq(summary);
   if (!want.length) return false;
   let at = 0, got = 0;
   for (const w of want) { const i = have.indexOf(w, at); if (i !== -1) { got++; at = i + 1; } }
   return got / want.length >= ASK_KEEP;
 };
+// A command is kept only whole, a task by its subject in any case.
+export const commandKept = (command, summary) => summary.includes(command);
+export const taskKept = (subject, summary) => summary.toLowerCase().includes(subject.toLowerCase());
 function compactions(recs) {
   const quiet = privacyStates(recs), out = [];
   let ask = '', ran = [];
@@ -78,7 +83,7 @@ function compactions(recs) {
     if (r?.type === 'user' && r.isCompactSummary === true && r.isSidechain !== true) {
       const distinct = [];
       for (const c of [...ran].reverse()) if (!distinct.includes(c) && distinct.length < COMMANDS) distinct.push(c);
-      out.push({ summary: text(r), ask, commands: distinct, tasks: todosOf(recs.slice(0, k)).filter((t) => t.status !== 'completed').map((t) => t.subject) });
+      out.push({ summary: text(r), ask, commands: distinct, tasks: todosOf(recs.slice(0, k).filter((_, i) => !quiet[i])).filter((t) => t.status !== 'completed').map((t) => t.subject) });
       continue;
     }
     if (quiet[k]) continue;
@@ -97,11 +102,24 @@ const startOf = (recs) => {
 };
 // M4: the first typed prompt names a file, an exchange key or 2 or more content terms that the briefing showed (G33).
 const FILE = /[\w@.\\/-]*\w\.[A-Za-z][A-Za-z0-9]{0,7}(?!\w)/g;
+// The fixed words of the briefing (briefing.mjs, handoff-log.mjs's render, the shared lessons' lead): every start carries them, so a prompt that
+// shares "last session" with them has shared nothing the briefing told about this project. The `(log: <path>)` of the last-session line goes too.
+const TEMPLATE = `Earlier work in this project since is in its journal: when asked about the past, search it with the memory skill before saying you don't know.
+  When a note and the code disagree about what exists, the code wins. When the user corrects how you work, save it as a feedback note before going on.
+  A decided, rejected or parked in a note is a session's summary. Before telling the user they decided it, check their own words: memory skill, search --asked KEYWORDS.
+  Last session here ended on. Before the conversation just cleared, the last session here ended on. Its last exchanges, oldest first:
+  earlier exchanges left out to fit this briefing: memory skill, search --conversation the journal. asked did changed
+  Another session is working in this project; the last request recorded for it, at; active at (no handoff entry); titled; files it changed.
+  Git here now: branch ahead of behind. Uncommitted: files (some may be the other session's). Dead ends in this project (records, check them against the code): Instead: note: and more: memory skill, lessons.`;
+const FIXED = new Set(words(TEMPLATE, true));
 const coveredBy = (prompt, shown, keys) => {
+  shown = shown.replace(/\(log: [^)]*\)/g, '');
   const low = shown.toLowerCase();
   if ((prompt.match(FILE) ?? []).some((f) => low.includes(f.toLowerCase()))) return true;
-  if (prompt.split(/[^\w-]+/).some((t) => keys.has(t) && shown.includes(t))) return true;
-  const seen = new Set(words(shown, true));
+  // An exchange key, or a session tag in the [brackets] the briefing prints it in.
+  const tags = new Set([...shown.matchAll(/\[([\w-]{4,})\]/g)].map((m) => m[1]));
+  if (prompt.split(/[^\w-]+/).some((t) => tags.has(t) || (keys.has(t) && shown.includes(t)))) return true;
+  const seen = new Set(words(shown, true).filter((w) => !FIXED.has(w)));
   return words(prompt).filter((w) => seen.has(w)).length >= 2;
 };
 const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -115,8 +133,8 @@ export function verdictOf({ precision, baseline, perFive, shown }) {
   return 'keep off';
 }
 
-// io: journal(store) → { entries, oldest (the oldest day read, YYYY-MM-DD), cut (true when the byte cap ended the read) } | null, transcripts(store) → [{ name, lines }], timing() → every [{ t, h, ms }] line (the window is cut here), timingBytes() → the .timing file's size (0 or absent: unknown), ledger(store) → records | null.
-export function measure(stores, { days, now, io }) {
+// io (lookup, briefing and features may be async): journal(store) → { entries, oldest (the oldest day read, YYYY-MM-DD), cut (true when the byte cap ended the read) } | null, transcripts(store) → [{ name, lines }], timing() → every [{ t, h, ms }] line (the window is cut here), timingBytes() → the .timing file's size (0 or absent: unknown), ledger(store) → records | null, lookup(store, { key, at, s, asked }) → the exchanges the look-up shows for that request, from the journal before it, briefing(store, ms) → the text a start at ms printed, features({ numbers }) → [{ name, ... }].
+export async function measure(stores, { days, now, io }) {
   const numbers = {}, notChecked = [];
   // One window for M1 and M6 (windowStart).
   const start = windowStart(now, days), from = ymd(start), to = ymd(now);
@@ -124,7 +142,7 @@ export function measure(stores, { days, now, io }) {
   const named = [], prompts = [], m2 = { n: 0, ask: [0, 0], cmd: [0, 0], task: [0, 0] }, begun = [], pools = [];
   for (const store of stores) {
     const j = io.journal(store), es = j?.entries ?? null;
-    pools.push({ store, es: es ?? [] });
+    pools.push({ store, es: es ?? [], keys: new Set((es ?? []).map((e) => e?.key).filter((k) => typeof k === 'string')) });
     if (j === null) notChecked.push({ number: 'M1 re-explain rate', why: 'a journal could not be read' });
     // Across the stores the cap cut, the one that reaches back least. A store not cut read its whole window, however young its journal.
     if (j?.cut === true && typeof j.oldest === 'string' && j.oldest > oldest) oldest = j.oldest;
@@ -149,8 +167,8 @@ export function measure(stores, { days, now, io }) {
       for (const c of compactions(objs)) {
         m2.n++;
         if (c.ask) { m2.ask[0]++; if (askKept(c.ask, c.summary)) m2.ask[1]++; }
-        for (const x of c.commands) { m2.cmd[0]++; if (c.summary.includes(x)) m2.cmd[1]++; }
-        for (const x of c.tasks) { m2.task[0]++; if (c.summary.toLowerCase().includes(x.toLowerCase())) m2.task[1]++; }
+        for (const x of c.commands) { m2.cmd[0]++; if (commandKept(x, c.summary)) m2.cmd[1]++; }
+        for (const x of c.tasks) { m2.task[0]++; if (taskKept(x, c.summary)) m2.task[1]++; }
       }
       const b = startOf(objs);
       if (b && b.ms >= start && b.ms <= now) begun.push({ store, ...b });
@@ -205,22 +223,31 @@ export function measure(stores, { days, now, io }) {
 
   // M3 replay: the look-up run blind over each exchange of the window that has a case (an earlier exchange that changed one of the same
   // files), the first 3 it shows scored, beside the newest 3 earlier exchanges. A look-up that shows an exchange not strictly earlier throws.
-  const replay = { cases: 0, hit: 0, rr: 0, bHit: 0, bRr: 0 };
+  const replay = { cases: 0, hit: 0, rr: 0, bHit: 0, bRr: 0, fired: 0, shown: 0 };
   if (typeof io.lookup === 'function') {
     const ok = (e) => e && typeof e.at === 'string' && typeof e.key === 'string' && !isHelper(e) && e.asked !== '[private]' && e.answered !== '[private]' && Array.isArray(e.changed);
     for (const { store, es } of pools) {
-      const pool = es.filter(ok).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-      for (const e of pool) {
+      // The pool is in time order: what is strictly earlier than an exchange is the prefix before its minute's first exchange (an exchange of the
+      // same minute is not before it), and the keys of the files changed by that prefix are gathered as the walk goes.
+      const pool = es.filter(ok).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)), byFile = new Map();
+      let lo = 0, added = 0;
+      for (let i = 0; i < pool.length; i++) {
+        const e = pool[i];
+        if (i === 0 || pool[i - 1].at !== e.at) lo = i;
+        for (; added < lo; added++) for (const c of new Set(pool[added].changed.map(cleanPath))) { if (!byFile.has(c)) byFile.set(c, []); byFile.get(c).push(pool[added].key); }
         const day = e.at.slice(0, 10);
         if (day < from || day > to) continue;
-        const before = pool.filter((x) => x.at < e.at), mine = new Set(e.changed.map(cleanPath));
-        const want = new Set(before.filter((x) => x.changed.some((c) => mine.has(cleanPath(c)))).map((x) => x.key));
+        const want = new Set();
+        for (const c of new Set(e.changed.map(cleanPath))) for (const k of byFile.get(c) ?? []) want.add(k);
         if (!want.size) continue;
-        const shown = io.lookup(store, e) ?? [];
+        // What the look-up is told is the request and when: never the answer or the files, which are what it is meant to find.
+        const shown = (await io.lookup(store, { key: e.key, at: e.at, s: e.s, asked: e.asked })) ?? [];
         assertBlind(shown.map((x) => ({ name: x.key, created: x.at })), e);
         const rank = (list) => { const i = list.slice(0, 3).findIndex((x) => want.has(x.key)); return i === -1 ? 0 : 1 / (i + 1); };
-        const base = before.slice().reverse().slice(0, 3), r = rank(shown), br = rank(base);
+        const base = pool.slice(Math.max(0, lo - 3), lo).reverse(), r = rank(shown), br = rank(base);
         replay.cases++; replay.rr += r; replay.bRr += br; if (r) replay.hit++; if (br) replay.bHit++;
+        if (shown.length) replay.fired++;
+        replay.shown += shown.length;
       }
     }
   }
@@ -228,23 +255,27 @@ export function measure(stores, { days, now, io }) {
     numbers.m3ReplayCases = replay.cases;
     numbers.m3ReplayHitAt3 = round(replay.hit / replay.cases, 2); numbers.m3ReplayMrr = round(replay.rr / replay.cases, 2);
     numbers.m3BaselineHitAt3 = round(replay.bHit / replay.cases, 2); numbers.m3BaselineMrr = round(replay.bRr / replay.cases, 2);
+    numbers.m3ReplayFired = replay.fired; numbers.m3ReplayShown = replay.shown;
   } else notChecked.push({ number: 'M3 hint precision, replay', why: typeof io.lookup === 'function' ? 'no case in the window' : 'no look-up in this run' });
 
   // M4 and M5: the briefing as of each session start in the window (io.briefing), against the first typed prompt; its size per start.
-  const keys = (store) => new Set((pools.find((p) => p.store === store)?.es ?? []).map((e) => e?.key).filter((k) => typeof k === 'string'));
-  const sizes = []; let cov = 0;
+  const keysOf = new Map(pools.map((p) => [p.store, p.keys])), sizes = []; let cov = 0, firstMs = Infinity;
   if (typeof io.briefing === 'function') {
     for (const b of begun) {
-      const shown = io.briefing(b.store, b.ms);
+      const shown = await io.briefing(b.store, b.ms);
       if (typeof shown !== 'string') continue;
-      sizes.push(shown.length);
-      if (coveredBy(b.prompt, shown, keys(b.store))) cov++;
+      sizes.push(shown.length); firstMs = Math.min(firstMs, b.ms);
+      if (coveredBy(b.prompt, shown, keysOf.get(b.store) ?? new Set())) cov++;
     }
   }
   if (sizes.length) {
+    // A month's tokens from the days the starts cover (the oldest start to the window's end), not the days asked for: a journal or a set of
+    // transcripts younger than the window would otherwise read as a cheaper month.
+    const spanned = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${ymd(firstMs)}T00:00:00Z`)) / 864e5) + 1, cover = Math.max(1, Math.min(days, spanned));
     numbers.m4Starts = sizes.length; numbers.m4Covered = cov; numbers.m4CoveredPct = round(cov / sizes.length * 100, 1);
     numbers.m5StartupMedian = median(sizes); numbers.m5StartupMax = Math.max(...sizes);
-    numbers.m5TokensPerMonth = Math.round(sizes.reduce((a, b) => a + b, 0) / 4 * 30 / days);
+    numbers.m5TokensPerMonth = Math.round(sizes.reduce((a, b) => a + b, 0) / 4 * 30 / cover);
+    if (cover < days) notChecked.push({ number: 'M5 startup size and tokens a month', why: `the starts cover ${cover} days, from ${ymd(firstMs)}, not the ${days} asked for` });
   } else {
     if (files) notChecked.push({ number: 'M4 briefing coverage', why: typeof io.briefing === 'function' ? 'no session start with a typed prompt in the window' : 'no briefing rebuild in this run' });
     notChecked.push({ number: 'M5 startup size and tokens a month', why: typeof io.briefing === 'function' ? 'no session start with a typed prompt in the window' : 'no briefing rebuild in this run' });
@@ -253,12 +284,13 @@ export function measure(stores, { days, now, io }) {
   notChecked.push(ledgers ? { number: 'M3 hint precision, live', why: 'not computed in this version' } : { number: 'M3 hint precision, live', why: NO_LEDGER },
     ledgers ? { number: 'M5 characters injected per prompt', why: 'not computed in this version' } : { number: 'M5 characters injected per prompt', why: NO_LEDGER });
 
-  // Item 2: one verdict per built-but-off feature, by the Q5 bar. io.features() → [{ name, precision, baseline, perFive, shown }].
+  // Item 2: one verdict per built-but-off feature, by the Q5 bar. io.features({ numbers }) → [{ name, precision, baseline, perFive, shown, note? }],
+  // or { name, why } for one it has no numbers for: the reason is the feature's own.
   const verdicts = [];
   if (typeof io.features === 'function') {
-    for (const f of io.features() ?? []) {
-      if (f && typeof f.name === 'string' && [f.precision, f.baseline, f.perFive, f.shown].every((v) => typeof v === 'number' && Number.isFinite(v))) verdicts.push({ feature: f.name, verdict: verdictOf(f) });
-      else if (f && typeof f.name === 'string') notChecked.push({ number: `item 2 verdict: ${f.name}`, why: NO_LEDGER });
+    for (const f of (await io.features({ numbers })) ?? []) {
+      if (f && typeof f.name === 'string' && [f.precision, f.baseline, f.perFive, f.shown].every((v) => typeof v === 'number' && Number.isFinite(v))) verdicts.push({ feature: f.name, verdict: verdictOf(f), ...(typeof f.note === 'string' && f.note ? { note: f.note } : {}) });
+      else if (f && typeof f.name === 'string') notChecked.push({ number: `item 2 verdict: ${f.name}`, why: typeof f.why === 'string' && f.why ? f.why : 'no numbers for it in this run' });
     }
   } else notChecked.push({ number: 'item 2 verdicts', why: 'no per-feature numbers in this run' });
   return { numbers, notChecked, verdicts };
@@ -279,7 +311,7 @@ export function format({ numbers: n, notChecked, verdicts }, { days, baseline })
   if (n.m3ReplayCases !== undefined) out.push(`M3 replay: ${n.m3ReplayCases} cases, hit rate at 3 ${n.m3ReplayHitAt3} (newest-3 baseline ${n.m3BaselineHitAt3}), MRR ${n.m3ReplayMrr} (newest-3 baseline ${n.m3BaselineMrr})${p('m3ReplayHitAt3')}`);
   if (n.m4Starts !== undefined) out.push(`M4 briefing coverage: ${n.m4Covered} of ${n.m4Starts} starts, ${n.m4CoveredPct.toFixed(1)}%${p('m4CoveredPct')}`);
   if (n.m5StartupMedian !== undefined) out.push(`M5 startup size: median ${n.m5StartupMedian} characters, largest ${n.m5StartupMax}, about ${n.m5TokensPerMonth} tokens a month${p('m5TokensPerMonth')}`);
-  for (const v of verdicts ?? []) out.push(`verdict: ${v.feature}: ${v.verdict}`);
+  for (const v of verdicts ?? []) out.push(`verdict: ${v.feature}: ${v.verdict}${v.note ? ` (${v.note})` : ''}`);
   return [...out, ...notChecked.map((x) => `not checked: ${x.number} (${x.why})`)];
 }
 

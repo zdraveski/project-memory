@@ -1062,4 +1062,25 @@ rmSync(join(root, '.stop-ran'), { force: true });
   rmSync(shared, { recursive: true, force: true }); renameSync(sharedAside, shared);
 }
 
+// 1.9.0 H6c: `memory measure` wires the real look-up, briefing and feature numbers in: on a store with a journal and a transcript it prints M3
+// replay, M4 and M5 and a reason of its own for each feature it has no numbers for, not "no look-up in this run".
+{
+  const { render } = await import('../src/journal.mjs');
+  const proj = join(root, 'C--measure-wired'), d = join(proj, 'memory');
+  mkdirSync(join(d, 'journal'), { recursive: true });
+  const stamp = (back, hm) => { const t = new Date(Date.now() - back * 864e5); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')} ${hm}`; };
+  const X = (key, at, asked) => ({ key, at, s: `s-${key}`, t: `proj/s-${key}-full`, branch: '', asked, answered: 'done', changed: ['src/login.mjs'], ran: [] });
+  const es = [X('c1', stamp(4, '09:00'), 'tune the login redirect handler bug'), X('c2', stamp(3, '09:00'), 'tune login redirect handler please'), X('c3', stamp(1, '09:00'), 'tune login redirect handler later')];
+  for (const day of new Set(es.map((e) => e.at.slice(0, 10)))) writeFileSync(join(d, 'journal', `${day}.md`), `# Journal ${day}\n\n${es.filter((e) => e.at.startsWith(day)).map(render).join('\n\n')}\n`);
+  // One conversation that began 2 days ago, its first typed prompt naming what the earlier session ended on.
+  const first = new Date(`${stamp(2, '08:00').replace(' ', 'T')}:00`).toISOString();
+  writeFileSync(join(proj, 'wired001.jsonl'), `${JSON.stringify({ type: 'user', timestamp: first, message: { role: 'user', content: 'why does the login redirect handler loop' } })}\n`);
+  const r = await run(['measure', '--days', '10', '--store', d]);
+  ok(r.status === 0, `measure runs on a store with a journal and a transcript (got ${r.status} ${r.stdout})`);
+  ok(/^M3 replay: \d+ cases, hit rate at 3 [\d.]+ \(newest-3 baseline [\d.]+\)/m.test(r.stdout) && !/no look-up in this run/.test(r.stdout), `M3 replay prints its numbers (got ${r.stdout})`);
+  ok(/^M4 briefing coverage: 1 of 1 starts, 100\.0%/m.test(r.stdout) && /^M5 startup size: median \d+ characters/m.test(r.stdout) && !/no briefing rebuild in this run/.test(r.stdout), `M4 and M5 print theirs (got ${r.stdout})`);
+  ok(/^not checked: item 2 verdict: routing line \(G52\) \(nothing records /m.test(r.stdout) && !/item 2 verdict: [^\n]*no hint ledger/.test(r.stdout), `a feature with no numbers gives its own reason (got ${r.stdout})`);
+  ok(/^not checked: item 2 verdict: lesson triggers \(G64\) \(replay of \d+ exchanges, edit /m.test(r.stdout), `G64 comes from lessons replay (got ${r.stdout})`);
+}
+
 console.log(`memory-cli: ${checks} checks passed`);

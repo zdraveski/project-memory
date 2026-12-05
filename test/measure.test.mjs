@@ -10,7 +10,7 @@ import { QUIET } from '../src/privacy.mjs';
 
 // Two spaces and Cyrillic letters in the home path, as a real one has them.
 const { home } = tempHome('measure Дом  x-');
-const { measure, format, historyLine, baselineOf } = await import('../src/measure.mjs');
+const { measure, format, historyLine, baselineOf, askKept, commandKept, taskKept } = await import('../src/measure.mjs');
 const { render, recent } = await import('../src/journal.mjs');
 const { turns } = await import('../src/transcript.mjs');
 const { MAX } = await import('../src/timing.mjs');
@@ -55,7 +55,7 @@ const io = (o = {}) => { const j = o.journal ?? (() => fixture); return { ...noI
 
 // 1. M1 over the fixture: typed 13 (the long paste is cut), re-explain 9, 69.2 per 100, 0.3 a day (9 / 30), "where were we" 3.
 {
-  const r = measure(['store-a'], { days: 30, now: NOW, io: io() });
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io() });
   ok(r.numbers.typedPrompts === 13, `typed prompts (got ${r.numbers.typedPrompts})`);
   ok(r.numbers.reexplain === 9, `M1 counts typed re-explain prompts per 100 (got ${r.numbers.reexplain})`);
   ok(r.numbers.reexplainPer100 === 69.2, `9 of 13 is 69.2 per 100 (got ${r.numbers.reexplainPer100})`);
@@ -65,15 +65,15 @@ const io = (o = {}) => { const j = o.journal ?? (() => fixture); return { ...noI
 // 1b. correction.mjs's strip() applies: `inline code`, an indented line and a "quoted" phrase are not the user's words.
 {
   const es = [E('s1', at(0, '09:00'), 'run `I told you again` in the shell'), E('s2', at(0, '09:10'), 'see\n    I told you again\nthanks'), E('s3', at(0, '09:20'), 'he wrote "as I said" there'), E('s4', at(0, '09:30'), 'as I said, go')];
-  const r = measure(['store-a'], { days: 1, now: NOW, io: io({ journal: () => es }) });
+  const r = await measure(['store-a'], { days: 1, now: NOW, io: io({ journal: () => es }) });
   ok(r.numbers.typedPrompts === 4 && r.numbers.reexplain === 1, `only the unquoted words count (got ${JSON.stringify(r.numbers)})`);
 }
 
 // 2. "where were we" is counted apart: 3 of the 9.
 {
-  const r = measure(['store-a'], { days: 30, now: NOW, io: io() });
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io() });
   ok(r.numbers.whereWeLeft === 3, `M1 counts "where were we" apart (got ${r.numbers.whereWeLeft})`);
-  const small = measure(['store-a'], { days: 1, now: NOW, io: io({ journal: () => [E('w1', at(0, '09:00'), 'where were we?'), E('w2', at(0, '09:10'), 'go on')] }) });
+  const small = await measure(['store-a'], { days: 1, now: NOW, io: io({ journal: () => [E('w1', at(0, '09:00'), 'where were we?'), E('w2', at(0, '09:10'), 'go on')] }) });
   ok(small.numbers.whereWeLeft === 1 && small.numbers.reexplain === 1 && small.numbers.typedPrompts === 2, 'one of two typed prompts, in a window of one day');
 }
 
@@ -81,7 +81,7 @@ const io = (o = {}) => { const j = o.journal ?? (() => fixture); return { ...noI
 {
   const line = (h, ms, daysBack = 1) => ({ t: NOW - daysBack * 864e5, h, e: 'Stop', start: 40, p: { read: 5 }, ms });
   const times = [...[100, 200, 300, 400, 500, 600, 700, 800, 900, 1000].map((ms) => line('save', ms)), ...[40, 60, 80].map((ms) => line('brief', ms)), line('save', 99999, 45)];
-  const r = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: () => times }) });
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ timing: () => times }) });
   eq([r.numbers.latency_save_p50, r.numbers.latency_save_p90, r.numbers.latency_save_runs], [600, 1000, 10], 'save: p50 600, p90 1000 over 10 runs; the 45-day-old run is outside the window');
   eq([r.numbers.latency_brief_p50, r.numbers.latency_brief_p90, r.numbers.latency_brief_runs], [60, 80, 3], 'brief: p50 60, p90 80 over 3 runs');
 }
@@ -91,14 +91,14 @@ const io = (o = {}) => { const j = o.journal ?? (() => fixture); return { ...noI
 {
   const line = (daysBack, ms) => ({ t: NOW - daysBack * 864e5, h: 'save', e: 'Stop', start: 40, p: {}, ms });
   const lines = () => [line(10, 100), line(2, 200)];
-  const full = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: lines, timingBytes: () => MAX }) });
+  const full = await measure(['store-a'], { days: 30, now: NOW, io: io({ timing: lines, timingBytes: () => MAX }) });
   const x = full.notChecked.find((n) => n.number === 'M6 hook latency');
   ok(x && x.why.includes(ymd(NOW - 10 * 864e5)) && /starts/.test(x.why), `a file near its cap: the oldest line's date is named (got ${JSON.stringify(full.notChecked)})`);
-  const small = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: lines, timingBytes: () => 4096 }) });
+  const small = await measure(['store-a'], { days: 30, now: NOW, io: io({ timing: lines, timingBytes: () => 4096 }) });
   ok(!small.notChecked.some((n) => n.number === 'M6 hook latency'), `a small file that starts late: nothing said (got ${JSON.stringify(small.notChecked)})`);
-  const unknown = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: lines }) });
+  const unknown = await measure(['store-a'], { days: 30, now: NOW, io: io({ timing: lines }) });
   ok(!unknown.notChecked.some((n) => n.number === 'M6 hook latency'), 'no size given: nothing said');
-  const old = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: () => [line(45, 100), line(2, 200)], timingBytes: () => MAX }) });
+  const old = await measure(['store-a'], { days: 30, now: NOW, io: io({ timing: () => [line(45, 100), line(2, 200)], timingBytes: () => MAX }) });
   ok(!old.notChecked.some((n) => n.number === 'M6 hook latency'), 'a full file that starts before the window: nothing said');
 }
 
@@ -108,17 +108,17 @@ const io = (o = {}) => { const j = o.journal ?? (() => fixture); return { ...noI
   const first = new Date(NOW); first.setHours(0, 0, 0, 0); first.setDate(first.getDate() - 29);
   const before = first.getTime() - 3600e3, inside = first.getTime() + 3600e3;
   const t = (ms, v) => ({ t: ms, h: 'save', e: 'Stop', start: 40, p: {}, ms: v });
-  const r = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: () => [t(before, 900), t(inside, 100)], journal: () => [E('e1', `${ymd(before)} 23:00`, 'I told you again'), E('e2', `${ymd(inside)} 01:00`, 'go on')] }) });
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ timing: () => [t(before, 900), t(inside, 100)], journal: () => [E('e1', `${ymd(before)} 23:00`, 'I told you again'), E('e2', `${ymd(inside)} 01:00`, 'go on')] }) });
   eq([r.numbers.latency_save_runs, r.numbers.typedPrompts], [1, 1], `the run and the prompt of the day before the window are both out (got ${JSON.stringify(r.numbers)})`);
 }
 
 // 3c. A journal read that stopped short of the window (the read cap) divides by the days it covered and says so.
 {
   const es = [E('k1', at(1, '09:00'), 'I told you again'), E('k2', at(2, '09:00'), 'go on'), E('k3', at(3, '09:00'), 'I told you so'), E('k4', at(4, '09:00'), 'fine')];
-  const cut = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => ({ entries: es, oldest: ymd(NOW - 9 * 864e5), cut: true }) }) });
+  const cut = await measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => ({ entries: es, oldest: ymd(NOW - 9 * 864e5), cut: true }) }) });
   ok(cut.numbers.reexplain === 2 && cut.numbers.reexplainPerDay === 0.2, `2 re-explains over the 10 days read, not 30 (got ${JSON.stringify(cut.numbers)})`);
   ok(format(cut, { days: 30 }).includes(`not checked: M1 (journal read back to ${ymd(NOW - 9 * 864e5)} only)`), `the line says how far back (got ${format(cut, { days: 30 }).join(' | ')})`);
-  const whole = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => ({ entries: es, oldest: ymd(NOW - 40 * 864e5) }) }) });
+  const whole = await measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => ({ entries: es, oldest: ymd(NOW - 40 * 864e5) }) }) });
   ok(whole.numbers.reexplainPerDay === 0.07 && !whole.notChecked.some((n) => n.number === 'M1'), 'read back past the window start: all 30 days, nothing said');
 }
 
@@ -126,30 +126,30 @@ const io = (o = {}) => { const j = o.journal ?? (() => fixture); return { ...noI
 // with stores of both kinds, the cut one alone says how far back the numbers reach.
 {
   const es = [E('y1', at(1, '09:00'), 'I told you again'), E('y2', at(2, '09:00'), 'as I said, go')];
-  const both = measure(['young', 'old'], { days: 30, now: NOW, io: io({ journal: (s) => (s === 'young' ? { entries: es, oldest: ymd(NOW - 2 * 864e5), cut: false } : { entries: [], oldest: ymd(NOW - 29 * 864e5), cut: false }) }) });
+  const both = await measure(['young', 'old'], { days: 30, now: NOW, io: io({ journal: (s) => (s === 'young' ? { entries: es, oldest: ymd(NOW - 2 * 864e5), cut: false } : { entries: [], oldest: ymd(NOW - 29 * 864e5), cut: false }) }) });
   ok(both.numbers.reexplainPerDay === 0.07 && !both.notChecked.some((n) => n.number === 'M1'), `a young store not cut: 2 over 30 days, nothing said (got ${JSON.stringify(both.numbers)} ${JSON.stringify(both.notChecked)})`);
-  const idle = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => ({ entries: es, oldest: ymd(NOW - 20 * 864e5), cut: false }) }) });
+  const idle = await measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => ({ entries: es, oldest: ymd(NOW - 20 * 864e5), cut: false }) }) });
   ok(idle.numbers.reexplainPerDay === 0.07 && !idle.notChecked.some((n) => n.number === 'M1'), `no file on the window's first days: 2 over 30 days, nothing said (got ${JSON.stringify(idle.numbers)})`);
-  const mixed = measure(['cut', 'young'], { days: 30, now: NOW, io: io({ journal: (s) => (s === 'cut' ? { entries: es, oldest: ymd(NOW - 9 * 864e5), cut: true } : { entries: [], oldest: ymd(NOW - 2 * 864e5), cut: false }) }) });
+  const mixed = await measure(['cut', 'young'], { days: 30, now: NOW, io: io({ journal: (s) => (s === 'cut' ? { entries: es, oldest: ymd(NOW - 9 * 864e5), cut: true } : { entries: [], oldest: ymd(NOW - 2 * 864e5), cut: false }) }) });
   ok(mixed.numbers.reexplainPerDay === 0.2 && format(mixed, { days: 30 }).includes(`not checked: M1 (journal read back to ${ymd(NOW - 9 * 864e5)} only)`), `the cut store sets the days, not the young one (got ${JSON.stringify(mixed.numbers)} ${format(mixed, { days: 30 }).join(' | ')})`);
   // A store not cut that reaches past the cut one's oldest day: its older prompts are left out of every M1 number, so all of them cover the
   // same 10 days the rate divides by. Kept: y1, y2 (2 re-explains) and f4 (plain), 3 typed. Left out: f1 (day 15), f2 (day 20, "where were we").
   const full = [E('f1', at(15, '09:00'), 'I told you again'), E('f2', at(20, '09:00'), 'where were we?'), E('f4', at(5, '09:00'), 'go on')];
-  const older = measure(['cut', 'full'], { days: 30, now: NOW, io: io({ journal: (s) => (s === 'cut' ? { entries: es, oldest: ymd(NOW - 9 * 864e5), cut: true } : { entries: full, oldest: ymd(NOW - 29 * 864e5), cut: false }) }) });
+  const older = await measure(['cut', 'full'], { days: 30, now: NOW, io: io({ journal: (s) => (s === 'cut' ? { entries: es, oldest: ymd(NOW - 9 * 864e5), cut: true } : { entries: full, oldest: ymd(NOW - 29 * 864e5), cut: false }) }) });
   const n = older.numbers;
   eq([n.typedPrompts, n.reexplain, n.reexplainPer100, n.reexplainPerDay, n.whereWeLeft], [3, 2, 66.7, 0.2, 0], `M1 counts only the days the cut store covers (got ${JSON.stringify(n)})`);
 }
 
 // 4. No transcripts: not checked for M2 and M4, no throw.
 {
-  const r = measure(['store-a'], { days: 30, now: NOW, io: io() });
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io() });
   const says = (n) => r.notChecked.some((x) => x.number.startsWith(n) && x.why.length > 0);
   ok(says('M2') && says('M4'), `no transcripts: not checked for M2 and M4 (got ${JSON.stringify(r.notChecked)})`);
 }
 
 // 5. A 1.8.8 store has no hint ledger: M3 live and M5 characters are not checked.
 {
-  const r = measure(['store-a'], { days: 30, now: NOW, io: io() });
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io() });
   const m3 = r.notChecked.find((x) => /^M3 hint precision, live/.test(x.number)), m5 = r.notChecked.find((x) => /^M5 characters injected/.test(x.number));
   ok(m3?.why === 'no hint ledger before 1.9.0' && m5?.why === 'no hint ledger before 1.9.0', `not checked: M3 live and M5 characters (got ${JSON.stringify(r.notChecked)})`);
 }
@@ -157,7 +157,7 @@ const io = (o = {}) => { const j = o.journal ?? (() => fixture); return { ...noI
 // 6. Unreadable transcript records are counted and named, not skipped.
 {
   const t = [{ name: 'abc123', lines: ['{"type":"user"}', 'not json{', '', '{bad'] }, { name: 'def456', lines: ['{"type":"assistant"}'] }];
-  const r = measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => t }) });
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => t }) });
   const x = r.notChecked.find((n) => n.number === 'transcripts');
   ok(r.numbers.unreadableRecords === 2 && r.numbers.transcriptRecords === 4, `2 unreadable of 4 records (5 lines), the blank one not counted (got ${JSON.stringify(r.numbers)})`);
   ok(x && /2 unreadable records in abc123/.test(x.why) && !/def456/.test(x.why), `and the file is named (got ${JSON.stringify(x)})`);
@@ -167,7 +167,7 @@ const io = (o = {}) => { const j = o.journal ?? (() => fixture); return { ...noI
 {
   const secret = 'sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUV', path = 'C:\\Users\\DD  STORE\\Проект\\secret.txt';
   const es = [...fixture, E('x1', at(1, '08:00'), `I told you the key is ${secret} in ${path}`)];
-  const r = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => es, transcripts: () => [{ name: path, lines: ['x{'] }], timing: () => [{ t: NOW - 864e5, h: secret, e: 'Stop', start: 1, p: {}, ms: 5 }] }) });
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => es, transcripts: () => [{ name: path, lines: ['x{'] }], timing: () => [{ t: NOW - 864e5, h: secret, e: 'Stop', start: 1, p: {}, ms: 5 }] }) });
   const text = historyLine(r, { v: '1.9.0', now: NOW, days: 30, baseline: false });
   ok(!text.includes('sk-ant') && !text.includes('Проект') && !text.includes('secret.txt') && !text.includes('abc123'), `no secret, path or file name in the history line (got ${text})`);
   const h = JSON.parse(text), leaves = Object.values(h.numbers);
@@ -177,8 +177,8 @@ const io = (o = {}) => { const j = o.journal ?? (() => fixture); return { ...noI
 
 // 8. format: a line per number, the baseline beside it, then the not checked lines.
 {
-  const base = measure(['store-a'], { days: 30, now: NOW, io: io() });
-  const now2 = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => [...fixture, E('t15', at(0, '08:00'), 'one more plain prompt')] }) });
+  const base = await measure(['store-a'], { days: 30, now: NOW, io: io() });
+  const now2 = await measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => [...fixture, E('t15', at(0, '08:00'), 'one more plain prompt')] }) });
   const out = format(now2, { days: 30, baseline: JSON.parse(historyLine(base, { v: '1.9.0', now: NOW, days: 30, baseline: true })).numbers });
   const m1 = out.find((l) => l.startsWith('M1 re-explain'));
   ok(/64\.3 per 100/.test(m1) && /baseline 69\.2/.test(m1), `a later run prints the baseline beside each number (got ${m1})`);
@@ -209,18 +209,18 @@ const summary = (ts, text) => user(ts, text, { isCompactSummary: true });
     user(iso(d, '09:30'), 'ok'),
     summary(iso(d, '09:40'), 'Summary. The user asked to migrate the billing invoices table into the archive schema. Commands run: npm test, node build.mjs --prod, git diff HEAD~1, git status. Open: verify row counts.'),
   ];
-  const r = measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines }] }) });
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines }] }) });
   const n = r.numbers;
   eq([n.m2Compactions, n.m2AskSeeds, n.m2AskKept, n.m2CommandSeeds, n.m2CommandKept, n.m2TaskSeeds, n.m2TaskKept], [1, 1, 1, 5, 3, 2, 1], `M2 scores ask, commands and tasks against a compaction summary (got ${JSON.stringify(n)})`);
   eq([n.m2AskPct, n.m2CommandPct, n.m2TaskPct], [100, 60, 50], 'and the share of each');
   // An ask whose words the summary lost is not kept; a command only when whole.
   const lost = [...lines.slice(0, -1), summary(iso(d, '09:40'), 'Summary. Billing was discussed. Commands run: npm tes and node build.mjs.')];
-  const q = measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines: lost }] }) }).numbers;
+  const q = (await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines: lost }] }) })).numbers;
   eq([q.m2AskKept, q.m2CommandKept, q.m2TaskKept], [0, 0, 0], `1 of 7 words is not enough; a part of a command is not the command (got ${JSON.stringify(q)})`);
   ok(r.notChecked.some((x) => x.number === 'M2 decision survival' && x.why === 'ruling detector arrives with H3'), `M2 prints not checked for decisions until the ruling detector exists (got ${JSON.stringify(r.notChecked)})`);
   ok(!r.notChecked.some((x) => x.number === 'M2 compaction survival'), 'with a compaction found, M2 itself is no longer not checked');
   // Transcripts with no compaction in them: said.
-  const none = measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c2', lines: lines.slice(0, 3) }] }) });
+  const none = await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c2', lines: lines.slice(0, 3) }] }) });
   ok(none.notChecked.some((x) => x.number === 'M2 compaction survival' && /no compaction/.test(x.why)) && none.numbers.m2Compactions === undefined, 'no compaction in the transcripts: not checked, no number');
 }
 
@@ -233,14 +233,14 @@ const hist = [X('a1', 5, 'src/a.js'), X('a2', 4, 'src/b.js'), X('a3', 3, 'src/c.
 {
   const byKey = Object.fromEntries(hist.map((e) => [e.key, e]));
   const shows = { a4: ['a1', 'a3'], a5: ['a4', 'a3', 'a1'] };
-  const r = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => hist, lookup: (s, e) => (shows[e.key] ?? []).map((k) => byKey[k]) }) });
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => hist, lookup: (s, e) => (shows[e.key] ?? []).map((k) => byKey[k]) }) });
   const n = r.numbers;
   eq([n.m3ReplayCases, n.m3ReplayHitAt3, n.m3ReplayMrr, n.m3BaselineHitAt3, n.m3BaselineMrr], [2, 0.5, 0.5, 1, 0.33], `M3 replay: hit rate at 3 and MRR beside the newest-3 baseline (got ${JSON.stringify(n)})`);
   ok(!r.notChecked.some((x) => x.number === 'M3 hint precision, replay'), 'the replay half is no longer not checked');
   // Blind: the look-up showing an exchange newer than the prompt throws.
-  assert.throws(() => measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => hist, lookup: (s, e) => (e.key === 'a4' ? [byKey.a5] : []) }) }), /replay leak/);
+  await assert.rejects(measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => hist, lookup: (s, e) => (e.key === 'a4' ? [byKey.a5] : []) }) }), /replay leak/);
   checks++;
-  const no = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => hist }) });
+  const no = await measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => hist }) });
   ok(no.notChecked.some((x) => x.number === 'M3 hint precision, replay') && no.numbers.m3ReplayCases === undefined, 'no look-up handed in: not checked');
 }
 
@@ -249,32 +249,32 @@ const hist = [X('a1', 5, 'src/a.js'), X('a2', 4, 'src/b.js'), X('a3', 3, 'src/c.
   const start = (name, daysBack, prompt) => ({ name, lines: [user(iso(daysBack, '08:00'), prompt), user(iso(daysBack, '08:05'), 'second prompt')] });
   const ts = [start('t1', 3, 'why does src/login.mjs redirect twice'), start('t2', 2, 'rename the thing everywhere'), start('t3', 1, 'refactor the payment webhook handler')];
   const shown = (store, ms) => (ymd(ms) === ymd(NOW - 3 * 864e5) ? 'Last session ended on: fix src/login.mjs redirect' : ymd(ms) === ymd(NOW - 2 * 864e5) ? 'Last session ended on: write docs' : 'Last session ended on: payment webhook retries');
-  const r = measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => ts, briefing: shown }) });
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => ts, briefing: shown }) });
   eq([r.numbers.m4Starts, r.numbers.m4Covered, r.numbers.m4CoveredPct], [3, 2, 66.7], `M4: a file named, or 2 content terms shown, is covered; nothing shown is not (got ${JSON.stringify(r.numbers)})`);
-  // M5: sizes of 800 and 1200 and 1000 characters: median 1000, max 1200, 3000 / 4 = 750 tokens over 30 days; 15 days doubles it to a month.
+  // M5: sizes of 800 and 1200 and 1000 characters: median 1000, max 1200, 3000 / 4 = 750 tokens over the 4 days the starts cover (3 days back to today): 5625 a month.
   const sized = (store, ms) => 'x'.repeat(ymd(ms) === ymd(NOW - 3 * 864e5) ? 800 : ymd(ms) === ymd(NOW - 2 * 864e5) ? 1200 : 1000);
-  const m = measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => ts, briefing: sized }) }).numbers;
-  eq([m.m5StartupMedian, m.m5StartupMax, m.m5TokensPerMonth], [1000, 1200, 750], `M5: startup size per start and tokens a month (got ${JSON.stringify(m)})`);
-  const h = measure(['store-a'], { days: 15, now: NOW, io: io({ transcripts: () => ts, briefing: sized }) }).numbers;
-  eq(h.m5TokensPerMonth, 1500, '15 days of starts: scaled to a month');
-  const none = measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => ts }) });
+  const m = (await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => ts, briefing: sized }) })).numbers;
+  eq([m.m5StartupMedian, m.m5StartupMax, m.m5TokensPerMonth], [1000, 1200, 5625], `M5: startup size per start and tokens a month (got ${JSON.stringify(m)})`);
+  const h = (await measure(['store-a'], { days: 15, now: NOW, io: io({ transcripts: () => ts, briefing: sized }) })).numbers;
+  eq(h.m5TokensPerMonth, 5625, 'a shorter window the starts still cover: the same');
+  const none = await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => ts }) });
   ok(none.numbers.m4Starts === undefined && none.notChecked.some((x) => x.number === 'M4 briefing coverage'), 'no briefing rebuild handed in: M4 not checked');
 }
 
 // 12. Item 2 verdicts follow the Q5 bar (spec): turn on at precision >= 0.6, +0.1 over the baseline and <= 1 hint per 5 prompts; remove under 0.3
 // over >= 50 shown; otherwise keep off.
 {
-  const v = (f) => measure(['store-a'], { days: 30, now: NOW, io: io({ features: () => [{ name: 'recall pointers', ...f }] }) }).verdicts[0].verdict;
-  eq(v({ precision: 0.6, baseline: 0.5, perFive: 1, shown: 80 }), 'turn on', 'precision 0.6, +0.1, one hint per 5 prompts: turn on');
-  eq(v({ precision: 0.59, baseline: 0.4, perFive: 1, shown: 80 }), 'keep off', 'just under 0.6');
-  eq(v({ precision: 0.7, baseline: 0.65, perFive: 1, shown: 80 }), 'keep off', 'under +0.1 over the baseline');
-  eq(v({ precision: 0.7, baseline: 0.4, perFive: 1.2, shown: 80 }), 'keep off', 'over one hint per 5 prompts');
-  eq(v({ precision: 0.29, baseline: 0.1, perFive: 1, shown: 50 }), 'remove', '0.29 over 50 shown: remove');
-  eq(v({ precision: 0.29, baseline: 0.1, perFive: 1, shown: 49 }), 'keep off', '0.29 over 49 shown: keep off');
-  eq(v({ precision: 0.3, baseline: 0.1, perFive: 1, shown: 90 }), 'keep off', '0.3 is not under 0.3');
-  const r = measure(['store-a'], { days: 30, now: NOW, io: io({ features: () => [{ name: 'routing line', precision: 0.6, baseline: 0.5, perFive: 0.5, shown: 60 }] }) });
+  const v = async (f) => (await measure(['store-a'], { days: 30, now: NOW, io: io({ features: () => [{ name: 'recall pointers', ...f }] }) })).verdicts[0].verdict;
+  eq(await v({ precision: 0.6, baseline: 0.5, perFive: 1, shown: 80 }), 'turn on', 'precision 0.6, +0.1, one hint per 5 prompts: turn on');
+  eq(await v({ precision: 0.59, baseline: 0.4, perFive: 1, shown: 80 }), 'keep off', 'just under 0.6');
+  eq(await v({ precision: 0.7, baseline: 0.65, perFive: 1, shown: 80 }), 'keep off', 'under +0.1 over the baseline');
+  eq(await v({ precision: 0.7, baseline: 0.4, perFive: 1.2, shown: 80 }), 'keep off', 'over one hint per 5 prompts');
+  eq(await v({ precision: 0.29, baseline: 0.1, perFive: 1, shown: 50 }), 'remove', '0.29 over 50 shown: remove');
+  eq(await v({ precision: 0.29, baseline: 0.1, perFive: 1, shown: 49 }), 'keep off', '0.29 over 49 shown: keep off');
+  eq(await v({ precision: 0.3, baseline: 0.1, perFive: 1, shown: 90 }), 'keep off', '0.3 is not under 0.3');
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ features: () => [{ name: 'routing line', precision: 0.6, baseline: 0.5, perFive: 0.5, shown: 60 }] }) });
   ok(format(r, { days: 30 }).includes('verdict: routing line: turn on'), `one verdict line per feature (got ${format(r, { days: 30 }).join(' | ')})`);
-  ok(measure(['store-a'], { days: 30, now: NOW, io: io() }).notChecked.some((x) => x.number === 'item 2 verdicts'), 'no feature numbers handed in: not checked');
+  ok((await measure(['store-a'], { days: 30, now: NOW, io: io() })).notChecked.some((x) => x.number === 'item 2 verdicts'), 'no feature numbers handed in: not checked');
 }
 
 // 8b. A scheduled prompt leaves no `asked`, a typed one does: the real marker (probe P4) is isMeta + turnOrigin 'scheduled' on the user
@@ -293,7 +293,7 @@ const hist = [X('a1', 5, 'src/a.js'), X('a2', 4, 'src/b.js'), X('a3', 3, 'src/c.
 
 // 8c. A baseline only stands beside a run of the same window and the same stores: the line holds days and all, baselineOf matches both.
 {
-  const r = measure(['store-a'], { days: 30, now: NOW, io: io() });
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io() });
   const line = (days, all, baseline) => historyLine(r, { v: '1.9.0', now: NOW, days, all, baseline });
   eq([JSON.parse(line(30, true, true)).all, JSON.parse(line(30, false, true)).all], [true, false], 'the history line records all');
   const text = [line(7, false, true), line(30, true, true), line(30, false, false), line(30, false, true)].join('\n');
@@ -302,6 +302,82 @@ const hist = [X('a1', 5, 'src/a.js'), X('a2', 4, 'src/b.js'), X('a3', 3, 'src/c.
   ok(baselineOf([line(30, true, true), line(7, false, true)].join('\n'), { days: 30, all: false }) === undefined, 'a baseline of --all is not shown beside one project');
   const a = JSON.parse(line(30, false, true)); a.numbers.reexplain = 1;
   eq(baselineOf([line(30, false, true), JSON.stringify(a), line(7, false, true)].join('\n'), { days: 30, all: false }).reexplain, 1, 'the latest matching baseline wins');
+}
+
+// 13. Fix round 1 of H6c. The scorers of M2 are exported (H6d reuses them): an ask is kept when 80% of its content words come in order in the
+// summary's own word sequence, not a list with each word once (a word the summary used early would hide its later use).
+{
+  ok(askKept('billing invoices table', 'table first. then billing invoices table'), 'M2 ask: in-order matching runs over the summary as written, a repeated word counts where it falls');
+  ok(!askKept('billing invoices table', 'billing invoices were moved'), 'and a word the summary lacks is still missing');
+  ok(commandKept('npm test --silent now', 'ran npm test --silent now and passed') && !commandKept('npm test', 'ran npm tes'), 'a command is kept only whole');
+  ok(taskKept('Verify Row Counts', 'open: verify row counts') && !taskKept('update the runbook', 'open: verify row counts'), 'a task is kept by its subject, any case');
+  const lines = [user(iso(2, '09:00'), 'please compare the billing invoices table totals again'), summary(iso(2, '09:10'), 'table first. then compare billing invoices table totals again')];
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines }] }) });
+  eq([r.numbers.m2AskSeeds, r.numbers.m2AskKept], [1, 1], `measure() counts it kept (got ${JSON.stringify(r.numbers)})`);
+}
+
+// 14. M2 tasks: a todo written in a private turn is no seed (the ask and the commands already left such a turn out).
+{
+  const lines = [
+    user(iso(2, '09:00'), 'please write the migration for the billing invoices table'),
+    toolUse(iso(2, '09:05'), 'a1', 'TodoWrite', { todos: [{ content: 'check the open invoices', status: 'pending', activeForm: 'x' }] }),
+    user(iso(2, '09:10'), '<private>plan the secret rollout</private>'),
+    toolUse(iso(2, '09:12'), 'a2', 'TodoWrite', { todos: [{ content: 'check the open invoices', status: 'pending', activeForm: 'x' }, { content: 'secret rollout step', status: 'pending', activeForm: 'x' }] }),
+    user(iso(2, '09:20'), 'and one more thing for the invoices table'),
+    summary(iso(2, '09:30'), 'Summary. Open: check the open invoices.'),
+  ];
+  const n = (await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines }] }) })).numbers;
+  eq([n.m2TaskSeeds, n.m2TaskKept], [1, 1], `the private turn's todo is not a seed (got ${JSON.stringify(n)})`);
+}
+
+// 15. M3: the look-up is handed the case's key, time, conversation and request, never its answer or files; equal-minute exchanges are not
+// earlier (no case of their own, not in the baseline) and the run does not throw on them.
+{
+  const seen = [];
+  await measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => hist, lookup: (s, e) => { seen.push(Object.keys(e).sort().join()); return []; } }) });
+  ok(seen.length > 0 && seen.every((k) => k === 'asked,at,key,s'), `the look-up gets only key, at, s and asked (got ${seen.join(' | ')})`);
+  const Y = (key, daysBack, file, hm = '10:00') => ({ ...E(key, at(daysBack, hm), `work on ${key}`, `s-${key}`), changed: [file] });
+  const tie = [Y('t1', 5, 'src/y.js'), Y('t2', 2, 'src/x.js'), Y('t3', 2, 'src/x.js')];
+  let called = 0;
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => tie, lookup: () => { called++; return []; } }) });
+  ok(called === 0 && r.numbers.m3ReplayCases === undefined && r.notChecked.some((x) => /M3 hint precision, replay/.test(x.number) && /no case/.test(x.why)), `two exchanges of one minute are no case for each other (got ${JSON.stringify(r.numbers)})`);
+  const tie2 = [Y('u1', 5, 'src/x.js'), Y('u2', 2, 'src/x.js'), Y('u3', 2, 'src/x.js')];
+  const q = await measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => tie2, lookup: (s, e) => (e.key === 'u2' ? [tie2[0]] : []) }) });
+  eq([q.numbers.m3ReplayCases, q.numbers.m3ReplayHitAt3, q.numbers.m3BaselineHitAt3], [2, 0.5, 1], `an equal-minute exchange is never in the baseline either (got ${JSON.stringify(q.numbers)})`);
+  await assert.rejects(measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => tie2, lookup: (s, e) => (e.key === 'u2' ? [tie2[2]] : []) }) }), /replay leak/);
+  checks++;
+  // The feature numbers are handed the numbers so far, and a feature without any says why, in its own words.
+  let got;
+  const f = await measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => hist, features: (n) => { got = n; return [{ name: 'routing line', why: 'nothing records when the model followed it' }, { name: 'recall pointers', precision: 0.7, baseline: 0.4, perFive: 0.5, shown: 60, note: 'over the replayed cases only' }]; } }) });
+  ok(got && typeof got.numbers === 'object', 'features() is handed the numbers worked out so far');
+  ok(f.notChecked.some((x) => x.number === 'item 2 verdict: routing line' && x.why === 'nothing records when the model followed it'), `a feature's own reason is printed (got ${JSON.stringify(f.notChecked)})`);
+  ok(format(f, { days: 30 }).includes('verdict: recall pointers: turn on (over the replayed cases only)'), 'and a feature note goes beside its verdict');
+}
+
+// 16. M4: the briefing's own template words are not content the user's prompt can share; an exchange key and a session tag shown are.
+{
+  const tsOf = (prompt) => [{ name: 't1', lines: [user(iso(1, '08:00'), prompt), user(iso(1, '08:05'), 'second prompt')] }];
+  const shown = 'Earlier work in this project since 2026-11-01 is in its journal: when asked about the past, search it with the memory skill before saying you don\'t know.\nLast session here ended 2026-11-30 10:01 on: rename the cache (log: handoff.md)\nIts last exchanges, oldest first:\n';
+  const m4 = async (prompt, briefing, journal) => (await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => tsOf(prompt), briefing: () => briefing, ...(journal ? { journal: () => journal } : {}) }) })).numbers.m4Covered;
+  eq(await m4('what did the last session end on', shown), 0, 'words every briefing carries do not cover a prompt');
+  eq(await m4('why did the cache rename fail', shown), 1, 'but the exchange it shows does');
+  const uuid = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
+  eq(await m4(`open ${uuid} please`, `Its last exchanges: show "${uuid}"\n`, [{ ...E(uuid, at(3), 'something else'), answered: 'x' }]), 1, 'an exchange key (a uuid) named in the prompt and shown covers it');
+  eq(await m4('what did ab12cd34 do', 'Another session is working in this project: [ab12cd34]; the last request recorded for it\n'), 1, 'a session tag shown covers a prompt that names it');
+  eq(await m4('what did ab12cd34 do', 'Another session is working in this project: [ffffffff]\n'), 0, 'another tag does not');
+}
+
+// 17. M5: tokens a month divide by the days the starts cover (the oldest start to the window's end), and say so when that is fewer than the window.
+{
+  const start = (name, daysBack) => ({ name, lines: [user(iso(daysBack, '08:00'), `why does thing${daysBack} redirect twice`), user(iso(daysBack, '08:05'), 'second')] });
+  const ts = [start('t1', 3), start('t2', 2), start('t3', 1)];
+  const sized = () => 'x'.repeat(1000);
+  // 3 starts of 1000 characters = 750 tokens over 4 days (3 days back to today): 187.5 a day, 5625 a month.
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => ts, briefing: sized }) });
+  eq(r.numbers.m5TokensPerMonth, 5625, `the 4 days the starts cover, not the 30 asked (got ${JSON.stringify(r.numbers)})`);
+  ok(r.notChecked.some((x) => /^M5/.test(x.number) && /4 days/.test(x.why) && new RegExp(ymd(NOW - 3 * 864e5)).test(x.why)), `and it says so (got ${JSON.stringify(r.notChecked)})`);
+  const w = await measure(['store-a'], { days: 4, now: NOW, io: io({ transcripts: () => ts, briefing: sized }) });
+  ok(w.numbers.m5TokensPerMonth === 5625 && !w.notChecked.some((x) => /^M5 startup/.test(x.number) && /cover/.test(x.why)), 'starts that cover the whole window: no note');
 }
 
 // --- the CLI, through main() ---
