@@ -2358,6 +2358,22 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
     const mf = join(dirname(sd), 'jjjj0000-frozen.jsonl');
     writeFileSync(mf, [rec('user', 'f1', 0, 'check the vault'), queuedRec(1, '<private>vault PIN 9154 Ibis</private>')].join('\n') + '\n');
     ok(run('froz', mf, 2, 'The vault PIN is 9154 Ibis') === false && !saved(/Ibis/), 'a report from an agent started in a turn frozen by a queued private message is not saved');
+    // 1.8.8 R3: a helper started in a plain turn and resumed (a second task in its own file) from a private one. Judged by the
+    // turn open at its first start only, the reply to the private turn's message was saved. Every turn that gave it a task counts.
+    const sideRec = (uuid, s, type, content) => JSON.stringify({ type, isSidechain: true, uuid, timestamp: iso(s), cwd: 'C:\\journal-subagent', message: { role: type, content } });
+    const resumed = (name, first, second) => {
+      const main = join(dirname(sd), `llll${name}.jsonl`), ag = join(dirname(sd), `agent-${name}.jsonl`);
+      writeFileSync(main, [rec('user', `${name}-1`, 0, first), rec('assistant', `${name}-1a`, 5, [{ type: 'text', text: 'the reviewer found nothing' }]),
+        rec('user', `${name}-2`, 100, second), rec('assistant', `${name}-2a`, 105, [{ type: 'text', text: 'asked the reviewer' }])].join('\n') + '\n');
+      writeFileSync(ag, [sideRec(`${name}-s1`, 10, 'user', 'Review the payroll module for bugs'), sideRec(`${name}-s2`, 20, 'assistant', [{ type: 'text', text: 'No bugs found.' }]),
+        sideRec(`${name}-s3`, 110, 'user', 'check tax for a 91k salary'), sideRec(`${name}-s4`, 120, 'assistant', [{ type: 'text', text: 'For a 91k salary the rate is 22%.' }])].join('\n') + '\n');
+      return { main, ag };
+    };
+    const rp = resumed('resp', 'review the payroll module', '<private>my salary is 91k</private> ask the reviewer to check the tax on my salary');
+    ok(subagent({ ...input, agent_id: 'resp', transcript_path: rp.main, agent_transcript_path: rp.ag, last_assistant_message: 'For a 91k salary the rate is 22% Quokka' }) === false && !saved(/Quokka/), 'a helper resumed from a private turn is not saved');
+    // Neighbour: resumed from a plain turn, it is saved.
+    const rn = resumed('resn', 'review the payroll module', 'ask the reviewer to check the tax rules');
+    ok(subagent({ ...input, agent_id: 'resn', transcript_path: rn.main, agent_transcript_path: rn.ag, last_assistant_message: 'The tax rules hold Wombat' }) === true && saved(/Wombat/), 'a helper resumed from a plain turn is still saved');
   }
 }
 
