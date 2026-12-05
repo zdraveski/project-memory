@@ -8,7 +8,7 @@ import { hostname } from 'node:os';
 import { join, relative, isAbsolute, basename, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { isOff } from './privacy.mjs';
-import { projectsRoot, withLock, replaceIfUnchanged, raw, allStores, pathKey, same, local, reason, LOCK_STALE } from './store.mjs';
+import { projectsRoot, withLock, replaceIfUnchanged, raw, allStores, realPath, pathKey, same, local, reason, LOCK_STALE } from './store.mjs';
 import { redact, holdsSecret } from './secrets.mjs';
 import { stopRan } from './run-records.mjs';
 
@@ -64,7 +64,7 @@ const stores = (root) => readdirSync(root).map((p) => join(root, p, 'memory')).f
 // store; ignore every path that is not the resolved one.
 const within = (base, p) => { const r = relative(base, p); return r !== '' && !r.startsWith('..') && !isAbsolute(r); };
 export function gitignore() {
-  const root = projectsRoot(), real = realpathSync.native(root), elsewhere = new Set();
+  const root = projectsRoot(), real = realPath(root), elsewhere = new Set();
   const linked = stores(root)
     // Case-blind on Windows: a home dir spelt one way in USERPROFILE and another
     // on disk would otherwise read as fifteen junctions and ignore every store.
@@ -76,7 +76,7 @@ export function gitignore() {
     // Two links to one folder elsewhere: the first is its path, as allStores()
     // takes it; tracked by both, every note was in the history twice.
     .filter((d) => {
-      const r = realpathSync.native(d), k = pathKey(r);
+      const r = realPath(d), k = pathKey(r);
       if (within(real, r)) return !same(r, join(real, d.slice(root.length + 1)));
       const twice = elsewhere.has(k); elsewhere.add(k); return twice;
     })
@@ -253,16 +253,18 @@ function take(gitWait, batch) {
       // follows the link: Git for Windows follows a junction, git elsewhere keeps a
       // symlink as a link. Asked of git, not guessed by platform: unsaid, nothing
       // was snapshotted and doctor said ok (audit, 2026-10-28).
-      const top = realpathSync(root);
+      // By the native real path, as allStores() and gitignore() take it: the JS one kept a junction's 8.3 spelling, read as outside the root (F18).
+      const top = realPath(root);
       missed = allStores().filter((d) => {
-        try { if (within(top, realpathSync(d))) return false; } catch { return false; }
+        try { if (within(top, realPath(d))) return false; } catch { return false; }
         try { return !git('ls-files', '--', `${d.slice(root.length + 1).replace(/\\/g, '/')}/MEMORY.md`).trim(); } catch { return true; }
       });
       // The history is never rewritten, and the model's own Write tool saves a note no hook scrubs: one that holds a key, token or
       // password stays out of it (unstaged, so its last clean version stays) until the secret is gone. Told in .snapshot-health.
       const heldRaw = new Set();
       // `--diff-filter=d`: a staged deletion has no blob and no file, and is not a note to hold.
-      const listed = git('diff', '--cached', '--name-only', '--diff-filter=d', '-z').split('\0').filter((x) => /^[^/]+\/memory\/(?!handoff\.md$|journal\.md$)[^/]+\.md$/i.test(x));   // not the journal or handoff: scrubbed as written
+      const listed = git('diff', '--cached', '--name-only', '--diff-filter=d', '-z').split('\0').filter((x) => /^[^/]+\/memory\/(?!handoff\.md$|journal\.md$)[^/]+\.[mM][dD]$/.test(x));   // not the journal or handoff: scrubbed as written
+      // Case folded on the extension only: .gitignore's */memory/handoff.md is lowercase, and on a case-sensitive git a Handoff.md is staged; skipped here, its key went into the history.
       // A name that is no UTF-8 (a Linux file system takes any bytes) reads here with U+FFFD, and no string names it to git: its blob
       // would read as missing and its reset match nothing, and the note, secret and all, went into the commit. Held unread, unstaged by its bytes.
       // shortcut: a name with a real U+FFFD in it is held too, unchecked; upgrade to a byte-exact read if one is ever seen.
