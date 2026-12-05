@@ -1114,4 +1114,21 @@ ok(tag('abcdefghij') === 'abcdefgh' && tag('abcdefgh') === 'abcdefgh' && tag('ab
   } finally { fs.readdirSync = real; syncBuiltinESMExports(); if (here === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = here; }
 }
 
+// macOS (normalization-insensitive APFS / HFS+): a note listed with a decomposed (NFD) name and linked with a composed (NFC) one is one file,
+// so opener() reads the line's name as the listed one. Emulated: the disk here keeps the two apart, so stat answers for the NFC name with the NFD file's.
+{
+  const d = join(home, 'nfd-dir'); mkdirSync(d, { recursive: true });
+  const nfc = 'caf\u00e9.md', nfd = nfc.normalize('NFD'), other = 'plain.md';
+  writeFileSync(join(d, nfd), 'x'); writeFileSync(join(d, other), 'y');
+  const realStat = fs.statSync;
+  fs.statSync = (p, o) => realStat(typeof p === 'string' && basename(p) === nfc ? join(dirname(p), nfd) : p, o); syncBuiltinESMExports();
+  try {
+    const open = opener(d, [nfd, other]);
+    ok(open(nfc) === nfd, 'opener: an NFC link opens the NFD-listed file');
+    ok(open(nfd) === nfd && open(other) === other && open('gone.md') === 'gone.md', 'opener: the listed names, and a name nothing lists, are as before');
+  } finally { fs.statSync = realStat; syncBuiltinESMExports(); }
+  const e = join(home, 'nfd-linux'); mkdirSync(e, { recursive: true }); writeFileSync(join(e, nfd), 'x');
+  ok(opener(e, [nfd])(nfc) === nfc, 'opener: where the disk keeps NFC and NFD apart (stat finds no NFC file), they are two files');
+}
+
 console.log(`store: ${checks} checks passed`);

@@ -322,13 +322,15 @@ export const overflowWaiting = (dir) => { try { return readFileSync(join(dir, AR
 // opens that very file: NTFS keeps the Kelvin sign and k apart, and a plain
 // fold let one note's line replace another's.
 export function opener(dir, listed) {
+  // Grouped by name folded in case and in Unicode form: macOS lists a file written decomposed (NFD) that an index line spells composed (NFC).
+  const fold = (s) => s.normalize('NFC').toLowerCase();
   const names = new Set(listed), low = new Map();
-  for (const n of listed) low.set(n.toLowerCase(), [...(low.get(n.toLowerCase()) ?? []), n]);
+  for (const n of listed) low.set(fold(n), [...(low.get(fold(n)) ?? []), n]);
   const id = (t) => { const s = statSync(join(dir, t), { bigint: true }); return `${s.dev}:${s.ino}`; };
   return (t) => {
-    if (names.has(t) || !low.has(t.toLowerCase())) return t;
+    if (names.has(t) || !low.has(fold(t))) return t;
     let me; try { me = id(t); } catch { return t; }
-    for (const n of low.get(t.toLowerCase()) ?? []) { try { if (id(n) === me) return n; } catch {} }
+    for (const n of low.get(fold(t)) ?? []) { try { if (id(n) === me) return n; } catch {} }
     return t;
   };
 }
