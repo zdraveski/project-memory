@@ -2,16 +2,16 @@
 // of a turn the compaction cut (note, recover), the privacy of the conversation (secret, marked), the one write of the handoff entry
 // and note when a turn is cut (beforeCompact), and the keep list that steers the summary (keepList). compact-gate.mjs is the PreCompact
 // auto adapter over it and the Stop nudge; hooks never block (no exit 2, no `decision: block`).
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import { clip, keep, fit } from './text.mjs';
-import { handoff, tag, answer, newest, norm, ASK } from './handoff-log.mjs';
+import { handoff, tag, answer, newest, norm, ASK, handWritten } from './handoff-log.mjs';
 import { goesOn, readTail, records, typedMark, text, prompt, userText, unwrap, unquote, queuedText, editedFile, FORGETS, toolAnswers, turns, turnStates, turnBefore, TAIL as READ } from './transcript.mjs';
 import { BARE } from './secrets.mjs';
 import { isQuiet, PRIVATE, PRIVATE_SESSION, NOTE_HIDES, forgottenIn } from './privacy.mjs';
 import { storeOf, local } from './store.mjs';
-import { todosOf } from './todos.mjs';
+import { todosOf, openTasks } from './todos.mjs';
 
 // The first read of the transcript's end, grown 4× until it holds what is
 // asked (state()). Half the handoff's 512 KB: the Stop nudge reads it every
@@ -230,6 +230,8 @@ const real = {
     return before === null ? `${HUSH}\n${t}` : before ? `${before}\n${t}` : t;
   },
   quiet: (payload) => marked(payload),
+  // handoff.md's hand-written text (its open lines are open tasks); '' when there is none.
+  handoff: (payload) => handWritten(readFileSync(join(storeOf(payload), 'handoff.md'), 'utf8')),
   // The branch and the number of uncommitted files, or null (not a repository, no git, too slow).
   git: (cwd) => {
     if (typeof cwd !== 'string' || !existsSync(cwd)) return null;
@@ -265,7 +267,10 @@ export function keepList(payload, { io = {}, now = Date.now() } = {}) {
   const ask = s.ask ? (private_ ? '[private]' : clip(s.ask, ASK)) : '';
 
   const list = todosOf(recs, flags).filter((t) => !hidden(t.subject));
-  const open = list.filter((t) => t.status !== 'completed');
+  // Open: the todo replay's unfinished tasks, helpers still running and the handoff's open lines (todos.mjs openTasks), the privacy flags
+  // passed so a private turn's tasks stay out. A handoff that will not read gives none of its lines.
+  let note_ = ''; try { note_ = shut ? '' : String(x.handoff(payload) ?? ''); } catch { /* none */ }
+  const open = openTasks({ records: recs, handoff: note_, flags }).filter((t) => !hidden(t.text)).map((t) => ({ subject: t.text }));
   const done = list.filter((t) => t.status === 'completed').slice(-DONE_N);
 
   // The turns of those records: commands and files, never from a private, frozen, forgotten or unread turn.

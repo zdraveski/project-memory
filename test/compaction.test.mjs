@@ -63,7 +63,7 @@ write(user('say hi'), asst('hi', 50_000, 'end_turn'));
 
 // 2. Every section full: still 4,000 at most, cut from the bottom section up, the lead and the ask kept.
 {
-  const long = (n, k) => `${'t'.repeat(n - 4)}${String(k).padStart(4, '0')}`;
+  const long = (n, k) => `${String(k).padStart(4, '0')}${'t'.repeat(n - 4)}`;
   const items = [...Array.from({ length: 12 }, (_, k) => [long(190, k), 'pending']), ...Array.from({ length: 6 }, (_, k) => [long(140, 50 + k), 'completed'])];
   write(user('Fix the invoice rounding. '.repeat(28)),
     asst('plan', 100_000, 'tool_use', [todos(...items)]), back('td', 'ok'),
@@ -142,6 +142,14 @@ write(user('plan the work'),
     user('now run the suites'), asst('run', 42_000, 'tool_use', [sh('c', 'node test/a.test.mjs')]), back('c', 'ok'), asst('done', 43_000, 'end_turn'));
   const k = keep();
   ok(!/SECRETTODO|SECRETWORD/.test(k) && k.includes('ASK: now run the suites') && k.includes('node test/a.test.mjs'), `a frozen turn's earlier TodoWrite stays out (got ${k})`);
+}
+
+// 10. Open tasks come from both sources (KIRE, 2026-12-05): with no todo tools, the handoff's open line and a running helper show.
+{
+  write(user('wire up the checkout'), asst('launch', 40_000, 'tool_use', [call('ag', 'Agent', { description: 'review the diff', prompt: 'p' })]), back('ag', agentLaunch('ag2')), asst('on', 41_000, 'tool_use'));
+  const k = keep({}, { handoff: () => '## START HERE 2026-12-05 10:10\n- NEXT: wire the checkout page\n' });
+  const open = k.split('OPEN TASKS:\n')[1]?.split('\n') ?? [];
+  ok(open.includes('- NEXT: wire the checkout page') && open.includes('- review the diff'), `a handoff open line and a running helper are open tasks (got ${k})`);
 }
 
 // 8. The hook script: the keep list on stdout, exit 0; a keep list that throws prints nothing, exits 0 and is named on stderr.
