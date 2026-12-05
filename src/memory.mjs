@@ -753,8 +753,14 @@ export function adopt(from, to, { merge = false, dry = false, io = {} } = {}) {
       const p = join(to, name);
       mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
       // Written whole to a temp file, then linked into place: a crash leaves no cut-off note, and an existing name still fails.
-      const tmp = join(dirname(p), `.adopt-${process.pid}-${Math.random().toString(36).slice(2)}.tmp`);
-      try { writeFileSync(tmp, bytes, { mode: 0o600 }); linkSync(tmp, p); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+      // The temp is `<name>.tmp<pid>` beside it, the name sweepTemps removes once its process is gone; the walkers skip it.
+      // A disk with no hard links (exFAT, FAT32: EPERM, ENOTSUP) gets an exclusive write instead.
+      const tmp = `${p}.tmp${process.pid}`;
+      try {
+        writeFileSync(tmp, bytes, { mode: 0o600 });
+        try { linkSync(tmp, p); } catch (e) { if (e.code !== 'EPERM' && e.code !== 'ENOTSUP') throw e; writeFileSync(p, bytes, { flag: 'wx', mode: 0o600 }); }
+        return true;
+      } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
       finally { try { unlinkSync(tmp); } catch {} }
     };
     const once = (name) => {   // a whole file: copied when the target has none, listed when it has another

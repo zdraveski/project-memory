@@ -1233,6 +1233,30 @@ rmSync(join(root, '.stop-ran'), { force: true });
   const o10 = lib.adopt(src10, dst10, { io: { snapshot: null } });
   ok(!o10.why && o10.copied.includes('alpha-note.md') && !existsSync(join(dst10, 'half.md.tmp')) && !existsSync(join(dst10, '.adopt-1-x.tmp')), 'leftover temp files are never copied or counted as notes');
   ok(!readdirSync(dst10).some((f) => /^\.adopt-\d+-[a-z0-9]+\.tmp$/.test(f) && f !== '.adopt-2-y.tmp'), 'the copy leaves no temp file of its own');
+  // Fix round 2: adopt's temp files are named as sweepTemps knows them (`<name>.tmp<pid>`, beside the file), so a copy killed
+  // mid-write leaves nothing that outlives the next sweep, forget or incognito.
+  const { sweepTemps } = await import(pathToFileURL(join(dirname(CLI), 'store.mjs')).href);
+  const temps = [], realWrite = fs.writeFileSync;
+  fs.writeFileSync = function (p, ...a) { if (/\.tmp/.test(String(p))) temps.push(String(p)); return realWrite.call(this, p, ...a); };
+  syncBuiltinESMExports();
+  try { lib.adopt(src9, join(root, 'C--adopt-dst14', 'memory'), { io: { snapshot: null } }); } finally { fs.writeFileSync = realWrite; syncBuiltinESMExports(); }
+  const dst14 = join(root, 'C--adopt-dst14', 'memory');
+  ok(temps.length > 0 && temps.every((t) => t.endsWith(`.tmp${process.pid}`) && existsSync(t.slice(0, -`.tmp${process.pid}`.length))), `each temp is <file>.tmp<pid> beside its file (got ${temps.join(', ')})`);
+  const dead = spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' }).stdout.trim();
+  for (const t of temps) writeFileSync(t.slice(0, -String(process.pid).length) + dead, 'a whole copy');
+  const left = () => [...readdirSync(dst14), ...readdirSync(join(dst14, 'journal')).map((f) => `journal/${f}`)].filter((f) => /\.tmp\d+$/.test(f));
+  ok(left().length === temps.length, `the dead copy's temps are there: ${left().join(', ')}`);
+  const o14 = lib.adopt(dst14, join(root, 'C--adopt-dst15', 'memory'), { io: { snapshot: null } });
+  ok(![...o14.copied, ...o14.skipped, ...o14.conflicts].some((f) => /\.tmp\d+$/.test(f)) && !readdirSync(join(root, 'C--adopt-dst15', 'memory')).some((f) => /\.tmp\d+$/.test(f)), `adopt never copies or counts a leftover temp (got ${JSON.stringify(o14)})`);
+  sweepTemps(dst14);
+  ok(left().length === 0, `sweepTemps removes a dead adopt's temps (left ${left().join(', ')})`);
+  // A disk with no hard links (exFAT, FAT32): linkSync fails EPERM, so the file is written exclusively instead.
+  const realLink = fs.linkSync;
+  fs.linkSync = () => { throw Object.assign(new Error('EPERM: operation not permitted, link'), { code: 'EPERM' }); };
+  syncBuiltinESMExports();
+  let o16; try { o16 = lib.adopt(src3, join(root, 'C--adopt-dst16', 'memory'), { io: { snapshot: null } }); } finally { fs.linkSync = realLink; syncBuiltinESMExports(); }
+  const dst16 = join(root, 'C--adopt-dst16', 'memory');
+  ok(!o16.why && o16.copied.includes('alpha-note.md') && readFileSync(join(dst16, 'alpha-note.md')).equals(readFileSync(join(src3, 'alpha-note.md'))) && !readdirSync(dst16).some((f) => /\.tmp\d+$/.test(f)), `no hard links: copied whole, no temp left (got ${JSON.stringify(o16)})`);
   // A plain repo folder is not a store.
   const repo = join(root, 'C--plain-repo'); mkdirSync(repo, { recursive: true }); writeFileSync(join(repo, 'README.md'), 'hi');
   r = await run(['adopt', repo, '--yes', '--store', join(root, 'C--adopt-dst12', 'memory')]);
