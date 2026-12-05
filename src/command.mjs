@@ -40,13 +40,15 @@ export function segments(command, tool = '') {
   return out;
 }
 
-// A segment's words: blanks split them outside quotes, quotes group and are dropped. Bash: \" and \' are the quote itself. PowerShell: a
+// A segment's words: blanks split them outside quotes, quotes group and are dropped. Bash: a backslash before \ " $ ` is that character
+// (so `\\` is one backslash and three nested `bash -c` still read), and outside quotes before ' too; before any other character, as in
+// a Windows path, it stays. PowerShell: a
 // backslash is a character, and a backtick makes the next character itself.
 export function tokens(segment, tool = '') {
   const out = [], ps = tool === 'PowerShell'; let cur = '', q = '', has = false;
   for (let i = 0; i < segment.length; i++) {
     const c = segment[i];
-    if (ps ? c === '`' && q !== "'" && i + 1 < segment.length : c === BSL && q !== "'" && i + 1 < segment.length) { const d = segment[++i]; cur += ps || d === '"' || d === "'" ? d : c + d; }
+    if (ps ? c === '`' && q !== "'" && i + 1 < segment.length : c === BSL && q !== "'" && i + 1 < segment.length) { const d = segment[++i]; cur += ps || (q ? '\\"$`' : '\\"\'$`').includes(d) ? d : c + d; }
     else if (q) { if (c === q) q = ''; else cur += c; }
     else if (c === '"' || c === "'") { q = c; has = true; }
     else if (/\s/.test(c)) { if (cur || has) out.push(cur); cur = ''; has = false; }

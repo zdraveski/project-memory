@@ -186,6 +186,19 @@ for (const [c, fam] of [['cmd /c "/usr/bin/git push -f origin a/b"', 'push,destr
 for (const [c, want] of [['"C:\\Program Files\\Git\\bin\\git.exe" push -f', 'git push -f'], ['"C:\\Program Files (x86)\\Git\\bin\\git.exe" push', 'git push'], ['"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" .', 'code .'], ['"C:/My Tools/x-y/git.exe" push', 'git push']]) {
   ok(show(commandsIn(c)) === want, `S1: ${c} is one program path (got ${show(commandsIn(c))})`);
 }
+// Inside bash's double quotes a backslash escapes only \ " $ ` (and a newline): `\\` is one backslash, so three shells deep still read.
+{
+  const deep = 'bash -c "bash -c \\"bash -c \\\\\\"git push -f\\\\\\"\\""';
+  ok(familyOf(deep).join() === 'push,destroy' && hits(forced, deep).hit, `three nested bash -c with escaped quotes are a forced push (got ${show(commandsIn(deep))})`);
+  ok(tokens('echo "a\\\\b" "\\$x" "\\`y"').join('|') === 'echo|a\\b|$x|`y', `\\\\, \\$ and \\\` in double quotes are the character (got ${tokens('echo "a\\\\b" "\\$x" "\\`y"').join('|')})`);
+  // Neighbours: any other backslash in double quotes stays, so a Windows path in them is read as written.
+  ok(tokens('cd "C:\\repo\\new\\x"').join('|') === 'cd|C:\\repo\\new\\x', `a backslash before another letter stays in double quotes (got ${tokens('cd "C:\\repo\\new\\x"').join('|')})`);
+  ok(show(commandsIn('cd "C:\\repo\\x"; git push -f')) === 'cd C:\\repo\\x | git push -f', 'a quoted Windows path then a push');
+  ok(show(commandsIn('"C:\\Program Files\\Git\\bin\\git.exe" push -f')) === 'git push -f', 'a quoted Windows path to git');
+  ok(tokens('"C:\\\\Users\\\\me"').join() === 'C:\\Users\\me', 'a doubled backslash in double quotes is one, as bash reads it');
+  ok(tokens("'a\\\\b'").join() === 'a\\\\b' && tokens('a\\\\b', 'PowerShell').join() === 'a\\\\b', 'single quotes, and PowerShell, keep every backslash');
+}
+
 // S1 leftover: a path to a known program or to an .exe/.cmd/.bat/.com, then its words, is a command line even with no option word.
 for (const [c, want] of [['cmd /c "/usr/bin/git push origin a/b"', 'git push origin a/b'], ['cmd /c "C:\\Git\\bin\\git.exe push origin main"', 'git push origin main'], ['cmd /c "C:/Git/bin/git.exe push origin main"', 'git push origin main'],
   ['cmd /c "/usr/local/bin/npm publish"', 'npm publish'], ['cmd /c "C:\\tools\\deploy.cmd prod eu"', 'deploy.cmd prod eu']]) {
