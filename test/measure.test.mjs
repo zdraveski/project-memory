@@ -13,6 +13,7 @@ const { home } = tempHome('measure Дом  x-');
 const { measure, format, historyLine, baselineOf } = await import('../src/measure.mjs');
 const { render, recent } = await import('../src/journal.mjs');
 const { turns } = await import('../src/transcript.mjs');
+const { MAX } = await import('../src/timing.mjs');
 const { main } = await import(pathToFileURL(tool('src/memory.mjs')).href);
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -85,14 +86,30 @@ const io = (o = {}) => { const j = o.journal ?? (() => fixture); return { ...noI
   eq([r.numbers.latency_brief_p50, r.numbers.latency_brief_p90, r.numbers.latency_brief_runs], [60, 80, 3], 'brief: p50 60, p90 80 over 3 runs');
 }
 
-// 3b. M6 says where the .timing file starts when that is after the window: the numbers cover less than the window.
+// 3b. M6 says where the .timing file starts only when the file is near its cap (timing.mjs MAX): rotation dropped its older half, so the
+// numbers cover less than the window. A small file that starts late lost nothing: the hooks were not timed before.
 {
   const line = (daysBack, ms) => ({ t: NOW - daysBack * 864e5, h: 'save', e: 'Stop', start: 40, p: {}, ms });
-  const young = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: () => [line(10, 100), line(2, 200)] }) });
-  const x = young.notChecked.find((n) => n.number === 'M6 hook latency');
-  ok(x && x.why.includes(ymd(NOW - 10 * 864e5)) && /starts/.test(x.why), `the oldest line's date is named (got ${JSON.stringify(young.notChecked)})`);
-  const old = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: () => [line(45, 100), line(2, 200)] }) });
-  ok(!old.notChecked.some((n) => n.number === 'M6 hook latency'), 'a file that starts before the window: nothing said');
+  const lines = () => [line(10, 100), line(2, 200)];
+  const full = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: lines, timingBytes: () => MAX }) });
+  const x = full.notChecked.find((n) => n.number === 'M6 hook latency');
+  ok(x && x.why.includes(ymd(NOW - 10 * 864e5)) && /starts/.test(x.why), `a file near its cap: the oldest line's date is named (got ${JSON.stringify(full.notChecked)})`);
+  const small = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: lines, timingBytes: () => 4096 }) });
+  ok(!small.notChecked.some((n) => n.number === 'M6 hook latency'), `a small file that starts late: nothing said (got ${JSON.stringify(small.notChecked)})`);
+  const unknown = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: lines }) });
+  ok(!unknown.notChecked.some((n) => n.number === 'M6 hook latency'), 'no size given: nothing said');
+  const old = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: () => [line(45, 100), line(2, 200)], timingBytes: () => MAX }) });
+  ok(!old.notChecked.some((n) => n.number === 'M6 hook latency'), 'a full file that starts before the window: nothing said');
+}
+
+// 3e. M1 and M6 share one window: the last `days` local calendar days, today included. A run at 23:00 on the day before the first day is
+// outside both; one at 01:00 on the first day is inside both.
+{
+  const first = new Date(NOW); first.setHours(0, 0, 0, 0); first.setDate(first.getDate() - 29);
+  const before = first.getTime() - 3600e3, inside = first.getTime() + 3600e3;
+  const t = (ms, v) => ({ t: ms, h: 'save', e: 'Stop', start: 40, p: {}, ms: v });
+  const r = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: () => [t(before, 900), t(inside, 100)], journal: () => [E('e1', `${ymd(before)} 23:00`, 'I told you again'), E('e2', `${ymd(inside)} 01:00`, 'go on')] }) });
+  eq([r.numbers.latency_save_runs, r.numbers.typedPrompts], [1, 1], `the run and the prompt of the day before the window are both out (got ${JSON.stringify(r.numbers)})`);
 }
 
 // 3c. A journal read that stopped short of the window (the read cap) divides by the days it covered and says so.
@@ -213,7 +230,21 @@ put(S, [E('z1', day(1), 'I told you again'), E('z2', day(1).replace('10:00', '11
   ok(/^not checked: M2 compaction survival \(/m.test(r.stdout) && /^not checked: M4 briefing coverage \(/m.test(r.stdout), 'no transcripts: not checked for M2 and M4');
   ok(/^not checked: M3 hint precision, live \(no hint ledger before 1\.9\.0\)$/m.test(r.stdout) && /^not checked: M5 characters injected per prompt \(no hint ledger before 1\.9\.0\)$/m.test(r.stdout), 'and for M3 live and M5 characters');
   ok(!/^not checked: M1 \(/m.test(r.stdout), `a young journal the cap did not stop: no M1 not checked line (got ${r.stdout})`);
+  ok(!/^not checked: M6 hook latency \(the \.timing file starts/m.test(r.stdout), `a small .timing file that starts late: no M6 note (got ${r.stdout})`);
   ok(existsSync(join(A, '.measure-history')) && readFileSync(join(A, '.measure-history'), 'utf8').trim().split('\n').length === 1, 'one history line per run');
+}
+
+// 9b. CLI: a .timing file near its cap that starts after the window start: the M6 note names its first day. Its own store, so the
+// history of A stays as the later checks expect; no journal in it, so --all (11) counts the same prompts.
+{
+  const T = store('C--measure-timing'), file = join(root, '.timing'), keep = readFileSync(file, 'utf8');
+  const line = (i) => JSON.stringify({ t: now - 10 * 864e5 + i * 1000, h: 'save', e: 'Stop', start: 30, p: { read: 4 }, ms: 100 });
+  const lines = []; let size = 0;
+  for (let i = 0; size < 0.9 * MAX; i++) { const l = line(i); lines.push(l); size += l.length + 1; }
+  writeFileSync(file, lines.join('\n') + '\n');
+  const r = await run(['measure', '--store', T]);
+  writeFileSync(file, keep);
+  ok(r.status === 0 && new RegExp(`^not checked: M6 hook latency \\(the \\.timing file starts ${ymd(now - 10 * 864e5)}, `, 'm').test(r.stdout), `the first day of a full file is named (got ${r.stdout})`);
 }
 
 // 10. --baseline marks the line; a later run prints it beside each number.

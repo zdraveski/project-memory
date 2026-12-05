@@ -1129,6 +1129,7 @@ function measureCommand(here, rest, opt, every, failed) {
     // Each transcript the window touched, by its session id; read as lines, which measure parses.
     transcripts: (d) => { const out = []; for (const t of transcripts(d, null, null)) { if (t.m < since || isHushed(d, t.s, QUIET, 1)) continue; try { out.push({ name: t.s, lines: readFileSync(t.p, 'utf8').replace(/^﻿/, '').split(/\r?\n/) }); } catch (e) { failed.push({ path: t.p, code: e.code }); } } return out; },
     timing: () => readTimes(0, join(projectsRoot(), TIMING)),   // all of it: measure cuts the window and says where the file starts
+    timingBytes: () => { try { return statSync(join(projectsRoot(), TIMING)).size; } catch { return 0; } },   // near the cap, rotation may have dropped the start
     ledger: () => null,   // the hint ledger comes with 1.9.0's hints (section 5)
   };
   const result = measureRun(stores, { days, now, io });

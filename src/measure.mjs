@@ -4,7 +4,7 @@
 // The history line holds numbers, the plugin version and fixed field names: no prompt, path, command or file name ever enters it.
 import { GATE_A, strip } from './correction.mjs';
 import { unquote } from './transcript.mjs';
-import { stats, HOOKS } from './timing.mjs';
+import { stats, HOOKS, MAX } from './timing.mjs';
 
 // HOOKS (timing.mjs): a field name in the history line is one of these, never a word from a file.
 export const DAYS_MAX = 365;
@@ -40,10 +40,12 @@ const typedOf = (e) => {
 const ymd = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const round = (v, n) => Math.round(v * 10 ** n) / 10 ** n;
 
-// io: journal(store) → { entries, oldest (the oldest day read, YYYY-MM-DD), cut (true when the byte cap ended the read) } | null, transcripts(store) → [{ name, lines }], timing() → every [{ t, h, ms }] line (the window is cut here), ledger(store) → records | null.
+// io: journal(store) → { entries, oldest (the oldest day read, YYYY-MM-DD), cut (true when the byte cap ended the read) } | null, transcripts(store) → [{ name, lines }], timing() → every [{ t, h, ms }] line (the window is cut here), timingBytes() → the .timing file's size (0 or absent: unknown), ledger(store) → records | null.
 export function measure(stores, { days, now, io }) {
   const numbers = {}, notChecked = [];
-  const from = ymd(now - (days - 1) * 864e5), to = ymd(now);
+  // One window for M1 and M6: the last `days` local calendar days, today included, from local midnight of the first (DST-safe).
+  const start = new Date(now); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - (days - 1));
+  const from = ymd(start.getTime()), to = ymd(now);
   let oldest = '', typed = 0, reexplain = 0, where = 0, unreadable = 0, records = 0, files = 0, ledgers = 0;
   const named = [];
   for (const store of stores) {
@@ -87,7 +89,7 @@ export function measure(stores, { days, now, io }) {
 
   // M6: p50 and p90 per hook, from the lines of the window.
   const all = (io.timing() ?? []).filter((r) => r && typeof r.t === 'number' && typeof r.ms === 'number');
-  const times = all.filter((r) => r.t >= now - days * 864e5 && r.t <= now);
+  const times = all.filter((r) => r.t >= start.getTime() && r.t <= now);
   const first = all.length ? Math.min(...all.map((r) => r.t)) : Infinity;
   for (const h of HOOKS) {
     const ms = times.filter((r) => r.h === h).map((r) => r.ms);
@@ -96,7 +98,9 @@ export function measure(stores, { days, now, io }) {
     numbers[`latency_${h}_p50`] = s.median; numbers[`latency_${h}_p90`] = s.p90; numbers[`latency_${h}_runs`] = s.runs;
   }
   if (!times.length) notChecked.push({ number: 'M6 hook latency', why: 'no hook times in the window' });
-  else if (ymd(first) > from) notChecked.push({ number: 'M6 hook latency', why: `the .timing file starts ${ymd(first)}, after the window start ${from}` });
+  // Only a file near its cap may have lost its start: past MAX, appendCapped keeps the newer half of the lines, so a rotated file holds
+  // about MAX/2 (0.4 leaves room for lines of uneven length). A smaller file that starts late lost nothing: the hooks were not timed before.
+  else if ((Number(io.timingBytes?.()) || 0) >= 0.4 * MAX && ymd(first) > from) notChecked.push({ number: 'M6 hook latency', why: `the .timing file starts ${ymd(first)}, after the window start ${from}` });
 
   // What this version does not compute: said, never skipped silently.
   if (!files) {
