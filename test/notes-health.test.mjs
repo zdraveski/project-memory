@@ -242,7 +242,9 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   // The log is narrowed to the notes' paths: a folder, a glob, a bare file name (any folder), each once; a path git would read as magic or
   // that is no path of the project (home, absolute, parent) is left out.
   const p = store([['alpha', 'Edit it', 'applies_to: [x/y.js, src/, src/*.mjs, ~/z.js, :(top)odd]\n'], ['beta', 'Look at foo.js and x/y.js', '', 'feedback'], ['gamma', 'Edit it too', 'applies_to: [x/y.js]\n']]);
-  utimesSync(join(p, 'alpha.md'), day(100), day(100)); utimesSync(join(p, 'beta.md'), day(3), day(3));
+  // Times from the same `now` the check is given: a Date.now() read later can cross a second on a slow machine and shift --since by one.
+  const before = (days) => new Date(now - days * DAY);
+  utimesSync(join(p, 'alpha.md'), before(100), before(100)); utimesSync(join(p, 'beta.md'), before(3), before(3));
   calls.length = 0;
   stale(p, join(base, 'norepo'), { run, now });
   ok(calls[0].args.slice(3).join(' ') === `--since=@${Math.floor((now - 100 * DAY) / 1000)} --name-only --format=@@%ct -- :(icase)x/y.js :(icase)src/ :(icase)src/*.mjs :(icase)*foo.js`, `the date is the oldest of the notes; the paths are narrowed (got ${calls[0].args.join(' ')})`);
