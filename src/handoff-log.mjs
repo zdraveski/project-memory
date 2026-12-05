@@ -85,7 +85,13 @@ function latest(path, since = null, all) {
       // 32 MB read and no prompt in them: the turn's prompt is further back (a long browser task's screenshots), and its
       // own Stops never wrote it (audit H-F6). Found by a look back, and read with the tail: its tools are the tail's.
       const p = !whole && !got.open ? promptBefore(path, bytes) : null;
-      const out = p ? turns(`${p}\n${tail}`) : got;
+      // A read whose first turn a queued message opened holds that message but not the turn it came into: a private one froze
+      // it, and the answer to both, which repeated the secret, was saved (1.8.8 R1). That turn is looked back for, with every
+      // record from its prompt to the tail; one not found is unknown, so the queued turn is private.
+      const q = !whole && got.opened[0]?.queued ? got.opened[0] : null, pq = q ? promptBefore(path, bytes, q.ms) : null;
+      // Unknown: held as a turn frozen from its start holds itself, its ask and nothing after it.
+      if (q && !pq) Object.assign(q, { frozen: true, did: '', said: '', changed: [], ran: [], base: [], ids: [], picked: [], edits: new Map() });
+      const out = p ? turns(`${p}\n${tail}`) : pq ? turns(`${pq}\n${tail}`) : got;
       // Given up: 32 MB read, no turn in them and no prompt before. Thrown, so the Stop records the failure and the briefing says so.
       if (!whole && !out.length) throw new Error(`no turn found in the last ${Math.round(bytes / 1e6)} MB of ${path}`);
       out.whole = whole; return out;

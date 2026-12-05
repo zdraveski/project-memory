@@ -4471,5 +4471,29 @@ process.exit(s.code || 0);
   handoff({ cwd: cwdS, transcript_path: tS, session_id: 'ssssssss-2' });
   ok(readFileSync(file, 'utf8') === d, 'and a write that adds nothing leaves the file as it is');
 }
+// 1.8.8 R1: a message queued into a private turn whose prompt is before the Stop's first tail (a 600 KB tool result between).
+// The tail held the queued message but not the turn it came into, so its turn opened unfrozen and saved the answer to both,
+// which repeated the secret. The turn it came into is looked back for; one not found is unknown, so private.
+{
+  const { write, keptUnder } = await import('../src/journal.mjs');
+  const leaks = (d) => readdirSync(d, { recursive: true }).some((f) => { if (f.endsWith(".jsonl")) return false; try { return /123-45-6789/.test(readFileSync(join(d, f), 'utf8')); } catch { return false; } });
+  const go = (name, ask, kb) => {
+    const cwdQ = `C:\\handoff-queued-${name}`, dirQ = storeFor(home, cwdQ), tq = join(dirQ, `${name}.jsonl`);
+    mkdirSync(dirQ, { recursive: true });
+    writeFileSync(tq, [user(ask, { ts: '2026-09-13T09:00:00Z' }),
+      rec('assistant', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cat form.txt' } }], { ts: '2026-09-13T09:00:05Z' }),
+      rec('user', [{ type: 'tool_result', tool_use_id: 't1', content: 'z'.repeat(kb * 1024) }], { ts: '2026-09-13T09:00:06Z' }),
+      JSON.stringify({ type: 'attachment', timestamp: '2026-09-13T09:00:07Z', attachment: { type: 'queued_command', prompt: 'also check the totals' } }),
+      asst('Your SSN 123-45-6789 matches the form; totals are right.', { ts: '2026-09-13T09:00:20Z' })].join('\n') + '\n');
+    handoff({ cwd: cwdQ, transcript_path: tq, session_id: `${name}-1`, hook_event_name: 'Stop', last_assistant_message: 'Your SSN 123-45-6789 matches the form; totals are right.' }, write, keptUnder);
+    return dirQ;
+  };
+  const big = go('qbig', '<private>my SSN is 123-45-6789</private> check my tax form', 600);
+  ok(!leaks(big), 'a message queued into a private turn whose prompt is past the first tail is not saved with its answer');
+  ok(!leaks(go('qsmall', '<private>my SSN is 123-45-6789</private> check my tax form', 10)), 'nor when the whole file is read');
+  // Neighbour: the same with a plain prompt saves the queued message's answer.
+  const plainQ = go('qplain', 'check my tax form', 600);
+  ok(leaks(plainQ) && /also check the totals/.test(readFileSync(join(plainQ, 'handoff.md'), 'utf8')), 'a message queued into a plain turn past the first tail is still saved');
+}
 rmSync(home, { recursive: true, force: true });
 console.log(`handoff-log: ${checks} checks passed`);
