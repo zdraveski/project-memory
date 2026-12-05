@@ -166,7 +166,12 @@ const passPkg = (v) => /^v?\d+(?:\.\d+)+[!?]*$/.test(v) || /^(?:@[a-z][a-z.-]*\/
 // 1.8.4 B2: a value in a list that a plural label names (`passwords: A, B`, `passwords are A and B`). One with a digit or a symbol, 4 characters or more, no code, no measure or version, nothing like `12-character`; `loose`
 // (after a colon, where the label says every item is one) also a word of 6 letters or more that is no function or state word and does not end in -ed.
 // 1.8.8 F6: a plain count (`15000`, `1,000`, `2.5`), a range (`8-64`) or an issue number (`#123`) of 6 digits or fewer is no value (`tokens were 15000 and 3000`; 7 digits or more still is one).
-const countish = (v) => /^#?\d{1,6}(?:[.,]\d{1,3})*$/.test(v) || /^\d{1,6}[-–]\d{1,6}$/.test(v);
+// Release review: a count with a unit (`128k`, `2.5k`, `1M`, `7B`) too.
+const countish = (v) => /^#?\d{1,6}(?:[.,]\d{1,3})*$/.test(v) || /^\d{1,6}[-–]\d{1,6}$/.test(v) || /^\d{1,6}(?:\.\d{1,3})?[kKmMbB]$/.test(v);
+// Release review: a list item that looks like a secret on its own, for a list whose first item was not cut: a symbol, or letters and digits beyond a plain name with one
+// short number in it (`key1`, `TBD-2`, `v2-beta`, `o3-mini`, `gpt-4o` are names). An `_` is no name's (`sk_live_abc123`). shortcut: such a list's later password of a
+// name and up to 3 digits (`passwords: abc1, letmein1`) is kept.
+const secretish = (v) => /[!@#$%^&*]/.test(v) || (/\d/.test(v) && /[A-Za-z]/.test(v) && !/^[A-Za-z]*(?:[-.]?[A-Za-z]+)*[-.]?\d{1,3}(?:[-.]?[A-Za-z]+)*$/.test(v));
 const listVal = (v, loose) => v.length >= 4 && !arg(v) && !code(v) && !passProse(v) && !countish(v) && !/^\d{1,3}[A-Za-z]{0,3}-\p{L}+$/u.test(v)
   && (/[\d!@#$%^&*]/.test(v) || (loose && /^[A-Za-z]{6,}$/.test(v) && !/ed$/i.test(v) && !FUNC.has(v.toLowerCase()) && !STATE.test(v)));
 // 1.8.4 r1: after a NEW link (`now`, `'s`, `stays`) and in the plural rule a value that is everyday prose is kept: a hyphen word of letters (`auto-refreshes`, `read-only`, `TTL-based`), a measure or version, an algorithm or
@@ -680,7 +685,8 @@ const SECRETS = [
   // 1.8.4 r1: the items may also be parted by `;`, by `and`, `or` or `&` (`passwords: A and B`; after `and` the item needs a digit or a symbol), and a YAML block's `- item` lines under `passwords:` are cut one by one (a digit or a symbol in the item, no `key: value`).
   [/(\b(?:pass(?:word|wd|phrase|code)s|secrets|tokens|api[ _-]?keys)\*{0,3}["']?[ \t]{0,5}(?::=|[:=])[ \t]{0,5}\[?[ \t]{0,3}["']?(?:\[redacted\]|[^\s"',;\[\]]{1,200})["']?)((?:(?:[ \t]{0,3}[,;][ \t]{0,3}(?:(?:and|or|&)[ \t]{1,3})?|[ \t]{1,3}(?:and|or|&)[ \t]{1,3})["']?[^\s"',;\]]{3,200}["']?)+)/gi,
     // 1.8.8 F8: the first item need not be cut; a word of letters is a value (`loose`) only after one that was (`tokens: input, output` is prose).
-    (m, pre, rest) => pre + rest.replace(/((?:[ \t]{0,3}[,;][ \t]{0,3}(?:(?:and|or|&)[ \t]{1,3})?|[ \t]{1,3}(?:and|or|&)[ \t]{1,3})["']?)([^\s"',;\]]{3,200})/gi, (x, p, v) => (listVal(v, /\[redacted\]["']?$/.test(pre) && /^[ \t]{0,3}[,;]/.test(p)) ? `${p}[redacted]` : x))],
+    // Release review: after a first item that was not cut, a later one is cut only when it looks like a secret (`tokens: 128k, 200k`, `api keys: key1, key2` are lists of plain items).
+    (m, pre, rest) => { const cut = /\[redacted\]["']?$/.test(pre); return pre + rest.replace(/((?:[ \t]{0,3}[,;][ \t]{0,3}(?:(?:and|or|&)[ \t]{1,3})?|[ \t]{1,3}(?:and|or|&)[ \t]{1,3})["']?)([^\s"',;\]]{3,200})/gi, (x, p, v) => (listVal(v, cut && /^[ \t]{0,3}[,;]/.test(p)) && (cut || secretish(v)) ? `${p}[redacted]` : x)); }],
   [/(\b(?:pass(?:word|wd|phrase|code)s|secrets|tokens|api[ _-]?keys)\*{0,3}["']?[ \t]{0,5}:[ \t]{0,5}(?:#[^\n]{0,200})?\r?\n)((?:[ \t]{0,20}-[ \t]{1,5}[^\n]{1,300}(?:\r?\n|$)){1,50})/gi,
     (m, pre, items) => pre + items.replace(/^([ \t]*-[ \t]+["']?)([^\s"',;\]]{3,200})(?=["']?[ \t]*\r?$)/gm, (x, p, v) => (listVal(v, false) ? `${p}[redacted]` : x))],
   // 1.8.4 B2: `Passwords are A and B`, `passwords were A, B, and C`: each value up to the first word that is no value (a word with a digit or a symbol is one), `and`, `or` and `&` between them, the sentence's stop ends it.

@@ -1438,4 +1438,18 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   }
 }
 
+// 1.8.8 release review F8: a list after a plural label whose first item was not cut is a list of plain items unless a later one looks like a secret (a symbol, or letters
+// and digits beyond a plain name and a short number); a count with a unit (`128k`, `1M`) is no value.
+{
+  for (const s of ['tokens: 128k, 200k', 'Context tokens: 100k, 200k, 1M', 'api keys: key1, key2', 'passwords: none, TBD-2', 'tokens are 128k and 200k', 'tokens: 2.5k, 10k', 'secrets: v1, v2-beta']) {
+    ok(redact(s) === s && !holdsSecret(s), `a list of plain items stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  ok(redact('tokens: gpt-4o, o3-mini').endsWith(', o3-mini'), `a model name later in the list stays: ${redact('tokens: gpt-4o, o3-mini')}`);
+  // neighbours: a later item that looks like a secret is still cut, after a plain first item too.
+  for (const s of ['passwords: old, Hunt3r!x9q', 'passwords: abc1, Hunt3r!x9q', 'passwords: none, Summer2024x', 'api keys: none, sk_live_abc123', 'passwords: key1, a1b2c3d4e5', 'tokens: none, Zx9Kq2Lm8Np4']) {
+    const o = redact(s), last = s.slice(s.lastIndexOf(' ') + 1);
+    ok(!o.includes(last) && holdsSecret(s), `a later secret-like item is cut: ${JSON.stringify(s)} -> ${JSON.stringify(o)}`);
+  }
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
