@@ -26,6 +26,20 @@ export function fastest(fn, { lim = 0, runs = 5, setup = () => undefined } = {})
   }
   return best;
 }
+// The time work(text) takes on a 200k and a 50k copy of unit, in ms: { big, small }. A linear reader is at most
+// 8x slower on the 4x text, a quadratic one 16x. The two sizes run in turn, round by round, and each keeps its
+// fastest run: a slow spell on a busy runner then hits both sizes, not the big one alone (1.8.4 and 1.8.7 went red
+// on ubuntu at 251 vs 30 ms with five big runs back to back). At least 3 rounds, so one slow small run cannot hide
+// a quadratic; up to `rounds` until big < 8 * small. small is at least 5 ms (timer grain). work gets a fresh text
+// each call (a unique tail, unique across calls too): redact() keeps results by exact text.
+let uniq = 0;
+export function linearTime(unit, work, { rounds = 9, minRounds = 3 } = {}) {
+  const big = unit.repeat(Math.ceil(200000 / unit.length)), small = unit.repeat(Math.ceil(50000 / unit.length));
+  let b = Infinity, s = Infinity;
+  const run = (h) => { const t = performance.now(); work(`${h} zq${++uniq}`); return performance.now() - t; };
+  for (let i = 0; i < rounds && (i < minRounds || !(b < 8 * Math.max(5, s))); i++) { s = Math.min(s, run(small)); b = Math.min(b, run(big)); }
+  return { big: b, small: Math.max(5, s) };
+}
 // fastest() for an async fn (an in-process main() that is awaited).
 export async function fastestAsync(fn, { lim = 0, runs = 5, setup = () => undefined } = {}) {
   let best = Infinity;

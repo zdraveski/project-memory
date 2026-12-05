@@ -265,9 +265,11 @@ const old = (d, days) => { for (const f of ['alpha.md', 'beta.md', 'gamma.md', '
   calls.length = 0;
   stale(p, join(base, 'norepo'), { run, now });
   ok(calls[0].args.slice(3).join(' ') === `--since=@${Math.floor((now - 100 * DAY) / 1000)} --name-only --format=@@%ct -- :(icase)x/y.js :(icase)src/ :(icase)src/*.mjs :(icase)*foo.js`, `the date is the oldest of the notes; the paths are narrowed (got ${calls[0].args.join(' ')})`);
-  utimesSync(join(d, 'alpha.md'), day(3), day(3));
-  stale(d, join(base, 'norepo'), { run });
-  ok(calls.length === 2 && Math.abs(Number(calls[1].args[3].slice(9)) * 1000 - (Date.now() - 3 * DAY)) < 2000, 'the date is the oldest note\'s mtime');
+  // The same `now` for the note's time and the check, so the second is exact (a Date.now() read later than the check's own, as here up
+  // to 1.8.7, held to 2 s: a slow runner could pass that).
+  utimesSync(join(d, 'alpha.md'), before(3), before(3));
+  stale(d, join(base, 'norepo'), { run, now });
+  ok(calls.length === 2 && calls[1].args[3] === `--since=@${Math.floor((now - 3 * DAY) / 1000)}`, `the date is the oldest note's mtime (got ${calls[1]?.args[3]})`);
   const skip = (e, repoArg = join(base, 'norepo')) => stale(d, repoArg, { run: () => { throw e; } });
   ok(JSON.stringify(skip(Object.assign(new Error('x'), { code: 'ENOENT' }))) === '[{"code":"S00","level":"note","text":"stale check skipped: git was not found"}]', 'ENOENT: git was not found');
   ok(skip(Object.assign(new Error('x'), { code: 'ETIMEDOUT' }))[0].text === 'stale check skipped: git took more than 5 seconds', 'ETIMEDOUT: the timeout');
