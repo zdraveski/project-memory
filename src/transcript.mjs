@@ -101,9 +101,15 @@ export function typedMark(path, seg = 8 * 1024 * 1024) {
 }
 
 // The last prompt's line before a tail of `bytes` (fewer than the file has), the line the tail cut through included:
-// read back a megabyte at a time, up to 256 MB. null: none there.
-export function promptBefore(path, bytes) {
-  const fd = openSync(path, 'r');
+// read back a megabyte at a time, up to 256 MB. null: none there. `ms`: the last one opened at or before that time, passing
+// later ones (a helper's start turn: the last prompt before the tail can be a later turn, and judged by it a private one's report
+// was saved, 1.8.8 F1).
+// With `ms`, the records from that prompt to the tail come too (its user and queued ones, a tool's result under 64 KB): a queued
+// <private> after the prompt froze its turn, and judged by the prompt's line alone a helper's report was saved (1.8.8 F1 review).
+// Past 8 MB of them, null: a turn not read whole is unknown.
+export function promptBefore(path, bytes, ms = Infinity) {
+  const fd = openSync(path, 'r'), keep = Number.isFinite(ms), kept = [];
+  let held = 0;
   try {
     // From the end of the line the tail cut through, found 64 KB at a time (the end of the file when it has no more).
     const peek = Buffer.alloc(65536), size = fstatSync(fd).size;
@@ -121,10 +127,14 @@ export function promptBefore(path, bytes) {
       const all = Buffer.concat([buf, carry]), cut = pos && all.indexOf(10) + 1;
       carry = all.subarray(0, cut);
       for (const l of all.subarray(cut).toString('utf8').split('\n').reverse()) {
-        // A tool's result, by its head: a screenshot's line is 300 KB to parse for nothing.
-        if (l.slice(0, 4096).includes('"tool_result"')) continue;
+        // A tool's result, by its head: a screenshot's line is 300 KB to parse for nothing. Kept when small (an answer to a question).
+        if (l.slice(0, 4096).includes('"tool_result"')) { if (keep && l.length < 65536 && (held += l.length) <= 8388608) kept.push(l); continue; }
+        // Only a user record can be a prompt, and only it or a queued message can freeze the turn: nothing else is parsed or kept.
+        const user = l.includes('"type":"user"');
+        if (!user) { if (keep && l.includes('"queued_command"') && (held += l.length) <= 8388608) kept.push(l); continue; }
         let r; try { r = JSON.parse(l); } catch { continue; }
-        if (r?.type === 'user' && prompt(r, text(r).trim())) return l;
+        if (r?.type === 'user' && !(Date.parse(r.timestamp) > ms) && prompt(r, text(r).trim())) return held > 8388608 ? null : [l, ...kept.reverse()].join('\n');
+        if (keep && (held += l.length) <= 8388608) kept.push(l);
       }
     }
     return null;
@@ -215,9 +225,34 @@ export const unwrap = (s) => {
 // answer filed under the ask before: then only a name Claude Code itself uses
 // (task-notification, command-name, local-command-stdout, ide_opened_file,
 // agent-message, ...) is taken off, and the element is the ask. Any case: <PRIVATE> too.
-const lead = (known) => new RegExp(`^(?:\\s*<(?!private|pasted)(?=${known ? '(?:task-|command-|local-command-|bash-|ide_|agent-message|cross-session-message|teammate-message|user-prompt-submit-hook)\\w' : '[A-Za-z]\\w{0,62}[_-]'})([A-Za-z][\\w-]{0,63})(?=[\\s>])[^>]{0,2000}>[\\s\\S]*?<\\/\\1>)+`, 'i');
+const lead = (known) => new RegExp(`\\s*<(?!private|pasted)(?=${known ? '(?:task-|command-|local-command-|bash-|ide_|agent-message|cross-session-message|teammate-message|user-prompt-submit-hook)\\w' : '[A-Za-z]\\w{0,62}[_-]'})([A-Za-z][\\w-]{0,63})(?=[\\s>])[^>]{0,2000}>`, 'iy');
 const LEAD = lead(false), KNOWN = lead(true);
-export const own = (s) => { const u = unwrap(s); return u.replace(LEAD, '').trim() || u.replace(KNOWN, '').trim(); };
+// Where a block opened just before `at` ends: at its own close tag, not the first one. A helper's report can quote the close
+// tag (one reviewing this plugin's tags), and cut there the rest of the report was read as typed: a <private-session> it named
+// marked the conversation, and the rest opened a turn of its own (1.8.8 R2). Opens and closes of its name are counted. A close
+// with no open of its own after that (a quoted close tag, alone) is the block's too only in a record that is the one block whole:
+// it opens the text (`open`, the opener's index) and its last close ends it. In words of the user's, a block they quoted ran on to
+// a stray close later, and a <private> typed between was cut out with it (R2 review). And only a block that carries a report
+// (REPORTS: a helper's end, an agent's or another session's message): an IDE's block, then a question quoting its close tag, ran
+// on to it, and the question opened no turn (R2 review). -1: no close at all.
+const REPORTS = /^(?:task-notification|agent-message|teammate-message|cross-session-message)$/i;
+const blockEnd = (s, name, at, open) => {
+  const re = new RegExp(`<(/?)${name}(?=[\\s>])[^>]{0,200}>`, 'gi');
+  re.lastIndex = at;
+  let depth = 1, first = -1, last = -1, more = false;
+  for (let t; (t = re.exec(s));) {
+    if (t[1]) { last = re.lastIndex; if (first === -1 && --depth === 0) first = last; } else if (first !== -1) { more = true; break; } else depth++;
+  }
+  if (first === -1) return last;   // never balanced (it quotes an open tag): to its last close
+  return !more && last > first && REPORTS.test(name) && !s.slice(0, open).trim() && !s.slice(last).trim() ? last : first;
+};
+// The blocks at the front taken off, each to its own close tag. At most 50, as unquote: each can read on to the end.
+const strip = (s, re) => {
+  let i = 0;
+  for (let k = 0; k < 50; k++) { re.lastIndex = i; const m = re.exec(s), end = m ? blockEnd(s, m[1], re.lastIndex, m.index) : -1; if (end === -1) break; i = end; }
+  return s.slice(i);
+};
+export const own = (s) => { const u = unwrap(s); return strip(u, LEAD).trim() || strip(u, KNOWN).trim(); };
 // A slash command's record opens with its tags. Quoted anywhere else in a
 // prompt (a question about a transcript), the prompt was taken for the command,
 // and its <private> parts were missed.
@@ -245,9 +280,10 @@ const command = (s) => {
 };
 // The prompt a user record opens a turn with, or '' when it opens none. One of
 // images only has no words, and opens a turn all the same: read as none, its
-// answer was filed under the ask before.
+// answer was filed under the ask before. No words of the user's, that is: a wrapper beside it (an IDE's file, a reminder) is
+// none, and such an image opened no turn (1.8.8 R14).
 const image = (r) => Array.isArray(r.message?.content) && r.message.content.some((b) => b?.type === 'image');
-export const prompt = (r, s) => (r.isMeta || r.isCompactSummary ? '' : command(s) || (asked(r, s) ? own(s) : '') || (!s && image(r) ? '[image]' : ''));
+export const prompt = (r, s) => (r.isMeta || r.isCompactSummary ? '' : command(s) || (asked(r, s) ? own(s) : '') || ((!s || !own(s)) && image(r) ? '[image]' : ''));
 // A turn that ran forget is kept like a private one, in the journal and in
 // handoff.md: its listing, saved as the reply and committed with the day, kept
 // what it removed (review, 2026-10-29).
@@ -291,8 +327,9 @@ export const FORGETS = { test(s) {
 // The harness's blocks that quote others: an agent's message, a task's end, a
 // command's output. What they quote is not the user's, and a red-team report
 // quoting <private-session> marked the conversation that read it private.
+// Another session's message too (cross-session-message): one quoting a private tag marked or froze this one (1.8.8 F5).
 // By index, at most 50 blocks: linear on any input.
-const QUOTES = /<(task-notification|agent-message|teammate-message|local-command-std(?:out|err)|bash-std(?:out|err))\b[^>]{0,200}>/gi;
+const QUOTES = /<(task-notification|agent-message|teammate-message|cross-session-message|local-command-std(?:out|err)|bash-std(?:out|err))\b[^>]{0,200}>/gi;
 // A queued message's words: its prompt is a string, or blocks (text beside
 // an image). Read as a string, blocks were "[object Object]" and a private
 // tag in them went unseen.
@@ -334,10 +371,11 @@ export const unquote = (s) => {
   for (let n = 0; n < 50; n++) {
     QUOTES.lastIndex = i;
     const m = QUOTES.exec(s);
-    const end = m ? s.indexOf(`</${m[1]}>`, m.index) : -1;
+    // To the block's own close tag (blockEnd), not the first: a report that quotes it is still the report (1.8.8 R2).
+    const end = m ? blockEnd(s, m[1], m.index + m[0].length, m.index) : -1;
     if (end === -1) break;
     out += s.slice(i, m.index);
-    i = end + m[1].length + 3;
+    i = end;
   }
   return out + s.slice(i);
 };
@@ -435,7 +473,9 @@ export function turns(tail, { sidechain = false } = {}) {
     // A message typed while Claude worked has no user record, only this attachment: it opens a turn too (1.3.2). A private one
     // keeps the older way below (it freezes the turn it came into).
     // Not another session's or a subagent's message (origin.kind peer, isMeta): it is no ask of the user's.
-    const q = r.type === 'attachment' && r.attachment?.type === 'queued_command' && !r.attachment.isMeta && r.attachment.origin?.kind !== 'peer' ? queuedText(r).trim() : '';
+    // One of images only opens a turn '[image]', as the same typed does: read as none, its answer went to the ask before (1.8.8 F16).
+    const q = r.type === 'attachment' && r.attachment?.type === 'queued_command' && !r.attachment.isMeta && r.attachment.origin?.kind !== 'peer'
+      ? queuedText(r).trim() || (Array.isArray(r.attachment.prompt) && r.attachment.prompt.some((b) => b?.type === 'image') ? '[image]' : '') : '';
     let ask = r.type === 'user' ? prompt(r, t) : q && !PRIVATE.test(norm(q)) && asked(r, q) ? own(q) : '';
     // A user record that repeats the queued message just opened is the same ask.
     if (ask && r.type === 'user' && pending?.queued && !pending.did && ask === pending.ask) continue;
@@ -475,7 +515,9 @@ export function turns(tail, { sidechain = false } = {}) {
     if (r.type === 'assistant' && t) said = t;
     if (ask && BARE(ask, said)) ask = '[redacted]';   // a queued message too (an attachment record)
     // A message queued before a private ask was answered: that answer is to both, and may repeat the private text, so it is not this turn's either.
-    const inherit = !!q && !!pending && !pending.did && PRIVATE.test(userText(pending));
+    // So too one queued into a turn a private message froze, whatever that turn had said before (a queued <private>, then an
+    // image or more words: the reply to them repeated the private text and was saved, 1.8.8 F16 review).
+    const inherit = !!q && !!pending && (pending.frozen === true || (!pending.did && PRIVATE.test(userText(pending))));
     if (ask) { pending = { at: local(r.timestamp), ms: Date.parse(r.timestamp), ask, raw: unwrap(n), queued: !!q, did: '', changed: [], ran: [], base: [], ids: [], edits: new Map(), said: '', picked: [],
       id: r.uuid || '', branch: r.gitBranch && r.gitBranch !== 'HEAD' ? r.gitBranch : '', cwd: r.cwd || '', ...(inherit && { frozen: true }),
       // A scripted session (`claude -p`): Claude Code writes entrypoint "sdk-cli" on its records, "cli" on a typed one (1.8.3 G42).
