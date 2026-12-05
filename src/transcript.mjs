@@ -255,9 +255,10 @@ const command = (s) => {
 };
 // The prompt a user record opens a turn with, or '' when it opens none. One of
 // images only has no words, and opens a turn all the same: read as none, its
-// answer was filed under the ask before.
+// answer was filed under the ask before. No words of the user's, that is: a wrapper beside it (an IDE's file, a reminder) is
+// none, and such an image opened no turn (1.8.8 R14).
 const image = (r) => Array.isArray(r.message?.content) && r.message.content.some((b) => b?.type === 'image');
-export const prompt = (r, s) => (r.isMeta || r.isCompactSummary ? '' : command(s) || (asked(r, s) ? own(s) : '') || (!s && image(r) ? '[image]' : ''));
+export const prompt = (r, s) => (r.isMeta || r.isCompactSummary ? '' : command(s) || (asked(r, s) ? own(s) : '') || ((!s || !own(s)) && image(r) ? '[image]' : ''));
 // A turn that ran forget is kept like a private one, in the journal and in
 // handoff.md: its listing, saved as the reply and committed with the day, kept
 // what it removed (review, 2026-10-29).

@@ -1042,5 +1042,19 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(pu.open?.frozen !== true && pu.at(-1)?.did === 'fixed: changed Y' && pu.hush !== true, `a peer user record quoting <private> freezes nothing (got ${JSON.stringify({ frozen: pu.open?.frozen, did: pu.at(-1)?.did })})`);
 }
 
+// 1.8.8 R14: an image typed with only a wrapper beside it (an IDE's <ide_opened_file>, a <system-reminder>) opened no turn:
+// the image test asked for no text at all, and its answer replaced the answer of the ask before.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const img = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } };
+  for (const [what, wrap] of [['an IDE block', '<ide_opened_file>The user opened the file c:\\proj\\src\\app.css in the IDE.</ide_opened_file>'], ['a reminder', '<system-reminder>Today is Friday.</system-reminder>']]) {
+    const t = turns(text(u('fix the build'), a('build fixed'), u([txt(wrap), img]), a('the screenshot shows the button is red')));
+    ok(t.length === 2 && t[0].did === 'build fixed' && t[1].ask === '[image]' && t[1].did === 'the screenshot shows the button is red', `an image with ${what} beside it opens a turn '[image]' (got ${JSON.stringify(t.map((x) => [x.ask, x.did]))})`);
+  }
+  // Neighbour: an image with words beside the wrapper opens a turn with the words.
+  const w = turns(text(u('fix the build'), a('build fixed'), u([txt('<ide_opened_file>app.css</ide_opened_file> why red?'), img]), a('a red button')));
+  ok(w.length === 2 && w[1].ask === 'why red?', `an image with words beside a wrapper opens a turn with the words (got ${JSON.stringify(w.map((x) => x.ask))})`);
+}
+
 rmSync(home, { recursive: true, force: true });
 console.log(`transcript.test.mjs: ${checks} checks passed`);
