@@ -3,7 +3,7 @@
 // with no git process (a Stop runs this), and from no more than the first 64 KB of it. A worktree's `.git` is a file: the main
 // repository comes from repoRoot, which goes through worktreeMain (store.mjs), never a raw `.git/config`.
 import { openSync, readSync, closeSync, readdirSync, renameSync, writeFileSync, unlinkSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { repoRoot, projectsRoot, foldCase, withLock, namedStore } from './store.mjs';
 
@@ -46,10 +46,10 @@ export function normalizeRemote(url) {
   if (/^[A-Za-z]:[\\/]/.test(u) || /^[\\/]/.test(u) || /^file:\/\//i.test(u)) return ends(foldCase(u.replace(/^file:\/\/\/?(?=[A-Za-z]:)/i, '').replace(/^file:\/\//i, '').replace(/\\/g, '/')));
   const s = u.match(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/(.*)$/);
   if (s) {
-    // The query and fragment go first; then everything up to the LAST `@`, so a password holding `/`, `@` or `:` never reaches the
-    // hash (a path with an `@` in it loses its host: two such repositories then differ only by path, as they do in a copy).
-    let rest = s[2].replace(/[?#].*$/, '');
-    rest = rest.slice(rest.lastIndexOf('@') + 1);
+    // The query and fragment go first; then the credentials, up to the last `@` of the authority (before the first `/`), so a
+    // password holding `@` or `:` never reaches the hash, and an `@` in the path keeps the host and owner. A raw `/` in a password is
+    // no valid URL (git refuses it too): that remote is hashed whole, and only the hash is ever stored.
+    const rest = s[2].replace(/[?#].*$/, '').replace(/^[^/]*@/, '');
     // The default port of the scheme is no part of the repository.
     const dflt = { ssh: 22, https: 443, http: 80 }[s[1].toLowerCase()];
     u = dflt ? rest.replace(new RegExp(`^([^/]*):${dflt}(?=/|$)`), '$1') : rest;
@@ -68,18 +68,13 @@ export function projectId(cwd, { io = {} } = {}) {
     if (namedStore()) return null;
     const root = typeof cwd === 'string' && cwd ? io.root(cwd) : null;
     if (!root) return null;
-    // `.git` a folder: its config. No `.git` at all: a bare repository, its own config. A `.git` file: the gitdir it names, unless that
-    // is a submodule's (`modules/`) or a worktree's that worktreeMain did not vouch for (`worktrees/`): a --separate-git-dir repository.
+    // `.git` a folder: its config. No `.git` at all: a bare repository, its own config. A `.git` file still here is one worktreeMain
+    // (store.mjs) did not vouch for: a submodule, a --separate-git-dir repository or a hostile file from an archive. Nothing can check
+    // the gitdir it names, so it gives no id.
     let isDir = false, isFile = false;
     try { const st = statSync(join(root, '.git')); isDir = st.isDirectory(); isFile = !isDir; } catch {}
-    let config = isDir ? join(root, '.git', 'config') : join(root, 'config');
-    if (isFile) {
-      const g = (io.read(join(root, '.git'), 4096) || '').match(/^gitdir:[ \t]*(.+?)\s*$/m);
-      const gd = g && resolve(root, g[1]);
-      if (!gd || /[\\/](?:worktrees|modules)(?:[\\/]|$)/.test(gd)) return null;
-      config = join(gd, 'config');
-    }
-    const text = io.read(config, CAP);
+    if (isFile) return null;
+    const text = io.read(isDir ? join(root, '.git', 'config') : join(root, 'config'), CAP);
     const url = text && originUrl(text);
     const norm = url && normalizeRemote(url);
     return norm ? `git:${createHash('sha256').update(norm).digest('hex').slice(0, 12)}` : null;

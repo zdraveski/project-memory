@@ -7,7 +7,7 @@ import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tempDir, tempHome } from './harness.mjs';
 
 const { home } = tempHome('projid-');
-const { projectId, sameProject } = await import('../src/project-id.mjs');
+const { projectId, sameProject, normalizeRemote } = await import('../src/project-id.mjs');
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
 const eq = (got, want, msg) => { assert.deepStrictEqual(got, want, msg); checks++; };
@@ -34,8 +34,21 @@ eq(projectId(repo('ssh://git@github.com/A/B/')), GH, 'an ssh:// remote with a tr
 eq(projectId(repo('https://github.com/a/b.git/')), GH, 'a trailing .git and slash are dropped');
 ok(ID.test(projectId(repo('https://example.com/x/y'))) && projectId(repo('https://example.com/x/y')) !== GH, 'another repository gives another id');
 eq(projectId(repo('https://user:tok@github.com/a/b')), projectId(repo('https://github.com/a/b')), 'the credentials are in no part of the id: the same id as the url without them');
-// Credentials with `/`, `@`, `:` and `%40` in the password: everything up to the last `@` of the authority goes.
-for (const pw of ['p/w', 'p@w', 'p:w', 'p%40w', 'a/b@c:d']) eq(projectId(repo(`https://user:${pw}@github.com/a/b`)), GH, `a password of ${pw} stays out of the id`);
+// Credentials with `@`, `:` and `%40` in the password: everything up to the last `@` of the authority goes.
+for (const pw of ['p@w', 'p:w', 'p%40w']) eq(projectId(repo(`https://user:${pw}@github.com/a/b`)), GH, `a password of ${pw} stays out of the id`);
+// A raw `/` in a password is no valid URL (git refuses it too): the remote is hashed whole, so the password is in no stored text.
+for (const pw of ['p/w', 'a/b@c:d']) {
+  const id = projectId(repo(`https://user:${pw}@github.com/a/b`));
+  ok(ID.test(id) && !id.includes(pw), `a password of ${pw} (no valid URL) is hashed, never stored`);
+}
+// An `@` in the path is no credential: the host and owner stay, so two repositories never share an id.
+eq(normalizeRemote('https://github.com/a/repo@v2'), 'github.com/a/repo@v2', 'an @ in the path keeps the host and owner');
+eq(normalizeRemote('https://gitlab.com/other/thing@v2'), 'gitlab.com/other/thing@v2', 'another host keeps its own owner');
+eq(normalizeRemote('https://u:t@host.example/team/x@v2'), 'host.example/team/x@v2', 'credentials go, the path @ stays');
+{
+  const ids = ['https://github.com/a/repo@v2', 'https://gitlab.com/other/thing@v2', 'https://u:t@host.example/team/x@v2'].map((u) => projectId(repo(u)));
+  ok(ids.every((i) => ID.test(i)) && new Set(ids).size === 3, 'three repositories with @v2 in the path give three ids');
+}
 // A query and a fragment are no part of the repository.
 eq(projectId(repo('https://github.com/a/b?x')), GH, 'a query is dropped');
 eq(projectId(repo('https://github.com/a/b.git#frag')), GH, 'a fragment is dropped');
@@ -104,18 +117,24 @@ eq(projectId(repo('c:/srv/repos/proj/')), LOCAL, 'the same path with slashes and
   writeFileSync(join(sub, '.git'), 'gitdir: ../.git/modules/x\n');
   eq(projectId(sub), null, 'a submodule (gitdir: ../.git/modules/x) gives null');
   eq(projectId(sup), GH, 'control: its superproject has its id');
-  // A repository made with --separate-git-dir: the .git file names a gitdir that is no worktrees/ or modules/ folder.
+  // A .git file outside worktrees/ is not followed: nothing can check it (store.mjs worktreeMain). A --separate-git-dir repository gets
+  // no id.
   const sepGd = join(base, 'separate-gitdir');
   mkdirSync(sepGd, { recursive: true });
   writeFileSync(join(sepGd, 'config'), config('git@github.com:A/B.git'));
   const sep = join(base, 'separate-work');
   mkdirSync(sep, { recursive: true });
   writeFileSync(join(sep, '.git'), `gitdir: ${sepGd}\n`);
-  eq(projectId(sep), GH, 'a --separate-git-dir repository gets its id from <gitdir>/config');
-  const sepRel = join(base, 'separate-rel');
-  mkdirSync(sepRel, { recursive: true });
-  writeFileSync(join(sepRel, '.git'), 'gitdir: ../separate-gitdir\n');
-  eq(projectId(sepRel), GH, 'a relative gitdir is resolved against the work tree');
+  eq(projectId(sep), null, 'a --separate-git-dir repository gives null');
+  // A hostile .git file, as from an unpacked archive, cannot borrow a real repository's id.
+  const victim = join(base, 'victim');
+  mkdirSync(join(victim, '.git'), { recursive: true });
+  writeFileSync(join(victim, '.git', 'config'), config('https://github.com/victim/secret'));
+  ok(ID.test(projectId(victim)), 'control: the victim has its own id');
+  const hostile = join(base, 'hostile');
+  mkdirSync(hostile, { recursive: true });
+  writeFileSync(join(hostile, '.git'), 'gitdir: ../victim/.git\n');
+  eq(projectId(hostile), null, 'a .git file naming ../victim/.git gives null, not the victim\'s id');
 }
 
 // --- a bare repository's worktree ---

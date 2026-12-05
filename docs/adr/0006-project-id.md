@@ -16,7 +16,7 @@ that is a local path is case-folded and `\` becomes `/`, and the same trailing `
 `https://user:tok@github.com/a/b` or `ssh://git@github.com/A/B/` gives one id.
 
 **How it is read.** From the main repository's config (`.git/config`, or `config` in a bare repository), with no
-git process. `url.insteadOf` and `include` entries are not followed. An unquoted `#` or `;` ends the `url` value, as in git. A `.git` file that names a gitdir outside `worktrees/` and `modules/` (a `git init --separate-git-dir` repository) is followed to `<gitdir>/config`; a submodule gets no id. A worktree's `.git` is a file
+git process. `url.insteadOf` and `include` entries are not followed. An unquoted `#` or `;` ends the `url` value, as in git. A `.git` file outside worktrees gives no id, because nothing can check it. A worktree's `.git` is a file
 that points at its gitdir, so the read goes through the worktree-aware root, never a raw `.git/config` path.
 
 **No id.** No remote, no git, or `CLAUDE_CODE_PROJECT_DIR_NAME` set and accepted by `storeOf` (`CLAUDE_CONFIG_DIR` also
