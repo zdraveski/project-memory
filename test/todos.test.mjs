@@ -169,6 +169,11 @@ console.log(`todos.test.mjs (openTasks): ${n} checks passed`);
   const rejected = (words) => ({ type: 'user', toolUseResult: 'User rejected tool use', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_r', is_error: true,
     content: `The user doesn't want to proceed with this tool use. The tool use was rejected. To tell you how to proceed, the user said:\n${words}` }] } });
   ok(helpersRunning([prompt('plain ask'), call('Bash', { command: 'ls' }), rejected('<private> use my bank login'), agent('SECRET helper')]), [], "a rejected call's words with <private> open a private turn");
+
+  // As turns() marks them: every queued message's words (another session's and isMeta too), and an isMeta record (not a skill body)
+  // that names the private tag. Over-hiding is the safe side.
+  ok(todosOf([prompt('plain'), queued('<private-session>', { origin: { kind: 'peer' } }), prompt('plain'), write(['SECRET', 'pending'])]), [], "a <private-session> in another session's queued message hides every later call");
+  ok(todosOf([prompt('plain'), { ...prompt('hook says <private> x'), isMeta: true }, write(['SECRET', 'pending'])]), [], 'an isMeta record that names <private> opens a private turn');
 }
 console.log(`todos.test.mjs (privacy): ${n} checks passed`);
 

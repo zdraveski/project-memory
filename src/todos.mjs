@@ -16,7 +16,9 @@ import { norm } from './store.mjs';
 // isMeta and not another session's). A private turn (PRIVATE in its words, any spelling) hides its todo and Agent calls up to
 // the next turn; a <private-session> (PRIVATE_SESSION, as transcript.mjs marks it) hides every call after it.
 // What the user typed includes, as turns() reads it, what they typed into a tool call's result (toolAnswers: an AskUserQuestion
-// answer, the words given with a rejected call): one reader a hider, called on every record (it keeps the question ids).
+// answer, the words given with a rejected call): one reader a hider, called on every record (it keeps the question ids). As
+// turns() marks them too, every queued message's words (another session's and isMeta too) are read for the tags, and an isMeta
+// record that names the private tag (not a skill's body) makes the turn private. Over-hiding is the safe side.
 // Returns hidden(r): true when r's calls are skipped.
 const hider = () => {
   let turn = false, session = false;
@@ -28,12 +30,19 @@ const hider = () => {
     if (r?.type === 'user') {
       const t = text(r), n = norm(t);
       if (prompt(r, t)) said = t;
-      if (!r.isMeta && !r.isCompactSummary) typed = unquote(unwrap(told ? `${n}\n${norm(told)}` : n));
-    } else if (r?.type === 'attachment' && r.attachment?.type === 'queued_command' && !r.attachment.isMeta && r.attachment.origin?.kind !== 'peer') {
+      if (!r.isCompactSummary) {
+        const mine = unquote(unwrap(told ? `${n}\n${norm(told)}` : n));
+        if (!r.isMeta) typed = mine;
+        // As turns() freezes a turn: an isMeta record (not a skill's body) that names the private tag, any spelling of it.
+        else if (!/^Base directory for this skill:/.test(t.trim()) && /<\s*private/i.test(mine)) turn = true;
+      }
+    } else if (r?.type === 'attachment' && r.attachment?.type === 'queued_command') {
       const q = queuedText(r).trim();
-      typed = unquote(norm(q));
-      // As transcript.mjs reads it: words that ask (not a task-notification), or images only.
-      if (q ? asked(r, q) : Array.isArray(r.attachment.prompt) && r.attachment.prompt.some((b) => b?.type === 'image')) said = q;
+      typed = unquote(norm(q));   // every queued message's words mark, as turns() reads them: another session's and isMeta too
+      // A turn opens only at the user's own (not isMeta, not another session's), as transcript.mjs reads it: words that ask (not
+      // a task-notification), or images only.
+      if (!r.attachment.isMeta && r.attachment.origin?.kind !== 'peer'
+        && (q ? asked(r, q) : Array.isArray(r.attachment.prompt) && r.attachment.prompt.some((b) => b?.type === 'image'))) said = q;
     }
     if (PRIVATE_SESSION.test(typed)) return (session = true);
     if (said !== null) turn = PRIVATE.test(said) || PRIVATE.test(norm(said));
