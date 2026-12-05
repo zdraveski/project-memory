@@ -50,7 +50,7 @@ ok(VERSION === 1, 'the detector has a version of its own');
 {
   const q = 'I can do this two ways:\n1. rewrite the parser\n2. patch the lexer\nPick one.';
   const cards = rulingsOf(T(user('x'), asst(q), user('2'), asst('ok')));
-  eq(cards.map((c) => [c.question, c.answer]), [[q, '2']], 'numbered options with no question mark, answered "2": a card holding the options');
+  eq(cards.map((c) => [c.question, c.answer]), [[q, '2 \u2014 patch the lexer']], 'numbered options with no question mark, answered "2": a card holding the options, and the option text (H3c)');
   eq(rulingsOf(T(user('x'), asst('Which one, A or B?'), user('go with B'), asst('ok'))).map((c) => c.answer), ['go with B'], '"go with B" is decisive');
   eq(rulingsOf(T(user('x'), asst('Keep the cache or drop it?'), user("don't"), asst('ok'))).map((c) => c.answer), ["don't"], '"don\'t" is decisive');
   eq(rulingsOf(T(user('x'), asst('Should I touch the other files too?'), user('no'), asst('ok'))).map((c) => c.answer), ['no'], 'a plain no is decisive');
@@ -248,7 +248,7 @@ const mk = (name) => { const d = join(home, name); mkdirSync(join(d, 'journal'),
   eq(rulingsOf(T(...exchange('Your move:\n1. Run X\n2. Park', '2'))), [], 'a parked option is a go-ahead too');
   eq(rulingsOf(T(...exchange('Shall I mark them?', 'Yes, you mark them'))), [], '"Yes, you mark them" to "Shall I mark them?": no card');
   eq(rulingsOf(T(...exchange('Want me to push it?', 'ok'))), [], 'a bare ok to "want me to": no card');
-  eq(rulingsOf(T(...exchange('Which cap?\n1. Keep the 4,000 cap\n2. Raise it to 6,000', '2'))).map((c) => c.answer), ['2'], '"2" to a choice of designs: a card');
+  eq(rulingsOf(T(...exchange('Which cap?\n1. Keep the 4,000 cap\n2. Raise it to 6,000', '2'))).map((c) => c.answer), ['2 \u2014 Raise it to 6,000'], '"2" to a choice of designs: a card with the option text');
   eq(rulingsOf(T(...exchange('A or B?', 'B'))).map((c) => c.answer), ['B'], '"B" to "A or B?": still a card');
   eq(rulingsOf(T(...exchange('Shall I use tabs?', 'No, use spaces please and keep the width at four'))).map((c) => c.answer.slice(0, 2)), ['No'], 'a no to a permission question is a decision');
   eq(rulingsOf(T(user('go'), ...pickLines('g1', 'Next step?', 'Run the tests'), asst('x'))), [], 'an AskUserQuestion pick of "Run the tests": no card');
@@ -276,7 +276,7 @@ const mk = (name) => { const d = join(home, name); mkdirSync(join(d, 'journal'),
   eq(rulingsOf(T(...exchange('Done.\n\n**Your move:**\n1. 🧪 **Run the check**\n2. ⏸️ **Park it**', '1'))), [], '"1. 🧪 **Run the check**": no card');
   const go = 'Ready.\n\n**Your move:**\n1. 🔎 **Launch the 4 researchers** now\n2. 👨‍💻 **Kick off** the build\n3. ▶️ Start the timed run';
   for (const a of ['1', '2', '3']) eq(rulingsOf(T(...exchange(go, a))), [], `"${a}" to a launch / kick off (ZWJ emoji) / start option: no card`);
-  eq(rulingsOf(T(...exchange('**Which look?**\n1. 🎨 **Keep the navy theme**\n2. 🌙 **Switch to the night theme**', '2'))).map((c) => c.answer), ['2'], 'an emoji-led design choice: still a card');
+  eq(rulingsOf(T(...exchange('**Which look?**\n1. 🎨 **Keep the navy theme**\n2. 🌙 **Switch to the night theme**', '2'))).map((c) => c.answer), ['2 \u2014 Switch to the night theme'], 'an emoji-led design choice: still a card, with the option text (emoji and bold marks cut)');
   eq(rulingsOf(T(user('go'), ...pickLines('g3', 'Next?', '🚀 Start 1.7.3'), asst('x'))), [], 'an AskUserQuestion pick "🚀 Start 1.7.3": no card');
   eq(rulingsOf(T(user('go'), ...pickLines('g4', 'Next?', 'Launch the 4 researchers'), asst('x'))), [], 'a pick "Launch the 4 researchers": no card');
   for (const [q, a] of [['What should the cap be?', 'use 40'], ['What name should the module get?', 'use rulings.mjs'], ['What should it run on?', 'only Windows'], ['How many retries?', '3']]) {
@@ -433,6 +433,25 @@ const mk = (name) => { const d = join(home, name); mkdirSync(join(d, 'journal'),
   ok(ls.every((l) => l.length <= 132 && /\(to: .+\)$/.test(l)) && ls.join('\n').length + 1 <= 400, 'each line within 132, the three within 400');
   eq(rulingLine(card({ answer: 'B', question: 'Which one, A or B?', at: '2026-12-05 11:50' })), 'Ruled 12-05: B (to: Which one, A or B?)', 'the line as the spec words it');
   eq(rulingLines(mk('store-none')), [], 'no rulings.md: no lines');
+}
+
+// H3c carry (the precision check on a real store): a bare pick keeps the option's words, a turn with a pick builds cards from it alone, and
+// an answer that is itself a question is no ruling.
+{
+  const list = 'Your move:\n1. Keep the cap for the next patch\n2. **Raise** it now\n3. Drop the idea\nWhich one?';
+  let c = rulingsOf(T(user('go on'), asst(list), user('1'), asst('ok')));
+  eq(c.map((x) => x.answer), ['1 \u2014 Keep the cap for the next patch'], 'a bare "1" keeps the option text beside the digit');
+  eq(rulingsOf(T(user('go on'), asst(list), user('option 3'), asst('ok'))).map((x) => x.answer), ['3 \u2014 Drop the idea'], '"option 3" too');
+  eq(rulingsOf(T(user('go on'), asst('Which one, A or B?\n1. keep\n2. drop\nAnswer 4?'), user('7'), asst('ok'))).map((x) => x.answer).filter((a) => a !== '7'), [], 'a digit no list has stays as typed');
+  eq(rulingsOf(T(user('x'), asst('Which one, A or B?'), user('B'), asst('ok'))).map((x) => x.answer), ['B'], 'a letter pick stays as typed');
+  const mk = (dir) => { const st = storeFor(home, join(home, dir)); mkdirSync(st, { recursive: true }); return st; };
+  const st = mk('h3c-line'); writeRulings(st, { add: c });
+  ok(rulingLines(st).some((l) => l.includes('Keep the cap for the next patch')), 'the briefing line shows the option text');
+  // b: a turn with a pick
+  c = rulingsOf(T(user('x'), asst('Restart or test Haiku?\n1. restart\n2. test Haiku'), user('no NOT low on haiku'), ...pickLines('hb1', 'Which model?', 'Sonnet'), asst('ok')));
+  eq(c.map((x) => x.answer), ['Sonnet'], 'typed text beside a pick is not paired with the earlier question');
+  // c: an answer that is a question
+  eq(rulingsOf(T(user('x'), ...pickLines('hc1', 'Which model?', 'Which one do you think?'), asst('ok'))), [], 'a pick whose answer holds a question mark: no card');
 }
 
 console.log(`rulings.test.mjs: ${checks} checks passed`);
