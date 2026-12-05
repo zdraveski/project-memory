@@ -48,8 +48,9 @@ export const tokens = (v) => {
 };
 // The model's own window: 1M for the models that run with it natively, unless
 // the user set another (CLAUDE_CODE_MAX_CONTEXT_TOKENS, read by its name) or
-// held them at 200K. Taken as 1M under a 400K window, the gate deferred a
-// compaction at 390k into the context-limit error it exists to avoid.
+// held them at 200K. Taken as 1M under a 400K window, the 1.8.x gate deferred a
+// compaction at 390k into the context-limit error it existed to avoid; the
+// nudge's trigger and the gate's logged percentage read it now.
 // Claude Code ignores that variable for a Claude model (live check, 2026-11-17: the window stayed 1M); it applies with
 // DISABLE_COMPACT set, or for a model it does not know. The model is ANTHROPIC_MODEL, else settings' `model` (what /model writes).
 export const MAX_CONTEXT_USED = envOn(process.env.DISABLE_COMPACT) || (!!process.env.ANTHROPIC_MODEL && !/claude|sonnet|opus|haiku|fable/i.test(process.env.ANTHROPIC_MODEL));
@@ -278,9 +279,9 @@ export function gate(payload, keptUnder = null) {
 /** Stop: the one nudge per compaction cycle that gets memory written first. */
 export function nudge(payload) {
   // Stop only. memory-tier.mjs --stop also runs as the PreCompact hook, and a
-  // PreCompact hook that prints `decision: block` blocks the compaction: the
-  // first mid-turn crossing would have spent the cycle's one nudge on
-  // deferring a compaction the gate defers anyway, and the turn's end would
+  // PreCompact hook that prints `decision: block` blocks the compaction, and
+  // no hook blocks (see the top of this file); the first mid-turn crossing
+  // would also have spent the cycle's one nudge, and the turn's end would
   // then have passed with no memory written (found by the second audit).
   if (payload.hook_event_name !== 'Stop' || payload.stop_hook_active || !payload.transcript_path || !existsSync(payload.transcript_path)) return null;
   // A conversation marked private, before any read: past the trigger, its
@@ -366,8 +367,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   else if (payload && (() => { try { return isOff(storeOf(payload)); } catch { return false; } })()) r = { code: 0, why: 'memory is off in this project (.project-off): nothing done' };
   else if (payload) { try { r = gate(payload, kept); } catch (e) { r = { code: 0, why: `gate failed, compaction not held: ${e.message}` }; } }
   T.mark('gate');
-  // Always said, so the hooks debug log shows why a compaction ran or waited;
-  // Claude Code shows exit-2 stderr to the user only for a manual /compact.
+  // Always said, so the hooks debug log shows what the gate did for each
+  // compaction; it exits 0 every time, so nothing here reaches the user.
   process.stderr.write(`compaction gate: ${redact(r.why)}\n`);
   // Not process.exit(): on macOS a pipe is written asynchronously, and an
   // exit right after a write can cut it (CI 2026-10-29).

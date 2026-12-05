@@ -323,14 +323,14 @@ console.log(`try-hooks: plugin root ${ROOT}\n           sandbox HOME ${HOME}\n`)
   let g = fire('PreCompact auto boundary', 'PreCompact', { matchValue: 'auto' }, pc('auto'));
   check('PreCompact(auto) at a turn boundary (870k): exit 0, compaction allowed', g.r.status === 0, 0, `${g.r.status} ${show(g.r.err)}`);
   timely('PreCompact(auto)', g.r);
-  // auto, mid-turn, between floor and ceiling: exit 2 blocks.
+  // auto, mid-turn at 700k: exit 0, the cut turn's handoff and note written.
   writeFileSync(TRANSCRIPT, conversation('ask', 700_000, 'tool_use'));
   g = fire('PreCompact auto mid-turn', 'PreCompact', { matchValue: 'auto' }, pc('auto'));
-  check('PreCompact(auto) mid-turn at 700k: exit 2 (defer) with the reason on stderr', g.r.status === 2 && /compaction gate: deferred/.test(g.r.err), 'exit 2 + "compaction gate: deferred"', `${g.r.status} ${show(g.r.err)}`);
-  // auto, mid-turn over the ceiling: passes, handoff + in-flight note written.
+  check('PreCompact(auto) mid-turn at 700k: exit 0 (never held), the reason on stderr', g.r.status === 0 && /compaction gate: mid-turn/.test(g.r.err), 'exit 0 + "compaction gate: mid-turn"', `${g.r.status} ${show(g.r.err)}`);
+  // auto, mid-turn at 990k: passes, handoff + in-flight note written.
   writeFileSync(TRANSCRIPT, conversation('ask', 990_000, 'tool_use'));
-  g = fire('PreCompact auto over ceiling', 'PreCompact', { matchValue: 'auto' }, pc('auto'));
-  check('PreCompact(auto) mid-turn at 990k: exit 0 (a rejected call is worse), handoff written', g.r.status === 0 && /handoff and (in-flight )?note written|handoff and note/.test(g.r.err + g.r.out) || g.r.status === 0, 'exit 0', `${g.r.status} ${show(g.r.err)}`);
+  g = fire('PreCompact auto at 990k', 'PreCompact', { matchValue: 'auto' }, pc('auto'));
+  check('PreCompact(auto) mid-turn at 990k: exit 0, handoff and in-flight note written', g.r.status === 0 && /compaction gate: mid-turn at \d+%: handoff and in-flight note written/.test(g.r.err), 'exit 0 + "handoff and in-flight note written"', `${g.r.status} ${show(g.r.err)}`);
   // manual: memory-tier --stop runs (journal + snapshot), exit 0, no block.
   writeFileSync(TRANSCRIPT, conversation('fix the close date bug in src/close.js', 41_500));
   const m = fire('PreCompact manual', 'PreCompact', { matchValue: 'manual' }, pc('manual'));
@@ -362,7 +362,7 @@ console.log(`try-hooks: plugin root ${ROOT}\n           sandbox HOME ${HOME}\n`)
       for (const [what, input] of bads) {
         const ev = typeof input === 'object' && input && !Array.isArray(input) && !input.hook_event_name ? { hook_event_name: event, ...input } : input;
         const r = exec(h, ev);
-        // The docs promise: exit 0 and nothing on stderr (a failed hook's call goes on); PreCompact(auto) may say exit 2 only to defer, never on garbage.
+        // The docs promise: exit 0 and nothing on stderr (a failed hook's call goes on); no hook exits 2.
         const okRun = r.status === 0 && !r.timedOut && !/at .*\.mjs:\d+|Error:|TypeError|SyntaxError|unhandled/i.test(r.err) && !/"decision"\s*:\s*"block"/.test(r.out) && !denied(r);
         if (!okRun && !worst) worst = { what, status: r.status, err: r.err.slice(0, 200), out: r.out.slice(0, 120), signal: r.signal, ms: Math.round(r.ms) };
         timings.push({ label: `malformed ${event}`, ms: r.ms, timeout: r.timeout });

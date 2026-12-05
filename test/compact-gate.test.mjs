@@ -50,12 +50,12 @@ const stop = (session = 's1', extra = {}) => nudge({ hook_event_name: 'Stop', cw
 
 // 1. A finished turn: the compaction may run, whatever the size.
 write(user('build it'), asst('done.', 870_000, 'end_turn'));
-ok(gate().code === 0, 'end_turn lets the compaction run');
+{ const r = gate(); ok(r.code === 0 && /turn boundary/.test(r.err), `end_turn is a turn boundary: the compaction runs, nothing written (got ${r.code}: ${r.err})`); }
 // A subagent's record (isSidechain, as a Claude Code version wrote them into the transcript) is not the conversation's: its size
-// and its unfinished turn are the subagent's, and deferred nothing (review, 2026-11-01).
+// and its unfinished turn are the subagent's: the conversation's turn has ended (review, 2026-11-01).
 write(user('build it'), asst('done.', 870_000, 'end_turn'), rec('assistant', [{ type: 'text', text: 'a subagent at work' }],
   { isSidechain: true, message: { stop_reason: 'tool_use', usage: { input_tokens: 3, cache_read_input_tokens: 870_000, cache_creation_input_tokens: 0, output_tokens: 9 } } }));
-ok(gate().code === 0, "a subagent's unfinished turn does not defer the compaction");
+{ const r = gate(); ok(r.code === 0 && /turn boundary/.test(r.err), `a subagent's unfinished turn is not a cut turn: a turn boundary (got ${r.code}: ${r.err})`); }
 
 // 2. H2a: the gate never blocks. A mid-turn auto compaction at any size exits 0, writes no defer mark, and leaves the handoff entry
 // and the in-flight note of the cut turn.
@@ -131,7 +131,7 @@ ok(gone === 0, `a gate whose reader is gone still exits 0 (got ${gone})`);
 ok(gate('manual').code === 0, 'a manual /compact is never blocked');
 
 // A reply cut off or refused ended its turn: only tool_use and pause_turn go on. Escape after a tool call ends it too.
-for (const stop of ['max_tokens', 'stop_sequence', 'refusal']) { write(user('q'), asst('cut', 870_000, stop)); ok(gate().code === 0, `${stop} is a finished turn: the compaction runs`); }
+for (const stop of ['max_tokens', 'stop_sequence', 'refusal']) { write(user('q'), asst('cut', 870_000, stop)); const r = gate(); ok(r.code === 0 && /turn boundary/.test(r.err), `${stop} is a finished turn: a turn boundary, the compaction runs (got ${r.code}: ${r.err})`); }
 write(user('q'), asst('wait', 870_000, 'pause_turn'));
 { const r = gate(); ok(r.code === 0 && /mid-turn/.test(r.err), 'pause_turn is mid-turn: read as one, never held'); }
 write(user('q'), asst('x', 870_000, 'tool_use'), rec('user', [{ type: 'text', text: '[Request interrupted by user for tool use]' }]));
@@ -158,7 +158,7 @@ write(user('build it'), asst('running the suites', 870_000, 'tool_use'), user('n
   } finally { rmSync(nd, { force: true }); }
 }
 
-// 3. Mid-turn over the ceiling: allowed, and the handoff says what was in flight.
+// 3. Mid-turn: allowed, and the handoff says what was in flight.
 writeFileSync(join(dir, 'handoff.md'), '---\nname: handoff\n---\n\n<!-- auto:start -->\n- **asked** 2026-09-13 12:00: earlier\n  **did:** earlier answer\n<!-- auto:end -->\n');
 // A long turn: the prompt is past the first tail, so the note's own read has to grow.
 write(user('build it'), asst('editing', 500_000, 'tool_use', [edit('C:\\repo\\a.py')]), result('ok'), result('y'.repeat(300_000)),
@@ -283,10 +283,10 @@ write(user('q4'), asst('grown', T + 70_000, 'end_turn'));
 stop('s4');
 ok(!existsSync(join(nudgeDir, 'gone-session')), "a session's nudge file is pruned after a week");
 
-// 6. Second audit. Under the smallest window any model has, a deferral can only
-// be wrong: a 200k-model session would otherwise wait for a 900k that never comes.
+// 6. Second audit. Under the smallest window any model has (200k), a mid-turn
+// compaction runs like any other: 1.8.x held one until a 900k that never came.
 write(user('small model'), asst('working', 190_000, 'tool_use'));
-ok(gate().code === 0, 'mid-turn under 200k is not deferred');
+ok(gate().code === 0, 'mid-turn under 200k runs');
 
 // A task launched in an earlier turn is still running now: the note must say so.
 writeFileSync(join(dir, 'handoff.md'), '---\nname: handoff\n---\n\n<!-- auto:start -->\n<!-- auto:end -->\n');
@@ -645,21 +645,21 @@ ok(offWith({}), 'compaction is off with autoCompactEnabled false in ~/.claude.js
 writeFileSync(globalFile, '{}'); writeFileSync(settingsFile, JSON.stringify({ autoCompactEnabled: false }));
 ok(offWith({}), 'compaction is off with autoCompactEnabled false in settings.json');
 writeFileSync(settingsFile, '{}');
-// Under a 400K model window, mid-turn at 390k is not deferred: past it the API refuses the call.
+// Under a 400K model window, mid-turn at 390k runs: past it the API refuses the call.
 process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = '400000'; process.env.DISABLE_COMPACT = '1';
 let g4;
 try { write(user('build it'), asst('running', 390_000, 'tool_use')); g4 = gate(); } finally { delete process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS; delete process.env.DISABLE_COMPACT; }
 ok(g4.code === 0, `under a 400K window a compaction at 390k mid-turn runs (got ${g4.code}: ${g4.err})`);
-// Auto memory turned off: the gate defers nothing and writes nothing.
+// Auto memory turned off: the gate runs and writes nothing, though the same cut turn gets a note with it on.
 process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1';
-let g5;
-try { write(user('build it'), asst('running', 870_000, 'tool_use')); g5 = gate(); } finally { delete process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY; }
-ok(g5.code === 0, `with auto memory off the gate defers nothing: the same turn is deferred with it on (got ${g5.code}: ${g5.err})`);
-// A project turned off (memory off): the same turn is not deferred, and no in-flight note is written.
+let g5, held5;
+try { held5 = readFileSync(join(dir, 'handoff.md'), 'utf8'); write(user('build it'), asst('running', 870_000, 'tool_use')); g5 = gate(); } finally { delete process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY; }
+ok(g5.code === 0 && /auto memory is off/.test(g5.err) && readFileSync(join(dir, 'handoff.md'), 'utf8') === held5, `with auto memory off the gate exits 0 and writes nothing (got ${g5.code}: ${g5.err})`);
+// A project turned off (memory off): the same turn runs, and no in-flight note is written.
 writeFileSync(join(dir, '.project-off'), '{}');
 let g6, hold;
 try { hold = readFileSync(join(dir, 'handoff.md'), 'utf8'); write(user('build it'), asst('running', 870_000, 'tool_use')); g6 = gate(); } finally { rmSync(join(dir, '.project-off')); }
-ok(g6.code === 0 && readFileSync(join(dir, 'handoff.md'), 'utf8') === hold, `with the project off the gate defers nothing and writes nothing (got ${g6.code}: ${g6.err})`);
+ok(g6.code === 0 && readFileSync(join(dir, 'handoff.md'), 'utf8') === hold, `with the project off the gate exits 0 and writes nothing (got ${g6.code}: ${g6.err})`);
 }
 
 // Round 4. A compaction summary naming the private tag hides nothing: the
