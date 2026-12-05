@@ -87,6 +87,32 @@ const TABLE = [
   ['powershell -File x.ps1 -Command "git push"', '', 'powershell -File x.ps1 -Command git push'],
   ['powershell -NonInteractive', '', 'powershell -NonInteractive'],
   ['timeout 9 bash -c "git push"', '', 'bash -c git push | git push'],
+  // R9: PowerShell takes any unique prefix of a parameter name, valued ones too
+  ['powershell -exec bypass -Command "git push --force"', '', 'powershell -exec bypass -Command git push --force | git push --force'],
+  ['powershell -ex bypass -c "git push --force"', '', 'powershell -ex bypass -c git push --force | git push --force'],
+  ['pwsh -WorkingDir C:/r -c "git push --force"', '', 'pwsh -WorkingDir C:/r -c git push --force | git push --force'],
+  ['pwsh -NonI -NoP -Com "git push"', '', 'pwsh -NonI -NoP -Com git push | git push'],
+  // R10: a quoted path with spaces to a shell is that shell
+  ['"C:\\Program Files\\Git\\bin\\bash.exe" -c "git push --force"', '', 'bash -c git push --force | git push --force'],
+  ['"C:/Program Files/Git/bin/bash.exe" -c "git push --force"', '', 'bash -c git push --force | git push --force'],
+  ['"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "git push --force"', '', 'pwsh -Command git push --force | git push --force'],
+  ['& "C:\\Program Files\\Git\\bin\\bash.exe" -c "git push --force"', 'PowerShell', 'bash -c git push --force | git push --force'],
+  // R22: timeout, nice and xargs before git
+  ['timeout 60 git push --force', '', 'git push --force'],
+  ['nice git push --force', '', 'git push --force'],
+  ['xargs git push --force', '', 'git push --force'],
+  // R23: Windows PowerShell runs a positional argument as -Command (pwsh runs it as a file); cmd's /s and /d come before /c
+  ['powershell "git push --force"', '', 'powershell git push --force | git push --force'],
+  ['powershell git push --force', '', 'powershell git push --force | git push --force'],
+  ['powershell -NoProfile "git push"', '', 'powershell -NoProfile git push | git push'],
+  ['pwsh deploy.ps1 -c "git push"', '', 'pwsh deploy.ps1 -c git push'],
+  ['cmd /s /c "git push --force"', '', 'git push --force'],
+  ['cmd /d /c git push --force', '', 'git push --force'],
+  ['cmd.exe /d /s /c "git push --force"', '', 'git push --force'],
+  // R24: a PowerShell variable assignment is no command
+  ["$env:NODE_ENV = 'test'; npm test", '', 'npm test'],
+  ["$env:CI='1'; npm run build", 'PowerShell', 'npm run build'],
+  ['$x = 1', 'PowerShell', ''],
   // PowerShell: a backslash is no escape, a backtick is
   ['cd "C:\\repo\\"; git push --force', 'PowerShell', 'cd C:\\repo\\ | git push --force'],
   ['git -C "C:\\repo\\" push --force', 'PowerShell', 'git -C C:\\repo\\ push --force'],
@@ -134,6 +160,14 @@ for (const [c, want] of [['cmd /c npm test', 'npm test'], ['cmd.exe /c npm run b
   ['env -C web npm test', 'npm test'], ['pnpm exec vitest', 'vitest'], ['pnpm exec tsc', 'tsc'], ['timeout 300 npm test', 'npm test'], ['uv run pytest', 'pytest'], ['npm test', 'npm test'], ['npx vitest', 'npx vitest'], ['bash -c "npm test"', null], ['cd x && cmd /c npm test', 'npm test']]) {
   ok(targetOf(c) === want, `F13: targetOf(${JSON.stringify(c)}) is ${want} (got ${targetOf(c)})`);
 }
+
+// R24: the target behind a PowerShell variable assignment or a Set-Location.
+for (const [c, want] of [["$env:NODE_ENV = 'test'; npm test", 'npm test'], ["$env:CI='1'; npm run build", 'npm run build'], ['Set-Location C:\\repo; npm test', 'npm test'], ['Push-Location web; npm test', 'npm test']]) ok(targetOf(c) === want, `R24: targetOf(${c}) is ${want} (got ${targetOf(c)})`);
+// R9, R10, R22, R23: the rules see the push behind each of these.
+for (const [c, tool] of [['powershell -exec bypass -Command "git push --force"', 'Bash'], ['powershell -ex bypass -c "git push --force"', 'Bash'], ['pwsh -WorkingDir C:/r -c "git push --force"', 'Bash'],
+  ['& "C:\\Program Files\\Git\\bin\\bash.exe" -c "git push --force"', 'PowerShell'], ['"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "git push --force"', 'Bash'], ['"C:/Program Files/Git/bin/bash.exe" -c "git push --force"', 'Bash'],
+  ['timeout 60 git push --force', 'Bash'], ['nice git push --force', 'Bash'], ['xargs git push --force', 'Bash'], ['powershell "git push --force"', 'Bash'], ['powershell git push --force', 'Bash'],
+  ['cmd /s /c "git push --force"', 'Bash'], ['cmd /d /c git push --force', 'Bash']]) ok(hits(rule, c, tool).hit && familyOf(c, tool).join() === 'push,destroy', `R9-R23: ${c} is a forced push (got ${JSON.stringify(hits(rule, c, tool))} ${familyOf(c, tool)})`);
 
 // F22: PowerShell's aliases of Remove-Item with -Recurse are destroy.
 for (const c of ['rm -Recurse -Force build', 'Remove-Item -Recurse -Force build', 'del -Recurse -Force build', 'ri -Recurse build', 'rd -Recurse -Force build', 'rmdir -Recurse build', 'erase -Recurse build']) {

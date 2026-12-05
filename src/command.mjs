@@ -75,19 +75,25 @@ const PATH_WORD = /^(?:[A-Za-z]:|[\\/]|\.{1,2}[\\/]|~)[^]*[\\/][^\s\\/]+$/;
 // The command a shell is told to run: the word after -c, an option group with a c (-lc, -ce, -cwa) or -Command, found among the shell's
 // own leading options (`powershell -ExecutionPolicy Bypass -Command "..."`), else ''. The walk stops at the script (the first bare word)
 // or -File: what follows is the script's, so `bash deploy.sh -c "prod eu"` has no command. A valued option's next word is its value.
-// PowerShell switches that take no value (-NonInteractive has a c in it) are no -Command: the rest of a group with a c (-c, -Command, -cwa) is.
-// PowerShell reads every word after -Command as the command, so they are joined.
-const SHELL_VALUED = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file', '-executionpolicy', '-ep', '-workingdirectory', '-wd', '-windowstyle', '-w', '-outputformat', '-of', '-inputformat', '-if', '-configurationname', '-version', '-v', '-psconsolefile', '-custompipename', '-settingsfile', '-executiontimeout']);
+// PowerShell takes any unique prefix of a parameter name: -exec and -WorkingDir take a value, -NonI takes none (-NonInteractive has a c in it),
+// and the rest of a group with a c (-c, -Com, -Command, -cwa) is -Command. PowerShell reads every word after -Command as the command, so they are joined.
+// Windows PowerShell (powershell) runs a bare first word as its command too; pwsh runs it as a file.
+const SHELL_VALUED = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file', '-ep', '-wd', '-w', '-of', '-if', '-version', '-v']);
+const PS_VALUED = ['executionpolicy', 'workingdirectory', 'windowstyle', 'outputformat', 'inputformat', 'configurationname', 'psconsolefile', 'custompipename', 'settingsfile', 'executiontimeout'];
 const NO_VALUE = ['noninteractive', 'noprofile', 'nologo', 'noexit', 'mta', 'sta']; // PowerShell switches with no value, in full or as a prefix (-NonI)
-export const shellCmd = (args, shell = '') => {
-  const ps = /pwsh|powershell/i.test(shell);
-  for (let j = 0; j < args.length && /^[-+]/.test(args[j]); j++) {
-    const t = args[j];
-    if (SHELL_VALUED.has(t) || SHELL_VALUED.has(t.toLowerCase())) { if (!/^[-+]/.test(args[j + 1] ?? '-')) j++; continue; } // checked first: -ExecutionPolicy holds a c; -v of bash takes none, so a next word with a dash is no value
-    if (/^-[a-z]*c[a-z]*$/i.test(t) && !(ps && NO_VALUE.some((n) => n.startsWith(t.slice(1).toLowerCase())))) { const rest = args.slice(j + 1); return ps ? rest.map((w) => (/\s/.test(w) ? `"${w}"` : w)).join(' ') : rest[0] ?? ''; }
-    if (/^-f(?:ile)?$/i.test(t) && !(t === '-f' && !ps)) break; // a lone -f is -File of PowerShell, noglob of sh
+const prefix = (names, t, min) => t.length > min && names.some((n) => n.startsWith(t.slice(1).toLowerCase()));
+const shellCmd = (args, shell = '') => {
+  const ps = /pwsh|powershell/i.test(shell), joined = (rest) => (ps ? rest.map((w) => (/\s/.test(w) ? `"${w}"` : w)).join(' ') : rest[0] ?? '');
+  let j = 0;
+  for (; j < args.length && /^[-+]/.test(args[j]); j++) {
+    const t = args[j], valued = SHELL_VALUED.has(t) || SHELL_VALUED.has(t.toLowerCase()) || (ps && prefix(PS_VALUED, t, 2) && !/^-com/i.test(t));
+    if (ps && /^-(?:c|com(?:m(?:a(?:n(?:d)?)?)?)?)$/i.test(t)) return joined(args.slice(j + 1));
+    if (ps && prefix(NO_VALUE, t, 2)) continue;
+    if (valued) { if (!/^[-+]/.test(args[j + 1] ?? '-')) j++; continue; } // checked before the c group: -ExecutionPolicy holds a c; -v of bash takes none, so a next word with a dash is no value
+    if (/^-[a-z]*c[a-z]*$/i.test(t)) return joined(args.slice(j + 1));
+    if (/^-f(?:ile)?$/i.test(t) && !(t === '-f' && !ps)) return '' ; // a lone -f is -File of PowerShell, noglob of sh
   }
-  return '';
+  return /^powershell$/i.test(shell) && j < args.length ? joined(args.slice(j)) : '';
 };
 
 // The index in t after the wrapper at i (and its options), or -1 when the word at i is no wrapper there, or nothing follows it.
@@ -114,6 +120,7 @@ function read(toks, seg, tool, out, depth) {
   for (;;) {
     while (i < toks.length && (!toks[i] || /^[A-Za-z_]\w*=/.test(toks[i]) || KEYWORD.has(toks[i]))) i++; // VAR=x, empty words, `if`, `!`
     if (i >= toks.length) return;
+    if (/^\$[\w:.]+(?:=|$)/.test(toks[i]) && (toks[i].includes('=') || toks[i + 1] === '=')) return; // PowerShell `$env:X = 1` or `$env:X=1` sets a variable and runs nothing
     const word = toks[i], prog = progOf(word), j = after(prog, toks, i);
     if (j === -1) break;
     i = j;
