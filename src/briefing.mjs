@@ -51,15 +51,16 @@ async function gitLine(cwd, sharing, run = runGit) {
 
 // Warnings only: the startup line costs every session, so it says nothing
 // here when all is well. The shared store's problems are every project's.
+// The snapshot lines first (failing, then the notes held back for a secret), the store's own after them (`ordered` holds it for every line).
 function health(dir) {
-  const out = notes(dir);
+  const out = [];
   try {
     const { health: s } = readHealth();
     if (s.failures >= 3) out.push(`Memory snapshots have failed ${s.failures} times in a row, last ok ${s.lastOk ? local(s.lastOk) : 'never'}: ${s.error}`);
     if (s.held?.length) out.push(`Memory snapshots skip ${s.held.join(', ')}: ${HELD}`);
     if (s.missed?.length) out.push(`Memory snapshots leave out ${s.missed.join(', ')}: ${MISSED}`);
   } catch {}
-  return out;
+  return [...out, ...notes(dir)];
 }
 
 // The shared store's index, printed into every session of every project: Claude
@@ -117,29 +118,51 @@ const gist = (did) => {
 // The ask and the files are held to HEAD too. An ask that quotes [private] is left whole for render to hide it with its answer (clipped first, the mark could be lost).
 const headline = (t) => render({ ...t, ask: t.ask.includes('[private]') ? t.ask : clip(squeeze(t.ask), HEAD), did: gist(t.did), changed: t.changed ? clip(squeeze(t.changed), HEAD) : t.changed });
 // One block of the briefing: its builder may be async; one that throws is empty and named in the Left-out line (`failed`).
-// The safety block's share grows to its lines, up to SAFETY_MAX (two long warnings are never cut for the shared index below them); `pack` still holds the limit.
-const SAFETY_MAX = 800;
-// A pile of "the journal could not be written" lines (one per failed reply) is one line: how many, the latest and its error.
+// The safety block's share grows to its lines, up to SAFETY_MAX, each line clipped to WARNING (its start kept, ending in "…"): long
+// warnings are never cut for the blocks of a higher rank number. `pack` still holds the limit.
+const SAFETY_MAX = 1500, WARNING = 299;
+const cost = (ls) => ls.reduce((n, l) => n + l.length + 1, 0);
+// A pile of "the journal could not be written" lines (one per failed reply) is one line: how many, the latest and its error, and, when
+// they differ, every error code with its count (the latest alone hid an ENOSPC behind an EACCES).
 const JOURNAL_FAILED = /^(Memory store needs attention \(.*?\)): the journal could not be written after the reply at (\d{4}-\d\d-\d\d \d\d:\d\d): (.*)$/;
 const collapse = (lines) => {
   const hits = lines.map((l) => JOURNAL_FAILED.exec(l)).filter(Boolean);
   if (hits.length < 2) return lines;
-  const latest = hits.reduce((a, b) => (b[2] > a[2] ? b : a));
-  const one = `${latest[1]}: the journal could not be written after ${hits.length} replies, the latest at ${latest[2]}: ${latest[3]}`;
+  const latest = hits.reduce((a, b) => (b[2] > a[2] ? b : a)), codes = new Map();
+  for (const h of hits) { const c = /\b(E[A-Z0-9]{2,})\b/.exec(h[3])?.[1] ?? 'other'; codes.set(c, (codes.get(c) ?? 0) + 1); }
+  const by = codes.size > 1 ? ` (${[...codes].map(([c, n]) => `${c} ${n}`).join(', ')})` : '';
+  const one = `${latest[1]}: the journal could not be written after ${hits.length} replies${by}, the latest at ${latest[2]}: ${latest[3]}`;
   return [...lines.filter((l) => !JOURNAL_FAILED.test(l)), one];
 };
-// Warnings the safety share cannot hold are counted, in a line that fits inside it.
+// The order a cut keeps: a snapshot that fails and a note held back for a secret, then the snapshots' privacy warning (a store they
+// leave out), then the rest as built, the collapsed journal line last.
+const tier = (l) => (/^Memory snapshots (have failed|skip) /.test(l) ? 0 : /^Memory snapshots leave out /.test(l) ? 1 : JOURNAL_FAILED.test(l) || /the journal could not be written after \d+ replies/.test(l) ? 3 : 2);
+const ordered = (lines) => lines.map((l, i) => [tier(l), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+// Warnings the room cannot hold are counted, in a line that fits inside it.
 const warningsLeft = (n) => `${n} more warning${n === 1 ? '' : 's'} left out to fit this briefing: memory skill, doctor`;
-const holdWarnings = (lines) => {
-  const cost = (ls) => ls.reduce((n, l) => n + l.length + 1, 0);
-  if (cost(lines) <= SAFETY_MAX) return lines;
-  const room = SAFETY_MAX - warningsLeft(lines.length).length - 1, kept = [];
+const holdWarnings = (lines, max) => {
+  if (cost(lines) <= max) return lines;
+  const room = max - warningsLeft(lines.length).length - 1, kept = [];
   for (const l of lines) { if (cost(kept) + l.length + 1 > room) break; kept.push(l); }
-  if (!kept.length) kept.push(clip(lines[0], room - 1));
+  if (!kept.length) kept.push(clip(lines[0], Math.max(2, room - 1)));
   return [...kept, warningsLeft(lines.length - kept.length)];
 };
 const block = async (id, share, build) => {
-  try { const lines = id === 'safety' ? holdWarnings(collapse((await build()).filter((l) => l).map((l) => fit(l, 1000)))) : (await build()).filter((l) => l); return { id, rank: RANK[id], share: id === 'safety' ? Math.max(share, Math.min(SAFETY_MAX, lines.reduce((n, l) => n + l.length + 1, 0))) : share, lines }; } catch { return { id, rank: RANK[id], share, lines: [], failed: true }; }
+  try {
+    const lines = (await build()).filter((l) => l);
+    if (id !== 'safety') return { id, rank: RANK[id], share, lines };
+    // The stopped-hooks line is the plugin's own words and one path, and ends in the command that says why: clipped, it lost the command.
+    const warnings = ordered(collapse(lines)).map((l) => fit(l, /^Memory hooks look stopped: /.test(l) ? 1000 : WARNING)), held = holdWarnings(warnings, SAFETY_MAX);
+    return { id, rank: RANK[id], share: Math.max(share, cost(held)), lines: held, warnings };
+  } catch { return { id, rank: RANK[id], share, lines: [], failed: true }; }
+};
+// `pack` cuts a block's lines from its end, which would take the "N more warnings" line first. When it cuts warnings (the briefing has no
+// more room), they are held again to the room it gave them, the count line inside it, and packed once more.
+const packSafe = (blocks, limit) => {
+  const r = pack(blocks, limit), s = blocks.find((b) => b.id === 'safety');
+  if (!s?.warnings || (r.counts.safety ?? 0) >= s.lines.length) return r;
+  const lines = holdWarnings(s.warnings, cost(r.lines.slice(0, r.counts.safety)));
+  return pack(blocks.map((b) => (b === s ? { ...b, share: cost(lines), lines } : b)), limit);
 };
 // The exchanges are packed newest first (the oldest is cut first) and printed oldest first, as they always were. `pack` says how many lines
 // of each block it kept (a block's lines are cut from the end), so the kept exchanges are counted, never matched by their text: two
@@ -163,7 +186,7 @@ const packed = (blocks, ex, heading) => {
   const p = blocks.find((x) => x.id === 'exchanges').lines.length - ex.length;
   let limit = BRIEF - 1, r, out, kept;
   for (let i = 0; i < 12 && limit > 0; i++) {
-    r = pack(blocks, limit); const a = arrange(r, p, heading); kept = a.kept; out = fit(`${a.text.slice(0, limit)}\n`, 1000);
+    r = packSafe(blocks, limit); const a = arrange(r, p, heading); kept = a.kept; out = fit(`${a.text.slice(0, limit)}\n`, 1000);
     if (out.length <= BRIEF) break;
     limit -= out.length - BRIEF;
   }

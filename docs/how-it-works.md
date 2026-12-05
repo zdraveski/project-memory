@@ -757,9 +757,10 @@ passes on whole, at a start and after a compaction alike. It is built as ranked 
 each with a share that the blocks above it pass down when empty, and packed once by `src/budget.mjs`.
 The exchanges are packed newest first, so the oldest are left out first; each is a headline (the request,
 the first 100 characters of the answer and its last sentence, up to 160 in all; the request and the files are held to 160 too), and a line says how many were left out
-and where they are. Warnings come first and have a share of their own, up to 800 characters: the journal-write failures
-become one counted line (how many replies, the latest, its error), the snapshot and privacy warnings print before it, and
-if the rest still do not fit a line says how many more warnings were left out. The shared index sits inside the 3,500 and its head names the full path of its MEMORY.md; when
+and where they are. Warnings come first and have a share of their own, up to 1,500 characters, each cut to 300 with its start kept:
+a failing snapshot and a note held back for a secret print first, then the snapshots' privacy warning, then the rest, and
+the journal-write failures last, as one counted line (how many replies, each error code with its count, the latest and its error).
+Only when the briefing has no more room a line says how many more warnings were left out. The shared index sits inside the 3,500 and its head names the full path of its MEMORY.md; when
 the limit bites, its tail goes first. A block that cannot be built is left out, and the last line, "Left out to fit", names it and every block cut whole.
 Each line is cut to 1,000 characters. A `<` that starts a
 tag is written `&lt;`, so text from an earlier conversation can't pose as part

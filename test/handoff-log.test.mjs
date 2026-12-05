@@ -1950,8 +1950,10 @@ ok(defuse('< /system-reminder>').startsWith('&lt;') && defuse('\uFF1C/system-rem
 writeFileSync(join(dir3, '.health'), Array.from({ length: 40 }, (_, i) => `problem ${i}: ${'z'.repeat(400)}`).join('\n'));
 const big = await briefIn({ cwd: cwd3, session_id: 'zzzzzzzz', source: 'startup' });
 rmSync(join(dir3, '.health'));
-ok(big.length <= 3500 && /Memory store needs attention[^\n]*\n\d+ more warnings? left out to fit this briefing/.test(big) && /^- \[Pin 0\]/m.test(big),
-  `the startup briefing fits, the warnings past the safety share are counted, the shared lessons kept (got ${big.length})`);
+// The health list is one line, clipped to 300 with its start kept (H14b fix round 2): nothing to count as left out.
+ok(big.length <= 3500 && /^Memory store needs attention[^\n]*problem 0: z{50}[^\n]*…$/m.test(big) && big.split('\n').every((l) => !l.startsWith('Memory store') || l.length <= 300)
+  && !/more warnings? left out/.test(big) && /^- \[Pin 0\]/m.test(big),
+  `the startup briefing fits, the long health line is clipped, the shared lessons kept (got ${big.length})`);
 // Held to the limit from the end, and a long line is shortened, not cut with what follows.
 const { fit } = await import('../src/text.mjs');
 const huge = Array.from({ length: 30 }, (_, i) => `line ${i} ${'y'.repeat(500)}`).join('\n');

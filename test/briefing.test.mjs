@@ -252,7 +252,7 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   ok(out.length <= 3500 && shown >= 1, `the exchanges are shown and the briefing holds 3,500 (len ${out.length}, shown ${shown})`);
   ok(shown === 5 - info.left && !out.includes('LAST-SHARED') && out.includes('Shared memory'), `the shared lessons' tail goes for them, its head stays (left ${info.left}, got ${JSON.stringify(out.slice(-260))})`);
   // G29: Claude is told how many older exchanges were left out, and where they are.
-  // (The safety lines take at most 800 and the open block's room passes down, so five headlines fit here: the count line is pinned below, with ten.)
+  // (The safety lines take at most 1,500, only what they need, and the open block's room passes down, so five headlines fit here: the count line is pinned below, with ten.)
   ok(info.left === 0 ? !/earlier exchanges? left out/.test(out) : out.includes(`${info.left} earlier exchange`) && out.includes('search'),`the briefing says it left out ${info.left} earlier exchange(s) (got ${JSON.stringify(out.slice(0, 700))})`);
   env(undefined);
 }
@@ -550,8 +550,61 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
     const crowded = await start(p, 'startup', { info });
     const said = crowded.split('\n').find((l) => /^\d+ more warnings? left out/.test(l));
     const first = crowded.indexOf('Memory store needs attention'), cut = said ? crowded.indexOf(said) + said.length : 0;
-    ok(said && cut - first <= 800 && crowded.length <= 3500, `a cut safety block says how many warnings it left out, inside its share (got ${JSON.stringify(said)}, ${cut - first})`);
+    ok(!said && crowded.length <= 3500, `one long store-health line is clipped, not counted as left out (got ${JSON.stringify(said)})`);
     rmSync(join(p.dir, '.health'), { force: true });
+  }
+
+  // Fix round 2. The snapshot health file is shared by every project here: each case puts it back.
+  const withSnap = async (p, health, fn) => {
+    const hf = join(dirname(dirname(p.dir)), '.snapshot-health'), had = existsSync(hf) ? readFileSync(hf, 'utf8') : null;
+    mkdirSync(dirname(hf), { recursive: true }); writeFileSync(hf, JSON.stringify(health));
+    try { return await fn(); } finally { if (had === null) rmSync(hf, { force: true }); else writeFileSync(hf, had); }
+  };
+  const warningsOf = (out) => out.split('\n').filter((l) => /^(Memory |\d+ more warnings? left out)/.test(l));
+  // 1: every distinct journal error is named with its count, not only the latest.
+  {
+    const p = project(); lessons(12); handoff(p, entries(3));
+    mkdirSync(join(p.dir, 'journal'), { recursive: true });
+    const fails = [...Array.from({ length: 3 }, (_, i) => ({ at: Date.now() - (10 + i) * 60000, error: 'ENOSPC: no space left on device, write' })),
+      ...Array.from({ length: 2 }, (_, i) => ({ at: Date.now() - i * 60000, error: "EACCES: permission denied, open 'day'" }))];
+    writeFileSync(join(p.dir, 'journal', '.failed'), fails.map((f) => JSON.stringify(f)).join('\n') + '\n');
+    const lines = (await start(p)).split('\n').filter((l) => l.includes('the journal could not be written'));
+    ok(lines.length === 1 && /5 replies/.test(lines[0]) && /EACCES 2/.test(lines[0]) && /ENOSPC 3/.test(lines[0]), `EACCES and ENOSPC each show with their count (got ${JSON.stringify(lines)})`);
+  }
+  // 2: two 900-character store-health lines and a failing snapshot all print, each clipped to 300 with "…", while the briefing has room.
+  {
+    const p = project(); lessons(12); handoff(p, entries(3));
+    writeFileSync(join(p.dir, '.health'), `local trouble ${'x'.repeat(900)}`);
+    const sh = join(sharedStore(), '.health'), hadSh = existsSync(sh) ? readFileSync(sh, 'utf8') : null;
+    mkdirSync(sharedStore(), { recursive: true }); writeFileSync(sh, `shared trouble ${'y'.repeat(900)}`);
+    let out;
+    try { out = await withSnap(p, { failures: 3, lastOk: '2026-09-30T10:00:00Z', error: 'git add timed out after 30 s' }, () => start(p)); } finally { if (hadSh === null) rmSync(sh, { force: true }); else writeFileSync(sh, hadSh); }
+    const w = warningsOf(out);
+    ok(w.length === 3 && !w.some((l) => /left out/.test(l)), `all three warnings print, none counted as left out (got ${JSON.stringify(w.map((l) => l.slice(0, 60)))})`);
+    ok(w.filter((l) => /trouble/.test(l)).every((l) => l.length <= 300 && l.endsWith('…')) && w.some((l) => l.includes('local trouble xxx')), `each long line keeps its start and ends in "…" within 300 (got ${w.map((l) => l.length)})`);
+    ok(out.length <= 3500, `within 3,500 (len ${out.length})`);
+  }
+  // 3: when warnings must be cut, the snapshot-failing and secrets warnings go first and survive, the privacy one next, the journal line last.
+  {
+    const p = project(); lessons(12); handoff(p, entries(5));
+    writeFileSync(join(p.dir, '.health'), `local trouble ${'x'.repeat(900)}`);
+    const sh = join(sharedStore(), '.health'), hadSh = existsSync(sh) ? readFileSync(sh, 'utf8') : null;
+    mkdirSync(sharedStore(), { recursive: true }); writeFileSync(sh, `shared trouble ${'y'.repeat(900)}`);
+    mkdirSync(join(p.dir, 'journal'), { recursive: true });
+    writeFileSync(join(p.dir, 'journal', '.failed'), [0, 1].map((i) => JSON.stringify({ at: Date.now() - i * 60000, error: `EPERM: not permitted ${'w'.repeat(400)}` })).join('\n') + '\n');
+    const long = (c) => Array.from({ length: 8 }, (_, i) => `p/memory/${c.repeat(30)}-${i}.md`);
+    let out;
+    try { out = await withSnap(p, { failures: 4, lastOk: '2026-09-30T10:00:00Z', error: `git add failed ${'e'.repeat(400)}`, held: long('h'), missed: long('m') }, () => start(p)); } finally { if (hadSh === null) rmSync(sh, { force: true }); else writeFileSync(sh, hadSh); }
+    const w = warningsOf(out), at = (re) => w.findIndex((l) => re.test(l));
+    const fail = at(/^Memory snapshots have failed 4 times/), held = at(/^Memory snapshots skip /), missed = at(/^Memory snapshots leave out /), left = at(/^\d+ more warnings? left out/);
+    ok(fail === 0 && held === 1, `the snapshot-failing and secrets warnings come first (got ${JSON.stringify(w.map((l) => l.slice(0, 40)))})`);
+    ok(missed === -1 || missed === 2, `the privacy warning comes next (at ${missed})`);
+    ok(left === w.length - 1 && w.slice(0, -1).every((l) => l.length <= 300), `a cut is said in the last line (at ${left} of ${w.length})`);
+    const j = out.indexOf('the journal could not be written');
+    ok(j === -1 || w.findIndex((l) => l.includes('the journal could not be written')) === w.length - 2, 'the journal line, if kept, is the last warning');
+    const n = Number(/^(\d+) more/.exec(w.at(-1))?.[1]);
+    ok(n === 6 - (w.length - 1), `the count names every warning not printed (said ${n}, printed ${w.length - 1} of 6)`);
+    ok(out.length <= 3500, `within 3,500 (len ${out.length})`);
   }
 
   // The compaction's in-flight note over its 1,400 share (the cut turn's ask, last words and files) still leaves the briefing within 3,500 with its exchanges.
