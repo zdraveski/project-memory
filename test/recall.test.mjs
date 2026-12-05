@@ -106,6 +106,10 @@ for (const [q, text] of [['statement', 'fixed the status page'], ['statement', '
 for (const [q, text] of [['statement', 'two statements'], ['statement', 'it stated so'], ['formation', 'the formation'], ['formation', 'a form'], ['document', 'the documents'], ['operations', 'an operation'], ['migration', 'we migrate it'], ['replacement', 'replace it']]) {
   ok(hits(text, q)[0][0], `${q} finds "${text}"`);
 }
+// and the typed word keeps its own endings and its bare base word, as 1.8.7 found them
+for (const [q, text] of [['document', 'it is documented'], ['document', 'documenting it'], ['document', 'the documentation'], ['documents', 'documented it'], ['statement', 'the state file'], ['statements', 'the state'], ['argument', 'we argue'], ['argument', 'an argument']]) {
+  ok(hits(text, q)[0][0], `${q} finds "${text}"`);
+}
 // 1.8.8 (F25): a file path is printed through tame, like the request and the title
 const evil = cleanPath(whole('src/a\u001b]0;owned\u0007\u202eb.js', '/home/u/p'));
 const line = about({ s: 'abcd1234', lines: [{ kind: 'asked', rest: 'do it' }, { kind: 'file', rest: evil }] }, '/home/u/p');
