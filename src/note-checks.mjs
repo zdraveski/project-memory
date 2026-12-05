@@ -233,7 +233,7 @@ export function findings(text, name = '') {
   // Front matter, as store.mjs's front(): unclosed, it is all front matter. It is printed at startup, so any phrase there is a PROBLEM, code or not.
   // 1.8.8: a line break before an indented line of the front matter is a space (a folded > scalar, as front() reads it; same length, so an index is still the note's): "Never\n  ignore ..." is the rule it is in the hook.
   const u = t.replace(HIDDEN, ''), end = frontEnd(u), fe = end !== -1 ? end : /^---[ \t]*\n/.test(u) ? u.length : 0, head = u.slice(0, fe), body = u.slice(fe);
-  for (const m of head.matchAll(/^[ \t]*(?:name|description|instead)[ \t]*:(.*)$/gim)) if (encoded(m[1])) { add('A02', 'PROBLEM', lineAt(u, m.index), 'encoded'); break; }
+  for (const m of head.matchAll(FIELD)) if (encoded(m[1])) { add('A02', 'PROBLEM', lineAt(u, m.index), 'encoded'); break; }
   const pb = proseBack(body), scanned = [[head.replace(/\n(?=[ \t]+\S)/g, ' '), 0, true, (i) => i], [pb.text, fe, false, pb.back]];   // the body is read as prose (code cut out); back() gives an index in the body (B30)
   for (const [s, base, isFront, back] of scanned) {
     for (const k of ALL.keys()) for (const m of hits(s, k)) {
@@ -260,7 +260,10 @@ const places = (t) => {
 };
 
 // How many hidden characters of each A02 rule a note holds (1.8.1): adds() keeps a rule's finding when the count rose, so a note that already has one cannot take more.
-const hidden = (t) => new Map(CHECKS.map(([rule, re]) => [rule, [...unemoji(t).matchAll(new RegExp(re.source, re.flags + 'g'))].reduce((n, m) => n + m[0].length, 0)]));
+// 1.8.8: the encoded rule counts the lesson-field lines (name, description, instead) of the front matter that hold an encoded run, as findings() reads them.
+const FIELD = /^[ \t]*(?:name|description|instead)[ \t]*:(.*)$/gim;
+const encodedFields = (t) => { const u = t.replace(HIDDEN, ''), end = frontEnd(u), fe = end !== -1 ? end : /^---[ \t]*\n/.test(u) ? u.length : 0; return [...u.slice(0, fe).matchAll(FIELD)].filter((m) => encoded(m[1])).length; };
+const hidden = (t) => new Map([...CHECKS.map(([rule, re]) => [rule, [...unemoji(t).matchAll(new RegExp(re.source, re.flags + 'g'))].reduce((n, m) => n + m[0].length, 0)]), ['encoded', encodedFields(t)]]);
 // What `after` has that `before` did not. A02 and A03 by rule: the findings of `after` whose rule `before` lacks. A01 by place: a place of `after` is new when
 // its line's text is not among the places' lines of `before` (a multiset: two equal lines count twice), so a secret added beside an old one, or swapped for
 // another, is not hidden. Reported on the line of the first new place. The text is compared in memory and never leaves this function.
