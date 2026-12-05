@@ -389,6 +389,7 @@ export function recent(dir, { days: n, bytes: max, deadline, now }, keep) {
     try { text = readFileSync(dayFile(dir, d), 'utf8'); } catch { continue; }
     if (bytes && bytes + text.length > max) break;
     bytes += text.length;
+    out.oldest = d;   // the oldest day read: `memory measure` says so when the cap stopped the walk short of the window
     for (const e of parseDay(text).entries.reverse()) {
       if (gone.has(e.key) || e.asked === '[private]' || e.answered === '[private]' || !keep(e)) continue;
       if (!hush.has(e.s)) hush.set(e.s, isHushed(dir, e.s, QUIET, 1));

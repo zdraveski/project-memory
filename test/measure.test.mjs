@@ -9,7 +9,7 @@ import { tool, tempHome, capture } from './harness.mjs';
 
 const { home } = tempHome('measure-');
 const { measure, format, historyLine, baselineOf } = await import('../src/measure.mjs');
-const { render } = await import('../src/journal.mjs');
+const { render, recent } = await import('../src/journal.mjs');
 const { turns } = await import('../src/transcript.mjs');
 const { main } = await import(pathToFileURL(tool('src/memory.mjs')).href);
 let checks = 0;
@@ -47,7 +47,8 @@ const fixture = [
   E('o01', at(40, '09:00'), 'I told you so, again'),   // outside the 30-day window
 ];
 const noIo = { journal: () => [], transcripts: () => [], timing: () => [], ledger: () => null };
-const io = (o = {}) => ({ ...noIo, journal: () => fixture, ...o });
+// io.journal gives { entries, oldest } (oldest: the oldest day read); a test that gives a bare list says nothing of the oldest day.
+const io = (o = {}) => { const j = o.journal ?? (() => fixture); return { ...noIo, ...o, journal: (s) => { const v = j(s); return Array.isArray(v) ? { entries: v, oldest: null } : v; } }; };
 
 // 1. M1 over the fixture: typed 13 (the long paste is cut), re-explain 9, 69.2 per 100, 0.3 a day (9 / 30), "where were we" 3.
 {
@@ -90,6 +91,16 @@ const io = (o = {}) => ({ ...noIo, journal: () => fixture, ...o });
   ok(x && x.why.includes(ymd(NOW - 10 * 864e5)) && /starts/.test(x.why), `the oldest line's date is named (got ${JSON.stringify(young.notChecked)})`);
   const old = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: () => [line(45, 100), line(2, 200)] }) });
   ok(!old.notChecked.some((n) => n.number === 'M6 hook latency'), 'a file that starts before the window: nothing said');
+}
+
+// 3c. A journal read that stopped short of the window (the read cap) divides by the days it covered and says so.
+{
+  const es = [E('k1', at(1, '09:00'), 'I told you again'), E('k2', at(2, '09:00'), 'go on'), E('k3', at(3, '09:00'), 'I told you so'), E('k4', at(4, '09:00'), 'fine')];
+  const cut = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => ({ entries: es, oldest: ymd(NOW - 9 * 864e5) }) }) });
+  ok(cut.numbers.reexplain === 2 && cut.numbers.reexplainPerDay === 0.2, `2 re-explains over the 10 days read, not 30 (got ${JSON.stringify(cut.numbers)})`);
+  ok(format(cut, { days: 30 }).includes(`not checked: M1 (journal read back to ${ymd(NOW - 9 * 864e5)} only)`), `the line says how far back (got ${format(cut, { days: 30 }).join(' | ')})`);
+  const whole = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => ({ entries: es, oldest: ymd(NOW - 40 * 864e5) }) }) });
+  ok(whole.numbers.reexplainPerDay === 0.07 && !whole.notChecked.some((n) => n.number === 'M1'), 'read back past the window start: all 30 days, nothing said');
 }
 
 // 4. No transcripts: not checked for M2 and M4, no throw.
@@ -217,6 +228,15 @@ put(S, [E('z1', day(1), 'I told you again'), E('z2', day(1).replace('10:00', '11
   for (const d of ['0', '366', 'ten', '1.5']) { const r = await run(['measure', '--days', d, '--store', A]); ok(r.status === 1 && r.stdout.trim() === `--days takes a number of days from 1 to 365, not ${d}`, `--days ${d} is refused (got ${r.stdout})`); }
   const r = await run(['measure', '--days', '365', '--store', A]);
   ok(r.status === 0 && /last 365 days|365 days/.test(r.stdout), '365 is allowed');
+}
+
+// 14. recent() reports the oldest day it read: the cap stops it short of the window.
+{
+  const C = store('C--measure-cap'), days = [3, 2, 1].map((n) => at(n, '10:00', now).slice(0, 10));
+  put(C, [3, 2, 1].map((n) => E(`c${n}`, at(n, '10:00', now), `typed ${n} ${'x'.repeat(200)}`)));
+  const read = (bytes) => recent(C, { days: 30, bytes, deadline: performance.now() + 5000, now }, () => true);
+  eq([read(64 * 1024 * 1024).oldest, read(64 * 1024 * 1024).length], [days[0], 3], 'no cap hit: the oldest day of the window');
+  eq(read(1).oldest, days[2], 'the cap hit after the newest day: that day is the oldest read');
 }
 
 // 13. .measure-history is capped at 64 KB.
