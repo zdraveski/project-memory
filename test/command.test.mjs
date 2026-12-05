@@ -207,6 +207,12 @@ for (const tool of ['', 'PowerShell']) {
 for (const c of ['start https://example.com/deploy', 'start "" https://example.com/deploy', 'start /b http://x/deploy.sh']) ok(!familyOf(c).length && commandsIn(c).map((x) => x.prog).join() === 'start', `N2: ${c} runs start alone, no command after it (got ${show(commandsIn(c))})`);
 ok(familyOf('start ./deploy.sh').join() === 'deploy', 'N2: a script after start is still read');
 
+// N3: Remove-Item's aliases are commands of PowerShell only: under bash, del, ri, rd, erase and rmdir are no destroy.
+for (const c of ['del -Recurse x', 'ri -r x', 'rd -Recurse x', 'erase -r x', 'rmdir -Recurse x']) {
+  ok(!familyOf(c, 'Bash').length && !familyOf(c).length, `N3: Bash: ${c} is no destroy`);
+  ok(familyOf(c, 'PowerShell').join() === 'destroy' && familyOf(`pwsh -c "${c}"`, 'Bash').join() === 'destroy', `N3: PowerShell, and pwsh -c under bash: ${c} is destroy`);
+}
+
 // F22: PowerShell's aliases of Remove-Item with -Recurse are destroy.
 for (const c of ['rm -Recurse -Force build', 'Remove-Item -Recurse -Force build', 'del -Recurse -Force build', 'ri -Recurse build', 'rd -Recurse -Force build', 'rmdir -Recurse build', 'erase -Recurse build']) {
   ok(familyOf(c, 'PowerShell').includes('destroy'), `F22: ${c} is destroy`);

@@ -129,7 +129,7 @@ function after(prog, t, i) {
 // A command's program: its last path part, no .exe, lowercase.
 const progOf = (w) => w.replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
 
-// The commands of one segment's words, after its wrappers: [{ prog, word, words, seg }]. `word` is the program as written, `words` what
+// The commands of one segment's words, after its wrappers: [{ prog, word, words, seg, tool }]. `word` is the program as written, `words` what
 // follows it. A shell told to run a command line (`bash -c "..."`) gives itself first, then the commands it runs.
 function read(toks, seg, tool, out, depth) {
   let i = 0;
@@ -149,7 +149,7 @@ function read(toks, seg, tool, out, depth) {
   }
   const word = toks[i], prog = progOf(word);
   if (/\s/.test(word) && !isPathWord(word)) { if (depth < 8) for (const c of commandsIn(word, tool, depth + 1)) out.push(c); return; }
-  out.push({ prog, word, words: toks.slice(i + 1), seg });
+  out.push({ prog, word, words: toks.slice(i + 1), seg, tool }); // tool: the shell that reads it, '' for bash (`pwsh -c` gives PowerShell)
   if (SHELL.test(prog) && depth < 8) { const q = shellCmd(toks.slice(i + 1), prog); if (q) for (const c of commandsIn(q, /^(?:pwsh|powershell)$/.test(prog) ? 'PowerShell' : 'Bash', depth + 1)) out.push(c); }
 }
 

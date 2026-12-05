@@ -207,7 +207,7 @@ const INTERPRETER = /^(?:node(?:js)?|(?:ba|z|da)?sh|python3?|pwsh|powershell|rub
 export function familyOf(command, tool = '') {
   const out = new Set();
   try {
-    for (const { prog: cmd, word, words } of commandsIn(command, tool)) {
+    for (const { prog: cmd, word, words, tool: shell } of commandsIn(command, tool)) {
       let args = words; const stop = args.indexOf('--'); if (stop !== -1) args = args.slice(0, stop);
       let a = 0; if (cmd === 'git') while (args[a]?.startsWith('-')) a += OPTS_WITH_VALUE.includes(args[a]) ? 2 : 1;
       const skip = SUB_OPTS[cmd] ?? [], plain = []; // the words that are no option, and no value of one that takes a value (`kubectl -n x delete`)
@@ -229,7 +229,7 @@ export function familyOf(command, tool = '') {
       // rm is Remove-Item in PowerShell: -Force and -Recurse (two letters or more, so -r and -rf stay the shell's) count there
       const psForce = (x) => /^-force$/i.test(x);
       if (cmd === 'rm' && ((flag(args.filter((x) => !psForce(x)), '[rR]', 'recursive') && (flag(args, 'f', 'force') || args.some(psForce))) || args.some((x) => x.length > 2 && recurse(x)))) out.add('destroy');
-      if (['remove-item', 'ri', 'del', 'erase', 'rd', 'rmdir'].includes(cmd) && args.some(recurse)) out.add('destroy'); // Remove-Item and its PowerShell aliases
+      if ((cmd === 'remove-item' || (shell === 'PowerShell' && ['ri', 'del', 'erase', 'rd', 'rmdir'].includes(cmd))) && args.some(recurse)) out.add('destroy'); // Remove-Item, and its aliases in PowerShell only: bash has none (N3)
       const script = INTERPRETER.test(cmd) && plain[0] && !/\s/.test(plain[0]) ? plain[0] : '';
       if ([word, script].some((n) => n.replace(/^.*[\\/]/, '').toLowerCase().split(/[-_.]/).includes('deploy'))) out.add('deploy');
     }
