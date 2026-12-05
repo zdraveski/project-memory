@@ -137,6 +137,12 @@ for (const limit of [0, 1, 20, 100, 105, 150, 400]) {
   ok(run(25).length === 100 && run(25).includes('a'.repeat(25)), 'names up to 100 characters');
   ok(run(26).startsWith('Left out to fit: 2 blocks;'), 'over 100: counts blocks');
 }
+{
+  // H14b: a block whose builder threw arrives as { failed: true, lines: [] }: empty, and named in the Left-out line with the dropped ones.
+  const r = pack([{ id: 'a', rank: 1, share: 100, lines: ['kept'] }, { id: 'b', rank: 2, share: 100, lines: [], failed: true }], 400);
+  ok(r.dropped.join() === 'b' && r.text === 'kept\nLeft out to fit: b; the memory skill finds them.', `a failed block is named (got ${JSON.stringify(r)})`);
+  ok(pack([{ id: 'a', rank: 1, share: 100, lines: [] }], 400).dropped.length === 0, 'an empty block that did not fail is not named');
+}
 ok(Object.keys(budget).join() === 'pack', `only pack exported, got ${Object.keys(budget)}`);
 
 console.log(`budget.test.mjs: ${checks} checks passed`);

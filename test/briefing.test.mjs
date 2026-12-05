@@ -231,7 +231,9 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   ok(shown(plain) > shown(full) && shown(full) >= 1, `the older exchanges go first, for the new lines (${shown(plain)} then ${shown(full)})`);
 }
 
-// 6. B16: when the rest of the briefing is near the cap, the exchanges go first: the shared lessons at its end are never cut for them.
+// 6. H14b (was B16, and B16 at any path length): the shared index counts inside BRIEF at rank 7. When the safety lines and the exchanges
+// fill the 3,500 it is the shared lessons that go first (their tail, then the block, which the Left-out line names), never an exchange for
+// them, and the briefing never passes 3,500, whatever the length of the store's path.
 {
   const p = project();
   env('0');
@@ -239,47 +241,22 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   // Each health line names the store: its error is padded to the same length with any temp path (macOS's is ~45 longer than /tmp).
   writeFileSync(join(p.dir, 'journal', '.failed'), Array.from({ length: 27 }, (_, i) => JSON.stringify({ at: Date.now() - i * 60000, error: `EPERM: operation not permitted, open journal day file number ${i} ${'x'.repeat(Math.max(0, 128 - p.dir.length))}` })).join('\n') + '\n');
   const sh = sharedStore(); mkdirSync(sh, { recursive: true });
-  writeFileSync(join(sh, 'MEMORY.md'), Array.from({ length: 10 }, (_, i) => `- [Lesson ${i}](lesson-${i}.md) — a lesson that holds in every project number ${i}`).join('\n') + '\n- [LAST-SHARED](last.md) — the final shared lesson\n');
+  writeFileSync(join(sh, 'MEMORY.md'), Array.from({ length: 10 }, (_, i) => `- [Lesson ${i}](lesson-${i}.md) — a lesson that holds in every project number ${i} ${'worded at some length '.repeat(9)}`.slice(0, 240)).join('\n') + '\n- [LAST-SHARED](last.md) — the final shared lesson\n');
   const stamp = (m) => new Date(Date.now() - 3600e3 + m * 60000).toLocaleString('sv-SE').slice(0, 16);
   const entries = [0, 1, 2, 3, 4].map((i) => `- **asked** ${stamp(i)} [bbbbbbbb]: request number ${i} about the build ${'x'.repeat(100)}\n  **did:** ${'did the thing and more '.repeat(20)}`);
   const without = await start(p);
-  ok(without.length < 9500 && without.includes('LAST-SHARED'), `baseline holds the whole shared index (${without.length})`);
+  ok(without.length <= 3500, `the baseline, health lines and the shared index, is within 3,500 (${without.length})`);
   writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${entries.join('\n')}\n<!-- auto:end -->\n`);
   const info = {}, out = await start(p, 'startup', { info });
-  ok(out.includes('LAST-SHARED') && !out.includes('the rest cut'), `the exchanges do not cost the shared lessons (len ${out.length}, left ${info.left}, tail ${JSON.stringify(out.slice(-80))})`);
+  const shown = (out.match(/\*\*asked\*\*/g) ?? []).length;
+  ok(out.length <= 3500 && shown >= 1, `the exchanges are shown and the briefing holds 3,500 (len ${out.length}, shown ${shown})`);
+  ok(shown === 5 - info.left && !out.includes('LAST-SHARED') && out.includes('Shared memory'), `the shared lessons' tail goes for them, its head stays (left ${info.left}, got ${JSON.stringify(out.slice(-260))})`);
   // G29: Claude is told how many older exchanges were left out, and where they are.
-  ok(info.left >= 1 && out.includes(`${info.left} earlier exchange`) && out.includes('search'), `the briefing says it left out ${info.left} earlier exchange(s) (got ${JSON.stringify(out.slice(0, 700))})`);
+  // (The safety lines take at most 800 and the open block's room passes down, so five headlines fit here: the count line is pinned below, with ten.)
+  ok(info.left === 0 ? !/earlier exchanges? left out/.test(out) : out.includes(`${info.left} earlier exchange`) && out.includes('search'),`the briefing says it left out ${info.left} earlier exchange(s) (got ${JSON.stringify(out.slice(0, 700))})`);
   env(undefined);
 }
 
-// 6b. B16 at any path length: when the rest alone fits but the "left out" line would push it past SAY (macOS's longer
-// temp path did it in CI), that line goes, not the shared lessons. The shared index is padded to land the rest just under SAY.
-{
-  const p = project();
-  env('0');
-  mkdirSync(join(p.dir, 'journal'), { recursive: true });
-  writeFileSync(join(p.dir, 'journal', '.failed'), Array.from({ length: 27 }, (_, i) => JSON.stringify({ at: Date.now() - i * 60000, error: `EPERM: operation not permitted, open journal day file number ${i} ${'x'.repeat(Math.max(0, 128 - p.dir.length))}` })).join('\n') + '\n');
-  const sh = sharedStore(); mkdirSync(sh, { recursive: true });
-  // `pad` characters more, as lines of at most 250 (a line is held to 299), within the shared index's 3,000 B.
-  const index = (pad) => {
-    const ls = [];
-    for (let i = 0; pad > 0; i++) { const head = `- [Pad ${i}](pad-${i}.md) — `, body = Math.max(1, Math.min(250 - head.length, pad - head.length - 1)); ls.push(head + 'p'.repeat(body)); pad -= head.length + body + 1; }
-    writeFileSync(join(sh, 'MEMORY.md'), [...ls, '- [LAST-SHARED](last.md) — the final shared lesson'].join('\n') + '\n');
-  };
-  index(0);
-  const stamp = (m) => new Date(Date.now() - 3600e3 + m * 60000).toLocaleString('sv-SE').slice(0, 16);
-  writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${[0, 1, 2].map((i) => `- **asked** ${stamp(i)} [cccccccc]: request number ${i}\n  **did:** did it`).join('\n')}\n<!-- auto:end -->\n`);
-  // What there is without the exchanges: the briefing with them all shown, less their block.
-  const all = {}, shownAll = await start(p, 'startup', { info: all, dry: true });
-  const block = shownAll.match(/Its last exchanges, oldest first:\n(?:.*request number.*\n|.*did it.*\n)+/)?.[0] ?? '';
-  ok(all.left === 0 && block.includes('request number 2'), `with room, all three show (left ${all.left})`);
-  const pad = 9500 - 30 - (shownAll.length - block.length);
-  ok(pad > 0 && pad < 2400, `the fixture can be padded to the cap (${pad})`);
-  index(pad);
-  const info = {}, out = await start(p, 'startup', { info });
-  ok(out.includes('LAST-SHARED') && !out.includes('the rest cut') && info.left === 3, `the left-out line does not cost the shared lessons (len ${out.length}, left ${info.left}, tail ${JSON.stringify(out.slice(-80))})`);
-  env(undefined);
-}
 
 // 7. G06: after a compaction the oldest of this conversation's exchanges go first when they are long, and the briefing says how many.
 {
@@ -298,7 +275,7 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
 }
 
 // F10 (1.8.8): after a compaction the oldest exchanges go until the DEFUSED briefing fits: the shared index grows when its
-// "<" become "&lt;", and it was measured before. The lessons at its end stay whenever an exchange is shown.
+// "<" become "&lt;", and it was measured before. H14b: measured defused, the briefing holds 3,500 and shows an exchange whatever the shared index grows to.
 {
   const p = project();
   env('0');
@@ -312,9 +289,9 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
     const out = await start(p, 'compact');
     const shown = (out.match(/\*\*asked\*\*/g) ?? []).length;
     if (shown) seen++;
-    if ((shown && !out.includes('LAST-SHARED')) || out.length > 9500) bad++;
+    if (!shown || out.length > 3500) bad++;
   }
-  ok(seen > 0 && bad === 0, `a compaction keeps the last shared lesson and the limit whenever an exchange is shown (bad ${bad} of 40, with exchanges ${seen})`);
+  ok(seen > 0 && bad === 0, `a compaction holds 3,500 defused and shows an exchange (bad ${bad} of 40, with exchanges ${seen})`);
   // No compaction, a short briefing: nothing is left out.
   writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n- **asked** ${stamp(1)} [aaaaaaaa]: small ask\n  **did:** small answer\n<!-- auto:end -->\n`);
   const small = await start(p, 'compact');
@@ -433,6 +410,100 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   ok(!/Another session is working|leak\.js|newwwwww/.test(then), `no session newer than now is working (got ${then})`);
   ok(calls.length === 0 && !/Git here now/.test(then), `no git read, no git line (got ${calls.join()})`);
   ok(!/SHARED-INDEX-LINE/.test(then), `no shared index of today (got ${then})`);
+}
+
+// H14b: the briefing is blocks packed by budget.mjs's `pack` under 3,500 characters, the shared index and the safety lines included.
+{
+  const { render } = await import('../src/journal.mjs');
+  const stamp = (m) => new Date(Date.now() - 3600e3 + m * 60000).toLocaleString('sv-SE').slice(0, 16);
+  // A scrubbed store sized like the 5,168-character case of #460: a full shared index (about 2,900 B), a journal, a health line, five long exchanges.
+  const lessons = (n, shorter = 0) => { const sh = sharedStore(); mkdirSync(sh, { recursive: true }); writeFileSync(join(sh, 'MEMORY.md'), Array.from({ length: n }, (_, i) => `- [Lesson ${i}](lesson-${i}.md) — a lesson that holds in every project, number ${i}, ${'worded at some length '.repeat(9)}`.slice(0, i ? 240 : 240 - shorter)).join('\n') + '\n'); };
+  const ask = (i) => `request number ${i} about the build ${'x'.repeat(70)}`;
+  const entries = (n, s = 'bbbbbbbb') => Array.from({ length: n }, (_, i) => `- **asked** ${stamp(i)} [${s}]: ${ask(i)}\n  **did:** ${`Step ${i} of the work is done and checked. `.repeat(9)}Final word of exchange ${i}.`);
+  const handoff = (p, es) => writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${es.join('\n')}\n<!-- auto:end -->\n`);
+  const journal = (p) => { mkdirSync(join(p.dir, 'journal'), { recursive: true }); writeFileSync(join(p.dir, 'journal', '2026-11-01.md'), `# Journal 2026-11-01\n\n${render({ key: 'k1', at: '2026-11-01 10:00', s: 'oldoldold', t: 'proj/oldoldold-full', branch: '', asked: 'old ask', answered: 'old answer', changed: [], ran: [] })}\n`); };
+  const shownOf = (t) => (t.match(/\*\*asked\*\*/g) ?? []).length;
+  env('0');
+
+  // Acceptance 2: the whole store prints within 3,500, the safety line whole.
+  {
+    const p = project(); lessons(12); journal(p); handoff(p, entries(5));
+    writeFileSync(join(p.dir, '.health'), 'over budget: 9000B > 7000B\n');
+    const out = await start(p);
+    ok(out.length <= 3500, `the 5,168-character fixture prints within 3,500 (got ${out.length})`);
+    ok(out.split('\n').some((l) => l.startsWith('Memory store needs attention') && l.endsWith('over budget: 9000B > 7000B')), `the safety line is whole (got ${out})`);
+    ok(/Last session here ended/.test(out) && /Earlier work in this project since/.test(out), 'the last session and the journal pointer are there');
+  }
+
+  // Acceptance 3: with no Open block (nothing yet writes one) its 1,000 characters go to the exchanges, as the unused 400 of the safety lines do:
+  // 900 alone holds two of these exchanges (313 characters each, after the 190-character last-session line); 2,300 holds all five (the newest five).
+  {
+    const p = project(); lessons(12); handoff(p, entries(8));
+    const info = {}, out = await start(p, 'startup', { info });
+    ok(shownOf(out) >= 5 && out.length <= 3500, `an empty Open block hands its share to the exchanges (shown ${shownOf(out)}, len ${out.length})`);
+    ok(shownOf(out) === 5 && info.left === 0, `all five headlines show (900 alone holds two), none left out (shown ${shownOf(out)}, left ${info.left})`);
+  }
+
+  // Acceptance 4: every dropped block is in the Left-out line (the line counts them when their names pass 100 characters).
+  {
+    // Long exchanges with their files, a full index, a long health line, and dead ends (the extras: no share of their own, so only what the
+    // blocks above leave unused). Whether that leaves them 20 characters depends on the store's path, so the first shared line grows by 12
+    // characters a run: the extras are dropped whole in some runs, and in every run whatever is dropped is named.
+    const p = project(); journal(p); handoff(p, entries(8).map((e) => `${e}\n  **changed:** ${'src/some-file.mjs, '.repeat(20)}`));
+    writeFileSync(join(p.dir, '.health'), `over budget: ${'9'.repeat(900)}\n`);
+    for (let i = 1; i <= 3; i++) dead(p.dir, `dead-${i}.md`, `use approach number ${i} instead`);
+    env('deadend');
+    let dropped = 0;
+    for (let pad = 0; pad < 240; pad += 12) {
+      lessons(12, pad);
+      const info = {}, out = await start(p, 'startup', { info });
+      const line = out.split('\n').filter((l) => l.startsWith('Left out to fit: '));
+      const why = `pad ${pad}, dropped ${info.dropped}, got ${JSON.stringify(out.slice(-200))}`;
+      ok(out.length <= 3500 && line.length === (info.dropped.length ? 1 : 0), `within 3,500, with one Left-out line for what was dropped (${why})`);
+      if (!info.dropped.length) continue;
+      dropped++;
+      ok(line[0].length <= 100 && out.trimEnd().endsWith(line[0]), `it ends the briefing, in at most 100 characters (${why})`);
+      ok(info.dropped.every((id) => line[0].includes(id)) || /Left out to fit: \d+ blocks;/.test(line[0]), `and names every dropped block (${why})`);
+    }
+    env('0');
+    ok(dropped > 0, 'a block was dropped in at least one run');
+  }
+
+  // A block builder that throws is empty and named; the rest prints. The shared index's builder is made to throw on one marked line (the
+  // byte count it takes of each line), as no fixture store can: every reader behind the others is guarded already.
+  {
+    const p = project(); lessons(3); handoff(p, entries(2));
+    writeFileSync(join(sharedStore(), 'MEMORY.md'), '- [Boom](boom.md) — BOOM-LESSON\n');
+    const real = Buffer.byteLength;
+    Buffer.byteLength = (s, ...a) => { if (typeof s === 'string' && s.includes('BOOM-LESSON')) throw new Error('boom'); return real(s, ...a); };
+    let out, info = {};
+    try { out = await start(p, 'startup', { info }); } finally { Buffer.byteLength = real; }
+    ok(shownOf(out) === 2 && /Last session here ended/.test(out), `the rest prints (got ${JSON.stringify(out)})`);
+    ok(out.trimEnd().endsWith('Left out to fit: shared; the memory skill finds them.') && info.dropped.join() === 'shared', `and the block that threw is named in the Left-out line (got ${JSON.stringify(out.slice(-120))})`);
+  }
+
+  // The exchange headline (G28): the ask, the answer's first 100 characters, its last sentence, inside HEAD = 160.
+  {
+    const p = project(); handoff(p, entries(2));
+    const out = await start(p);
+    const did = out.split('\n').find((l) => l.startsWith('  **did:** ') && l.includes('exchange 1.'));
+    const first = `Step 1 of the work is done and checked. `.repeat(9).slice(0, 100);
+    ok(did === `  **did:** ${first}… Final word of exchange 1.` && did.length - '  **did:** '.length <= 160, `the headline shows the first 100 characters and the last sentence (got ${JSON.stringify(did)})`);
+    handoff(p, [`- **asked** ${stamp(1)} [bbbbbbbb]: short\n  **did:** A short answer that fits in one go. It ends here.`]);
+    ok((await start(p)).includes('  **did:** A short answer that fits in one go. It ends here.\n'), 'an answer within 160 characters is shown whole');
+  }
+
+  // An old store (1.8.8): three sessions of ten turns and a full shared index still print within 3,500.
+  {
+    const p = project(); lessons(12); journal(p);
+    handoff(p, [...entries(10, 'cccccccc'), ...entries(10, 'dddddddd'), ...entries(10, 'bbbbbbbb')]);
+    const out = await start(p);
+    ok(out.length <= 3500 && /Last session here ended/.test(out), `a 1.8.8 store prints a briefing within 3,500 (got ${out.length})`);
+  }
+
+  // A resumed conversation has its history: nothing.
+  ok((await start(project(), 'resume')) === '', 'resume prints nothing');
+  env(undefined);
 }
 
 console.log(`briefing.test.mjs: ${checks} checks passed`);
