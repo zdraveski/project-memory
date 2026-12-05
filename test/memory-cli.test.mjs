@@ -1083,4 +1083,19 @@ rmSync(join(root, '.stop-ran'), { force: true });
   ok(/^not checked: item 2 verdict: lesson triggers \(G64\) \(replay of \d+ exchanges, edit /m.test(r.stdout), `G64 comes from lessons replay (got ${r.stdout})`);
 }
 
+// 1.9.0 H6c fix round 2 (M3 window bug): the look-up reads the journal as it stood at the case, in the prompt hook's 2 MB window. Newer days
+// of 5 MB filled the window from today, so an early case saw no earlier exchange; it must find the one it shares words and a file with.
+{
+  const { render } = await import('../src/journal.mjs');
+  const proj = join(root, 'C--measure-window'), d = join(proj, 'memory');
+  mkdirSync(join(d, 'journal'), { recursive: true });
+  const stamp = (back, hm) => { const t = new Date(Date.now() - back * 864e5); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')} ${hm}`; };
+  const X = (key, at, asked, over = {}) => ({ key, at, s: `s-${key}`, t: `proj/s-${key}-full`, branch: '', asked, answered: 'done', changed: ['src/pay.mjs'], ran: [], ...over });
+  const es = [X('w1', stamp(7, '09:00'), 'rotate the signing keys for the payment gateway'), X('w2', stamp(6, '09:00'), 'rotate signing keys payment gateway again'),
+    ...[1, 2].flatMap((b) => Array.from({ length: 5 }, (_, i) => X(`f${b}${i}`, stamp(b, `10:0${i}`), `filler ${i}`, { answered: 'z'.repeat(500 * 1024), changed: [] })))];
+  for (const day of new Set(es.map((e) => e.at.slice(0, 10)))) writeFileSync(join(d, 'journal', `${day}.md`), `# Journal ${day}\n\n${es.filter((e) => e.at.startsWith(day)).map(render).join('\n\n')}\n`);
+  const r = await run(['measure', '--days', '10', '--store', d]);
+  ok(r.status === 0 && /^M3 replay: 1 cases, hit rate at 3 1 /m.test(r.stdout), `the early case finds its earlier exchange past 5 MB of newer days (got ${r.stdout})`);
+}
+
 console.log(`memory-cli: ${checks} checks passed`);

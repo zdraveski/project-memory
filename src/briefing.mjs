@@ -16,7 +16,7 @@ import { readHealth, MISSED, HELD } from './snapshot.mjs';
 import { tag, storeOf, projectsRoot, sharedStore, SHARED_BUDGET, local, POINTER, ARCHIVE, indexLines, emptyArchive, memoryOff, autoMemory } from './store.mjs';
 import { notes, edited, movedOnce, moved, movedText } from './run-records.mjs';
 import { START, render, parse, sectionOf, stalled, keep, SUBSTANTIAL } from './handoff-log.mjs';
-import { firstDay, rel, recent } from './journal.mjs';
+import { firstDay, rel, recent, cutWindow } from './journal.mjs';
 import { byWords, sharesBlock, DEADLINE, doing, about, near, tame, isHelper } from './recall.mjs';
 import { readSession, sessionLine, sessionsOf, others as liveOthers, ACTIVE } from './sessions.mjs';
 import { recover } from './compact-gate.mjs';
@@ -153,13 +153,16 @@ async function afterCompact(input, dir, me, skip) {
 // `now` (ms; M4 of `memory measure`): the briefing a start at that time would have printed. Its exchanges are the journal's up to then, picked
 // as handoff.md's writer picks them (handoff.md keeps 3 sessions of 10 turns, so an older start would show nothing), and it reads nothing of
 // the present: no transcript newer than it, no live session file, no git line, health, moved or edited note, stalled mark or shared index.
-const REBUILD_DAYS = 30, REBUILD_BYTES = 16 * 1024 * 1024;
-function asOf(dir, at, me) {
+// The days after the start are passed over, their bytes uncounted (a newer day past the cap hid the past), and an exchange of the start's own
+// minute is not before it (blindSet's cut). `journal`: recent()'s byDay from one wider read (measure's), cut here as recent() would have read it.
+export const REBUILD_DAYS = 30, REBUILD_BYTES = 16 * 1024 * 1024;
+function asOf(dir, at, me, journal) {
   let es = null;
-  try { es = recent(dir, { days: REBUILD_DAYS, bytes: REBUILD_BYTES, deadline: performance.now() + 30_000, now: at }, (e) => !isHelper(e) && e.at <= local(at)); } catch {}
+  const keepIt = (e) => !isHelper(e) && e.at < local(at), o = { days: REBUILD_DAYS, bytes: REBUILD_BYTES, now: at };
+  try { es = journal ? cutWindow(journal, o).filter(keepIt) : recent(dir, { ...o, deadline: performance.now() + 30_000, upTo: true }, keepIt); } catch {}
   return keep((es ?? []).map((e) => ({ at: e.at, s: e.s, ask: e.asked, did: plain(e.answered), changed: e.changed.slice(-8).join(', ') })), me);
 }
-async function print(input, { dry = false, run, info, now: at } = {}) {
+async function print(input, { dry = false, run, info, now: at, journal: byDay } = {}) {
   const clock = () => at ?? Date.now();
   const dir = storeOf(input);
   const file = join(dir, 'handoff.md');
@@ -169,7 +172,7 @@ async function print(input, { dry = false, run, info, now: at } = {}) {
   const { a, b } = sectionOf(doc);
   const section = a === -1 ? '' : doc.slice(a + START.length, b);
   const me = tag(input.session_id), past = at !== undefined;
-  const all = past ? asOf(dir, at, me) : parse(section);
+  const all = past ? asOf(dir, at, me, byDay) : parse(section);
   // `at` is local time, and so is a date-time without an offset.
   const age = (t) => clock() - Date.parse(t.at.replace(' ', 'T'));
   // Working is judged by the transcript, not the entry: an entry carries the
@@ -238,8 +241,9 @@ async function print(input, { dry = false, run, info, now: at } = {}) {
     // 1.7.0: at a startup only. The counters a line earns (a retired lesson told, an error listed) are written unless this is a dry run.
     const start = input.source === 'startup', w = { write: !dry }, now = clock();
     const retired = start && !past && !lessonsOff() ? retiredLines(dir, w) : { names: [], lines: [] };
-    const ends = start && lessonsOn('deadend') ? deadEnds(dir, now, w) : [];
-    const again = start && lessonsOn('recurring') ? recurringLines(dir, now, { errors: readCounters(dir).errors, ...w }) : { ids: [], lines: [] };
+    // Not in a rebuild (`now` set): they read the notes and counters of today.
+    const ends = start && !past && lessonsOn('deadend') ? deadEnds(dir, now, w) : [];
+    const again = start && !past && lessonsOn('recurring') ? recurringLines(dir, now, { errors: readCounters(dir).errors, ...w }) : { ids: [], lines: [] };
     if (!dry && (retired.names.length || again.ids.length)) updateCounters(dir, (c) => { for (const n of retired.names) if (c.notes[n]) c.notes[n].told = true; for (const id of again.ids) (c.errors[id] ??= { listed: 0 }).listed = (c.errors[id].listed || 0) + 1; });
     const rest = past ? [...journal, ...ends, ...again.lines] : [...journal, ...(gitting ? await gitting : []), ...health(dir), ...retired.lines, ...(dry ? moved(dir).map((m) => movedText(dir, m)) : movedOnce(dir)), ...(doc ? stalled(live[0]) : []), ...ends, ...again.lines, ...edited(), ...shared()];
     T.mark('shared');

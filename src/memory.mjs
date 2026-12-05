@@ -86,7 +86,7 @@ import { sectionOf, parse, stalled, GRACE, tag, unsay, handWritten } from './han
 import { redact, holdsSecret } from './secrets.mjs';
 import { findings as noteFindings } from './note-checks.mjs';
 import { BLOCK, transcripts, lastTurn, chunk as chunkOf, own as ownWords } from './transcript.mjs';
-import { tame, STOP, words, count, has, termRe, isHelper, changedFile, inConversation, changers, whoChanged, about, byWords } from './recall.mjs';
+import { tame, STOP, words, count, has, termRe, isHelper, changedFile, inConversation, changers, whoChanged, about, byWords, PROMPT_BYTES, RECENT_DAYS as WORDS_DAYS } from './recall.mjs';
 import { dropSessions, others, ACTIVE, readSession, sessionsOf } from './sessions.mjs';
 import { nudgeWith } from './lessons.mjs';
 // Static: lessons.mjs above imports mistakes.mjs already, so a broken one stops this file either way.
@@ -100,9 +100,9 @@ import { barrierMode } from './switches.mjs';
 // a copy without it) costs search the journal, said in its output, never doctor
 // or restore. Imported statically, deploy.mjs would not start without it
 // (handoff-log's deploy gate test, 2026-10-28).
-let entries, visible, forget, holds, summary, unwritten, takeBack, chunk, recentOf;
+let entries, visible, forget, holds, summary, unwritten, takeBack, chunk, recentOf, cutWindowOf;
 // replay's reader lives in transcript.mjs now; it is still held back while journal.mjs will not load (replay says so, and so does lessons replay).
-try { ({ entries, visible, forget, holds, summary, unwritten, takeBack, recent: recentOf } = await import('./journal.mjs')); chunk = chunkOf; }
+try { ({ entries, visible, forget, holds, summary, unwritten, takeBack, recent: recentOf, cutWindow: cutWindowOf } = await import('./journal.mjs')); chunk = chunkOf; }
 catch (e) {
   const why = reason(e);
   entries = (dirs, { failed = [] } = {}) => { failed.push({ path: 'journal.mjs', code: why }); return []; };
@@ -1125,6 +1125,15 @@ async function measureCommand(here, rest, opt, every, failed) {
   const stores = rest.includes('--all') ? every().filter((d) => !isShared(d) && !isOff(d)) : [here];
   const since = measureStart(now, days);   // the window M1 and M6 count in, so a transcript of the evening before is out
   const journals = new Map();   // each store's entries as read, for the look-up's blind cut
+  // Each store's days, read once back far enough for the look-up's window (WORDS_DAYS) and the rebuilt briefing's at the window's first day, as
+  // recent()'s byDay. null (read per case instead) when that read failed or its cap cut it: a cut read cannot give an older case its window.
+  const wides = new Map(), wide = (d) => {
+    if (!wides.has(d)) {
+      const byDay = [], es = cutWindowOf ? recentOf(d, { days: days + 1 + WORDS_DAYS, bytes: 1024 * 1024 * 1024, deadline: performance.now() + 120_000, now, byDay }, () => true) : null;
+      wides.set(d, es && !es.cut ? byDay : null);
+    }
+    return wides.get(d);
+  };
   const io = {
     journal: (d) => { const es = recentOf(d, { days: days + 1, bytes: 64 * 1024 * 1024, deadline: performance.now() + 120_000, now }, () => true); if (es) journals.set(d, es); return es && { entries: es, oldest: es.oldest, cut: !!es.cut }; },
     // Each transcript the window touched, by its session id; read as lines, which measure parses.
@@ -1134,13 +1143,16 @@ async function measureCommand(here, rest, opt, every, failed) {
     ledger: () => null,   // the hint ledger comes with 1.9.0's hints (section 5)
     // M3 replay: the words matcher (the recall pointers) over this store's journal as it stood before the exchange: every exchange from its
     // minute on is `told`, so it is left out; its own conversation's earlier exchanges stay (a pointer after a compaction may show them).
+    // The window is the prompt hook's (PROMPT_BYTES) as it stood at the exchange: the days after it are passed over, not counted against the
+    // cap. One wider read of the journal (wide), cut per case as that read would have been, so the journal is not read again for each case.
     lookup: async (d, e) => {
       if (!blindSetOf) return [];
       const es = journals.get(d) ?? [], ms = Date.parse(e.at.replace(' ', 'T')), before = new Set(blindSetOf(es.map((x) => ({ name: x.key, created: x.at })), e).map((x) => x.name));
-      return (await byWords(d, ownWords(e.asked), String(e.s), { deadline: performance.now() + 60_000, since: new Date(ms).toISOString(), told: new Set(es.filter((x) => !before.has(x.key)).map((x) => x.key)), now: ms })) ?? [];
+      const pool = wide(d), o = { deadline: performance.now() + 60_000, since: new Date(ms).toISOString(), told: new Set(es.filter((x) => !before.has(x.key)).map((x) => x.key)), now: ms, max: PROMPT_BYTES };
+      return (await byWords(d, ownWords(e.asked), String(e.s), pool ? { ...o, entries: cutWindowOf(pool, { days: WORDS_DAYS, bytes: PROMPT_BYTES, now: ms }) } : { ...o, upTo: true })) ?? [];
     },
-    // M4 and M5: the startup briefing as of a start, rebuilt from the journal (briefing.mjs, dry, with `now`). Loaded when asked for: nothing else here needs it.
-    briefing: async (d, ms) => { const { briefing } = await import('./briefing.mjs'); return briefing({ source: 'startup', session_id: 'measure-rebuild', transcript_path: join(dirname(d), 'measure-rebuild.jsonl'), cwd: '' }, { dry: true, now: ms }); },
+    // M4 and M5: the startup briefing as of a start, rebuilt from the journal (briefing.mjs, dry, with `now`), from the same wide read. Loaded when asked for: nothing else here needs it.
+    briefing: async (d, ms) => { const { briefing } = await import('./briefing.mjs'); return briefing({ source: 'startup', session_id: 'measure-rebuild', transcript_path: join(dirname(d), 'measure-rebuild.jsonl'), cwd: '' }, { dry: true, now: ms, ...(wide(d) ? { journal: wide(d) } : {}) }); },
     // Item 2: the numbers for each built-but-off feature that has any, or why it has none.
     features: async ({ numbers: n }) => {
       const two = (x) => Math.round(x * 100) / 100, out = [];

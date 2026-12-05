@@ -175,4 +175,27 @@ ok(got.length === 1 && got[0].asked === '修复支付回调', `an unspaced Chine
 ok((await ask('支付回调又失败了', { test: true }))(es[0]), 'and the change hook test matches it');
 ok((await ask("the webhook isn't firing")).map((x) => x.asked).join() === 'the stripe webhook stopped, fix it', 'a contraction does not block the pointer');
 
+// 1.9.0 H6c (M3 window bug): asked as of a past time, newer days whose bytes exceed the cap hid every earlier entry. With `upTo` the
+// days after now are passed over, so the earlier hit is found; the default is as before.
+{
+  const deep = storeFor(home, join(home, 'deep'));
+  mkdirSync(join(deep, 'journal'), { recursive: true });
+  const day = (k) => new Date(Date.now() - k * 864e5), ymdOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const put = (d, list) => writeFileSync(join(deep, 'journal', `${d}.md`), `# Journal ${d}\n\n${list.map(render).join('\n\n')}\n`);
+  const old = ymdOf(day(10));
+  put(old, [entry({ key: `aaaa1111 ${old}T09:00 hit`, at: `${old} 09:00`, asked: 'rotate the signing keys for the payment gateway', answered: 'Rotated.' })]);
+  for (let k = 1; k <= 3; k++) { const d = ymdOf(day(k)); put(d, Array.from({ length: 40 }, (_, i) => entry({ key: `bbbb2222 ${d}T10:00 f${i}`, at: `${d} 10:${String(i).padStart(2, '0')}`, s: 'bbbb2222', asked: `filler work number ${i} ${'x'.repeat(400)}`, answered: 'ok' }))); }
+  const then = day(9).getTime(), q = 'rotate the signing keys payment gateway', o = { deadline: performance.now() + 10_000, now: then, max: 4096 };
+  const before = await byWords(deep, q, SID, o);
+  ok(before.length === 0, `control: without upTo the newer days fill the cap and the hit is not seen (got ${before.length})`);
+  const after = await byWords(deep, q, SID, { ...o, upTo: true });
+  ok(after.length === 1 && after[0].key.endsWith(' hit'), `with upTo the days after now are skipped and the earlier hit is found (got ${JSON.stringify(after.map((x) => x.key))})`);
+  // `entries`: the window as the caller already read it (newest first); the store is not read again, and the matcher's own rules still hold.
+  const { recent } = await import('../src/journal.mjs');
+  const pool = recent(deep, { days: 90, bytes: 1e9, deadline: performance.now() + 10_000, now: Date.now() }, () => true);
+  const given = await byWords(join(home, 'no-such-store'), q, SID, { deadline: performance.now() + 10_000, entries: pool });
+  ok(given.length === 1 && given[0].key.endsWith(' hit'), `given entries are matched without reading the store (got ${JSON.stringify(given.map((x) => x.key))})`);
+  ok((await byWords(join(home, 'no-such-store'), q, SID, { deadline: performance.now() + 10_000, entries: pool, told: new Set([given[0].key]) })).length === 0, 'and told still leaves an entry out');
+}
+
 console.log(`recall.test.mjs: ${checks} checks passed`);

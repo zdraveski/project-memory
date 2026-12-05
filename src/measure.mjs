@@ -72,18 +72,58 @@ export const askKept = (ask, summary) => {
   for (const w of want) { const i = have.indexOf(w, at); if (i !== -1) { got++; at = i + 1; } }
   return got / want.length >= ASK_KEEP;
 };
-// A command is kept only whole, a task by its subject in any case.
-export const commandKept = (command, summary) => summary.includes(command);
+// A command's signatures (KIRE's rule, H6c fix round 2): it is split on &&, ||, ;, | and new lines (not inside quotes); a `cd`, a plain
+// assignment and `date` go, as does an assignment before a program; a segment's signature is its program and first subcommand (a lower-case
+// word: `git merge-tree`; gh's are two words: `gh pr checks`), or the program alone, never echo, printf, cat or rm alone.
+const NOISE = new Set(['echo', 'printf', 'cat', 'rm', 'cd', 'date']), BARE = /^[a-z][a-z0-9-]*$/, ASSIGN = /^[A-Za-z_]\w*=/;
+const split = (command) => {
+  const segs = [[]];
+  let tok = '', q = '', has = false;
+  const end = () => { if (has) segs.at(-1).push(tok); tok = ''; has = false; };
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (q) { if (c === q) q = ''; else tok += c; continue; }
+    if (c === '"' || c === "'") { q = c; has = true; continue; }
+    if (c === '\\' && i + 1 < command.length && command[i + 1] !== '\n') { tok += command[++i]; has = true; continue; }
+    if (c === '&' && command[i + 1] === '&' || c === '|' || c === ';' || c === '\n') { end(); segs.push([]); if (command[i + 1] === c) i++; continue; }
+    if (/\s/.test(c)) { end(); continue; }
+    tok += c; has = true;
+  }
+  end();
+  return segs;
+};
+export const signatures = (command) => {
+  const out = [];
+  for (const seg of split(String(command))) {
+    const t = seg.slice(seg.findIndex((x) => !ASSIGN.test(x)));
+    if (!seg.length || seg.every((x) => ASSIGN.test(x)) || NOISE.has(t[0])) continue;
+    const sub = t.slice(1, t[0] === 'gh' ? 3 : 2), words = [];
+    for (const w of sub) { if (!BARE.test(w)) break; words.push(w); }
+    const sig = [t[0], ...words].join(' ');
+    if (!out.includes(sig)) out.push(sig);
+  }
+  return out;
+};
+const sigIn = (sig, summary) => new RegExp(`(^|[^\\w-])${sig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(summary);
+// A command is kept when any of its signatures is in the summary, a task by its subject in any case.
+export const commandKept = (command, summary) => signatures(command).some((s) => sigIn(s, summary));
 export const taskKept = (subject, summary) => summary.toLowerCase().includes(subject.toLowerCase());
+// Each compaction with the seeds since the one before (that summary already carried the older ones): the last typed ask, the last COMMANDS
+// commands with a signature, distinct by their signatures, and the open tasks.
 function compactions(recs) {
   const quiet = privacyStates(recs), out = [];
   let ask = '', ran = [];
   for (let k = 0; k < recs.length; k++) {
     const r = recs[k];
     if (r?.type === 'user' && r.isCompactSummary === true && r.isSidechain !== true) {
-      const distinct = [];
-      for (const c of [...ran].reverse()) if (!distinct.includes(c) && distinct.length < COMMANDS) distinct.push(c);
+      const distinct = [], seen = new Set();
+      for (const c of [...ran].reverse()) {
+        const sig = signatures(c).join('\n');
+        if (!sig || seen.has(sig) || distinct.length >= COMMANDS) continue;
+        seen.add(sig); distinct.push(c);
+      }
       out.push({ summary: text(r), ask, commands: distinct, tasks: todosOf(recs.slice(0, k).filter((_, i) => !quiet[i])).filter((t) => t.status !== 'completed').map((t) => t.subject) });
+      ask = ''; ran = [];
       continue;
     }
     if (quiet[k]) continue;
@@ -218,6 +258,10 @@ export async function measure(stores, { days, now, io }) {
   } else {
     numbers.m2Compactions = m2.n;
     [['Ask', m2.ask], ['Command', m2.cmd], ['Task', m2.task]].forEach(([k, v]) => { numbers[`m2${k}Seeds`] = v[0]; numbers[`m2${k}Kept`] = v[1]; pct(`m2${k}Pct`, v); });
+    // A kind with no seed in the window is not checked, not "0 of 0".
+    if (!m2.ask[0]) notChecked.push({ number: 'M2 ask survival', why: `no typed ask of ${ASK_WORDS} or more words before a compaction in the window` });
+    if (!m2.cmd[0]) notChecked.push({ number: 'M2 command survival', why: 'no command run before a compaction in the window' });
+    if (!m2.task[0]) notChecked.push({ number: 'M2 task survival', why: 'no task tool used in the window' });
     notChecked.push({ number: 'M2 decision survival', why: 'ruling detector arrives with H3' });
   }
 
@@ -307,7 +351,10 @@ export function format({ numbers: n, notChecked, verdicts }, { days, baseline })
     out.push(`M6 ${h}: p50 ${n[`latency_${h}_p50`]} ms, p90 ${n[`latency_${h}_p90`]} ms, ${n[`latency_${h}_runs`]} runs${beside(had, `p50 ${b[`latency_${h}_p50`]} ms, p90 ${b[`latency_${h}_p90`]} ms`)}`);
   }
   const p = (k) => (n[k] === undefined ? '' : beside(b[k] !== undefined, b[k]));
-  if (n.m2Compactions !== undefined) out.push(`M2 compaction survival: ${n.m2Compactions} compactions; ask ${n.m2AskKept ?? 0} of ${n.m2AskSeeds ?? 0}, commands ${n.m2CommandKept} of ${n.m2CommandSeeds}, tasks ${n.m2TaskKept} of ${n.m2TaskSeeds} kept`);
+  if (n.m2Compactions !== undefined) {
+    const kinds = [['ask', 'Ask'], ['commands', 'Command'], ['tasks', 'Task']].filter(([, k]) => n[`m2${k}Seeds`]).map(([w, k]) => `${w} ${n[`m2${k}Kept`]} of ${n[`m2${k}Seeds`]}`);
+    out.push(`M2 compaction survival: ${n.m2Compactions} compaction${n.m2Compactions === 1 ? '' : 's'}${kinds.length ? `; ${kinds.join(', ')} kept` : ''}`);
+  }
   if (n.m3ReplayCases !== undefined) out.push(`M3 replay: ${n.m3ReplayCases} cases, hit rate at 3 ${n.m3ReplayHitAt3} (newest-3 baseline ${n.m3BaselineHitAt3}), MRR ${n.m3ReplayMrr} (newest-3 baseline ${n.m3BaselineMrr})${p('m3ReplayHitAt3')}`);
   if (n.m4Starts !== undefined) out.push(`M4 briefing coverage: ${n.m4Covered} of ${n.m4Starts} starts, ${n.m4CoveredPct.toFixed(1)}%${p('m4CoveredPct')}`);
   if (n.m5StartupMedian !== undefined) out.push(`M5 startup size: median ${n.m5StartupMedian} characters, largest ${n.m5StartupMax}, about ${n.m5TokensPerMonth} tokens a month${p('m5TokensPerMonth')}`);

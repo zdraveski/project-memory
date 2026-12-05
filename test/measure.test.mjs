@@ -211,17 +211,39 @@ const summary = (ts, text) => user(ts, text, { isCompactSummary: true });
   ];
   const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines }] }) });
   const n = r.numbers;
-  eq([n.m2Compactions, n.m2AskSeeds, n.m2AskKept, n.m2CommandSeeds, n.m2CommandKept, n.m2TaskSeeds, n.m2TaskKept], [1, 1, 1, 5, 3, 2, 1], `M2 scores ask, commands and tasks against a compaction summary (got ${JSON.stringify(n)})`);
-  eq([n.m2AskPct, n.m2CommandPct, n.m2TaskPct], [100, 60, 50], 'and the share of each');
+  eq([n.m2Compactions, n.m2AskSeeds, n.m2AskKept, n.m2CommandSeeds, n.m2CommandKept, n.m2TaskSeeds, n.m2TaskKept], [1, 1, 1, 5, 4, 2, 1], `M2 scores ask, commands and tasks against a compaction summary (got ${JSON.stringify(n)})`);
+  eq([n.m2AskPct, n.m2CommandPct, n.m2TaskPct], [100, 80, 50], 'and the share of each');
   // An ask whose words the summary lost is not kept; a command only when whole.
   const lost = [...lines.slice(0, -1), summary(iso(d, '09:40'), 'Summary. Billing was discussed. Commands run: npm tes and node build.mjs.')];
   const q = (await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines: lost }] }) })).numbers;
-  eq([q.m2AskKept, q.m2CommandKept, q.m2TaskKept], [0, 0, 0], `1 of 7 words is not enough; a part of a command is not the command (got ${JSON.stringify(q)})`);
+  eq([q.m2AskKept, q.m2CommandKept, q.m2TaskKept], [0, 1, 0], `1 of 7 words is not enough; "npm tes" is not npm test, "node build.mjs" names node (got ${JSON.stringify(q)})`);
   ok(r.notChecked.some((x) => x.number === 'M2 decision survival' && x.why === 'ruling detector arrives with H3'), `M2 prints not checked for decisions until the ruling detector exists (got ${JSON.stringify(r.notChecked)})`);
   ok(!r.notChecked.some((x) => x.number === 'M2 compaction survival'), 'with a compaction found, M2 itself is no longer not checked');
   // Transcripts with no compaction in them: said.
   const none = await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c2', lines: lines.slice(0, 3) }] }) });
   ok(none.notChecked.some((x) => x.number === 'M2 compaction survival' && /no compaction/.test(x.why)) && none.numbers.m2Compactions === undefined, 'no compaction in the transcripts: not checked, no number');
+}
+
+// 9b. H6c fix round 2: a later summary is scored only on what came after the earlier one (the earlier summary already carried the rest), and
+// a kind with no seed at all is said not checked, not "0 of 0".
+{
+  const d = 2;
+  const lines = [
+    user(iso(d, '09:00'), 'please migrate the billing invoices table into the archive schema'),
+    bash(iso(d, '09:05'), 'c1', 'npm run first-step'),
+    summary(iso(d, '09:10'), 'Summary. Migrate the billing invoices table into the archive schema. Ran npm run first-step.'),
+    bash(iso(d, '09:15'), 'c2', 'npm run second-step'),
+    summary(iso(d, '09:20'), 'Summary. Ran npm run second-step.'),
+  ];
+  const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c3', lines }] }) }), n = r.numbers;
+  eq([n.m2Compactions, n.m2AskSeeds, n.m2AskKept, n.m2CommandSeeds, n.m2CommandKept], [2, 1, 1, 2, 2], `the second summary is scored on its own seeds only (got ${JSON.stringify(n)})`);
+  ok(r.notChecked.some((x) => x.number === 'M2 task survival' && x.why === 'no task tool used in the window'), `no task seed: not checked (got ${JSON.stringify(r.notChecked)})`);
+  const out = format(r, { days: 30 });
+  ok(out.includes('M2 compaction survival: 2 compactions; ask 1 of 1, commands 2 of 2 kept') && out.includes('not checked: M2 task survival (no task tool used in the window)') && !out.some((l) => /0 of 0/.test(l)), `the M2 line leaves out a kind with no seed (got ${out.join(' | ')})`);
+  // No ask and no command either: each said not checked, and the line keeps the count only.
+  const bare = await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c4', lines: [user(iso(d, '09:00'), 'ok'), summary(iso(d, '09:10'), 'Summary.')] }] }) });
+  const fb = format(bare, { days: 30 });
+  ok(fb.includes('M2 compaction survival: 1 compaction') && ['ask', 'command', 'task'].every((k) => fb.some((l) => l.startsWith(`not checked: M2 ${k} survival (`))), `no seed of any kind (got ${fb.join(' | ')})`);
 }
 
 // 10. M3 replay: the look-up run blind over past prompts, scored against own-history cases, beside the newest-3 baseline.
@@ -309,11 +331,33 @@ const hist = [X('a1', 5, 'src/a.js'), X('a2', 4, 'src/b.js'), X('a3', 3, 'src/c.
 {
   ok(askKept('billing invoices table', 'table first. then billing invoices table'), 'M2 ask: in-order matching runs over the summary as written, a repeated word counts where it falls');
   ok(!askKept('billing invoices table', 'billing invoices were moved'), 'and a word the summary lacks is still missing');
-  ok(commandKept('npm test --silent now', 'ran npm test --silent now and passed') && !commandKept('npm test', 'ran npm tes'), 'a command is kept only whole');
+  ok(commandKept('npm test --silent now', 'ran npm test and passed') && !commandKept('npm test', 'ran npm tes'), 'a command is kept by its signature, program and subcommand');
   ok(taskKept('Verify Row Counts', 'open: verify row counts') && !taskKept('update the runbook', 'open: verify row counts'), 'a task is kept by its subject, any case');
   const lines = [user(iso(2, '09:00'), 'please compare the billing invoices table totals again'), summary(iso(2, '09:10'), 'table first. then compare billing invoices table totals again')];
   const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines }] }) });
   eq([r.numbers.m2AskSeeds, r.numbers.m2AskKept], [1, 1], `measure() counts it kept (got ${JSON.stringify(r.numbers)})`);
+}
+
+// 14. H6c fix round 2, item 8 (KIRE's rule): a command is split on &&, ;, | and new lines; `cd`, a plain assignment and `date` go; each segment's
+// signature is its program and first subcommand (gh's are two words), or the program alone, but never echo, printf, cat or rm alone. A seed is
+// kept when any signature appears in the summary; one with no signature is no seed; seeds are distinct by their signatures.
+{
+  const { signatures } = await import('../src/measure.mjs');
+  eq(signatures('cd "C:/x" && gh pr checks 5 --watch'), ['gh pr checks'], 'cd goes; gh keeps its group and command');
+  eq(signatures('f="/c/a"; printf x >> "$f"'), [], 'an assignment and printf give no signature');
+  eq(signatures('git merge-tree HEAD origin/x | head -5\ndate'), ['git merge-tree', 'head'], 'a pipe and a new line split; date goes');
+  eq(signatures('MSYS_NO_PATHCONV=1 node test/a.test.mjs; echo done; grep -E "a|b" x'), ['node', 'grep'], 'an assignment before a program goes, a | in quotes splits nothing');
+  ok(commandKept('cd "C:/x" && gh pr checks 5 --watch', 'Then ran `gh pr checks N --watch` until green.'), 'kept by a summary that names its signature');
+  ok(!commandKept('git status', 'the digit status'), 'a signature matches as words, not inside one');
+  const d = 3, lines = [
+    user(iso(d, '09:00'), 'merge the release branch after checks pass now'),
+    bash(iso(d, '09:01'), 'x1', 'f="/c/a"; printf x >> "$f"'),
+    bash(iso(d, '09:02'), 'x2', 'cd "C:/x" && gh pr checks 5 --watch'),
+    bash(iso(d, '09:03'), 'x3', 'gh pr checks 6 --watch'),
+    summary(iso(d, '09:10'), 'Summary. Merge the release branch after checks pass. Ran `gh pr checks N --watch`.'),
+  ];
+  const n = (await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c5', lines }] }) })).numbers;
+  eq([n.m2CommandSeeds, n.m2CommandKept], [1, 1], `no signature is no seed, the same signatures are one seed (got ${JSON.stringify(n)})`);
 }
 
 // 14. M2 tasks: a todo written in a private turn is no seed (the ask and the commands already left such a turn out).

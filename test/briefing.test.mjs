@@ -40,6 +40,8 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   const want = ['Dead ends in this project (records, check them against the code):',
     ...[1, 2, 3].map((i) => `- [3d] desc of dead-${i}.md: Instead: use approach number ${i} instead (note: dead-${i}.md)`), 'and 3 more: memory skill, lessons'].join('\n');
   ok(out.includes(`${want}\n`), `the block lists 3 dead ends and counts the rest (got ${out})`);
+  // H6c fix round 2: a briefing rebuilt as of a past start (`now`) reads no notes of today, so no dead-end block.
+  ok(!(await start(p, 'startup', { dry: true, now: Date.now() })).includes('Dead ends'), 'a rebuilt briefing has no dead-end block');
   env('0'); const base = await start(p); env(undefined);
   ok(!(await start(p)).includes('Dead ends'), 'off by default (DEFAULTS.deadend is false)');
   ok(out.replace(`${want}\n`, '') === base, 'the block is the only difference from the 1.6.7 briefing (switch 0)');
@@ -378,7 +380,7 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${later.slice(1).map(entry).join('\n')}\n<!-- auto:end -->\n`);
   const all = await start(p, 'startup', { dry: true });
   ok(/LATER3/.test(all) && !/ALPHA|DELTA/.test(all), `without now it is handoff.md as before (got ${all})`);
-  const then = await start(p, 'startup', { dry: true, now: new Date(2026, 10, 1, 10, 1).getTime() });
+  const then = await start(p, 'startup', { dry: true, now: new Date(2026, 10, 1, 10, 2).getTime() });   // CHARLIE's minute: it is not before the start
   ok(/ALPHA/.test(then) && /BRAVO/.test(then) && !/CHARLIE|DELTA|LATER/.test(then), `with now set: the journal's exchanges up to then, none after (got ${then})`);
   ok(/Last session here ended 2026-11-01 10:01 on: BRAVO ask/.test(then), `a start older than what handoff.md keeps still shows its last session (got ${then})`);
   const full = await start(p, 'startup', { dry: true, now: new Date(2026, 10, 1, 11, 0).getTime() });
@@ -388,6 +390,23 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   // A journal exchange of a helper is none.
   put(p.dir, [...old, ...later, { ...J('subagent-1', '2026-11-01 10:03', 'oldoldold', 'HELPERSAYS'), key: 'subagent-1' }]);
   ok(!/HELPERSAYS/.test(await start(p, 'startup', { dry: true, now: new Date(2026, 10, 1, 11, 0).getTime() })), "a helper's exchange is not one of the session's");
+  // Fix round 2: an exchange in the start's own minute is not before it (the cut blindSet makes); one a minute earlier is.
+  const atBravo = await start(p, 'startup', { dry: true, now: new Date(2026, 10, 1, 10, 1, 30).getTime() });
+  ok(/ALPHA/.test(atBravo) && !/BRAVO/.test(atBravo), `an exchange in the start's own minute is not shown (got ${atBravo})`);
+  // Newer days past the cap do not hide the past: the days after the start are passed over without counting their bytes.
+  const { REBUILD_BYTES } = await import('../src/briefing.mjs');
+  const big = [{ ...J('big0', '2026-11-07 09:00', 'bigbigbig', 'BIG'), answered: 'y'.repeat(REBUILD_BYTES) }];
+  put(p.dir, [...old, ...later, ...big]);
+  const past = await start(p, 'startup', { dry: true, now: new Date(2026, 10, 1, 11, 0).getTime() });
+  ok(/DELTA/.test(past), `newer days over the cap do not hide an older start's session (got ${past})`);
+  // The journal read once by the caller (measure), handed in as recent()'s byDay: the same briefing, no read of its own.
+  const { recent } = await import('../src/journal.mjs');
+  const byDay = []; recent(p.dir, { days: 400, bytes: 1e9, deadline: performance.now() + 1e4, now: Date.now(), byDay }, () => true);
+  ok(byDay.length > 0, 'the journal read for the seam');
+  for (const t of [new Date(2026, 10, 1, 10, 1, 30), new Date(2026, 10, 1, 11, 0), new Date(2026, 10, 22, 12, 0), new Date(2026, 9, 1)].map((x) => x.getTime())) {
+    const a = await start(p, 'startup', { dry: true, now: t }), b = await start(p, 'startup', { dry: true, now: t, journal: byDay });
+    ok(a === b, `a briefing from the journal handed in is the one it reads itself (${new Date(t).toISOString()}: ${a} vs ${b})`);
+  }
   env(undefined);
 }
 
