@@ -147,4 +147,89 @@ const solid = (s) => [entry(s, '2026-12-01 10:00'), entry(s, '2026-12-01 10:05')
   ok(!JSON.stringify(run(world({ s1: recs }, solid('s1')))).includes(key), 'a key in a failed command is redacted');
 }
 
+// ---- Fix round 1 ----
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+const minuteOf = (r) => r.timestamp.slice(0, 16).replace('T', ' ');
+const helper = (d) => call('Agent', { description: d, prompt: 'p' });
+
+// 12. A private turn whose <private> prompt is before the 512 KB tail adds nothing (the tail is read with the prompt before it).
+{
+  const dir = mkdtempSync(join(tmpdir(), 'open-work-tail-'));
+  const big = 'x'.repeat(700_000);
+  const b = bash('cat big', big), f = bash('curl https://e.x', 'Exit code 7\nboom', true);
+  const recs = [user('hello'), say('hi'), user('<private> plan SECRET-ASK'), ...b, helper('SECRET-HELPER-DESC'), ...f, say('Shall I wire SECRET-QUESTION into it?')];
+  const p = join(dir, 'p1.jsonl'); writeFileSync(p, text(recs));
+  ok(statSync(p).size > 512_000 + 1000, 'fixture is longer than the tail');
+  const io = { entries: () => [], transcripts: () => [{ s: 'p1', p, m: NOW }], handoff: () => '', quiet: () => false };
+  const r = run(io);
+  ok(r.lines.length === 1 && /^Last session \[p1\]/.test(r.lines[0]), `a private turn read from mid-turn gives only the Gap line (got ${JSON.stringify(r.lines)})`);
+  const plain = recs.map((x, k) => (k === 2 ? user('go on') : x));
+  writeFileSync(p, text(plain));
+  const lines = run(io).lines.join('\n');
+  ok(/SECRET-HELPER-DESC/.test(lines) && /SECRET-QUESTION/.test(lines), 'the same turn, not private, shows its helper and question');
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// 13. Forgotten exchanges: kept out of tasks, question and failures; a list that will not read keeps all of them out.
+{
+  const dir = mkdtempSync(join(tmpdir(), 'open-work-forget-'));
+  mkdirSync(join(dir, 'journal'));
+  const A = [user('A turn'), helper('HELPERA'), todo(['TODOA', 'pending']), ...bash('npm run FAILA', 'Exit code 2\nboom', true), say('Shall I do QUESTIONA?')];
+  const B = [user('B turn'), todo(['TODOB', 'pending']), ...bash('npm run FAILB', 'Exit code 2\nboom', true), say('Shall I do QUESTIONB?')];
+  const mk = (recs) => world({ s1: recs }, solid('s1'));
+  const at = minuteOf(A[0]);
+  const all = JSON.stringify(run(mk([...A]), { store: dir }).lines);
+  ok(/HELPERA/.test(all) && /TODOA/.test(all) && /FAILA/.test(all) && /QUESTIONA/.test(all), 'control: with no forget list turn A shows');
+  writeFileSync(join(dir, 'journal', '.forgotten'), `key1\tproj/s1\t${at}\n`);
+  const gone = JSON.stringify(run(mk([...A]), { store: dir }).lines);
+  ok(!/HELPERA|TODOA|FAILA|QUESTIONA/.test(gone), `a forgotten turn adds no helper, task, failure or question (got ${gone})`);
+  const both = JSON.stringify(run(mk([...A, ...B]), { store: dir }).lines);
+  ok(!/HELPERA|TODOA|FAILA/.test(both) && /TODOB/.test(both) && /FAILB/.test(both) && /QUESTIONB/.test(both), 'the turn after it still shows');
+  rmSync(join(dir, 'journal', '.forgotten'));
+  mkdirSync(join(dir, 'journal', '.forgotten'));   // exists but cannot be read as a file
+  const shut = run(mk([...A, ...B]), { store: dir }).lines;
+  ok(shut.length === 1 && /^Last session/.test(shut[0]), `a forget list that will not read gives only the Gap line (got ${JSON.stringify(shut)})`);
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// 14. Redacted before cut; a search's exit 1 judged by its target; the line starts at the target's segment.
+{
+  const cmd = 'git push --force-with-lease --no-verify --verbose --progress https://u:ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@x';
+  const out = JSON.stringify(run(world({ s1: [user('go'), ...bash(cmd, 'Exit code 1\nfatal', true), say('x')] }, solid('s1'))).lines);
+  ok(/git push/.test(out) && !/ghp_ABC/.test(out), `a token is redacted before the 80-character cut (got ${out})`);
+  const g = [user('go'), ...bash('cd /c/x && grep -n foo bar.js', 'Exit code 1', true), say('none')];
+  ok(!run(world({ s1: g }, solid('s1'))).lines.some((l) => /^Open failures/.test(l)), 'a grep after a cd with exit 1 is no failure');
+  const c = [user('go'), ...bash('cd "C:/some/long/path/to/the/project" && npm run build', 'Exit code 2\nboom', true), say('x')];
+  const lines = run(world({ s1: c }, solid('s1'))).lines, i = lines.findIndex((l) => /^Open failures/.test(l));
+  ok(i !== -1 && /^- npm run build failed/.test(lines[i + 1]), `the failure line starts at the command, not the cd (got ${JSON.stringify(lines)})`);
+}
+
+// 15. Unanswered: numbered options after a blank line; a colon lead needs a choice word.
+{
+  const un = (t) => run(world({ s1: [user('plan'), say(t)] }, solid('s1'))).lines.some((l) => /^Unanswered/.test(l));
+  ok(un('Which way:\n\n1. Fix it now\n2. Leave it'), 'a choice lead, a blank line, then options gives Unanswered');
+  ok(un('Your move:\n1. Fix it now\n2. Leave it'), '"Your move:" with options gives Unanswered');
+  ok(!un('Done. What changed:\n1. Fixed the parser\n2. Added a test'), 'a report list under a colon is no question');
+  ok(un('Which do you prefer?\n1. a\n2. b'), 'a question lead still counts');
+}
+
+// 16. A session ending in a slash command's records reads "after finishing".
+{
+  const cmd = { type: 'user', uuid: 'c1', timestamp: ts(), message: { role: 'user', content: '<command-name>/reload-plugins</command-name>\n<command-args></command-args>' } };
+  const out = { type: 'user', uuid: 'c2', timestamp: ts(), message: { role: 'user', content: '<local-command-stdout>Reloaded</local-command-stdout>' } };
+  const l = run(world({ s1: [user('go'), say('Done.'), cmd, out] }, solid('s1'))).lines[0];
+  ok(/after finishing/.test(l), `a command record at the end is not mid-task (got ${l})`);
+  ok(/mid-task/.test(run(world({ s1: [user('go'), say('Done.'), user('and now this')] }, solid('s1'))).lines[0]), 'a real prompt at the end is mid-task');
+}
+
+// 17. Next: the in-progress task, else the first pending, else the first Open-task line from a helper or the handoff.
+{
+  const r = run(world({ s1: [user('go'), say('x')] }, solid('s1'), { handoff: () => '## NEXT\n- ship the page\n' })).lines;
+  ok(r.includes('Next: ship the page'), `no todos: Next falls back to the first open line (got ${JSON.stringify(r)})`);
+  const t = run(world({ s1: [user('go'), todo(['T1', 'pending']), say('x')] }, solid('s1'), { handoff: () => '## NEXT\n- ship the page\n' })).lines;
+  ok(t.includes('Next: T1'), 'a pending todo comes before the handoff line');
+}
+
 console.log(`open-work.test.mjs: ${n} checks passed`);

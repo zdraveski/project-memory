@@ -249,4 +249,12 @@ ok(openTasks({ records: [write(['x'.repeat(300), 'pending'])] })[0].text.length,
   ok(helpersRunning(recs, [true, true, true]), [], 'helpersRunning takes flags: all private gives nothing');
   ok(todosOf(recs, [false, false, false]).length, 1, 'todosOf takes flags: none private shows the list');
 }
+{
+  // openTasks takes the flags of its records, computed once by the caller; without them it computes them.
+  const prompt = (text) => ({ type: 'user', message: { role: 'user', content: text } });
+  const recs = [prompt('go'), write(['t', 'pending'])];
+  ok(openTasks({ records: recs, flags: [true, true], handoff: '## NEXT\n- Ship it' }).map((x) => x.source), ['handoff'], 'openTasks takes flags: all private leaves the handoff line');
+  ok(openTasks({ records: recs, flags: [false, false] }).map((x) => x.source), ['todo'], 'openTasks takes flags: none private shows the todo');
+  ok(openTasks({ records: recs, flags: [true] }).map((x) => x.source), ['todo'], 'a flags array of the wrong length is ignored');
+}
 console.log(`todos.test.mjs (forget, flags): ${n} checks passed`);

@@ -220,10 +220,11 @@ export function handoffOpenLines(text) {
 // (privacy.mjs); drop the private items; cut each text to its section's cap (the keep list 150, the H1 line 120); and pass the
 // result through the fit that keeps the whole line under its cap.
 export function openTasks(input) {
-  const { records, handoff } = input ?? {};
+  const { records, handoff, flags: given } = input ?? {};
   const recs = [];
   try { for (const r of records ?? []) recs.push(r); } catch { /* what the reader gave */ }
-  const flags = privacyStates(recs);   // once, for both
+  // The caller's flags when it has them for these records (open-work.mjs reads them once for all its readers); else read here, once for both.
+  const flags = Array.isArray(given) && given.length === recs.length ? given : privacyStates(recs);
   const all = [
     ...todosOf(recs, flags).filter((t) => t.status !== 'completed').map((t) => ({ source: 'todo', id: t.id, text: t.subject.slice(0, LINE_MAX), status: t.status })),
     ...helpersRunning(recs, flags).map((h) => ({ source: 'helper', id: h.id, text: h.description, status: h.status })),

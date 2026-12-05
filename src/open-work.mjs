@@ -10,10 +10,12 @@
 // text, handoff(store) -> handoff.md's hand-written text, quiet(store, s) -> boolean }. Each is optional (the real one is the default)
 // and each may throw: that costs its lines, never the call.
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, basename } from 'node:path';
 import { clip } from './text.mjs';
 import { PRIVATE, PRIVATE_SESSION, isQuiet } from './privacy.mjs';
-import { records, turns, transcripts, readTail, text, prompt, queuedText, privacyStates, userText, goesOn, FORGETS, TAIL } from './transcript.mjs';
+import { records, turns, transcripts, readTail, promptBefore, text, prompt, queuedText, privacyStates, userText, goesOn, FORGETS, TAIL } from './transcript.mjs';
+import { forgottenIn } from './privacy.mjs';
+import { tag, local } from './store.mjs';
 import { parse, sectionOf, START, SUBSTANTIAL, handWritten } from './handoff-log.mjs';
 import { openTasks } from './todos.mjs';
 import { failuresOf, targetOf } from './mistakes.mjs';
@@ -25,7 +27,8 @@ const TYPES = ['user', 'assistant', 'attachment'];
 const real = {
   entries: (store) => { const doc = readFileSync(join(store, 'handoff.md'), 'utf8'), { a, b } = sectionOf(doc); return a === -1 ? [] : parse(doc.slice(a + START.length, b)); },
   transcripts: (store) => transcripts(store, '', undefined),
-  read: (p) => readTail(p, TAIL).text,
+  // A tail that is not the whole file comes with the prompt before it (handoff-log.mjs): a private turn cut in two keeps its <private>.
+  read: (p) => { const { text: t, whole } = readTail(p, TAIL), before = whole ? null : promptBefore(p, TAIL); return before ? `${before}\n${t}` : t; },
   handoff: (store) => handWritten(readFileSync(join(store, 'handoff.md'), 'utf8')),
   quiet: (store, s) => isQuiet(store, s, 1),
 };
@@ -50,10 +53,11 @@ function pick(entries, files, skip) {
 }
 
 // Whether the session's last words left work in the air: cut off, an API error, a limit message, or a request unanswered.
+const COMMAND = /^\s*<(?:command-name|local-command-std(?:out|err))>/;
 const LIMIT = /\b(?:hit|reached) (?:your|the) (?:[\w-]+ )?limit\b|usage limit|limit (?:will )?resets?|\bresets? (?:at|in) \d/i;
 function midTask(recs, list) {
   if (list.some((t) => t.status === 'in_progress')) return true;
-  const last = recs.findLast((r) => (r.type === 'user' || r.type === 'assistant') && !r.isMeta);
+  const last = recs.findLast((r) => (r.type === 'user' || r.type === 'assistant') && !r.isMeta && !(r.type === 'user' && COMMAND.test(text(r))));
   if (!last) return false;
   if (last.type === 'user') return true;   // a prompt or a tool's result that Claude never answered
   const t = text(last).trim();
@@ -61,6 +65,7 @@ function midTask(recs, list) {
 }
 
 // The question the session ended on, or ''.
+const CHOICE = /\b(?:which|pick|choose|options?|want|should|prefer|move)\b/i;
 const LIST = /^\s*(?:\d+[.)]|\(\d+\))\s+\S/;
 function unanswered(recs, flags) {
   let open = null;   // { text, id } of the last assistant message that asks, until a prompt or an answer follows
@@ -85,7 +90,11 @@ function unanswered(recs, flags) {
   const lines = open.text.split(/\r?\n/), items = lines.map((l) => LIST.test(l));
   const lastLine = lines.findLast((l) => l.trim()) ?? '', first = items.indexOf(true);
   if (/\?["')*_\s]*$/.test(open.text)) return tail(squeeze(open.text.split(/\n\s*\n/).at(-1)));
-  if (LIST.test(lastLine) && items.filter(Boolean).length >= 2 && first > 0 && /[?:]\s*$/.test(lines[first - 1].trim())) return tail(squeeze(lines.slice(first - 1).join('\n')));
+  // The lead line is the last one with words before the list, blank lines stepped over. A colon alone also ends a report ("What changed:"):
+  // it asks only with a choice word in it.
+  let lead = first - 1;
+  while (lead >= 0 && !lines[lead].trim()) lead--;
+  if (LIST.test(lastLine) && items.filter(Boolean).length >= 2 && lead >= 0 && (/\?\s*$/.test(lines[lead].trim()) || (/:\s*$/.test(lines[lead].trim()) && CHOICE.test(lines[lead])))) return tail(squeeze(lines.slice(lead).join('\n')));
   return '';
 }
 const tail = (s) => (s.length > ASK_MAX ? `…${s.slice(-(ASK_MAX - 1))}` : s);
@@ -93,21 +102,30 @@ const tail = (s) => (s.length > ASK_MAX ? `…${s.slice(-(ASK_MAX - 1))}` : s);
 // Commands that failed in the session and were not later run again with success on the same target. A grep that found nothing
 // (exit 1) is no failure. The newest FAILS, oldest first.
 const SEARCH = /^(?:grep|egrep|fgrep|rg|findstr|select-string)\b/;
-function failures(tail) {
+// The command from the segment the target names on: `cd "<path>" && npm run build` shows `npm run build`.
+function from(cmd, target) {
+  let at = 0;
+  for (const m of [...cmd.matchAll(/&&|\|\||;/g), { index: cmd.length, 0: '' }]) {
+    if (targetOf(cmd.slice(at, m.index)) === target) return cmd.slice(at);
+    at = m.index + m[0].length;
+  }
+  return cmd;
+}
+function failures(tail, gone = new Set(), s = '') {
   const t = turns(tail), all = [...t, ...(t.open && !t.includes(t.open) ? [t.open] : [])];
   if (t.hush === true) return [];
   const open = new Map();   // target -> the failure line
   for (const turn of all) {
-    if (turn.frozen || hidden(userText(turn)) || turn.ran.some((c) => typeof c === 'string' && FORGETS.test(c))) continue;
+    if (turn.frozen || gone.has(`${s} ${turn.at}`) || hidden(userText(turn)) || turn.ran.some((c) => typeof c === 'string' && FORGETS.test(c))) continue;
     const bad = new Map(failuresOf(turn).map((f) => [f.i, f]));
     turn.ran.forEach((c, i) => {
       if (typeof c !== 'string') return;
       const f = bad.get(i);
       if (f) {
         const out = c.slice(f.cmd.length);
-        if (SEARCH.test(f.cmd.trim()) && (/Exit code 1\b/.test(out) || !out.replace(/ → failed:/, '').trim())) return;
+        if (SEARCH.test(f.target) && (/Exit code 1\b/.test(out) || !out.replace(/ → failed:/, '').trim())) return;
         open.delete(f.target);
-        open.set(f.target, `${f.cmd.replace(/\s+/g, ' ').trim().slice(0, 80)} failed${f.error ? `: ${f.error}` : ''}`);
+        open.set(f.target, `${clip(from(f.cmd, f.target).replace(/\s+/g, ' ').trim(), 80)} failed${f.error ? `: ${f.error}` : ''}`);
       } else if (!c.includes(' → failed: ')) { const g = targetOf(c); if (g) open.delete(g); }
     });
   }
@@ -128,22 +146,31 @@ export function openWork({ store, cwd, now = Date.now(), io = {}, skip = [] } = 
   if (file) tailText = tryOr(() => x.read(file.p), null);
   const recs = tailText === null ? [] : tryOr(() => [...records(tailText, { types: TYPES })], []);
   if (tailText === null) out.missing.push(MISSING);
-  const flags = privacyStates(recs);
+  // Forgotten exchanges, by conversation and minute as briefing.mjs keys them (F20). A list that will not read could name any: none shows.
+  const { listed, shut } = forgottenIn(store), gone = new Set(listed.filter(([, t]) => t).map(([, t, at]) => `${tag(basename(t))} ${at}`));
+  // One flag a record, read once for every reader below: private (privacy.mjs's rules), or in a turn forget took out.
+  let turnAt = '';
+  const flags = privacyStates(recs).map((q, k) => {
+    const r = recs[k];
+    if (r?.type === 'user' && Number.isFinite(Date.parse(r.timestamp)) && prompt(r, text(r).trim())) turnAt = local(r.timestamp);
+    return q || gone.has(`${s} ${turnAt}`);
+  });
   const handoff = tryOr(() => x.handoff(store), '');
-  const tasks = tailText === null ? [] : openTasks({ records: recs, handoff }).filter((t) => !hidden(t.text));
+  const tasks = tailText === null || shut ? [] : openTasks({ records: recs, flags, handoff }).filter((t) => !hidden(t.text));
   const todos = tasks.filter((t) => t.source === 'todo');
   const stamp = recs.findLast((r) => (r.type === 'user' || r.type === 'assistant') && Number.isFinite(Date.parse(r.timestamp)))?.timestamp;
   const ended = Number.isFinite(Date.parse(stamp)) ? Date.parse(stamp) : Number.isFinite(pickedAt.at) ? pickedAt.at : file?.m;
   const mid = tailText !== null && midTask(recs, todos);
   const when = Number.isFinite(ended) ? ago(now - ended) : 'at an unknown time';
   out.lines.push(`Last session [${s}] ended ${when}${tailText === null ? '' : mid ? ', mid-task' : ' after finishing'}`);
-  const next = todos.find((t) => t.status === 'in_progress') ?? todos.find((t) => t.status === 'pending');
+  // The in-progress todo, else the first pending one, else the first open line a helper or the handoff gave.
+  const next = todos.find((t) => t.status === 'in_progress') ?? todos.find((t) => t.status === 'pending') ?? tasks[0];
   if (next) out.lines.push(`Next: ${clip(next.text, TASK_MAX)}`);
   if (tasks.length) out.lines.push('Open tasks:', ...tasks.slice(0, TASKS).map((t) => `- ${clip(t.text, TASK_MAX)}`), ...(tasks.length > TASKS ? [`- and ${tasks.length - TASKS} more`] : []));
-  if (tailText !== null) {
+  if (tailText !== null && !shut) {
     const q = unanswered(recs, flags);
     if (q) out.lines.push(`Unanswered: ${q}`);
-    const bad = tryOr(() => failures(tailText), []);
+    const bad = tryOr(() => failures(tailText, gone, s), []);
     if (bad.length) out.lines.push('Open failures:', ...bad.map((l) => `- ${l}`));
   }
   return out;
