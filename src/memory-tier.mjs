@@ -15,7 +15,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import * as T from './timing.mjs';
 import { isOff } from './privacy.mjs';
 import { snapshot, owed, GIT_TIMEOUT, BATCH } from './snapshot.mjs';
-import { storeOf, withLock, lockBudget, sweepTemps, replaceIfUnchanged, projectsRoot, opener, sleep, same, BUSY, sharedStore, isShared, budgetOf, POINTER, ARCHIVE, isIndex, isNoteFile, pointerLine, indexLines, eolOf, wraps, archiveLine, mark, unmark, allStores, front, raw, memoryOff, reason, tagOf, mistakesOwed } from './store.mjs';
+import { storeOf, withLock, lockBudget, sweepTemps, replaceIfUnchanged, projectsRoot, opener, sleep, same, BUSY, sharedStore, isShared, budgetOf, POINTER, ARCHIVE, isIndex, isNoteFile, pointerLine, indexLines, eolOf, wraps, archiveLine, mark, unmark, allStores, front, raw, memoryOff, reason, tagOf, mistakesOwed, startCwd } from './store.mjs';
 import { redact } from './secrets.mjs';
 import { handoffFailed, handoffSaved, health, stopRecord, stopRan, plugins } from './run-records.mjs';
 
@@ -523,6 +523,15 @@ async function save(input, dry) {
     }
     catch (e) { handoffFailed(store, e); }
     T.mark('handoff');
+    // The project marker (H12a, ADR 0006): the id of this store's repository, once, and again when its remote changes. A check of two
+    // small files, no git process; the shared store has none. A failure here costs only the marker.
+    try {
+      if (payload && !dry && !isShared(store)) {
+        const t = typeof payload.transcript_path === 'string' && payload.transcript_path;
+        const cwd = (t && startCwd(t)) || (typeof payload.cwd === 'string' && payload.cwd) || null;
+        if (cwd) (await import(new URL('./project-id.mjs', import.meta.url))).stampMarker(store, cwd);
+      }
+    } catch {}
     // The index of a store the plugin writes to, in the same Stop that wrote its handoff; the nudge below must not skip it.
     if (payload && !dry) ensureIndex(storeOf(payload));
     // The temp copies a killed Stop left here (store.mjs).

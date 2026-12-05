@@ -2937,4 +2937,55 @@ rmSync(home, { recursive: true, force: true });
   r = await call(['--tidy', mem]);
   ok(/duplicate pointers dropped: a\.md/.test(r.stdout), `no archive at the start: a pointer written in the gap is tidied by the next pass (got ${r.stdout.trim()})`);
 }
+// --- the project marker (H12a, ADR 0006): .project-id at the first Stop of 1.9.0 ---
+{
+  const place = join(tempDir('memtier-marker-'), 'DD  STORE', 'Проект');
+  const repoAt = (name, url) => {
+    const d = join(place, name);
+    mkdirSync(join(d, '.git'), { recursive: true });
+    writeFileSync(join(d, '.git', 'config'), url ? `[remote "origin"]\r\n\turl = ${url}\r\n` : '[core]\r\n');
+    return d;
+  };
+  // A Stop in `cwd`, its transcript in the projects folder `folder` (so the store is <folder>/memory).
+  const stopIn = async (folder, cwd) => {
+    const mem = join(root, folder, 'memory');
+    mkdirSync(mem, { recursive: true });
+    writeFileSync(join(root, folder, 'session.jsonl'), '');
+    return { ...(await call(['--stop'], JSON.stringify({ cwd, transcript_path: join(root, folder, 'session.jsonl'), session_id: 'mark1234', hook_event_name: 'Stop' }))), mem };
+  };
+  const files = (d) => readdirSync(d).sort();
+  const eq = (got, want, msg) => { assert.deepStrictEqual(got, want, msg); checks++; };
+  const sleepMs = (ms) => new Promise((go) => setTimeout(go, ms));
+  const r1 = repoAt('first', 'git@github.com:A/B.git'), plainRepo = repoAt('plain', null);
+  // A 1.8.8 store: a note and its index, no marker; and the same store of a repository with no remote, as the control.
+  const old = (f) => {
+    const m = join(root, f, 'memory');
+    mkdirSync(m, { recursive: true });
+    writeFileSync(join(m, 'a.md'), '---\nname: a\ndescription: "a"\nmetadata:\n  type: project\n---\nbody\n');
+    writeFileSync(join(m, 'MEMORY.md'), '# Memory Index\n\n- [a](a.md) — a\n');
+  };
+  old('mk-old'); old('mk-ctl');
+  const r = await stopIn('mk-old', r1);
+  const control = await stopIn('mk-ctl', plainRepo);
+  ok(r.status === 0 && existsSync(join(r.mem, '.project-id')), `the first Stop writes .project-id (got ${r.stderr})`);
+  eq(readFileSync(join(r.mem, '.project-id'), 'utf8'), `git:b703f2afd864\n${r1}\n`, 'the marker holds the id, then the repo root');
+  ok(!existsSync(join(control.mem, '.project-id')), 'a repository with no remote gets no marker');
+  eq(files(r.mem).filter((f) => f !== '.project-id'), files(control.mem), 'a 1.8.8 store gets its marker at its first Stop and nothing else changes');
+  eq(readFileSync(join(r.mem, 'MEMORY.md'), 'utf8'), readFileSync(join(control.mem, 'MEMORY.md'), 'utf8'), "its index is the same as the control's");
+  // A second Stop leaves the marker as it is.
+  const when = statSync(join(r.mem, '.project-id')).mtimeMs;
+  await sleepMs(30);
+  await stopIn('mk-old', r1);
+  ok(statSync(join(r.mem, '.project-id')).mtimeMs === when, 'a second Stop with the same remote writes nothing');
+  // A changed remote rewrites it.
+  writeFileSync(join(r1, '.git', 'config'), '[remote "origin"]\n\turl = https://example.com/x/y\n');
+  await stopIn('mk-old', r1);
+  const now = readFileSync(join(r.mem, '.project-id'), 'utf8');
+  ok(/^git:[0-9a-f]{12}\n/.test(now) && !now.startsWith('git:b703f2afd864') && now.endsWith(`${r1}\n`), `a changed remote rewrites the marker (got ${now})`);
+  ok(!files(r.mem).some((f) => f.endsWith('.tmp')), 'no temp file is left');
+  // The shared store never gets one.
+  const sh = await stopIn('_shared', r1);
+  ok(!existsSync(join(sh.mem, '.project-id')), 'the shared store never gets a marker');
+}
+
 console.log(`memory-tier: ${checks} checks passed`);
