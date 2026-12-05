@@ -249,7 +249,7 @@ const tableRow = (m, lead, row) => {
     const t = cells[j].trim();
     if (!t || PH_CELL.test(t) || /^[A-Za-z]+(?: [A-Za-z]+){0,2}$/.test(t)) continue;
     const out = cutCell(label, cells[j], cellKind(cells[i - 1]));
-    if (out === null) return m;
+    if (out === null) continue;   // 1.8.8 R15: a cell that is no value (a version, a date, `n/a (...)`) is skipped, the next is judged
     cells[j] = out; return lead + cells.join('|');
   }
   return m;

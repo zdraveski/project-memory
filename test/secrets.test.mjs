@@ -1348,4 +1348,18 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   }
 }
 
+// 1.8.8 R15: a table cell that is no value (a version, a date, `n/a (...)`) is skipped like a plain-word cell, and the next cell is judged.
+{
+  for (const s of ['| password | v2 | Hunt3r!x9q |', '| admin password | 2024-05-01 | Hunt3r!x9q |', '| DB password | n/a (see vault) | Hunt3r!x9q |', '| password | 1.2.3 | Hunt3r!x9q |']) {
+    const o = redact(s);
+    ok(!/Hunt3r/.test(o) && holdsSecret(s) && o.startsWith(s.slice(0, s.lastIndexOf('|', s.length - 3) + 1)), `a value after a cell that is no value is cut: ${JSON.stringify(s)} -> ${JSON.stringify(o)}`);
+  }
+  ok(redact('| password | prod | Hunt3r!x9q |') === '| password | prod | [redacted] |', 'the plain-word control is still cut');
+  for (const s of ['| password | n/a | 2024-05-01 |', '| password | min 12 chars | 90 days |', '| password | 90 | days |', '| password | v2 | none |', '| password | 1.2.3 | 2024-05-01 |', '| password | n/a (see vault) | rotated monthly |']) {
+    ok(redact(s) === s && !holdsSecret(s), `a row of no values stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  const row = '| password | v2 | n/a | 1.2 | 2024-05-01 | ', ms = fastest((_, i) => redact(row.repeat(2000) + ' '.repeat(i)), { lim: 300 });
+  ok(ms < 300, `a long table row is read fast (${ms.toFixed(1)} ms)`);
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
