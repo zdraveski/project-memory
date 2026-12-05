@@ -103,8 +103,11 @@ export const releaseReady = (v, validated, io) => {
   // The test matrix skips a draft: leaving draft starts the release's one full run. Then every check, not only the
   // required ones (auto-merge waits for those alone); a red one stops here, the pull request left open and out of draft.
   const runsOf = () => JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--commit', head, '--event', 'pull_request', '--json', 'databaseId,conclusion') || '[]');
-  const before = runsOf().map((r) => r.databaseId);
-  show('gh', 'pr', 'ready', branch);
+  // Already out of draft (a rerun on the same head, or a fix push whose run began): `gh pr ready` starts nothing, so the run
+  // already there is the one to watch, not only a new one.
+  const draft = run('gh', 'pr', 'view', branch, '--json', 'isDraft', '--jq', '.isDraft').trim() === 'true';
+  const before = draft ? runsOf().map((r) => r.databaseId) : [];
+  if (draft) show('gh', 'pr', 'ready', branch);
   let started;
   for (let i = 0; i < 18 && !started; i++) {
     started = pickRun(runsOf(), before);
