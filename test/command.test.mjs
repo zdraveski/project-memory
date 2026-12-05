@@ -241,6 +241,12 @@ for (const o of ['-v', '-ve', '-version', '-wo', '-wd', '-settings', '-psconsole
 ok(!familyOf('powershell -wd C:/x -c "git push -f"').length, 'S2: under powershell, -wd C:/x -c ... is one failing command, no push');
 ok(familyOf('pwsh -wd C:/x -c "git push -f"').join() === 'push,destroy' && familyOf('pwsh -settings s.json -c "git push -f"').join() === 'push,destroy', 'S2: pwsh takes -wd and -settings with a value');
 
+// N1, round 2: a value that is a path to a script is that script run.
+for (const c of ['$out = .\\deploy.ps1 -Env prod', '$out = ./deploy.ps1', '$out = ..\\ops\\deploy.ps1', '$out = C:\\ops\\deploy.ps1']) {
+  ok(familyOf(c, 'PowerShell').join() === 'deploy', `N1: ${c} is a deploy (got [${show(commandsIn(c, 'PowerShell'))}])`);
+}
+ok(!familyOf('$out = "./deploy.ps1"', 'PowerShell').length && !familyOf('$n = 5', 'PowerShell').length, 'N1: a quoted string or a number is no command');
+
 // N1: `$r = git push --force 2>&1` runs the push and keeps what it wrote; `$x = 5` and `$p = "git push"` run nothing.
 for (const tool of ['', 'PowerShell']) {
   ok(hits(forced, '$r = git push --force 2>&1', tool).hit && familyOf('$r = git push --force 2>&1', tool).join() === 'push,destroy', `N1: ${tool || 'Bash'}: $r = git push --force is a forced push`);
