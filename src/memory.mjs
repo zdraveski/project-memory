@@ -1681,7 +1681,7 @@ function forgetting(here, args, rest, range, conversation, failed) {
     // still go from handoff.md, by the conversation and minute the list keeps. Said "already forgotten" alone, they stayed (R73).
     if (yes && before.length) {
       // Its rulings too: a forget killed after the list but before the cards went leaves them, and the retry is where they are found.
-      if (R) try { R.dropRulings(here, (c) => before.includes(c.key)); } catch (e) { failed.push({ path: join(here, R.FILE), code: e.code || e.message, write: true }); }
+      if (R) try { if (R.dropRulings(here, (c) => before.includes(c.key)) === null) failed.push({ path: join(here, R.FILE), code: 'busy', write: true }); } catch (e) { failed.push({ path: join(here, R.FILE), code: e.code || e.message, write: true }); }
       const at = new Set(listed.filter(([k, t, m]) => t && m && before.includes(k)).map(([, t, m]) => `${tag(basename(t))} ${m}`));
       try {
         const w = withLock(here, () => unsay(here, (t) => at.has(`${t.s} ${t.at}`)));
@@ -1708,7 +1708,7 @@ function forgetting(here, args, rest, range, conversation, failed) {
       if (yes && terms.length && !named.length && !conversation && !range.since && !range.until && rest.includes('--purge') && isOurs()) {
         try {
           const hit = daysHolding(here, terms);
-          if (hit.length) { dropDays(here, hit); r.lines = [`the journal of ${here} no longer holds it; purged the journal of ${more(hit, 6)} from the snapshots`]; }
+          if (hit.length) { dropDays(here, hit, ['rulings.md', 'rulings-archive.md']); r.lines = [`the journal of ${here} no longer holds it; purged the journal of ${more(hit, 6)} from the snapshots`]; }
         } catch (e) { r = no(`the snapshots could not be purged (${reason(e.stderr ? { message: String(e.stderr).trim() } : e)})`); }
       }
     } else if (!yes) {
@@ -1731,7 +1731,7 @@ function forgetting(here, args, rest, range, conversation, failed) {
       const old = ours ? [...new Set(gone.filter((e) => !e.unsaid && e.day !== local().slice(0, 10)).map((e) => e.day))] : [];
       let purged = null;
       if (ours && got && rest.includes('--purge')) {
-        try { dropDays(here, [...new Set(tried.map((e) => e.day))]); purged = 'purged from the snapshots too'; }
+        try { dropDays(here, [...new Set(tried.map((e) => e.day))], ['rulings.md', 'rulings-archive.md']); purged = 'purged from the snapshots too'; }
         catch (e) { purged = `the snapshots could not be purged (${reason(e.stderr ? { message: String(e.stderr).trim() } : e)}); the old snapshots still hold the text: run the same forget command again with --purge`; }
       }
       r = !got ? no(`${here} is busy (another hook holds it); try again`)

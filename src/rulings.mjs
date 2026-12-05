@@ -396,6 +396,6 @@ export function scanRulings(store, { days, apply = false, now = Date.now() } = {
       cards.push(...rulingsOf(turns(readFileSync(p, 'utf8')), { session, skip: (t) => off(t) || t.headless }).filter((c) => String(c.at) >= since));
     } catch {}
   }
-  const have = new Set(readRulings(store, { archive: true }).map(sig)), seen = new Set(), fresh = cards.filter((c) => { const k = sig({ ...c, question: redact(c.question), answer: redact(c.answer) }); return !have.has(k) && !seen.has(k) && seen.add(k); });
+  const have = new Set(readRulings(store, { archive: true }).map(sig)), seen = new Set(), forgot = new Set(forgotten(raw(join(store, FORGOTTEN))).map(([k]) => k)), fresh = cards.filter((c) => { if (forgot.has(c.key)) return false; const k = sig({ ...c, question: redact(c.question), answer: redact(c.answer) }); return !have.has(k) && !seen.has(k) && seen.add(k); });
   return { cards: fresh, files, wrote: apply && fresh.length ? writeRulings(store, { add: fresh }) : 0 };
 }

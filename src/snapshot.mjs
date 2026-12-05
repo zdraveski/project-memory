@@ -527,9 +527,11 @@ const dropPaths = (buf, paths) => {
   return Buffer.concat(out);
 };
 // forget --purge: the journal `days` ('YYYY-MM-DD') of the store in `dir` dropped from every snapshot (rewrite(), above).
-export const dropDays = (dir, days) => {
-  const paths = days.flatMap((d) => tracked(dir, `journal/${d}.md`));
-  rewrite((copy) => fastImportTo(copy, dropPaths(fastExportOf(copy), paths)), (text) => days.some((d) => text.startsWith(`# Journal ${d}`)));
+// With `files` (rulings.md and rulings-archive.md, whose cards hold the user's words and the questions asked) those go from every snapshot too, in the
+// same rewrite; the next snapshot takes the files in again, already without what was forgotten.
+export const dropDays = (dir, days, files = []) => {
+  const paths = [...days.map((d) => `journal/${d}.md`), ...files].flatMap((f) => tracked(dir, f));
+  rewrite((copy) => fastImportTo(copy, dropPaths(fastExportOf(copy), paths)), (text) => days.some((d) => text.startsWith(`# Journal ${d}`)) || (files.length > 0 && /(project-memory rulings)/.test(text)));
 };
 
 // A git fast-export stream with every text blob, commit and tag message put through `scrub` (text -> [text, hits]) and its length

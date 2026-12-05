@@ -562,8 +562,8 @@ export function forget(dir, terms, { since, until, conversation, keys: only, mor
     // An unwritten turn's store may have no journal folder yet: a new project whose first Stop was busy.
     mkdirSync(join(dir, JOURNAL), { recursive: true, mode: 0o700 });
     listForgotten(dir, matched);
-    // The rulings of these exchanges, in rulings.md and its archive: gone with them (a failure is named, as a day's is).
-    if (dropRulings) try { dropRulings(dir, (c) => keys.has(c.key), { locked: true }); } catch (e) { failed.push({ path: join(dir, 'rulings.md'), code: e.code || e.message, write: true }); }
+    // The rulings of these exchanges, in rulings.md and its archive: gone with them, and any card whose question or answer holds every forget word (as an entry would) (a failure is named, as a day's is).
+    if (dropRulings) try { const n = dropRulings(dir, (c) => keys.has(c.key) || (ts.length > 0 && ts.every((t) => [c.question, c.answer].some((v) => holds({ asked: v, answered: '', branch: '', changed: [], ran: [] }, t)))), { locked: true }); if (n === null) failed.push({ path: join(dir, 'rulings.md'), code: 'busy', write: true }); } catch (e) { failed.push({ path: join(dir, 'rulings.md'), code: e.code || e.message, write: true }); }
     // A day that won't be written (not UTF-8, read-only, held open) keeps its
     // entries and is named: thrown, the days after it went untried.
     const went = new Set([...new Set(matched.map((e) => e.day))].flatMap((d) => {

@@ -489,6 +489,25 @@ See [[nonexist-${GH}]]
   ok(r.status === 1 && /nothing moved/.test(r.stdout) && !existsSync(join(shared, 'tag-pass.md')), `promote refuses a password wrapped in the <private> tag (got ${r.stdout.trim()})`);
 }
 
+// forget --purge also drops rulings.md and rulings-archive.md from the snapshot history (H3b round 1): their cards hold the words.
+{
+  const { render } = await import('../src/journal.mjs'), { writeRulings } = await import('../src/rulings.mjs');
+  const rd = join(root, 'C--purge-rl', 'memory'), word = 'okapi-' + 'purge';
+  mkdirSync(join(rd, 'journal'), { recursive: true });
+  const e = { key: 'rq1', at: '2020-01-02 10:00', s: 'c0ffee13', t: 'C--purge-rl/c0ffee13-full', branch: 'main', asked: `go with ${word}`, answered: 'noted', changed: [], ran: [] };
+  writeFileSync(join(rd, 'journal', '2020-01-02.md'), `# Journal 2020-01-02
+
+${render(e)}
+`);
+  writeFileSync(join(rd, 'MEMORY.md'), '# Memory Index\n');
+  writeRulings(rd, { add: [{ key: 'rq1', question: 'Which?', answer: `go with ${word}`, at: '2020-01-02 10:00', source: 'user-said', status: 'active' }] });
+  tier(); tier();
+  const held = () => spawnSync('git', ['-C', root, 'log', '--all', '--reflog', '-S' + word, '--format=%H'], { encoding: 'utf8' }).stdout.trim() !== '';
+  ok(held(), 'fixture: the snapshots hold the ruling');
+  const r = await run(['forget', word, '--yes', '--purge', '--store', rd]);
+  ok(/purged/.test(r.stdout) && !held(), `forget --purge takes the ruling out of the snapshot history (got ${r.stdout})`);
+}
+
 // forget --purge: the finished day is in the snapshots; --yes alone leaves it there, --purge drops it from every commit.
 {
   const { render } = await import('../src/journal.mjs');

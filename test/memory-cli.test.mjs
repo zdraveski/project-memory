@@ -1360,6 +1360,13 @@ rmSync(join(root, '.stop-ran'), { force: true });
   ok(r.status === 0 && /wrote 1 of 1/.test(r.stdout) && readRulings(sd).length === 1, 'scan --yes writes the card');
   r = await sc('--days', '30', '--yes');
   ok(r.status === 0 && /wrote 0 of 0/.test(r.stdout) && readRulings(sd).length === 1, 'a second scan finds nothing new');
+  // A forgotten exchange is not listed again, and does not make --yes report busy.
+  const fd = join(root, 'C--ruling-scan2', 'memory');
+  mkdirSync(join(fd, 'journal'), { recursive: true }); writeFileSync(join(fd, 'MEMORY.md'), '# Memory Index\n');
+  writeFileSync(join(root, 'C--ruling-scan2', 'scan5678-aaaa.jsonl'), fs.readFileSync(join(root, 'C--ruling-scan', 'scan1234-aaaa.jsonl')));
+  writeFileSync(join(fd, 'journal', '.forgotten'), 'su3\n');
+  r = await run(['ruling', 'scan', '--days', '30', '--yes', '--store', fd]);
+  ok(r.status === 0 && /wrote 0 of 0/.test(r.stdout) && !existsSync(join(fd, 'rulings.md')), `scan skips a forgotten exchange (got ${r.stdout})`);
   ok((await sc('--days', '0')).status === 1 && 'ruling' in { ruling: 1 } && OPTIONS['--quote'] === true, 'a --days of 0 is refused; --quote takes a value');
 }
 
