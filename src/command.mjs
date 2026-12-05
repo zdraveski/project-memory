@@ -79,22 +79,33 @@ const isPathWord = (w) => PATH_SHAPE.test(w) && w.split(/[\\/]/).slice(0, -1).ev
 // The command a shell is told to run: the word after -c, an option group with a c (-lc, -ce, -cwa) or -Command, found among the shell's
 // own leading options (`powershell -ExecutionPolicy Bypass -Command "..."`), else ''. The walk stops at the script (the first bare word)
 // or -File: what follows is the script's, so `bash deploy.sh -c "prod eu"` has no command. A valued option's next word is its value.
-// PowerShell takes any unique prefix of a parameter name: -exec and -WorkingDir take a value, -NonI takes none (-NonInteractive has a c in it),
-// and the rest of a group with a c (-c, -Com, -Command, -cwa) is -Command. PowerShell reads every word after -Command as the command,
+// PowerShell takes a prefix of a parameter name (PS_PARAMS): -exec and -WorkingDir take a value, -NonI takes none (-NonInteractive has a c
+// in it); a word it does not know that holds a c is read as -Command, as a bash group is. PowerShell reads every word after -Command as the command,
 // joined with blanks and their quotes gone (`pwsh -c Write-Output "a b"` writes a and b), so one word is the command as it is (B1).
 // Windows PowerShell (powershell) runs a bare first word as its command too; pwsh runs it as a file.
-const SHELL_VALUED = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file', '-ep', '-wd', '-w', '-of', '-if', '-version', '-v']);
-const PS_VALUED = ['executionpolicy', 'workingdirectory', 'windowstyle', 'outputformat', 'inputformat', 'configurationname', 'psconsolefile', 'custompipename', 'settingsfile', 'executiontimeout'];
-const NO_VALUE = ['noninteractive', 'noprofile', 'nologo', 'noexit', 'mta', 'sta']; // PowerShell switches with no value, in full or as a prefix (-NonI)
-const prefix = (names, t, min) => t.length > min && names.some((n) => n.startsWith(t.slice(1).toLowerCase()));
+const SHELL_VALUED = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file']);
+// PowerShell's parameters in the order it tries them, each with the shortest form it takes, and what it is: the command, a value, the
+// script file, or a switch with no value. A word that starts the name and is at least that long is the parameter; the first that fits
+// wins (S2, checked on Windows PowerShell 5.1: -co is -Command, -config -ConfigurationName, -ex -ExecutionPolicy, -NonI and -NoP switches).
+const PS_PARAMS = [
+  ['command', 'c', 'cmd'], ['cwa', 'cwa', 'cmd'], ['commandwithargs', 'commandwithargs', 'cmd'], ['configurationname', 'config', 'value'],
+  ['configurationfile', 'configurationfile', 'value'], ['custompipename', 'custompipename', 'value'], ['encodedcommand', 'e', 'value'], ['ec', 'ec', 'value'],
+  ['executionpolicy', 'ex', 'value'], ['ep', 'ep', 'value'], ['file', 'f', 'file'], ['inputformat', 'i', 'value'], ['if', 'if', 'value'],
+  ['outputformat', 'o', 'value'], ['of', 'of', 'value'], ['windowstyle', 'w', 'value'], ['workingdirectory', 'wo', 'value'], ['wd', 'wd', 'value'],
+  ['settingsfile', 'settings', 'value'], ['psconsolefile', 'psconsolefile', 'value'], ['version', 'v', 'value'],
+  ['nologo', 'nol', ''], ['noexit', 'noe', ''], ['noprofile', 'nop', ''], ['noninteractive', 'noni', ''], ['noprofileloadtime', 'noprofileloadtime', ''],
+  ['sta', 'sta', ''], ['mta', 'mta', ''], ['login', 'l', ''], ['servermode', 's', ''], ['sshservermode', 'sshs', ''], ['help', 'h', ''],
+];
+const psParam = (t) => { const k = t.slice(1).toLowerCase(); return t[0] === '-' ? PS_PARAMS.find(([name, min]) => k.length >= min.length && name.startsWith(k))?.[2] : undefined; };
 const shellCmd = (args, shell = '') => {
   const ps = /pwsh|powershell/i.test(shell), joined = (rest) => (ps ? rest.join(' ') : rest[0] ?? '');
   let j = 0;
   for (; j < args.length && /^[-+]/.test(args[j]); j++) {
-    const t = args[j], valued = SHELL_VALUED.has(t) || SHELL_VALUED.has(t.toLowerCase()) || (ps && prefix(PS_VALUED, t, 2) && !/^-com/i.test(t));
-    if (ps && /^-(?:c|com(?:m(?:a(?:n(?:d)?)?)?)?)$/i.test(t)) return joined(args.slice(j + 1));
-    if (ps && prefix(NO_VALUE, t, 2)) continue;
-    if (valued) { if (!/^[-+]/.test(args[j + 1] ?? '-')) j++; continue; } // checked before the c group: -ExecutionPolicy holds a c; -v of bash takes none, so a next word with a dash is no value
+    const t = args[j], kind = ps ? psParam(t) : undefined, valued = ps ? kind === 'value' : SHELL_VALUED.has(t);
+    if (kind === 'cmd') return joined(args.slice(j + 1));
+    if (kind === '') continue;
+    if (kind === 'file') return '';
+    if (valued) { if (!/^[-+]/.test(args[j + 1] ?? '-')) j++; continue; } // checked before the c group: -ExecutionPolicy holds a c; a next word with a dash is no value
     if (/^-[a-z]*c[a-z]*$/i.test(t)) return joined(args.slice(j + 1));
     if (/^-f(?:ile)?$/i.test(t) && !(t === '-f' && !ps)) return '' ; // a lone -f is -File of PowerShell, noglob of sh
   }

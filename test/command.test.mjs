@@ -186,6 +186,16 @@ for (const [c, want] of [['"C:\\Program Files\\Git\\bin\\git.exe" push -f', 'git
   ok(show(commandsIn(c)) === want, `S1: ${c} is one program path (got ${show(commandsIn(c))})`);
 }
 
+// S2: PowerShell tries its parameters in a fixed order, each from its shortest form (checked on Windows PowerShell 5.1): -co is -Command,
+// not -ConfigurationName; -config is -ConfigurationName; -ex and -exec are -ExecutionPolicy and take a value; -NonI and -NoP take none.
+for (const sh of ['pwsh', 'powershell']) {
+  for (const c of [`${sh} -co "git push -f"`, `${sh} -c "git push -f"`, `${sh} -com "git push -f"`, `${sh} -config x -c "git push -f"`, `${sh} -ex bypass -co "git push -f"`, `${sh} -exec bypass -com "git push -f"`, `${sh} -NonI -co "git push -f"`, `${sh} -NoP -NonI -c "git push -f"`, `${sh} -nol -noe -c "git push -f"`]) {
+    for (const tool of ['Bash', 'PowerShell']) ok(hits(forced, c, tool).hit && familyOf(c, tool).join() === 'push,destroy', `S2: ${tool}: ${c} is a forced push (got ${familyOf(c, tool)})`);
+  }
+}
+for (const c of ['powershell -config "git push -f"', 'powershell -ex "git push -f"', 'powershell -exec "git push -f"', 'pwsh -ep "git push -f"', 'powershell -e ZwBpAHQA']) ok(!familyOf(c).length && !hits(forced, c).on, `S2: ${c} takes the line as a value, no command (got ${show(commandsIn(c))})`);
+ok(show(commandsIn('powershell -NonI "git push -f"')).endsWith('| git push -f') && show(commandsIn('powershell -NoP "git push -f"')).endsWith('| git push -f'), 'S2: -NonI and -NoP take no value, so the next word is the command');
+
 // F22: PowerShell's aliases of Remove-Item with -Recurse are destroy.
 for (const c of ['rm -Recurse -Force build', 'Remove-Item -Recurse -Force build', 'del -Recurse -Force build', 'ri -Recurse build', 'rd -Recurse -Force build', 'rmdir -Recurse build', 'erase -Recurse build']) {
   ok(familyOf(c, 'PowerShell').includes('destroy'), `F22: ${c} is destroy`);
