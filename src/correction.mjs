@@ -76,7 +76,7 @@ const REPORTED = W('(?:he|she)\\s+said|they\\s+told|the\\s+client\\s+said');
 
 // shortcut: only the first 100,000 characters are read and a longer prompt counts as long (F3), so a 10 MB paste costs the same as a small one; upgrade if a typed prompt ever gets that long.
 const CAP = 100_000;
-const strip = (t) => t.replace(/```[\s\S]*?```/g, ' ').split('\n').filter((l) => !/^(?:\s*>|\t| {4})/.test(l)).join('\n').replace(/`[^`\n]*`/g, ' ').replace(/["“][^"”\n]*["”]/g, ' ');
+export const strip = (t) => t.replace(/```[\s\S]*?```/g, ' ').split('\n').filter((l) => !/^(?:\s*>|\t| {4})/.test(l)).join('\n').replace(/`[^`\n]*`/g, ' ').replace(/["“][^"”\n]*["”]/g, ' ');
 
 // ctx = { helper, first, marker: () => boolean, lastEndsWithQuestion: () => boolean }; the two functions run only when the verdict needs them.
 // Returns { fire, ids (pattern ids, never prompt text), drop (the first filter that dropped a match, else '') }.

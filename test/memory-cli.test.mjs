@@ -730,6 +730,9 @@ rmSync(join(root, '.stop-ran'), { force: true });
     [['search', 'x', '--show'], 'search does not take --show; help lists the options'], [['lessons', 'replay', '--days', '31', '--show', '--all'], 'ok']]) ok(parsed(...w) === want, `${w.join(' ')}: ${parsed(...w)}`);
   for (const w of [['lessons', 'extra'], ['lessons', '--show'], ['lessons', '--days', '3'], ['lessons', 'replay', 'now']]) { r = await run([...w, '--store', L]); ok(r.status === 1 && /^lessons lists the lessons/.test(r.stdout), `${w.join(' ')} is refused with the usage line (got ${r.stdout})`); }
 
+  // 1.9.0 H6a: measure takes --days (1 to 365), --all and --baseline, and no other option.
+  for (const [w, want] of [[['measure', '--days', '366'], '--days takes a number of days from 1 to 365, not 366'], [['measure', '--show'], 'measure does not take --show; help lists the options'], [['measure', '--all', '--baseline', '--days', '365'], 'ok'], [['search', 'x', '--baseline'], 'search does not take --baseline; help lists the options']]) ok(parsed(...w) === want, `${w.join(' ')}: ${parsed(...w)}`);
+
   const before = snap(L).filter((x) => !x.startsWith('.replay-history'));
   r = await run(['lessons', 'replay', '--days', '7', '--store', L]);
   ok(r.status === 0 && /^Replayed 2 exchanges over 7 days \(6 days had no journal\)\. 1 lesson existed at some point; 1 could fire\. 1 dated by file time\.$/m.test(r.stdout), `the report's first line (got ${r.stdout})`);
