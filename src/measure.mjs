@@ -20,17 +20,17 @@ const FAMILY = new Set(['A-i-told-you', 'A-i-said', 'A-mk-rekov']);
 const REEXPLAIN = [...GATE_A.filter((g) => FAMILY.has(g.id)).map((g) => g.re),
   W('again|as\\s+i\\s+said|i\\s+already\\s+(?:said|told)|we\\s+decided|remember'),
   W('пак|повторно|веќе\\s+(?:реков|кажав)|одлучивме|запомни'), WHERE];
-// A prompt a scheduler sent, not one the user typed. shortcut: the tag names are a guess from the journal's other harness tags; the
-// journal marks no cron prompt, so one sent as plain text counts as typed.
-const CRON = /^\s*<(?:scheduled-task|cron)[\s>_-]/i;
+// A prompt a scheduler sent is no typed prompt, and the save path (transcript.mjs prompt()) already leaves it out: its user line carries
+// isMeta:true (probe P4: turnOrigin:"scheduled", promptSource:"system"), so no journal entry has its words as `asked`.
+// H6c: a transcript-side count must key on turnOrigin==='scheduled', never on the text.
 
 // The words the user typed in one journal entry, or null when it is not a typed prompt: not a helper's, not private, nothing left
-// once a task-notification and the like are cut, not a scheduler's. Pasted blocks, quoted lines, code and "quoted" words are cut first
+// once a task-notification and the like are cut. Pasted blocks, quoted lines, code and "quoted" words are cut first
 // (an old prompt pasted back is not a re-explain).
 const typedOf = (e) => {
   if (!e || typeof e.asked !== 'string' || typeof e.key !== 'string' || e.key.startsWith('subagent-') || e.asked === '[private]') return null;
   const own = unquote(e.asked).trim();
-  if (!own || CRON.test(own)) return null;
+  if (!own) return null;
   return own.replace(/<pasted_content>[\s\S]*?<\/pasted_content>/gi, ' ').replace(/```[\s\S]*?```/g, ' ')
     .split(/\r?\n/).filter((l) => !/^\s*>/.test(l)).join('\n').replace(/["“][^"”\n]*["”]/g, ' ');
 };

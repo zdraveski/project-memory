@@ -10,6 +10,7 @@ import { tool, tempHome, capture } from './harness.mjs';
 const { home } = tempHome('measure-');
 const { measure, format, historyLine } = await import('../src/measure.mjs');
 const { render } = await import('../src/journal.mjs');
+const { turns } = await import('../src/transcript.mjs');
 const { main } = await import(pathToFileURL(tool('src/memory.mjs')).href);
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -42,7 +43,6 @@ const fixture = [
   ...typed.map(([k, a], i) => E(k, at(i % 20, `1${i % 10}:00`), a, `s${i}`)),
   E('subagent-r1', at(1, '09:00'), 'Subagent reviewer: I told you again, as I said'),
   E('n01', at(2, '09:00'), '<task-notification><summary>again, again</summary></task-notification>'),
-  E('c01', at(2, '09:30'), '<scheduled-task name="nightly">check the build again</scheduled-task>'),
   E('p01', at(3, '09:00'), '[private]'),
   E('o01', at(40, '09:00'), 'I told you so, again'),   // outside the 30-day window
 ];
@@ -119,6 +119,20 @@ const io = (o = {}) => ({ ...noIo, journal: () => fixture, ...o });
   ok(/60\.0 per 100/.test(m1) && /baseline 64\.3/.test(m1), `a later run prints the baseline beside each number (got ${m1})`);
   ok(out.some((l) => /^not checked: M2 compaction survival \(/.test(l)), 'and a not checked line per number it could not compute');
   ok(!format(base, { days: 30 }).join('\n').includes('baseline'), 'no baseline recorded: none printed');
+}
+
+// 8b. A scheduled prompt leaves no `asked`, a typed one does: the real marker (probe P4) is isMeta + turnOrigin 'scheduled' on the user
+// line, so the save path (turns()) drops it. M1 counts journal entries, so nothing of a cron prompt can reach it.
+{
+  const base = { parentUuid: '<uuid>', isSidechain: false, type: 'user', sessionId: 's9', cwd: '/p', version: '2.1.337', userType: 'external', entrypoint: 'sdk-cli', permissionMode: 'acceptEdits' };
+  const typedLine = { ...base, uuid: 'u1', message: { role: 'user', content: 'I told you again, use the staging db' }, timestamp: '2026-12-05T09:07:05.980Z', promptSource: 'sdk', rowSource: 'local', turnOrigin: 'sdk' };
+  const cronLine = { ...base, uuid: 'u2', message: { role: 'user', content: 'I told you again, check the nightly build' }, isMeta: true, timestamp: '2026-12-05T09:07:23.161Z', promptSource: 'system', wakeupSource: 'schedule_wakeup', rowSource: 'recorded', turnOrigin: 'scheduled' };
+  const reply = (id, t) => ({ type: 'assistant', uuid: id, timestamp: t, message: { role: 'assistant', model: 'm', stop_reason: 'end_turn', content: [{ type: 'text', text: 'done' }] } });
+  const asks = (...recs) => { const all = turns(recs.map((r) => JSON.stringify(r)).join(String.fromCharCode(10))); return [...new Set([...all, all.open].filter(Boolean).map((t) => t.ask))]; };
+  eq(asks(typedLine, reply('a1', '2026-12-05T09:07:10.000Z')), ['I told you again, use the staging db'], 'a typed line leaves its words as the ask');
+  eq(asks(cronLine, reply('a2', '2026-12-05T09:07:30.000Z')), [], 'a scheduled line (isMeta, turnOrigin scheduled) leaves no ask');
+  const queuedCron = { type: 'attachment', uuid: 'q1', timestamp: '2026-12-05T09:08:00.000Z', attachment: { type: 'queued_command', prompt: 'I told you again, nightly', isMeta: true, origin: { kind: 'scheduled' } } };
+  eq(asks(typedLine, reply('a1', '2026-12-05T09:07:10.000Z'), queuedCron, reply('a3', '2026-12-05T09:08:30.000Z')), ['I told you again, use the staging db'], 'a queued scheduled prompt opens no turn either');
 }
 
 // --- the CLI, through main() ---
