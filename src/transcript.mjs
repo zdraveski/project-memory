@@ -101,13 +101,13 @@ export function typedMark(path, seg = 8 * 1024 * 1024) {
 }
 
 // The last prompt's line before a tail of `bytes` (fewer than the file has), the line the tail cut through included:
-// read back a megabyte at a time, up to 256 MB. null: none there. `ms`: the last one opened at or before that time, passing
+// read back a megabyte at a time, up to `mb` megabytes (256). null: none there. `ms`: the last one opened at or before that time, passing
 // later ones (a helper's start turn: the last prompt before the tail can be a later turn, and judged by it a private one's report
 // was saved, 1.8.8 F1).
 // With `ms`, the records from that prompt to the tail come too (its user and queued ones, a tool's result under 64 KB): a queued
 // <private> after the prompt froze its turn, and judged by the prompt's line alone a helper's report was saved (1.8.8 F1 review).
 // Past 8 MB of them, null: a turn not read whole is unknown.
-export function promptBefore(path, bytes, ms = Infinity) {
+export function promptBefore(path, bytes, ms = Infinity, mb = 256) {
   const fd = openSync(path, 'r'), keep = Number.isFinite(ms), kept = [];
   let held = 0;
   try {
@@ -119,7 +119,7 @@ export function promptBefore(path, bytes, ms = Infinity) {
       if (i !== -1) { pos += i + 1; break; }
       if (!n) break;
     }
-    for (let k = 0; k < 256 && pos; k++) {
+    for (let k = 0; k < mb && pos; k++) {
       const buf = Buffer.alloc(Math.min(1048576, pos));
       pos -= buf.length; readSync(fd, buf, 0, buf.length, pos);
       // Whole lines only: the piece before the first line break ends a line that started further back. (Every read but
@@ -423,7 +423,11 @@ export function turns(tail, { sidechain = false } = {}) {
 // reading of the privacy rules, turns()'s own, for anything else that shows what a conversation did (todos.mjs: its open
 // tasks). Records already read, as objects; one turns() does not read (another type, a subagent's, not an object) takes the
 // state before it. If the reading throws midway, the rest are private.
-export function privacyStates(recs, { sidechain = false } = {}) {
+export function privacyStates(recs, opts) { return turnStates(recs, opts).quiet; }
+
+// privacyStates and, for each record, the minute of the turn it fell in (turn.at, as turns() and the journal key it: a queued
+// message's minute for the turn it opened), '' before any turn or past a reading that threw: { quiet, at }.
+export function turnStates(recs, { sidechain = false } = {}) {
   const list = [];
   try { for (const r of recs ?? []) list.push(r); } catch { /* a reader that failed midway: what it gave so far */ }
   const quiet = new Array(list.length).fill(true);
@@ -441,7 +445,7 @@ export function privacyStates(recs, { sidechain = false } = {}) {
     if (!forgot.has(p)) forgot.set(p, p.ran.some((c) => typeof c === 'string' && FORGETS.test(c)));
     if (forgot.get(p)) quiet[k] = true;
   }
-  return quiet;
+  return { quiet, at: turnOf.map((p) => p?.at ?? '') };
 }
 
 // The turns of records already read. seen(quiet, turn), when given: called after each record, with whether the conversation is

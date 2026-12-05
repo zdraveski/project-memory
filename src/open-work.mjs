@@ -13,9 +13,9 @@ import { readFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { clip } from './text.mjs';
 import { PRIVATE, PRIVATE_SESSION, isQuiet } from './privacy.mjs';
-import { records, turns, transcripts, readTail, promptBefore, text, prompt, queuedText, privacyStates, userText, goesOn, FORGETS, TAIL } from './transcript.mjs';
+import { records, turns, transcripts, readTail, promptBefore, text, prompt, queuedText, turnStates, userText, goesOn, FORGETS, TAIL } from './transcript.mjs';
 import { forgottenIn } from './privacy.mjs';
-import { tag, local } from './store.mjs';
+import { tag } from './store.mjs';
 import { parse, sectionOf, START, SUBSTANTIAL, handWritten } from './handoff-log.mjs';
 import { openTasks } from './todos.mjs';
 import { failuresOf, targetOf } from './mistakes.mjs';
@@ -23,12 +23,30 @@ import { failuresOf, targetOf } from './mistakes.mjs';
 const TASKS = 5, TASK_MAX = 120, ASK_MAX = 200, FAILS = 3, FAIL_MAX = 150;
 const MISSING = 'open tasks, question and failures (transcript gone)';
 const TYPES = ['user', 'assistant', 'attachment'];
+// How far back, in megabytes, the prompt before a tail is looked for. A megabyte read back costs about 1.3 ms (a 60 MB turn took
+// 74-87 ms with the old 256 MB reach, 1-5 ms without a look back), so 16 MB is at most about 20 ms on each start, and a turn longer
+// than 16 MB past the 512 KB tail (screenshots, big reads) is rare. Past it the turn's start is unknown: read as private (fail closed).
+const LOOK_BACK = 16;
+const BLIND = JSON.stringify({ type: 'user', message: { role: 'user', content: '<private> [this turn began before what was read]' } });
+// Whether the tail starts at a turn: the piece the cut left holds no record and the first whole line is a prompt. Cheap: one line
+// parsed, none at all when its head is a tool's result.
+function opensTurn(t) {
+  const i = t.indexOf('\n'), j = t.indexOf('\n', i + 1), line = t.slice(i + 1, j === -1 ? undefined : j);
+  if (i === -1 || [...records(t.slice(0, i), { types: TYPES })].length || !line.includes('"type":"user"') || line.slice(0, 4096).includes('"tool_result"')) return false;
+  const r = tryOr(() => JSON.parse(line), null);
+  return r?.type === 'user' && r.isSidechain !== true && !!prompt(r, text(r).trim());
+}
 
 const real = {
   entries: (store) => { const doc = readFileSync(join(store, 'handoff.md'), 'utf8'), { a, b } = sectionOf(doc); return a === -1 ? [] : parse(doc.slice(a + START.length, b)); },
   transcripts: (store) => transcripts(store, '', undefined),
   // A tail that is not the whole file comes with the prompt before it (handoff-log.mjs): a private turn cut in two keeps its <private>.
-  read: (p) => { const { text: t, whole } = readTail(p, TAIL), before = whole ? null : promptBefore(p, TAIL); return before ? `${before}\n${t}` : t; },
+  // Not looked for when the tail's first whole line is a prompt. Not found within LOOK_BACK: the tail's first turn is read as private.
+  read: (p) => {
+    const { text: t, whole } = readTail(p, TAIL);
+    if (whole || opensTurn(t)) return t;
+    return `${promptBefore(p, TAIL, Infinity, LOOK_BACK) ?? BLIND}\n${t}`;
+  },
   handoff: (store) => handWritten(readFileSync(join(store, 'handoff.md'), 'utf8')),
   quiet: (store, s) => isQuiet(store, s, 1),
 };
@@ -148,13 +166,10 @@ export function openWork({ store, cwd, now = Date.now(), io = {}, skip = [] } = 
   if (tailText === null) out.missing.push(MISSING);
   // Forgotten exchanges, by conversation and minute as briefing.mjs keys them (F20). A list that will not read could name any: none shows.
   const { listed, shut } = forgottenIn(store), gone = new Set(listed.filter(([, t]) => t).map(([, t, at]) => `${tag(basename(t))} ${at}`));
-  // One flag a record, read once for every reader below: private (privacy.mjs's rules), or in a turn forget took out.
-  let turnAt = '';
-  const flags = privacyStates(recs).map((q, k) => {
-    const r = recs[k];
-    if (r?.type === 'user' && Number.isFinite(Date.parse(r.timestamp)) && prompt(r, text(r).trim())) turnAt = local(r.timestamp);
-    return q || gone.has(`${s} ${turnAt}`);
-  });
+  // One flag a record, read once for every reader below: private (privacy.mjs's rules), or in a turn forget took out. The turn's
+  // minute is turns()'s own (turnStates), the key failures() and the journal use: a queued message's turn by its minute.
+  const { quiet, at } = turnStates(recs);
+  const flags = quiet.map((q, k) => q || (at[k] !== '' && gone.has(`${s} ${at[k]}`)));
   const handoff = tryOr(() => x.handoff(store), '');
   const tasks = tailText === null || shut ? [] : openTasks({ records: recs, flags, handoff }).filter((t) => !hidden(t.text));
   const todos = tasks.filter((t) => t.source === 'todo');

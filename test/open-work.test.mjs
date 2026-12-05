@@ -232,4 +232,44 @@ const helper = (d) => call('Agent', { description: d, prompt: 'p' });
   ok(t.includes('Next: T1'), 'a pending todo comes before the handoff line');
 }
 
+// ---- Fix round 2 ----
+// 18. A turn a queued message opened is forgotten by the queued message's minute (turns()'s own, as the journal keys it), not by the
+// minute of a user record that repeats it; the turn before it still shows.
+{
+  const dir = mkdtempSync(join(tmpdir(), 'open-work-queued-'));
+  mkdirSync(join(dir, 'journal'));
+  const queued = (t) => ({ type: 'attachment', uuid: `q${seq}`, timestamp: ts(), attachment: { type: 'queued_command', prompt: t } });
+  const P = [user('P turn'), todo(['TODOP', 'pending']), ...bash('npm run FAILP', 'Exit code 2\nboom', true), say('working', 'tool_use')];
+  const q = queued('do Q');
+  const Q = [q, user('do Q'), helper('HELPERQ'), todo(['TODOQ', 'pending']), ...bash('npm run FAILQ', 'Exit code 2\nboom', true), say('Shall I do QUESTIONQ?')];
+  const mk = () => world({ s1: [...P, ...Q] }, solid('s1'));
+  const all = JSON.stringify(run(mk(), { store: dir }).lines);
+  ok(/HELPERQ/.test(all) && /TODOQ/.test(all) && /FAILQ/.test(all) && /QUESTIONQ/.test(all), `control: with no forget list turn Q shows (got ${all})`);
+  writeFileSync(join(dir, 'journal', '.forgotten'), `key1\tproj/s1\t${minuteOf(q)}\n`);
+  const gone = JSON.stringify(run(mk(), { store: dir }).lines);
+  ok(!/HELPERQ|TODOQ|FAILQ|QUESTIONQ/.test(gone), `a forgotten queued turn adds no helper, task, failure or question (got ${gone})`);
+  ok(/TODOP/.test(gone) && /FAILP/.test(gone), `the turn before it still shows (got ${gone})`);
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// 19. The look back for the prompt before the tail stops at 16 MB: a turn longer than that is read as private (fail closed), its
+// <private> prompt or not; a turn within it is read as before.
+{
+  const dir = mkdtempSync(join(tmpdir(), 'open-work-far-'));
+  const p = join(dir, 'far.jsonl'), mb = 'x'.repeat(1_048_576);
+  const fill = (k) => Array.from({ length: k }, (_, i) => bash(`cat part${i}`, mb)).flat();
+  const end = [helper('SECRET-HELPER-FAR'), ...bash('npm run FAILFAR', 'Exit code 2\nboom', true), say('Shall I wire SECRET-QUESTION-FAR into it?')];
+  const io = { entries: () => [], transcripts: () => [{ s: 'far1', p, m: NOW }], handoff: () => '', quiet: () => false };
+  writeFileSync(p, text([user('hello'), say('hi'), user('<private> plan SECRET-FAR'), ...fill(18), ...end]));
+  const r = run(io).lines;
+  ok(r.length === 1 && /^Last session \[far1\]/.test(r[0]), `a private turn longer than the look back gives only the Gap line (got ${JSON.stringify(r)})`);
+  writeFileSync(p, text([user('hello'), say('hi'), user('plain work'), ...fill(18), ...end]));
+  const plain = run(io).lines;
+  ok(plain.length === 1, `a plain turn longer than the look back is read as private too (got ${JSON.stringify(plain)})`);
+  writeFileSync(p, text([user('hello'), say('hi'), user('plain work'), ...fill(2), ...end]));
+  const near = run(io).lines.join('\n');
+  ok(/SECRET-HELPER-FAR/.test(near) && /FAILFAR/.test(near), `a plain turn within the look back shows (got ${near})`);
+  rmSync(dir, { recursive: true, force: true });
+}
+
 console.log(`open-work.test.mjs: ${n} checks passed`);

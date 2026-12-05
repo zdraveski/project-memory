@@ -1095,5 +1095,27 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(t.length === 2 && t[0].ask === 'tidy up kumquat' && t[0].ran.length === 1 && /forget/.test(t[0].ran[0]) && t[0].did === 'done', 'turns() still returns the forget turn whole');
 }
 
+// turnStates: each record's privacy (privacyStates) and the minute of the turn it fell in, as turns() keys it: a queued message's
+// minute for the turn it opened, not the minute of a user record that repeats it; '' before any turn.
+{
+  const { turnStates, privacyStates } = await import('../src/transcript.mjs');
+  const q = { type: 'attachment', uuid: 'qq', timestamp: stamp(), attachment: { type: 'queued_command', prompt: 'queued ask' } };
+  const recs = [a('stray'), u('first ask'), a('working', 'tool_use'), q, u('queued ask'), a('done')];
+  const { quiet, at } = turnStates(recs), t = turns(recs.map((r) => JSON.stringify(r)).join(String.fromCharCode(10)));
+  ok(t.length === 2 && same(at, ['', t[0].at, t[0].at, t[1].at, t[1].at, t[1].at]) && t[1].at !== t[0].at, `each record has its turn's minute (got ${JSON.stringify(at)})`);
+  ok(same(quiet, privacyStates(recs)), 'its privacy is privacyStates');
+}
+
+// promptBefore's look back stops at `mb` megabytes: a prompt further back is not found.
+{
+  const { promptBefore } = await import('../src/transcript.mjs');
+  const f = join(home, 'cap.jsonl'), first = JSON.stringify(u('far ask')), big = JSON.stringify(a('y'.repeat(3 * 1048576))), last = JSON.stringify(a('end'));
+  writeFileSync(f, [first, big, last].join('\n') + '\n');
+  const tail = Buffer.byteLength(last) + 1;
+  ok(promptBefore(f, tail) === first, 'with no cap the prompt 3 MB back is found');
+  ok(promptBefore(f, tail, Infinity, 2) === null, 'with a 2 MB look back it is not');
+  ok(promptBefore(f, tail, Infinity, 4) === first, 'with a 4 MB look back it is');
+}
+
 rmSync(home, { recursive: true, force: true });
 console.log(`transcript.test.mjs: ${checks} checks passed`);
