@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import assert from 'node:assert';
 import { tempDir, tempHome, fastest } from './harness.mjs';
 import { structure, stale, health, clashes, linksOf, audit } from '../src/notes-health.mjs';
-import { BUDGET, local, foldCase } from '../src/store.mjs';
+import { BUDGET, local, foldCase, sharedStore } from '../src/store.mjs';
 import { redact } from '../src/secrets.mjs';
 
 let checks = 0;
@@ -142,6 +142,16 @@ ok(codes(store([A, B], { files: { 'handoff.md': 'no front matter here', 'journal
   ok(structure(d, { all: true })[0].text.endsWith('Add applies_to: or applies_when: (alpha.md, beta.md)'), 'N09 names them under all');
   ok(structure(store([['alpha', 'Be careful always', '', 'feedback']]))[0].text.startsWith('1 feedback note can never'), 'N09 for one note');
   ok(codes(store([['alpha', 'Be careful always', '', 'project']])) === '', 'a project note is no lesson');
+}
+// N09 in the shared store: a shared lesson never matches a path (matchPath), so applies_to does not make it fire; applies_when or a command word does
+{
+  const mk = (d, notes) => { rmSync(d, { recursive: true, force: true }); mkdirSync(d, { recursive: true }); for (const [name, desc, extra = ''] of notes) writeFileSync(join(d, `${name}.md`), `---\nname: ${name}\ndescription: ${desc}\ntype: feedback\n${extra}---\n\nbody\n`); writeFileSync(join(d, 'MEMORY.md'), notes.map(([name, desc]) => `- [${name}](${name}.md) — ${desc}`).join('\n') + '\n'); return d; };
+  const sh = mk(sharedStore(), [['alpha', 'Be polite to the user', 'applies_to: [docs/]\n'], ['beta', 'Be kind in all work', 'applies_when: [push]\n'], ['gamma', 'Never push on red']]);
+  const f = one(sh, 'N09', { all: true });
+  ok(f.length === 1 && f[0].text.startsWith('1 feedback note can never fire:') && f[0].text.endsWith('(alpha.md)'), `shared: only the applies_to-only note is listed (got ${JSON.stringify(f)})`);
+  ok(!f[0].text.includes('applies_to') && f[0].text.includes('Add applies_when:'), `shared hint names only applies_when (got ${f[0].text})`);
+  const p = one(mk(join(base, 'proj-n09'), [['eps', 'Be polite to the user', 'applies_to: [docs/]\n'], ['alpha', 'Be careful always']]), 'N09', { all: true });
+  ok(p.length === 1 && p[0].text.endsWith('Add applies_to: or applies_when: (alpha.md)') && p[0].text.includes('no applies_to, no applies_when,'), `project: applies_to still counts, hint unchanged (got ${JSON.stringify(p)})`);
 }
 // N10: a lesson the scan hides, or the counters retire
 {
