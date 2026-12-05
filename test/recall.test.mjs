@@ -126,6 +126,13 @@ const hit = (hay, q) => hits(hay, q)[0][0];
 ok(!hit('this is not it', 'notes') && !hit('do not deploy', 'noted') && !hit('not not not', 'noting'), 'notes, noted, noting do not match the stop word not');
 ok(hit('my notes', 'notes') && hit('a note', 'notes') && hit('it was noted', 'notes') && hit('noting it', 'noted') && hit('the note', 'noting'), 'notes, noted, noting still find note, notes, noted, noting');
 ok(hit('a log', 'logs') && hit('a box', 'boxes') && hit('fix it', 'fixed') && !hit('login', 'logs'), 'other short roots still match their bare word and not longer words');
+// 1.8.8 (R28): a word ending in a silent e finds its -ing form
+for (const [b, g] of [['update', 'updating'], ['change', 'changing'], ['create', 'creating'], ['delete', 'deleting'], ['write', 'writing'], ['save', 'saving'], ['use', 'using'], ['merge', 'merging'], ['parse', 'parsing'], ['cache', 'caching']]) {
+  ok(hit(`we are ${g} it`, b) && hit(`${g}s`, b), `${b} finds ${g}`);
+}
+ok(hit('updated the file', 'update') && hit('updates', 'update') && hit('used it', 'use') && hit('uses it', 'use') && hit('use it', 'use'), 'update and use still find their other forms');
+ok(!hit('the user', 'use') && !hit('a reuse', 'use') && !hit('using', 'user') && !hit('the usage', 'use'), 'use does not match user, reuse or usage');
+ok(hit('a free tree', 'free') && hit('the store', 'store') && hit('storing it', 'store'), 'a word ending in ee and a plain e word are matched as before; store finds storing');
 
 // 1.8.6 (B31, B32) end to end: the prompt pointer's look-up finds the entry for an unspaced Chinese prompt and for a contraction
 const { mkdirSync, writeFileSync } = await import('node:fs');

@@ -73,6 +73,8 @@ const CJK = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]$/u, NC = '(?![\\p{sc
 export const alone = (t) => new RegExp(`(?<!${NC}[\\p{L}\\p{M}\\p{N}])${t}(?!${NC}[\\p{L}\\p{M}\\p{N}])`, 'gu');
 // Chinese and Japanese have no spaces round a word, so a two-character one is looked for as a substring.
 export const plain = (t) => t.length > 2 || /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]+$/u.test(t);
+// A word ending in a consonant and a silent e also finds its -ing form: update, updating; use, using (not user).
+const eing = (t) => (/^[a-z]+[^aeiouy]e$/.test(t) ? `|${t.slice(0, -1)}ings?` : '');
 // A cut stem counts only at the start of a word: "stor" finds "store" and "storage", not "history" (`cut`: the term was shortened).
 // A short English root (see stem()) is a whole word with its endings instead; `w` is the word as typed.
 export const starts = (t, w = t) => {
@@ -82,7 +84,7 @@ export const starts = (t, w = t) => {
   if (!r || r.length > 4 || !(f ? INFL.has(f) || ure || nom : r.length === 3)) {
     // An uncut consonant + y word also finds its plural and past: library, libraries; story, stories (not store).
     const y = !f && /[^aeiou]y$/.test(t) ? `|${t.slice(0, -1)}i(?:es|ed)` : '';
-    return new RegExp(`${B}(?:${t}${y})`, 'gu');
+    return new RegExp(`${B}(?:${t}${y}${f ? '' : eing(t)})`, 'gu');
   }
   const l = r.at(-1), o = [`e?(?:s|es|d|ed|ing|ings|ies|ied|${l}ed|${l}ing|${l}ings)`];
   if (ure) o.push('ures?');
@@ -93,13 +95,13 @@ export const starts = (t, w = t) => {
   if (!d && !(f === 'ed' && r.endsWith('e')) && !(stop && r.endsWith('e'))) o.push(stop ? 'e' : ['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
   // A word that only looks inflected (embed, alias, speed, bias) also has its own forms: embeds, embedding, embedded.
   const own = f === 's' || f === 'es' || f === 'ed' ? `${w}(?:e?(?:s|es|d|ed|ing|ings)|${w.at(-1)}ed|${w.at(-1)}ing)?` : w;
-  return new RegExp(`${B}(?:${own}|${r}(?:${o.join('|')}))(?!${NC}[\\p{L}\\p{N}])`, 'gu');
+  return new RegExp(`${B}(?:${own}${f ? '' : eing(t)}|${r}(?:${o.join('|')}))(?!${NC}[\\p{L}\\p{N}])`, 'gu');
 };
 // A term is matched as word forms when it was cut, is a 3-letter English word, or ends in a consonant and y (library: libraries).
 export const forms = (t, cut) => (cut || /^[a-z]{3}$/.test(t) || /^[a-z]*[^aeiou]y$/.test(t)) && plain(t);
 // The one rule of where a term hits a text: has(), count() and search's highlight all use it, so a term that scores shows its stretch.
 // A plain term is literal text: words() keeps only letters, marks and digits.
-export const termRe = (t, cut) => (isVer(t) ? verRe(t) : forms(t, cut) ? starts(t, cut || t) : plain(t) ? new RegExp(t, 'gu') : alone(t));
+export const termRe = (t, cut) => (isVer(t) ? verRe(t) : forms(t, cut) ? starts(t, cut || t) : plain(t) ? new RegExp(`${t}${cut ? '' : eing(t)}`, 'gu') : alone(t));
 // NFC as words() reads the query; a version is matched as written.
 const nfc = (hay, t) => (isVer(t) ? hay : hay.normalize('NFC'));
 export const count = (hay, t, cut) => (nfc(hay, t).match(termRe(t, cut)) ?? []).length;
