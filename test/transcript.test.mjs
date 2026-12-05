@@ -1137,6 +1137,35 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   const wide = put([u('ask'), a([use('t3', 'Bash', { command: 'cat f' })], 'tool_use'), u([res('t3', 'y'.repeat(200000)), { type: 'text', text: '<private> beside' }]), a('end')]);
   const slim = turnBefore(f, Buffer.byteLength(wide.at(-1)) + 1);
   ok(slim?.includes('<private> beside') && !slim.includes('yyyy') && slim.length < 2000, `words beside a 200 KB result kept, its output cut (got ${slim?.length} bytes)`);
+  const cutAt = (lines) => Buffer.byteLength(lines.at(-1)) + 1;
+  // H1a leftover 1: text inside a result (an Agent's or an MCP tool's answer, before the record's "tool_use_id") is the tool's: the line is not
+  // parsed. A typed block after the results still is, and kept.
+  const nested = (extra = '') => `{"type":"user","uuid":"n${++seq}","timestamp":"${stamp()}","message":{"role":"user","content":[{"type":"tool_result","content":[{"type":"text","text":"AGENTMARK ${'w'.repeat(20000)}"}],"is_error":false,"tool_use_id":"t9"}${extra}]}}`;
+  const parsed = [], realParse = JSON.parse;
+  JSON.parse = (s, ...rest) => { if (typeof s === 'string' && s.includes('AGENTMARK')) parsed.push(s.length); return realParse(s, ...rest); };
+  try {
+    const agent = [JSON.stringify(u('ask')), JSON.stringify(a([use('t9', 'Agent', { prompt: 'p' })], 'tool_use')), nested(), JSON.stringify(a('end'))];
+    writeFileSync(f, agent.join('\n') + '\n');
+    const got = turnBefore(f, cutAt(agent));
+    ok(typeof got === 'string' && !got.includes('AGENTMARK'), `an Agent result with nested text adds nothing of its own (got ${got?.length} chars)`);
+    ok(parsed.length === 0, `a result with nested text only is not parsed (parsed ${parsed.length})`);
+    const typed = [JSON.stringify(u('ask')), JSON.stringify(a([use('t9', 'Agent', { prompt: 'p' })], 'tool_use')), nested(',{"type":"text","text":"<private> typed beside"}'), JSON.stringify(a('end'))];
+    writeFileSync(f, typed.join('\n') + '\n');
+    ok(turnBefore(f, cutAt(typed))?.includes('<private> typed beside') && parsed.length === 1, 'the same line with a typed block after the results is parsed and its words kept');
+    const first = [JSON.stringify(u('ask')), JSON.stringify(a([use('t9', 'Agent', { prompt: 'p' })], 'tool_use')), nested().replace('"content":[{"type":"tool_result"', '"content":[{"type":"text","text":"<private> typed first"},{"type":"tool_result"'), JSON.stringify(a('end'))];
+    writeFileSync(f, first.join('\n') + '\n');
+    ok(turnBefore(f, cutAt(first))?.includes('<private> typed first'), 'a typed block before the results is parsed and its words kept');
+  } finally { JSON.parse = realParse; }
+  // H1a leftover 2: of a failure's output walk() reads the last 300 characters; the end of it is what is kept.
+  const fail = put([u('ask'), a([use('t5', 'Bash', { command: 'make' })], 'tool_use'), u([res('t5', `${'S'.repeat(30000)}END-OF-FAILURE`, true), { type: 'text', text: 'typed beside' }]), a('end')]);
+  const failed = turnBefore(f, cutAt(fail));
+  ok(failed?.includes('END-OF-FAILURE') && failed.length < 25000, `the end of a failure is kept, not its start (got ${failed?.length} chars)`);
+  // H1a leftover 3: an answered question's output is cut when toolUseResult.answers holds what walk() reads; without answers it stays.
+  const asked = (answers) => put([u('ask'), a([use('qa', 'AskUserQuestion', { questions: [{ question: 'Pick one?' }] })], 'tool_use'), { ...u([res('qa', `ANSWERED Pick one? ${'ECHO '.repeat(200)}`)]), ...(answers && { toolUseResult: { answers: { 'Pick one?': 'Option B' } } }) }, a('end')]);
+  const withA = asked(true), kept = turnBefore(f, cutAt(withA));
+  ok(kept?.includes('Option B') && !kept.includes('ECHO'), `an answered question keeps its picks and not its echoed output (got ${kept?.length} chars)`);
+  const noA = asked(false), whole = turnBefore(f, cutAt(noA));
+  ok(whole?.includes('ECHO ECHO'), 'without answers the result is kept whole');
 }
 
 // turnBefore, on random transcripts: read behind what it gives, every record of the tail is as private as the whole file reads it,

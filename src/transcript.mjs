@@ -161,13 +161,16 @@ export function turnBefore(path, bytes, mb = 256) {
     const keep = (k, n = k.length) => (kept.push(k), (held += n) <= KEPT);
     const answers = (l) => [...l.matchAll(/"tool_use_id":"([^"]*)"/g)].some((m) => asks.has(m[1]));
     const lines = (n) => {
-      const s = kept.slice(0, n).map((k) => (typeof k === 'string' ? k : k.r ? cut(k.r, asks) : asks.size && answers(k.l) ? k.l : '')).filter(Boolean).reverse().join('\n');
+      const s = kept.slice(0, n).map((k) => (typeof k === 'string' ? k : k.r ? cut(k.r, asks) : asks.size && answers(k.l) ? answered(k.l, asks) : '')).filter(Boolean).reverse().join('\n');
       return s.length > KEPT ? null : s;
     };
     for (const l of linesBack(fd, end, mb, at)) {
       if (!l.startsWith('{')) continue;
-      // A result with no text block and no rejection in its line has none of the user's words: not parsed (it can be megabytes).
-      if (l.slice(0, 4096).includes('"tool_result"') && !l.includes('"type":"text"') && !l.includes('User rejected tool use')) { kept.push({ l }); continue; }
+      // A result with no text block beside the results and no rejection in its line has none of the user's words: not parsed (it can be
+      // megabytes). Text inside a result (an Agent's or an MCP tool's answer) is the tool's, and sits before its record's "tool_use_id"
+      // in the shape Claude Code writes it last; a typed block is after the last result, or first in the message. A line the test cannot
+      // tell is parsed, as before.
+      if (l.slice(0, 4096).includes('"tool_result"') && !beside(l) && !l.includes('User rejected tool use')) { kept.push({ l }); continue; }
       const r = l.includes('"type":"user"') || l.includes('"queued_command"') ? parse(l) : null;
       if (!r || r.type === 'assistant') {
         if (l.includes('"type":"assistant"') ? /"type":"text"|AskUserQuestion|memory\.mjs|"end_turn"/.test(l) : l.includes('compaction gate')) {
@@ -194,17 +197,25 @@ export function turnBefore(path, bytes, mb = 256) {
     return at.pos > 0 ? null : lines(from === -1 ? kept.length : from);
   } finally { closeSync(fd); }
 }
+const beside = (l) => { const i = l.lastIndexOf('"tool_use_id"'); return l.includes('"role":"user","content":[{"type":"text"') || l.indexOf('"type":"text"', Math.max(i, 0)) !== -1; };
 // The most turnBefore() keeps: past it, the turn is unknown (7 MB of kept text took 87-128 ms to read).
 const KEPT = 4194304, NONE = new Set(), REJECTED = 'User rejected tool use';
 // A result record as walk() reads it (heard, refused): the user's words beside the results, a rejected call's words from "the user
-// said:" on, an answer to a question in `asks` whole with its picks, a failure's first words; none of the output, which can be megabytes.
+// said:" on, an answer to a question in `asks` by its picks (toolUseResult.answers; the result's own words only for a record without
+// them, as heard() reads it), the end of a failure's output (the last 20000 characters, of which walk() keeps the last 300 once
+// redacted); none of the rest of the output, which can be megabytes.
 const cut = (r, asks) => JSON.stringify({ ...r,
   toolUseResult: r.toolUseResult === REJECTED ? REJECTED : r.toolUseResult?.answers ? { answers: r.toolUseResult.answers } : undefined,
   message: { ...r.message, content: r.message.content.map((b) => {
-    if (b?.type !== 'tool_result' || asks.has(b.tool_use_id)) return b;
+    if (b?.type !== 'tool_result') return b;
+    const a = r.toolUseResult?.answers;
+    if (asks.has(b.tool_use_id)) return a && typeof a === 'object' ? { ...b, content: '' } : b;
     const s = resultText(b), i = r.toolUseResult === REJECTED ? s.indexOf(SAID) : -1;
-    return { ...b, content: i !== -1 ? s.slice(i) : b.is_error === true ? s.slice(0, 300) : '' };
+    return { ...b, content: i !== -1 ? s.slice(i) : b.is_error === true ? s.slice(-20000) : '' };
   }) } });
+// A result line that answers a question, as walk() reads it: with the picks (toolUseResult.answers) its output is cut (cut()); a record
+// that does not parse or has none stays whole.
+const answered = (l, asks) => { const r = parse(l); return r?.toolUseResult?.answers && typeof r.toolUseResult.answers === 'object' && Array.isArray(r.message?.content) ? cut(r, asks) : l; };
 // A line as records() reads it, a record a crash cut glued on included; null when none parses.
 const parse = (l) => { try { return JSON.parse(l); } catch { return rejoined(l); } };
 // Where the text before a tail that starts at `pos` ends, at a line's start: past the line the tail cut through (the tail holds a
