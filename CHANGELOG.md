@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.9.0 (2026-12-05): Nothing lost, nothing re-explained
+
 ## 1.8.8 (2026-12-05): improvements
 
 The last patch before 1.9.0: every bug from two Opus bug hunts is fixed, private turns stay out of saved memory in more cases, one command reader now serves lessons, rules and the Stop judge, and new function checks and an update-path test come with the repo.
