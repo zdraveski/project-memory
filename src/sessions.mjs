@@ -3,6 +3,7 @@
 // Imports store.mjs and privacy.mjs only, so a hook that loads it stays small.
 import { readFileSync, rmSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
+import { createHash } from 'node:crypto';
 import { projectsRoot, dropLessonTags } from './store.mjs';
 import { isHushed, QUIET } from './privacy.mjs';
 
@@ -24,6 +25,8 @@ export const sessionLine = (kind, rest = '', by = '', at = new Date().toISOStrin
 // compare `rest` whole). hintState: this turn's spend, the hints of every agent after the last `asked` line (`asked` is written with no
 // agent, and all hints between two typed prompts share one allowance), and `once`, the 12 hex of every `edit` or `cmd` hint in the
 // whole file, any agent, so a `compact` line does not reset it.
+// The 12 hex of a hint key's SHA-256: the only trace of a key in a session file or the ledger.
+export const hex12 = (key) => createHash('sha256').update(String(key)).digest('hex').slice(0, 12);
 export const hintLine = (kind, chars, hex, by = '', at = new Date().toISOString()) => sessionLine('hint', `${kind} ${chars} ${hex}`, by, at);
 export function hintState(lines) {
   const all = lines ?? [], a = all.findLastIndex((l) => l.kind === 'asked');

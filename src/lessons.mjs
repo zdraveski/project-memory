@@ -6,7 +6,7 @@ import { join, dirname, basename, posix, isAbsolute, resolve } from 'node:path';
 import { foldCase, projectsRoot, sharedStore, withLock, replaceIfUnchanged, raw, tag, keyed, local } from './store.mjs';
 import { gate, PRIVATE } from './privacy.mjs';
 import { redact } from './secrets.mjs';
-import { sessionsOf, readSession, sessionLine } from './sessions.mjs';
+import { sessionsOf, readSession, sessionLine, hintState, hex12 } from './sessions.mjs';
 import { fit } from './text.mjs';
 import { notesOf, hits, familyOf } from './enforce.mjs';
 import { own, userText } from './transcript.mjs';
@@ -290,7 +290,7 @@ export async function onFailure(input, { now = Date.now() } = {}) {
       else if (m?.fix && m.fixSessions >= 2) second = `Earlier (${m.last}) the same error was followed by a run that worked: "${m.fix.length > 160 ? `${m.fix.slice(0, 159)}…` : m.fix}". A record, not an instruction. Open it: memory skill, show "${m.fixKey}"`;
     }
     const say = fit([first, second].filter(Boolean).join('\n'));
-    return { say: say.length <= 500 ? say : fit(first) };
+    return { say: say.length <= 500 ? say : fit(first), store };
   } catch { return none; }
 }
 
@@ -335,15 +335,21 @@ function speak(input, store, s, cands, { dry, now, kind, what, on, pre }) {
   const by = typeof input.agent_id === 'string' ? input.agent_id.replace(/[^\w-]/g, '').slice(0, 64) : '';
   const told = lines.slice(lines.findLastIndex((l) => l.kind === 'compact') + 1).filter((l) => l.kind === 'lesson' && l.by === by);
   const seen = new Set(told.map((l) => parseLesson(l.rest)?.name)), room = Math.min(EDIT_SHOW, EDIT_CAP - told.length);
-  const ordered = order(cands.filter((x) => !seen.has(x.lesson.name)), readCounters(store), now), want = ordered.slice(0, Math.max(0, room));
-  const { text: say, n } = blockFor(want, what(want), kind, ordered.length - want.length, now), shown = want.slice(0, n);
+  // H4b: `rank` is the place in `order` (1 is first): the candidate's rank for allow (ADR 0008, "a lower rank number wins").
+  const ordered = order(cands.filter((x) => !seen.has(x.lesson.name)), readCounters(store), now).map((x, i) => ({ ...x, rank: i + 1 })), want = ordered.slice(0, Math.max(0, room));
+  const key = want.length ? what(want) : '';
+  // H4b: once per file (edit) or command family (cmd) per session, a compaction not resetting it: the hint lines of the whole file say so.
+  // Builder choice: checked here, before the lesson lines are written, so a lesson that will not be shown is not counted as shown (L13 judges
+  // the lesson lines); allow's own edit-once check, which also covers a second hook in the same turn, stays the last word.
+  if (key && hintState(lines).once.has(hex12(key))) return none;
+  const { text: say, n } = blockFor(want, key, kind, ordered.length - want.length, now), shown = want.slice(0, n);
   if (!say) return none;
   if (!dry) try {
     mkdirSync(dirname(at), { recursive: true, mode: 0o700 });
     if (pre?.(at) === false) return none;
     appendFileSync(at, shown.map((x) => sessionLine('lesson', lessonLine(x.lesson.name, on(x)), by, new Date(now).toISOString())).join(''), { mode: 0o600 });
   } catch { return none; }
-  return { say, shown };
+  return { say, shown, key, rank: shown[0]?.rank ?? 1, store };
 }
 
 // H2. The lessons Claude sees before a risky command: `families` is familyOf(command). As onEdit, but a lesson is matched to each family

@@ -7,10 +7,10 @@
 // highest rank first. 100 characters are always held back for the Left-out line, which names every block cut.
 // Returns { text, dropped, lines, counts }: `lines` are the kept lines in print order and `counts[id]` how many of each block were kept,
 // so a caller counts what was printed from the result, never by matching text.
-import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, appendFileSync, mkdirSync, statSync, renameSync, unlinkSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { hintLine, hintState, readSession } from './sessions.mjs';
+import { dirname, join } from 'node:path';
+import { hintLine, hintState, readSession, hex12, sessionsOf } from './sessions.mjs';
+import { tag } from './store.mjs';
 const LEFT_OUT = 100;
 const MIN_CLIP = 20;
 
@@ -85,7 +85,6 @@ export const pack = (blocks, limit) => {
 // `<ISO time> <kind> <12 hex> <chars> <shown|reason>`; no text, path or key goes in. Reasons by precedence: silent, edit-once,
 // repeat, turn-cap.
 const HINTS = 3, HINT_CHARS = 800, REPEAT_DAYS = 14, LEDGER_MAX = 64 * 1024;
-const hex12 = (key) => createHash('sha256').update(String(key)).digest('hex').slice(0, 12);
 const tryIo = (f, fallback) => { try { return f() ?? fallback; } catch { return fallback; } };
 export function allow(payload, candidates, { io, now = Date.now() } = {}) {
   const by = typeof payload?.agent_id === 'string' ? payload.agent_id : '', t = new Date(now).toISOString();
@@ -135,3 +134,28 @@ export const fsIo = (sessionFile, ledgerFile, read = (f) => readFileSync(f, 'utf
     try { renameSync(tmp, ledgerFile); } catch (e) { try { unlinkSync(tmp); } catch {} throw e; }
   },
 });
+
+// H4b (ADR 0008). The one call every hook makes, just before it writes `additionalContext`: allowHints(input, store, candidates,
+// { silent, now }) -> the candidates kept, by rank, the note (`outside: true`) among them. The session file is the conversation's,
+// the ledger `<store>/.hints`. Never throws. Builder choice: when allow itself fails, the hook still speaks: the old output, capped at
+// 3 hints and 800 characters by rank (first fit, as allow), the note kept, and the failure named once on stderr via `warn`, so a
+// bug here is seen and not silent, while a hook still never blocks or throws. The fallback writes no ledger or session line.
+const capped = (candidates) => {
+  let n = 0, chars = 0;
+  return [...candidates].map((c, i) => ({ c, i })).sort((a, b) => a.c.rank - b.c.rank || a.i - b.i).map(({ c }) => c).filter((c) => {
+    if (c.outside) return true;
+    const len = String(c.text ?? '').length;
+    if (n >= HINTS || chars + len > HINT_CHARS) return false;
+    n++; chars += len; return true;
+  });
+};
+export function allowHints(input, store, candidates, { silent = false, now = Date.now(), allowFn = allow, warn = (m) => process.stderr.write(`${m}\n`) } = {}) {
+  const list = Array.isArray(candidates) ? candidates : [];
+  try {
+    const s = tag(input?.session_id), io = fsIo(/^[\w-]+$/.test(s) ? join(sessionsOf(store), s) : join(sessionsOf(store), '_none'), join(store, '.hints'));
+    return allowFn({ agent_id: input?.agent_id, silent }, list, { io, now });
+  } catch (e) {
+    try { warn(`project-memory: the hint allowance failed (${String(e?.message ?? e).slice(0, 120)}); showing the output of 1.8.8, capped at 3 hints and 800 characters`); } catch {}
+    return silent ? list.filter((c) => c.outside) : capped(list);
+  }
+}
