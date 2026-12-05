@@ -1712,6 +1712,29 @@ if (process.platform === 'win32') {
   } finally { process.env.TZ = TZ0; }
   ok(/\[tznormxx\]: wombat 10/.test(fdoc()), 'with no move of the clock a new turn is written as before');
 }
+// A turn whose ask repeats an earlier one of the same minute, the earlier turn beyond the read tail, does not replace it (R21).
+{
+  const tw = join(dirF, 'sameask.jsonl'), id = 'sameaskk-1';
+  const stop = () => handoff({ cwd: cwdF, transcript_path: tw, session_id: id });
+  writeFileSync(tw, [user('continue', { ts: '2026-10-29T10:05:02Z' }),
+    JSON.stringify({ type: 'user', timestamp: '2026-10-29T10:05:10Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'y'.repeat(600_000) }] } }),
+    asst('Built the parser.', { ts: '2026-10-29T10:05:20Z' })].join('\n') + '\n');
+  stop();
+  appendFileSync(tw, [user('yes', { ts: '2026-10-29T10:05:30Z' }), asst('Committed it.', { ts: '2026-10-29T10:05:35Z' })].join('\n') + '\n');
+  stop();
+  appendFileSync(tw, [user('continue', { ts: '2026-10-29T10:05:40Z' }), asst('Ran the tests: 3 fail.', { ts: '2026-10-29T10:05:55Z' })].join('\n') + '\n');
+  stop();
+  const d = fdoc();
+  ok(/Built the parser\./.test(d) && /Committed it\./.test(d) && /Ran the tests: 3 fail\./.test(d), `two turns with one ask in one minute both stay when the first is beyond the tail (got ${(d.match(/\[sameaskk\].*\n.*did:\*\* .*/g) ?? []).join(' | ')})`);
+  // Neighbour: a turn read again (the open turn's answer changed) still replaces its own line.
+  const t2 = join(dirF, 'sameask2.jsonl'), id2 = 'sameask2-1';
+  writeFileSync(t2, [user('rework it', { ts: '2026-10-29T11:05:02Z' }), asst('Half done.', { ts: '2026-10-29T11:05:20Z' })].join('\n') + '\n');
+  handoff({ cwd: cwdF, transcript_path: t2, session_id: id2 });
+  writeFileSync(t2, [user('rework it', { ts: '2026-10-29T11:05:02Z' }), asst('Half done.', { ts: '2026-10-29T11:05:20Z' }), asst('All done.', { ts: '2026-10-29T11:05:25Z' })].join('\n') + '\n');
+  handoff({ cwd: cwdF, transcript_path: t2, session_id: id2 });
+  const d2 = fdoc();
+  ok((d2.match(/\[sameask2\]: rework it/g) ?? []).length === 1, 'a turn read again is still one line');
+}
 // The same in a transcript read in part, with an ask cut at 240 characters in the middle of a code reference (`api_key = process.env.API_KEY`
 // is kept whole, and cut it reads as a secret): the entry as written is not the turn as read, and every turn was listed twice (F15, fuzz 1154192254).
 {
