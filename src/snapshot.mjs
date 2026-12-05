@@ -64,7 +64,7 @@ const stores = (root) => readdirSync(root).map((p) => join(root, p, 'memory')).f
 // store; ignore every path that is not the resolved one.
 const within = (base, p) => { const r = relative(base, p); return r !== '' && !r.startsWith('..') && !isAbsolute(r); };
 export function gitignore() {
-  const root = projectsRoot(), real = realpathSync(root), elsewhere = new Set();
+  const root = projectsRoot(), real = realpathSync.native(root), elsewhere = new Set();
   const linked = stores(root)
     // Case-blind on Windows: a home dir spelt one way in USERPROFILE and another
     // on disk would otherwise read as fifteen junctions and ignore every store.
@@ -76,7 +76,7 @@ export function gitignore() {
     // Two links to one folder elsewhere: the first is its path, as allStores()
     // takes it; tracked by both, every note was in the history twice.
     .filter((d) => {
-      const r = realpathSync(d), k = pathKey(r);
+      const r = realpathSync.native(d), k = pathKey(r);
       if (within(real, r)) return !same(r, join(real, d.slice(root.length + 1)));
       const twice = elsewhere.has(k); elsewhere.add(k); return twice;
     })

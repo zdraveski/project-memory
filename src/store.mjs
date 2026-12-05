@@ -370,7 +370,7 @@ export function allStores() {
   const root = projectsRoot(), seen = new Set();
   let all = []; try { all = readdirSync(root); } catch {}
   return all.map((p) => join(root, p, 'memory')).filter((d) => {
-    let real; try { real = realpathSync(d); } catch { return false; }
+    let real; try { real = realpathSync.native(d); } catch { return false; }   // native: on Windows a junction spelt with an 8.3 name is the long one
     if (seen.has(pathKey(real)) || !existsSync(join(d, 'MEMORY.md'))) return false;
     seen.add(pathKey(real));
     return true;

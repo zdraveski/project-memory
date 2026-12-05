@@ -65,6 +65,16 @@ if (process.platform === 'win32') {
   symlinkSync(join(home, 'SYNCED19', 'MEMORY'), join(root, 'C--b19', 'memory'), 'junction');
   ok(allStores().filter((d) => /C--[ab]19/.test(d)).length === 1, 'two links to one folder spelt in two cases are one store');
 }
+// A junction whose target is spelt with its 8.3 short name leads to the same store: one, not two (realpathSync keeps the short spelling).
+if (process.platform === 'win32') {
+  const short = (p) => { try { return execFileSync('powershell', ['-NoProfile', '-Command', '(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:PM_LONG).ShortPath'], { encoding: 'utf8', env: { ...process.env, PM_LONG: p } }).trim(); } catch { return ''; } };
+  const own = join(root, 'C--own83', 'memory'); mkdirSync(own, { recursive: true }); writeFileSync(join(own, 'MEMORY.md'), '');
+  const s83 = short(own);
+  if (s83 && s83.toLowerCase() !== own.toLowerCase()) {
+    mkdirSync(join(root, 'C--via83')); symlinkSync(s83, join(root, 'C--via83', 'memory'), 'junction');
+    ok(allStores().filter((d) => /C--(own83|via83)/.test(d)).length === 1, 'a store reached by a junction spelt with an 8.3 name is listed once (got ' + allStores().filter((d) => /C--(own83|via83)/.test(d)).join(' | ') + ')');
+  } else console.log('skip: this machine has no 8.3 names');
+}
 
 // A held lock is given up on, not spun on. In a child on a fast clock, so a loop that never ends fails here in seconds, not by
 // the suite's own time-out (a catch that swallowed every refusal did that).
