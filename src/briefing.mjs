@@ -119,6 +119,9 @@ const gist = (did) => {
 };
 // The ask and the files are held to HEAD too. An ask that quotes [private] is left whole for render to hide it with its answer (clipped first, the mark could be lost).
 const headline = (t) => render({ ...t, ask: t.ask.includes('[private]') ? t.ask : clip(squeeze(t.ask), HEAD), did: gist(t.did), changed: t.changed ? clip(squeeze(t.changed), HEAD) : t.changed });
+// Rank 5 (H3b): the newest 3 active rulings, "Ruled MM-DD: <answer> (to: <question, clipped>)", 132 characters a line so three fit the 400.
+// Not in a rebuild of a past start (the cards of today); loaded here, apart: a copy without rulings.mjs shows none.
+const rulingsBlock = async (dir, past) => { if (past) return []; try { return (await import('./rulings.mjs')).rulingLines(dir, 3); } catch { return []; } };
 // One block of the briefing: its builder may be async; one that throws is empty and named in the Left-out line (`failed`).
 // The safety block's share grows to its lines, up to SAFETY_MAX, each line clipped to WARNING (its start kept, ending in "…"): long
 // warnings are never cut for the blocks of a higher rank number. `pack` still holds the limit.
@@ -366,7 +369,7 @@ async function print(input, { dry = false, run, info, now: at, journal: byDay, o
       await block('inflight', STARTUP.inflight, () => []),
     ];
     const rest = [
-      await block('rulings', STARTUP.rulings, () => []),
+      await block('rulings', STARTUP.rulings, async () => rulingsBlock(dir, past)),
       await block('journal', STARTUP.journal, async () => { const j = await journalLine(dir); T.mark('journal'); return [...j, ...(past || !gitting ? [] : await gitting)]; }),
       await block('shared', STARTUP.shared, () => (past ? [] : shared())),
       // Not in a rebuild (`now` set): they read the notes and counters of today.

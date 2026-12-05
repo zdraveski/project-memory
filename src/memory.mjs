@@ -61,6 +61,12 @@ const USAGE = `node memory.mjs <command> [--store <dir> | --shared] [--session <
                                           30 days (--days 1 to 365), with a "not checked:" line for each number it cannot compute;
                                           --all every project but never the shared store; --baseline marks this run as the one later
                                           runs are shown beside; read-only but for a numbers-only line in this store's .measure-history
+  ruling list                             what you decided when Claude asked, in your own words with the question: every card, its status
+  ruling add --key <key> --quote "<words>" [--question "<words>"] [--supersedes <id>]
+                                          keep a ruling Claude saw you make; refused unless the quote is word for word in a prompt you
+                                          typed in that exchange (the key a search hit prints); the question is the reply before it unless given
+  ruling supersede <old> <new>            mark a ruling replaced by another;   ruling drop <id>   mark one wrong or void
+  ruling scan [--days N] [--yes]          the rulings found in this project's conversations of the last N days (30): a dry list, written with --yes
   preview [--prompt "<text>"]             the startup briefing the next conversation here would get, with its size; read-only;
                                           --prompt adds what the correction nudge would say to that prompt
   preview --file <path>                   the lessons Claude would see before an edit of that file, and why each matched; read-only
@@ -127,6 +133,9 @@ catch (e) { noReplay = reason(e); }
 let measureRun, measureFormat, measureLine, measureBaseline, measureStart, noMeasure;
 try { ({ measure: measureRun, format: measureFormat, historyLine: measureLine, baselineOf: measureBaseline, windowStart: measureStart } = await import('./measure.mjs')); }
 catch (e) { noMeasure = reason(e); }
+// rulings.mjs (`ruling`) loads apart too: a copy of this CLI without it runs everything else, and `ruling` says why it cannot.
+let R, noRulings;
+try { R = await import('./rulings.mjs'); } catch (e) { noRulings = reason(e); }
 // lessons.mjs loads apart for `preview --file` and `--command`, as replay.mjs does for `lessons`.
 let onEdit, onCommand, whyPath, whyFamily, lessonsOn, relPath, noEdit;
 try { ({ onEdit, onCommand, whyPath, whyFamily, lessonsOn, relPath } = await import('./lessons.mjs')); }
@@ -1138,6 +1147,52 @@ function lessonsCommand(here, args, rest, opt, every, failed) {
   return { ok: true, lines };
 }
 
+// `ruling`: the ruling cards (rulings.mjs, docs/adr/0007-ruling-record.md). `add` is Claude's: it is refused unless the quote stands word for
+// word in a prompt the user typed in that exchange (its journal entry, or the turn a Stop has not written yet), so a ruling is never a summary.
+const say = (o) => ({ ok: o.ok, lines: [o.msg] });
+function rulingCommand(here, args, rest, opt, failed) {
+  if (!R) return no(`ruling needs rulings.mjs, which did not load: ${noRulings}`);
+  const [sub, ...more] = args, USE = 'ruling list | add --key <key> --quote "<words>" [--question "<words>"] [--supersedes <id>] | supersede <old> <new> | drop <id> | scan [--days N] [--yes]';
+  if (!['list', 'add', 'supersede', 'drop', 'scan'].includes(sub)) return no(`${sub ? `no ruling command "${clip(sub, 40)}"; ` : ''}${USE}`);
+  if (sub === 'list') {
+    if (more.length) return no(USE);
+    const cards = R.listRulings(here);
+    return { ok: true, lines: [...cards.flatMap((c) => [`${c.id}  ${c.status}${c.archived ? ' (archived)' : ''}  ${c.at}  ${c.source}${c.supersedes ? `  supersedes ${c.supersedes}` : ''}  key ${clip(c.key, 100)}`, `    Answer: ${clip(c.answer.replace(/\s+/g, ' '), 300)}`, `    Question: ${clip(c.question.replace(/\s+/g, ' '), 400)}`]),
+      cards.length ? `${cards.length} ruling${cards.length === 1 ? '' : 's'} in ${here}, ${cards.filter((c) => c.status === 'active').length} active` : `no rulings in ${here}`] };
+  }
+  if (isOff(here)) return no(`memory is off in ${here}: no ruling is changed there`);
+  if (sub === 'supersede') return more.length === 2 ? say(R.supersedeRuling(here, more[0], more[1])) : no('ruling supersede <old> <new>');
+  if (sub === 'drop') return more.length === 1 ? say(R.dropRuling(here, more[0])) : no('ruling drop <id>');
+  if (sub === 'scan') {
+    if (more.length) return no(USE);
+    const days = opt('--days') === undefined ? 30 : Number(opt('--days')), yes = rest.includes('--yes');
+    let got;
+    try { got = R.scanRulings(here, { days, apply: yes }); } catch (e) { return no(`the scan failed: ${reason(e)}; nothing was written`); }
+    const shown = got.cards.slice(0, 40).map((c) => `  ${R.rulingLine(c)}`);
+    return { ok: !yes || got.wrote === got.cards.length, lines: [...shown, ...(got.cards.length > shown.length ? [`  and ${got.cards.length - shown.length} more`] : []),
+      yes ? `wrote ${got.wrote} of ${got.cards.length} rulings from ${got.files} conversations of the last ${days} days${got.wrote < got.cards.length ? ' (the folder was busy: run it again)' : ''}`
+        : `${got.cards.length} ruling${got.cards.length === 1 ? '' : 's'} found in ${got.files} conversations of the last ${days} days; nothing was written, run again with --yes to keep them`] };
+  }
+  // add
+  if (more.length) return no(USE);
+  const key = opt('--key'), quote = opt('--quote');
+  if (!key || !quote || !quote.trim()) return no('ruling add needs --key <key> and --quote "<words>"');
+  const unread = [];
+  let all = entries([here], { failed: unread }), e = all.find((x) => x.key === key);
+  if (!e) e = unwritten(here, [key])[0];
+  if (!e) return no(`no exchange in ${here} has the key ${clip(key, 100)}${unread.length ? '; a day that could not be read may hold it' : ''}`);
+  if (isHelper(e)) return no('that exchange is a helper\'s: a helper\'s words are never a ruling');
+  if (!R.inPrompt(e.asked, quote)) return no('the quote is not word for word in a prompt typed in that exchange; nothing was written. Quote the user\'s own words, not a summary');
+  // The question: given, or the reply the exchange before it ended with (the same conversation, not a helper's).
+  let question = opt('--question');
+  if (!question) {
+    const same = all.filter((x) => x.t === e.t && !isHelper(x)).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)), p = same[same.findIndex((x) => x.key === e.key) - 1];
+    question = p && p.answered !== '[private]' ? p.answered.split(BLOCK).join('').trim() : '';
+  }
+  if (!question) return no('no question found before that exchange: pass --question "<the words Claude asked>"');
+  return say(R.addRuling(here, { key: e.key, quote: quote.trim(), question, supersedes: opt('--supersedes') }));
+}
+
 // `measure`: measure.mjs works the numbers out from the journal, the transcripts and the .timing file this hands it; this prints them and
 // appends one numbers-only line to this store's .measure-history (capped at 64 KB). --all: every project's store, never the shared one.
 const MEASURE_HISTORY = '.measure-history', MEASURE_DAYS = 30;
@@ -1299,12 +1354,12 @@ function page(stores, days, want, failed) {
 // Every option the command line knows, and whether it takes the word after it as its value. The `=` split,
 // the unknown-option refusal and where a value ends all read this one list: an option valued in one list and a flag
 // in another was how audit 5 and C-7 came about. USAGE names each one (memory-cli checks it).
-export const OPTIONS = { '--store': true, '--rev': true, '--limit': true, '--session': true, '--since': true, '--until': true, '--conversation': true, '--key': true, '--file': true, '--command': true, '--days': true, '--project': true, '--except': true, '--prompt': true,
+export const OPTIONS = { '--store': true, '--rev': true, '--limit': true, '--session': true, '--since': true, '--until': true, '--conversation': true, '--key': true, '--file': true, '--command': true, '--days': true, '--project': true, '--except': true, '--prompt': true, '--quote': true, '--question': true, '--supersedes': true,
   '--all': false, '--shared': false, '--yes': false, '--force': false, '--same': false, '--purge': false, '--apply': false, '--help': false, '--asked': false, '--words': false, '--show': false, '--strict': false, '--baseline': false };
 const valued = new Set(Object.keys(OPTIONS).filter((o) => OPTIONS[o]));
 // Each command takes some options; --store, --shared and --session are for all. One it does not take was ignored:
 // `search x --rev R` listed every revision's hits (audit 5). A command not listed gets its own refusal in main().
-const TAKES = { search: ['--since', '--until', '--all', '--limit', '--file', '--asked', '--conversation', '--words'], show: ['--same', '--all'], forget: ['--key', '--same', '--since', '--until', '--conversation', '--yes', '--purge', '--all'], rescan: ['--apply', '--yes'], status: ['--all'], audit: ['--all', '--strict'], history: ['--all', '--limit'], restore: ['--rev', '--force'], adopt: ['--yes'], promote: ['--force'], enforce: ['--all', '--yes'], incognito: [], off: [], on: [], doctor: [], preview: ['--file', '--prompt', '--command'], page: ['--days', '--project'], lessons: ['--days', '--all', '--show', '--except'], measure: ['--days', '--all', '--baseline'] };
+const TAKES = { search: ['--since', '--until', '--all', '--limit', '--file', '--asked', '--conversation', '--words'], show: ['--same', '--all'], forget: ['--key', '--same', '--since', '--until', '--conversation', '--yes', '--purge', '--all'], rescan: ['--apply', '--yes'], status: ['--all'], audit: ['--all', '--strict'], history: ['--all', '--limit'], restore: ['--rev', '--force'], adopt: ['--yes'], promote: ['--force'], enforce: ['--all', '--yes'], incognito: [], off: [], on: [], doctor: [], preview: ['--file', '--prompt', '--command'], page: ['--days', '--project'], lessons: ['--days', '--all', '--show', '--except'], measure: ['--days', '--all', '--baseline'], ruling: ['--key', '--quote', '--question', '--supersedes', '--days', '--yes'] };
 
 // The command line's words, read before any store is touched: { cmd, rest, args, opt } or the refusal to print.
 // rest is every word but the command, in order (--key repeats, and the first of an option wins in opt()); args
@@ -1343,6 +1398,7 @@ export function parseArgs(given) {
   if (cmd === 'lessons' && opt('--days') !== undefined && !(/^[1-9]\d*$/.test(opt('--days')) && Number(opt('--days')) <= 366)) return `--days takes a number of days from 1 to 366, not ${clip(opt('--days'), 100)}`;
   // A year at most, as lessons: the window bounds the journal read.
   if (cmd === 'measure' && opt('--days') !== undefined && !(/^[1-9]\d*$/.test(opt('--days')) && Number(opt('--days')) <= 365)) return `--days takes a number of days from 1 to 365, not ${clip(opt('--days'), 100)}`;
+  if (cmd === 'ruling' && opt('--days') !== undefined && !(/^[1-9]\d*$/.test(opt('--days')) && Number(opt('--days')) <= 365)) return `--days takes a number of days from 1 to 365, not ${clip(opt('--days'), 100)}`;
   const args = [...rest.filter((a, i) => !a.startsWith('--') && !valued.has(rest[i - 1])), ...given.slice(cut + 1)];
   return { cmd, rest, args, opt };
 }
@@ -1499,6 +1555,7 @@ export function main(given) {
   else if (cmd === 'enforce') r = args[0] === 'status' ? enforceStatus(here) : args[0] === 'block' || args[0] === 'unblock' ? blockCommand(here, args, rest.includes('--yes'), project, failed) : replay(here, args, rest.includes('--all'), project, failed);
   else if (cmd === 'lessons') r = lessonsCommand(here, args, rest, opt, every, failed);
   else if (cmd === 'measure') r = measureCommand(here, rest, opt, every, failed);
+  else if (cmd === 'ruling') r = rulingCommand(here, args, rest, opt, failed);
   else if (cmd === 'rescan') r = rescan(every(), rest.includes('--apply'), rest.includes('--yes'));
   else if (cmd === 'incognito') r = incognito(opt('--session'));
   else if (cmd === 'off' || cmd === 'on') r = projectSwitch(here, cmd === 'off');
@@ -1623,6 +1680,8 @@ function forgetting(here, args, rest, range, conversation, failed) {
     // A retry after a handoff.md that would not be written finds the keys listed and no day holding them: their exchanges
     // still go from handoff.md, by the conversation and minute the list keeps. Said "already forgotten" alone, they stayed (R73).
     if (yes && before.length) {
+      // Its rulings too: a forget killed after the list but before the cards went leaves them, and the retry is where they are found.
+      if (R) try { if (R.dropRulings(here, (c) => before.includes(c.key)) === null) failed.push({ path: join(here, R.FILE), code: 'busy', write: true }); } catch (e) { failed.push({ path: join(here, R.FILE), code: e.code || e.message, write: true }); }
       const at = new Set(listed.filter(([k, t, m]) => t && m && before.includes(k)).map(([, t, m]) => `${tag(basename(t))} ${m}`));
       try {
         const w = withLock(here, () => unsay(here, (t) => at.has(`${t.s} ${t.at}`)));
@@ -1633,7 +1692,7 @@ function forgetting(here, args, rest, range, conversation, failed) {
       }
       catch (e) { failed.push({ path: join(here, 'handoff.md'), code: e.code || e.message, write: true }); }
     }
-    const m = forget(here, terms, o).matched, byRange = !terms.length && !named.length && !conversation;
+    const look = forget(here, terms, o), m = look.matched, cards = look.rulings ?? [], byRange = !terms.length && !named.length && !conversation;
     const ds = m.map((e) => e.day).sort(), shown = byRange ? m.slice(0, RANGE_SHOWN) : m;
     if (m.length > LOOK && !byRange) r = { ok: !yes, lines: [`${m.length} entries in ${here} match; narrow it: a look lists ${LOOK} at most${yes ? ', and --yes removes only what a look can list: nothing removed' : ''}`] };
     else if (!m.length) {
@@ -1649,17 +1708,21 @@ function forgetting(here, args, rest, range, conversation, failed) {
       if (yes && terms.length && !named.length && !conversation && !range.since && !range.until && rest.includes('--purge') && isOurs()) {
         try {
           const hit = daysHolding(here, terms);
-          if (hit.length) { dropDays(here, hit); r.lines = [`the journal of ${here} no longer holds it; purged the journal of ${more(hit, 6)} from the snapshots`]; }
+          if (hit.length) { dropDays(here, hit, ['rulings.md', 'rulings-archive.md']); r.lines = [`the journal of ${here} no longer holds it; purged the journal of ${more(hit, 6)} from the snapshots`]; }
         } catch (e) { r = no(`the snapshots could not be purged (${reason(e.stderr ? { message: String(e.stderr).trim() } : e)})`); }
       }
     } else if (!yes) {
+      // The rulings that go with them: those of these exchanges, and the cards in the same scope that hold the words.
+      const rl = (c) => `${c.at ?? ''}  ruling ${c.id}  ${clip(c.answer, 60)} (to: ${clip(c.question, 60)})`;
       r = { ok: true, lines: [...shown.map(line), ...(m.length > shown.length ? [`and ${m.length - shown.length} more`] : []),
+        ...cards.slice(0, LOOK).map(rl), ...(cards.length > LOOK ? [`and ${cards.length - LOOK} more rulings`] : []),
+        ...(cards.length ? [`${cards.length} ruling${cards.length === 1 ? '' : 's'} would go with them`] : []),
         `${m.length} entr${m.length === 1 ? 'y' : 'ies'} in ${here}${byRange ? ` from ${ds[0]} to ${ds.at(-1)}` : ''} would go; run again with --yes to remove them`] };
     }
     else {
       // What this look found and nothing since: --yes removes only what a look lists.
       let got;
-      try { got = forget(here, terms, { ...o, keys: m.map((e) => e.key), apply: true }); }
+      try { got = forget(here, terms, { ...o, keys: m.map((e) => e.key), cards: cards.map((c) => c.id), apply: true }); }
       catch (e) { failed.push({ path: String(e.dest || e.path || here).replace(/\.tmp\d+$/, ''), code: e.code || e.message, write: true }); got = { matched: m, removed: [] }; }
       // Under --yes, what went: a day that kept changing under the write, or
       // one the disk refused, keeps its entries, and listed they read as gone.
@@ -1672,7 +1735,7 @@ function forgetting(here, args, rest, range, conversation, failed) {
       const old = ours ? [...new Set(gone.filter((e) => !e.unsaid && e.day !== local().slice(0, 10)).map((e) => e.day))] : [];
       let purged = null;
       if (ours && got && rest.includes('--purge')) {
-        try { dropDays(here, [...new Set(tried.map((e) => e.day))]); purged = 'purged from the snapshots too'; }
+        try { dropDays(here, [...new Set(tried.map((e) => e.day))], ['rulings.md', 'rulings-archive.md']); purged = 'purged from the snapshots too'; }
         catch (e) { purged = `the snapshots could not be purged (${reason(e.stderr ? { message: String(e.stderr).trim() } : e)}); the old snapshots still hold the text: run the same forget command again with --purge`; }
       }
       r = !got ? no(`${here} is busy (another hook holds it); try again`)

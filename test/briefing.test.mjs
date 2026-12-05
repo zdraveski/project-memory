@@ -819,4 +819,20 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   ok(typeof bo === 'string' && !LINE.test(bo), 'a matching folder that is no store is skipped, and the start goes on');
 }
 
+// 1.9.0 H3b: the rulings block (rank 5): the newest 3 active cards, "Ruled MM-DD: <answer> (to: <question, clipped>)", within 400 characters.
+{
+  const { writeRulings, dropRuling, readRulings } = await import('../src/rulings.mjs');
+  const p = project();
+  ok(!(await start(p)).includes('Ruled '), 'no rulings: no block');
+  const long = 'Should the storage layer keep its current design for the next release or change it now, given the open risks and the cost? ';
+  writeRulings(p.dir, { add: [1, 2, 3, 4, 5].map((i) => ({ key: `rk${i}`, question: long.repeat(3), answer: `decision ${i} ` + 'word '.repeat(30), at: `2026-11-0${i} 10:00`, source: 'user-said', status: 'active' })).concat([{ key: 'rk6', question: 'Short question?', answer: 'B', at: '2026-11-06 10:00', source: 'user-said', status: 'active' }]) });
+  const out = await start(p), ls = out.split('\n').filter((l) => l.startsWith('Ruled '));
+  ok(ls.length === 3 && ls[0] === 'Ruled 11-06: B (to: Short question?)' && ls[1].startsWith('Ruled 11-05: decision 5 ') && ls[2].startsWith('Ruled 11-04: decision 4 '), `the newest 3, newest first (got ${JSON.stringify(ls)})`);
+  ok(ls.every((l) => l.length <= 132) && ls.join('\n').length + 1 <= 400 && ls[1].includes('(to: …'), 'within 400 characters, the question clipped from its start');
+  const id6 = readRulings(p.dir).find((c) => c.key === 'rk6').id;
+  dropRuling(p.dir, id6);
+  ok(!(await start(p)).includes('Ruled 11-06') && (await start(p)).includes('Ruled 11-03'), 'a dropped card is not shown; the next newest takes its place');
+  ok(!(await start(p, 'startup', { dry: true, now: Date.now() })).includes('Ruled '), 'a rebuild of a past start shows none');
+}
+
 console.log(`briefing.test.mjs: ${checks} checks passed`);
