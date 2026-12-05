@@ -1824,6 +1824,14 @@ const A = 'a'.repeat(40), B = 'b'.repeat(40), NOW = Date.UTC(2026, 11, 4, 20, 0)
   writeFileSync(join(me, '.ci'), JSON.stringify({ ...old, checked: Date.now() - 11 * 60000 }) + '\n');
   await handing(repo);
   ok(spawned.length === was + 1 && spawned.at(-1)[1].includes('--ci'), `11 minutes after it, the due check alone starts a child (spawned ${spawned.length - was})`);
+  // A child already running: the Stop spawns nothing, so it must not mark the check as made (the next Stop would find it due still).
+  const dueText = JSON.stringify({ ...old, checked: Date.now() - 11 * 60000 }) + '\n';
+  writeFileSync(join(me, '.ci'), dueText); writeFileSync(join(me, '.tidy-running'), 'another-child');
+  const busy = spawned.length;
+  delete process.env.PROJECT_MEMORY_TIDY;
+  try { await swap('node:child_process', 'spawn', fakeSpawn, () => call(['--stop'], stopIn(repo))); } finally { process.env.PROJECT_MEMORY_TIDY = 'inline'; }
+  ok(spawned.length === busy && readFileSync(join(me, '.ci'), 'utf8') === dueText, 'a Stop that finds a child running leaves .ci as it was, the check still due');
+  rmSync(join(me, '.tidy-running'), { force: true });
   // A store that cannot take `.ci` (here a folder where the file goes): no attempt can be recorded, so no child is started for it at any Stop.
   rmSync(join(me, '.ci')); mkdirSync(join(me, '.ci'));
   const blocked = spawned.length;

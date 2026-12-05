@@ -557,7 +557,7 @@ async function save(input, dry) {
 // `gated` (a Stop's or --tidy's): only a store changed since its stamp, and the stamps written; `handTo`: the store a Stop
 // hands the work to, in a `--tidy` process of its own; `snap`: snapshots too (not for --dir); `say`: where its lines go.
 // `batch` and `gitWait` (test-only, as `--batch <files>` and `--git-timeout <ms>`): a part of a first snapshot, and git's timeout.
-function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap, say, cwd, ci }) {
+function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap, say, cwd, ci, undoCi }) {
   // Then only do the rest when a memory in the store changed. handoff.md changes
   // every turn and is left out; every other file's name, size and mtime is the
   // fingerprint. The pass plus git cost a median 600 ms under load, and on most
@@ -593,9 +593,9 @@ function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap
     const running = join(handTo, '.tidy-running');
     // Created with `wx`, so of two Stops at the same moment one wins; a stale one is removed first. The child gets the marker's
     // id and removes only a marker that holds it: one that ended first left the marker of the child still running.
-    try { if (Math.abs(Date.now() - statSync(running).mtimeMs) < 2 * gitWait + 10_000) return 0; else unlinkSync(running); } catch {}
+    try { if (Math.abs(Date.now() - statSync(running).mtimeMs) < 2 * gitWait + 10_000) { undoCi?.(); return 0; } else unlinkSync(running); } catch {}
     const id = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
-    try { writeFileSync(running, id, { flag: 'wx' }); } catch (e) { if (e.code === 'EEXIST') return 0; }
+    try { writeFileSync(running, id, { flag: 'wx' }); } catch (e) { if (e.code === 'EEXIST') { undoCi?.(); return 0; } }
     try {
       spawn(process.execPath, [fileURLToPath(import.meta.url), '--tidy', handTo, ...(cwd ? ['--cwd', cwd] : []), ...(ci ? ['--ci'] : [])], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, PROJECT_MEMORY_TIDY_ID: id } })
         .on('error', () => {}).unref();
@@ -723,7 +723,10 @@ export async function main(argv, input) {
   // Read once for the Stop: .left, the CI check and the child's due-ness all work from it. A due CI check is recorded as tried (touchCi)
   // before the child is started for it: the child is told (--ci), and a store that cannot take the record starts no child at every Stop.
   const look = mine && cwd ? lookAt(cwd) : null;
+  // The Stop that finds a child already running spawns nothing: tidy() puts `.ci` back (undoCi), the check is still due next time.
+  const prevCi = look ? recordOf(own, '.ci') : null;
   const ci = !!(look && handTo === own && ciDue(own, cwd, now, look) && touchCi(own, now));
+  const undoCi = ci ? () => { if (prevCi) putRecord(own, '.ci', prevCi); else try { unlinkSync(join(own, '.ci')); } catch {} } : null;
   const owes = !!(mine && handTo === own && (mistakesOwed(handTo, now) || ci));
   try {
     // Over 16 KB, the closed old sections of handoff.md go to handoff-archive.md. In the background --tidy child (or the hook itself under PROJECT_MEMORY_TIDY=inline), never in the Stop the user waits for; a failure costs the move only.
@@ -733,7 +736,7 @@ export async function main(argv, input) {
     if (mine && cwd && stop && ['Stop', 'StopFailure'].includes(payload?.hook_event_name)) recordLeft(own, cwd, { now, look });
     // Not a manual PreCompact: the tidy-up child, or the Stop that tidies in its own process (PROJECT_MEMORY_TIDY=inline).
     if (look && !handTo && (tidyAt !== -1 || (stop && ['Stop', 'StopFailure'].includes(payload?.hook_event_name) && process.env.PROJECT_MEMORY_TIDY === 'inline'))) refreshCi(own, cwd, { now, look, force: argv.includes('--ci') });
-    const code = tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap: dirAt === -1, say, cwd, ci });
+    const code = tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap: dirAt === -1, say, cwd, ci, undoCi });
     if (m && tidyAt !== -1 && !dry) await m.buildMistakes(own, now);
     return code;
   }
