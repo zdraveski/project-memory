@@ -1,10 +1,11 @@
 // Self-check for the 1.7.0 lines of the startup briefing (step 10): H3 dead ends, H4 recurring errors, E2's git line and L4's retired-lesson
 // line, and that the briefing stays within BRIEF. The other briefing lines are held by handoff-log.test.mjs. Run: node briefing.test.mjs
 import { mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, readdirSync, statSync, rmSync } from 'node:fs';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync, spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { join, dirname } from 'node:path';
 import assert from 'node:assert';
-import { tempHome, tempDir, storeFor } from './harness.mjs';
+import { tempHome, tempDir, storeFor, tool } from './harness.mjs';
 
 const { home } = tempHome('brief-');
 const { briefing } = await import('../src/briefing.mjs');
@@ -749,6 +750,14 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   ok(existsSync(join(mine, 'old-note.md')) && existsSync(join(mine, 'journal', '2026-11-01.md')) && /old-note/.test(readFileSync(join(mine, 'MEMORY.md'), 'utf8')), 'the notes, the journal and the index came across');
   ok(files(src) === before, 'the old store is unchanged');
   ok(!LINE.test(await briefing({ ...fresh, session_id: 'aaaaaaaa-2' })), 'the line is said once: the next start has a non-empty store');
+  // H12c fix round 1: a startup takes no git snapshot (it can outlast the 30 s hook timeout and leave a half copy): adoptAtStart overrides one.
+  {
+    const { adoptAtStart } = await import('../src/project-id.mjs');
+    const e = git('https://example.com/snap/repo'), srcS = old(projectId(e), 'snap-note'); let called = 0;
+    const got = adoptAtStart(e, storeOf({ cwd: e }), { io: { snapshot: () => { called++; return 'snap'; } } });
+    ok(called === 0 && got.length === 1 && /^Memory copied from /.test(got[0]) && existsSync(join(storeOf({ cwd: e }), 'snap-note.md')), 'adoptAtStart copies without calling a snapshot');
+    rmSync(srcS, { recursive: true, force: true });
+  }
   // Acceptance 8, fixture half: a re-clone of the same remote opens with memory, so no empty start.
   const clone = git('git@example.com:Acme/Widgets.git'), cm = storeOf({ cwd: clone });
   const cOut = await briefing({ cwd: clone, session_id: 'cccccccc-1', source: 'startup' });
@@ -786,10 +795,23 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   // No remote: no id, nothing happens.
   const c = git(null); old('git:000000000000', 'none');
   ok(!LINE.test(await briefing({ cwd: c, session_id: 'gggggggg-1', source: 'startup' })), 'a repository with no remote: no copy');
-  // Two starts at once in one new folder: one copies, the other sees a non-empty store (or copies nothing) and says nothing.
-  const d = git('https://example.com/solo/three'), idd = projectId(d); old(idd, 'three');
-  const both = await Promise.all([briefing({ cwd: d, session_id: 'hhhhhhhh-1', source: 'startup' }), briefing({ cwd: d, session_id: 'hhhhhhhh-2', source: 'startup' })]);
-  ok(both.filter((o) => LINE.test(o)).length === 1 && existsSync(join(storeOf({ cwd: d }), 'solo.md')), 'two starts at once in the same new folder: one copies, the other skips');
+  // Two starts at once in one new folder (H12c fix round 1): two real processes, started together on one fixture store. The copy runs under
+  // the stores' locks, so whichever is second adds nothing: no file overwritten, every source note there once, both exit 0.
+  const d = git('https://example.com/solo/three'), idd = projectId(d), srcD = old(idd, 'three'), target = storeOf({ cwd: d });
+  const bodies = new Map();
+  for (let i = 0; i < 60; i++) { const f = `race-${i}.md`, b = `---\nname: race-${i}\ndescription: "r"\nmetadata:\n  type: project\n---\n\nbody ${i}\n`; writeFileSync(join(srcD, f), b); bodies.set(f, b); }
+  writeFileSync(join(srcD, 'MEMORY.md'), `# Memory Index\n\n${[...bodies.keys()].map((f) => `- [${f}](${f}) — r`).join('\n')}\n`);
+  const child = () => new Promise((done) => {
+    const p = spawn(process.execPath, ['--input-type=module', '-e', 'const { adoptAtStart } = await import(process.argv[1]); process.stdout.write(JSON.stringify(adoptAtStart(process.argv[2], process.argv[3])));', pathToFileURL(tool('src/project-id.mjs')).href, d, target], { env: process.env, windowsHide: true });
+    let out = ''; p.stdout.on('data', (c) => { out += c; }); p.on('exit', (code) => done({ code, out }));
+  });
+  const [p1, p2] = await Promise.all([child(), child()]);
+  ok(p1.code === 0 && p2.code === 0, `both processes exit 0 (got ${p1.code} ${p2.code})`);
+  ok([...bodies].every(([f, b]) => readFileSync(join(target, f), 'utf8') === b), 'every source note is in the target, whole and not overwritten');
+  ok(readdirSync(target).filter((f) => /^race-/.test(f)).length === 60 && !readdirSync(target).some((f) => /\.tmp\d+$/.test(f)), 'each note is there once, with no temp file left');
+  const idx = readFileSync(join(target, 'MEMORY.md'), 'utf8');
+  ok([...bodies.keys()].every((f) => idx.split(`(${f})`).length === 2), 'and each note has one index line');
+  ok([p1, p2].filter((p) => LINE.test(JSON.parse(p.out).join('\n'))).length >= 1, 'at least one of them said it copied');
   // A matching folder that is no store (no MEMORY.md, no journal) is named and skipped: the start never throws.
   const e = git('https://example.com/solo/four'), ide = projectId(e), bad = join(home, '.claude', 'projects', 'C--h12c-solo-bad', 'memory');
   mkdirSync(bad, { recursive: true }); writeFileSync(join(bad, '.project-id'), `${ide}\nC:\\bad\n`);

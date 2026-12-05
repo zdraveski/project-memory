@@ -218,4 +218,14 @@ eq(projectId(repo('c:/srv/repos/proj/')), LOCAL, 'the same path with slashes and
   eq(okRes, 'written', 'control: the same call on a store without one writes');
 }
 
+// --- remoteOf (H12c): the normalized remote for a briefing line; one still holding an `@` falls back to the id ---
+{
+  const { remoteOf } = await import('../src/project-id.mjs');
+  eq(remoteOf(repo('https://user:tok@github.com/A/B.git')), 'github.com/a/b', 'the remote, with the credentials and .git gone');
+  const raw = repo('https://user:pa/ss@github.com/a/b');
+  eq(remoteOf(raw), projectId(raw), 'a remote still holding an @ after normalizing (a raw / in a password) gives the id, so no part of a credential is printed');
+  ok(!String(remoteOf(raw)).includes('pa') || ID.test(remoteOf(raw)), 'and it is an id, not text from the url');
+  eq(remoteOf(repo(null)), null, 'no remote, no text');
+}
+
 console.log(`project-id: ${checks} checks passed`);

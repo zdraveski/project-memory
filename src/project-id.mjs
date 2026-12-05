@@ -85,7 +85,11 @@ export function projectId(cwd, { io = {}, want = 'id' } = {}) {
 }
 
 // The normalized origin the id was hashed from (credentials already out of it): what a briefing line shows. null: as projectId.
-export const remoteOf = (cwd, opts = {}) => projectId(cwd, { ...opts, want: 'remote' });
+export const remoteOf = (cwd, opts = {}) => {
+  const r = projectId(cwd, { ...opts, want: 'remote' });
+  // An `@` left after normalizing (a raw `/` in a password) means part of a credential is in the text: the id, never the url.
+  return typeof r === 'string' && r.includes('@') ? projectId(cwd, opts) : r;
+};
 
 // A store's marker: the id on the first line, the repo root it was read from on the second. null: none, or not one.
 export function readMarker(store, { io = {} } = {}) {
@@ -263,8 +267,9 @@ export function adoptAtStart(cwd, store, { io = {} } = {}) {
     if (!from.length) return [];
     const remote = remoteOf(cwd, { io }) ?? id;
     if (from.length > 1) return [`This folder's memory store is empty, and ${from.length} other stores belong to the same repository (${remote}): ${from.join(', ')}. Nothing was copied; to copy one: memory adopt <folder> --yes`];
-    const r = adopt(from[0], store, { io });
-    // Another start copied first (it holds the lock; ours found the notes there already): nothing to say.
+    // No git snapshot at a startup (H12c fix round 1, spec: none): one can outlast the 30 s hook timeout and leave a half copy.
+    const r = adopt(from[0], store, { io: { ...io, snapshot: null } });
+    // busy: another start holds a lock past its wait, and copied nothing here; the line says so and names the command.
     if (r.busy) return [`Memory was not copied from ${from[0]} (same repository: ${remote}): the store is busy. To copy it: memory adopt ${from[0]} --yes`];
     if (r.why) return [`Memory was not copied from ${from[0]} (same repository: ${remote}): ${r.why}`];
     return r.copied.length ? [`Memory copied from ${from[0]} (same repository: ${remote}). The old store is unchanged.`] : [];
