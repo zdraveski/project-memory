@@ -1,6 +1,6 @@
 // Self-check for recall.mjs: the word splitter and the tests on a journal entry. Run: node recall.test.mjs
 import assert from 'node:assert';
-import { tame, words, has, count, termRe, changedFile, isHelper, inConversation, changers, whoChanged } from '../src/recall.mjs';
+import { tame, about, whole, cleanPath, words, has, count, termRe, changedFile, isHelper, inConversation, changers, whoChanged } from '../src/recall.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -106,6 +106,11 @@ for (const [q, text] of [['statement', 'fixed the status page'], ['statement', '
 for (const [q, text] of [['statement', 'two statements'], ['statement', 'it stated so'], ['formation', 'the formation'], ['formation', 'a form'], ['document', 'the documents'], ['operations', 'an operation'], ['migration', 'we migrate it'], ['replacement', 'replace it']]) {
   ok(hits(text, q)[0][0], `${q} finds "${text}"`);
 }
+// 1.8.8 (F25): a file path is printed through tame, like the request and the title
+const evil = cleanPath(whole('src/a\u001b]0;owned\u0007\u202eb.js', '/home/u/p'));
+const line = about({ s: 'abcd1234', lines: [{ kind: 'asked', rest: 'do it' }, { kind: 'file', rest: evil }] }, '/home/u/p');
+ok(!/[\u001b\u0007\u202e]/.test(line) && line.includes('src/a'), `about prints a path without ESC, BEL or bidi: ${JSON.stringify(line)}`);
+ok(about({ s: 'abcd1234', lines: [{ kind: 'file', rest: 'src/cart.js' }] }) === '[abcd1234]; files it changed: src/cart.js', 'a normal path prints as before');
 // 1.8.6 (B32): a contraction is its words, not a word and a fragment
 for (const q of ["isn't", 'isn’t', "didn't", "doesn't", "we've", "you're", "they'll", 'we’ve', 'you’re', 'they’ll']) {
   ok(words(`the webhook ${q} firing`).join(' ') === 'webhook fir', `${q} adds no search word`);

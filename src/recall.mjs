@@ -114,6 +114,8 @@ export const changedFile = (e, path) => {
 };
 // A request is the user's text, and clip keeps ESC, BEL and the bidi overrides: each prints as U+FFFD (tab and newline stay).
 export const tame = (t) => t.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '\uFFFD');
+// A path as a session line holds it: tame, and a tab or a line break is U+FFFD too, so one path is one line (it is the key, kept whole).
+const pathKey = (f) => tame(cleanPath(f)).replace(/[\t\n\u2028\u2029]/g, '\uFFFD');
 export const isHelper = (e) => e.key.startsWith('subagent-');
 // The session id is the end of `t`; an entry with no `t` has only its 8-character tag. With neither, it is in no conversation.
 export const inConversation = (e, tag) => {
@@ -164,7 +166,7 @@ export function doing(lines) {
 // One line about a live session, for the briefing and `status`: its title, request and newest files.
 export const about = ({ s, lines }, cwd = '') => {
   const { ask, title, files } = doing(lines);
-  return `[${s}]${title ? ` "${title}"` : ''}${ask ? `, on: "${ask}"` : ''}${files.length ? `; files it changed: ${files.slice(0, 3).map((f) => near(f, cwd)).join(', ')}` : ''}`;
+  return `[${s}]${title ? ` "${title}"` : ''}${ask ? `, on: "${ask}"` : ''}${files.length ? `; files it changed: ${files.slice(0, 3).map((f) => tame(near(f, cwd))).join(', ')}` : ''}`;
 };
 // At a change: another live session changed `key` within ACTIVE, and this one (`mine`, its lines) was not warned of it since.
 // { say, saw }: the warning ('' for none) and the tags to write `saw` lines for. Never blocks: it comes with the change's result.
@@ -185,7 +187,7 @@ export function newOthers(store, me, mine, cwd = '', now = Date.now()) {
   for (const o of others(store, me, now)) {
     if (mine.some((l) => l.kind === 'saw' && l.rest === o.s && l.at >= o.since)) continue;
     const { ask, title, files } = doing(o.lines), both = files.filter((f) => own.has(f));
-    out.push(`project-memory: another session [${o.s}]${title ? ` ("${title}")` : ''} is working in this project since ${hhmm(o.since)}${ask ? ` on: "${ask}"` : ''}.${files.length ? ` Files it changed: ${files.slice(0, 3).map((f) => near(f, cwd)).join(', ')}` : ''}${both.length ? `. This session changed ${both.slice(0, 3).map((f) => near(f, cwd)).join(', ')} too.` : ''}`);
+    out.push(`project-memory: another session [${o.s}]${title ? ` ("${title}")` : ''} is working in this project since ${hhmm(o.since)}${ask ? ` on: "${ask}"` : ''}.${files.length ? ` Files it changed: ${files.slice(0, 3).map((f) => tame(near(f, cwd))).join(', ')}` : ''}${both.length ? `. This session changed ${both.slice(0, 3).map((f) => tame(near(f, cwd))).join(', ')} too.` : ''}`);
     saw.push(o.s);
   }
   return { say: out.length ? fit(out.join('\n')) : '', saw };
@@ -274,7 +276,7 @@ export async function onChange(input, { deadline = performance.now() + DEADLINE,
   // One try each, as the git-rule hook: the hook has 5 s, and a list that will not read is private (privacy.mjs).
   const { why, store } = gate(input, s, 1);
   if (why) return none;
-  const cwd = typeof input.cwd === 'string' ? input.cwd.replaceAll('\\', '/') : '', file = whole(given, cwd), key = cleanPath(file), root = cleanPath(projectsRoot());
+  const cwd = typeof input.cwd === 'string' ? input.cwd.replaceAll('\\', '/') : '', file = whole(given, cwd), key = pathKey(file), root = cleanPath(projectsRoot());
   // The plugin's own data: the stores, handoff.md, the projects root.
   if (key === root || key.startsWith(`${root}/`)) return none;
   const by = typeof input.agent_id === 'string' ? input.agent_id.replace(/[^\w-]/g, '').slice(0, 64) : '';
