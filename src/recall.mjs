@@ -87,7 +87,9 @@ export const starts = (t, w = t) => {
   if (ure) o.push('ures?');
   if (f === 'ies' || f === 'ied') o.push('y');   // queries: query
   if (!d && !(f === 'ed' && r.endsWith('e'))) o.push(['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
-  return new RegExp(`${B}(?:${w}|${r}(?:${o.join('|')}))(?!${NC}[\\p{L}\\p{N}])`, 'gu');
+  // A word that only looks inflected (embed, alias, speed, bias) also has its own forms: embeds, embedding, embedded.
+  const own = f === 's' || f === 'es' || f === 'ed' ? `${w}(?:e?(?:s|es|d|ed|ing|ings)|${w.at(-1)}ed|${w.at(-1)}ing)?` : w;
+  return new RegExp(`${B}(?:${own}|${r}(?:${o.join('|')}))(?!${NC}[\\p{L}\\p{N}])`, 'gu');
 };
 // A term is matched as word forms when it was cut, is a 3-letter English word, or ends in a consonant and y (library: libraries).
 export const forms = (t, cut) => (cut || /^[a-z]{3}$/.test(t) || /^[a-z]*[^aeiou]y$/.test(t)) && plain(t);

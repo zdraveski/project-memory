@@ -94,6 +94,11 @@ for (const [q, text] of [['texture', 'the textbook'], ['textures', 'a textual no
   ok(!hits(text, q)[0][0], `${q} does not find "${text}"`);
 }
 ok(hits('a texture', 'texture')[0][0] && hits('two textures', 'texture')[0][0] && hits('the failure', 'failures')[0][0] && hits('two failures', 'failure')[0][0], 'the word and its ure/ures forms still match');
+// 1.8.8 (F14): a typed word that only looks inflected (embed, alias, speed, bias, atlas) finds its own plural, -ing and -ed forms
+for (const [q, text] of [['embed', 'embedding the font'], ['embed', 'two embeds'], ['embed', 'embedded it'], ['alias', 'the aliases file'], ['alias', 'aliased it'], ['speed', 'speeds it up'], ['speed', 'speeding'], ['bias', 'a biased sample'], ['bias', 'two biases'], ['atlas', 'the atlases'], ['embed', 'an embed'], ['speed', 'the speed']]) {
+  ok(hits(text, q)[0][0], `${q} finds "${text}"`);
+}
+ok(!hits('a embargo', 'embed')[0][0] && !hits('the specs', 'speed')[0][0] && !hits('a biathlon', 'bias')[0][0], 'and still no prefix match');
 // 1.8.6 (B32): a contraction is its words, not a word and a fragment
 for (const q of ["isn't", 'isn’t', "didn't", "doesn't", "we've", "you're", "they'll", 'we’ve', 'you’re', 'they’ll']) {
   ok(words(`the webhook ${q} firing`).join(' ') === 'webhook fir', `${q} adds no search word`);
