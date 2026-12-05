@@ -195,6 +195,15 @@ ok(/^ok +the plugin runs the last deploy, bbb \(v9\.9\.9\), from/m.test((await c
   ok((await n08('status')).length === 0 && (await n08('doctor')).length === 0, 'N08: an id a recorded error has is quiet');
   rmSync(mfile); rmSync(note);
 }
+// 1.8.8: doctor --shared has no stale check (the shared store's notes name no project's paths), so it never says "stale check skipped: another project's store" for it.
+{
+  mkdirSync(shared, { recursive: true });
+  const note = join(shared, 's00-probe.md');
+  writeFileSync(note, '---\nname: s00-probe\ndescription: "Never force push"\nmetadata:\n  type: feedback\napplies_to: [src/a.js]\n---\n\nbody\n');
+  const r = await cli('doctor', '--shared');
+  ok(!/S00/.test(r.stdout), `doctor --shared: no S00 line for the shared store (got ${r.stdout.split("\n").filter((l) => /S00/.test(l))})`);
+  rmSync(note);
+}
 // The hooks' times, from .timing (timing.mjs): one note per hook that ran, never a problem.
 {
   const tfile = join(root, '.timing'), put = (...ls) => writeFileSync(tfile, ls.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('\n') + '\n');

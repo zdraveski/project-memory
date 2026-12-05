@@ -886,7 +886,7 @@ export function doctor(site = sessionStore()) {
     else if (existsSync(file)) say('note', `mistakes: ${file} is damaged (not JSON, or not version 1); the next daily build replaces it`);
     else say(true, 'mistakes: none built yet (the first build runs after a reply, once a day)'); }
   // The notes' structure and stale notes, as status shows them: a PROBLEM line is the only one that changes the exit.
-  for (const l of notesHealth(site, repoOf(site), { shared: names(memories(sharedStore())), errorIds: errorIdsOf(site) })) { lines.push(l); if (l.startsWith('PROBLEM')) bad++; }
+  for (const l of notesHealth(site, isShared(site) ? undefined : repoOf(site), { shared: names(memories(sharedStore())), errorIds: errorIdsOf(site) })) { lines.push(l); if (l.startsWith('PROBLEM')) bad++; }
   const stale = allStores().map((d) => join(d, '.lock')).filter((l) => { try { return staleLock(l); } catch { return false; } });
   if (stale.length) say(true, `locks a killed hook left, taken over at the next write: ${stale.join(', ')}`);
   // No git is a setup the README allows: everything works but the history.
