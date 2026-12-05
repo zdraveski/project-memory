@@ -92,18 +92,35 @@ ok(keep({}, { quiet: () => true }) === '', 'a quiet (incognito or memory-off) co
 assert.throws(() => keep({}, { quiet: () => { throw new Error('list unreadable'); } }), /list unreadable/); checks++;   // the hook turns a throw into nothing printed
 ok(keep({ transcript_path: join(dir, 'nothing.jsonl') }) === '', 'no transcript, nothing');
 
-// 4. A helper's compaction lists only the helper's records and writes no handoff.
-write(user('the parent ask'), asst('parent', 40_000, 'tool_use', [sh('p1', 'parent-command')]), back('p1', 'ok'),
-  user('helper ask: review the diff', { isSidechain: true, agentId: 'h1' }),
-  asst('h', 50_000, 'tool_use', [sh('h1c', 'helper-command')], { isSidechain: true, agentId: 'h1' }), back('h1c', 'ok', {}));
+// 4. A helper's compaction: its own transcript (subagents/agent-<id>.jsonl, records with isSidechain and the agentId) gives the helper's
+// keep list and writes no handoff. A sidechain record with no matching agentId is not the helper's.
+const sub = join(dir, 'subagents');
+mkdirSync(sub, { recursive: true });
+const helperFile = join(sub, 'agent-h1.jsonl');
+const side = (id) => ({ isSidechain: true, agentId: id });
+const writeHelper = (...lines) => writeFileSync(helperFile, lines.join('\n') + '\n');
+write(user('the parent ask'), asst('parent', 40_000, 'tool_use', [sh('p1', 'parent-command')]), back('p1', 'ok'), asst('x', 41_000, 'end_turn'));
+writeHelper(user('helper ask: review the diff', side('h1')),
+  asst('h', 50_000, 'tool_use', [sh('h1c', 'helper-command')], side('h1')), rec('user', [{ type: 'tool_result', tool_use_id: 'h1c', content: 'ok' }], side('h1')));
 {
-  const k = keep({ agent_id: 'h1' });
-  ok(/ASK: helper ask: review the diff/.test(k) && /helper-command/.test(k) && !/parent/.test(k), `a helper's compaction lists only the helper's records (got ${k})`);
+  const k = keep({ agent_id: 'h1', transcript_path: helperFile });
+  ok(/ASK: helper ask: review the diff/.test(k) && /helper-command/.test(k) && !/parent/.test(k), `a helper's compaction lists the helper's records (got ${k})`);
   const k2 = keep();
   ok(/ASK: the parent ask/.test(k2) && !/helper/.test(k2), "the conversation's own keep list has none of the helper's");
   let wrote = 0;
-  const r = beforeCompact({ cwd, transcript_path: transcript, trigger: 'auto', session_id: 's1', agent_id: 'h1' }, { io: { handoff: () => { wrote++; return true; } } });
+  const r = beforeCompact({ cwd, transcript_path: helperFile, trigger: 'auto', session_id: 's1', agent_id: 'h1' }, { io: { handoff: () => { wrote++; return true; } } });
   ok(!r.wrote && wrote === 0, `a helper's compaction writes no handoff (got ${r.why})`);
+  // Another helper's records, or sidechain records naming no agent: nothing of the file is this helper's, so the lead only.
+  const other = keep({ agent_id: 'h2', transcript_path: helperFile });
+  ok(other === LEAD_TEXT, `a file with no record of this helper gives the lead only (got ${other})`);
+  writeHelper(user('anonymous sidechain ask', { isSidechain: true }), asst('h', 50_000, 'tool_use', [sh('hc', 'anon-command')], { isSidechain: true }));
+  ok(keep({ agent_id: 'h1', transcript_path: helperFile }) === LEAD_TEXT, 'a sidechain record with no agentId is not the helper\'s');
+  // A helper's tail past 512 KB starts mid-turn, the turn's start is unknown: fails closed (no commands, none of its words).
+  writeHelper(user('helper big ask', side('h1')), asst('h', 50_000, 'tool_use', [sh('b1', 'helper-secret-command')], side('h1')),
+    rec('user', [{ type: 'tool_result', tool_use_id: 'b1', content: 'x'.repeat(700_000) }], side('h1')),
+    asst('h', 51_000, 'tool_use', [sh('b2', 'helper-late-command')], side('h1')), rec('user', [{ type: 'tool_result', tool_use_id: 'b2', content: 'ok' }], side('h1')));
+  const big = keep({ agent_id: 'h1', transcript_path: helperFile });
+  ok(!/helper-secret-command|helper-late-command/.test(big), `a helper tail over 512 KB fails closed (got ${big})`);
 }
 
 // 5. A secret in a command line is redacted by fit.

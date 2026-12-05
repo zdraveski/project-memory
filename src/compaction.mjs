@@ -27,8 +27,9 @@ const LIST_MAX = 20;      // running tasks and edited files a note names: the ne
 // file after it read on to the end, 2.7 s over a 512 KB tail on every Stop.
 const LAUNCH = /(?:running in background with ID|agentId): ?(\w+)(?:(?!agentId:|running in background with ID)[\s\S]){0,1000}?(?:Output is being written to|output_file): ?([^\n]+?\.output)/g;
 const DONE = /<task-id>(\w+)<\/task-id>/g;
-// A helper's record, as its transcript holds it: a subagent's (isSidechain), and the agent's own when the record names one.
-const mine = (r, agent) => r.isSidechain === true && (!r.agentId || r.agentId === agent);
+// A helper's record, as its own transcript (subagents/agent-<id>.jsonl) holds it: a subagent's (isSidechain) that names this agent. A sidechain
+// record with no agentId, or another's, is not this helper's.
+const mine = (r, agent) => r.isSidechain === true && r.agentId === agent;
 
 /** What the transcript says right now: context size, whether a turn is open,
  *  and what that turn has in flight. Reads a growing tail until it holds the
@@ -223,9 +224,13 @@ const hidden = (s) => PRIVATE.test(s) || PRIVATE_SESSION.test(s);
 const real = {
   // The transcript's tail as text. A tail that is not the whole file comes with the turn it starts in (turnBefore), so its records are
   // private as the whole file reads them; unknown, the whole tail is private.
-  read: (p) => {
+  read: (p, agent) => {
     const { text: t, whole } = readTail(p, READ);
     if (whole) return t;
+    // A helper's own file: turnBefore reads the conversation's turns (it skips every sidechain record), so the turn a tail cuts is unknown
+    // here, and the helper's tail is private whole (fail closed), the hush record carrying the helper's marks to pass the filter.
+    if (agent) return `${JSON.stringify({ ...JSON.parse(HUSH), isSidechain: true, agentId: agent })}
+${t}`;
     const before = turnBefore(p, READ, LOOK_BACK);
     return before === null ? `${HUSH}\n${t}` : before ? `${before}\n${t}` : t;
   },
@@ -254,8 +259,10 @@ export function keepList(payload, { io = {}, now = Date.now() } = {}) {
   if (x.quiet(payload)) return '';
   const agent = payload.agent_id ? String(payload.agent_id) : null;
   const s = state(path, { agent });
-  const tail = x.read(path);
+  const tail = x.read(path, agent);
   const recs = [...records(tail, { sidechain: !!agent, types: TYPES })].filter((r) => !agent || mine(r, agent));
+  // A helper's file with no record of this helper (another's, or none naming an agent): the lead only.
+  if (agent && !recs.length && !s.ask) return fit(LEAD);
   // Exchanges forget took out, as open-work.mjs reads them: by conversation and minute; a list that will not read could name any.
   const me = tag(payload.session_id || basename(path, '.jsonl'));
   const { listed, shut } = forgottenIn(storeOf(payload));
