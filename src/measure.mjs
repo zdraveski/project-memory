@@ -3,7 +3,10 @@
 // real io, prints format() and appends historyLine() to <store>/.measure-history. It reads and writes nothing itself, and never runs in a hook.
 // The history line holds numbers, the plugin version and fixed field names: no prompt, path, command or file name ever enters it.
 import { GATE_A, strip } from './correction.mjs';
-import { unquote } from './transcript.mjs';
+import { unquote, text, prompt, privacyStates } from './transcript.mjs';
+import { todosOf } from './todos.mjs';
+import { words, cleanPath, isHelper } from './recall.mjs';
+import { assertBlind } from './replay.mjs';
 import { stats, HOOKS, MAX } from './timing.mjs';
 
 // HOOKS (timing.mjs): a field name in the history line is one of these, never a word from a file.
@@ -47,15 +50,81 @@ export function windowStart(now, days) {
   return start.getTime();
 }
 
+// ---- M2: what a compaction summary kept of what came before it ----
+// Seeds, taken from the records before the summary (a private turn's are never taken): the active ask (the last typed prompt of 6 or more
+// words), the last 5 distinct command lines, the open tasks (todos.mjs). Decisions wait for the ruling detector (H3).
+const ASK_WORDS = 6, ASK_KEEP = 0.8, COMMANDS = 5;
+const ranOf = (r) => (r?.type === 'assistant' && r.isSidechain !== true && Array.isArray(r.message?.content)
+  ? r.message.content.flatMap((b) => (b?.type === 'tool_use' && /^(Bash|PowerShell)$/.test(b.name) && typeof b.input?.command === 'string' && b.input.command.trim() ? [b.input.command.trim()] : [])) : []);
+// The user's own typed words of a record, or '': not a tool result, a helper's, a harness record, a summary or a slash command.
+const typedOfRecord = (r) => {
+  if (r?.type !== 'user' || r.isSidechain === true || r.isMeta || r.isCompactSummary) return '';
+  const p = prompt(r, text(r));
+  return p && !p.startsWith('/') && !p.startsWith('[') ? p : '';
+};
+// 80% of the ask's content words appear in the summary, in order (greedy, each word after the one before).
+const askKept = (ask, summary) => {
+  const want = [...words(ask)], have = [...words(summary, true)];
+  if (!want.length) return false;
+  let at = 0, got = 0;
+  for (const w of want) { const i = have.indexOf(w, at); if (i !== -1) { got++; at = i + 1; } }
+  return got / want.length >= ASK_KEEP;
+};
+function compactions(recs) {
+  const quiet = privacyStates(recs), out = [];
+  let ask = '', ran = [];
+  for (let k = 0; k < recs.length; k++) {
+    const r = recs[k];
+    if (r?.type === 'user' && r.isCompactSummary === true && r.isSidechain !== true) {
+      const distinct = [];
+      for (const c of [...ran].reverse()) if (!distinct.includes(c) && distinct.length < COMMANDS) distinct.push(c);
+      out.push({ summary: text(r), ask, commands: distinct, tasks: todosOf(recs.slice(0, k)).filter((t) => t.status !== 'completed').map((t) => t.subject) });
+      continue;
+    }
+    if (quiet[k]) continue;
+    const t = typedOfRecord(r);
+    if (t && t.split(/\s+/).length >= ASK_WORDS) ask = t;
+    ran.push(...ranOf(r));
+  }
+  return out;
+}
+// The first record's time and the first typed prompt of a session: M4's start.
+const startOf = (recs) => {
+  const quiet = privacyStates(recs), ms = Date.parse(recs.find((r) => typeof r?.timestamp === 'string')?.timestamp ?? '');
+  if (!Number.isFinite(ms)) return null;
+  for (let k = 0; k < recs.length; k++) { if (quiet[k]) continue; const t = typedOfRecord(recs[k]); if (t) return { ms, prompt: t }; }
+  return null;
+};
+// M4: the first typed prompt names a file, an exchange key or 2 or more content terms that the briefing showed (G33).
+const FILE = /[\w@.\\/-]*\w\.[A-Za-z][A-Za-z0-9]{0,7}(?!\w)/g;
+const coveredBy = (prompt, shown, keys) => {
+  const low = shown.toLowerCase();
+  if ((prompt.match(FILE) ?? []).some((f) => low.includes(f.toLowerCase()))) return true;
+  if (prompt.split(/[^\w-]+/).some((t) => keys.has(t) && shown.includes(t))) return true;
+  const seen = new Set(words(shown, true));
+  return words(prompt).filter((w) => seen.has(w)).length >= 2;
+};
+const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+// ---- Item 2: the Q5 bar (spec, open question 5) ----
+// "turn on" at precision >= 0.6, +0.1 over the dumb baseline and <= 1 hint per 5 typed prompts; "remove" under 0.3 over >= 50 shown; else "keep off".
+const r3 = (v) => Math.round(v * 1000) / 1000;
+export function verdictOf({ precision, baseline, perFive, shown }) {
+  if (r3(precision) >= 0.6 && r3(precision - baseline) >= 0.1 && perFive <= 1) return 'turn on';
+  if (r3(precision) < 0.3 && shown >= 50) return 'remove';
+  return 'keep off';
+}
+
 // io: journal(store) → { entries, oldest (the oldest day read, YYYY-MM-DD), cut (true when the byte cap ended the read) } | null, transcripts(store) → [{ name, lines }], timing() → every [{ t, h, ms }] line (the window is cut here), timingBytes() → the .timing file's size (0 or absent: unknown), ledger(store) → records | null.
 export function measure(stores, { days, now, io }) {
   const numbers = {}, notChecked = [];
   // One window for M1 and M6 (windowStart).
   const start = windowStart(now, days), from = ymd(start), to = ymd(now);
   let oldest = '', unreadable = 0, records = 0, files = 0, ledgers = 0;
-  const named = [], prompts = [];
+  const named = [], prompts = [], m2 = { n: 0, ask: [0, 0], cmd: [0, 0], task: [0, 0] }, begun = [], pools = [];
   for (const store of stores) {
     const j = io.journal(store), es = j?.entries ?? null;
+    pools.push({ store, es: es ?? [] });
     if (j === null) notChecked.push({ number: 'M1 re-explain rate', why: 'a journal could not be read' });
     // Across the stores the cap cut, the one that reaches back least. A store not cut read its whole window, however young its journal.
     if (j?.cut === true && typeof j.oldest === 'string' && j.oldest > oldest) oldest = j.oldest;
@@ -68,12 +137,23 @@ export function measure(stores, { days, now, io }) {
     for (const t of io.transcripts(store) ?? []) {
       let bad = 0;
       files++;
+      const recs = [];
       for (const line of t.lines) {
         if (!line.trim()) continue;
         records++;
-        try { JSON.parse(line); } catch { bad++; }
+        try { recs.push(JSON.parse(line)); } catch { bad++; }
       }
       unreadable += bad;
+      // M2 and M4 read what parsed; a value that is no object is skipped by both.
+      const objs = recs.filter((r) => r !== null && typeof r === 'object');
+      for (const c of compactions(objs)) {
+        m2.n++;
+        if (c.ask) { m2.ask[0]++; if (askKept(c.ask, c.summary)) m2.ask[1]++; }
+        for (const x of c.commands) { m2.cmd[0]++; if (c.summary.includes(x)) m2.cmd[1]++; }
+        for (const x of c.tasks) { m2.task[0]++; if (c.summary.toLowerCase().includes(x.toLowerCase())) m2.task[1]++; }
+      }
+      const b = startOf(objs);
+      if (b && b.ms >= start && b.ms <= now) begun.push({ store, ...b });
       if (bad) named.push(`${bad} unreadable record${bad === 1 ? '' : 's'} in ${t.name}`);
     }
     if (io.ledger(store)) ledgers++;
@@ -111,22 +191,81 @@ export function measure(stores, { days, now, io }) {
   // so a file whose dropped half held much longer lines than the kept one may sit under 0.4 * MAX after a rotation and get no note.
   else if ((Number(io.timingBytes?.()) || 0) >= 0.4 * MAX && ymd(first) > from) notChecked.push({ number: 'M6 hook latency', why: `the .timing file starts ${ymd(first)}, after the window start ${from}` });
 
-  // What this version does not compute: said, never skipped silently.
+  // M2: what each compaction summary kept of the seeds before it.
+  const pct = (k, [n, kept]) => { if (n) numbers[k] = round(kept / n * 100, 1); };
   if (!files) {
     notChecked.push({ number: 'M2 compaction survival', why: 'no transcripts kept' }, { number: 'M4 briefing coverage', why: 'no transcripts kept' });
+  } else if (!m2.n) {
+    notChecked.push({ number: 'M2 compaction survival', why: 'no compaction in the transcripts kept' });
   } else {
-    notChecked.push({ number: 'M2 compaction survival', why: 'not computed in this version' }, { number: 'M4 briefing coverage', why: 'not computed in this version' });
+    numbers.m2Compactions = m2.n;
+    [['Ask', m2.ask], ['Command', m2.cmd], ['Task', m2.task]].forEach(([k, v]) => { numbers[`m2${k}Seeds`] = v[0]; numbers[`m2${k}Kept`] = v[1]; pct(`m2${k}Pct`, v); });
+    notChecked.push({ number: 'M2 decision survival', why: 'ruling detector arrives with H3' });
+  }
+
+  // M3 replay: the look-up run blind over each exchange of the window that has a case (an earlier exchange that changed one of the same
+  // files), the first 3 it shows scored, beside the newest 3 earlier exchanges. A look-up that shows an exchange not strictly earlier throws.
+  const replay = { cases: 0, hit: 0, rr: 0, bHit: 0, bRr: 0 };
+  if (typeof io.lookup === 'function') {
+    const ok = (e) => e && typeof e.at === 'string' && typeof e.key === 'string' && !isHelper(e) && e.asked !== '[private]' && e.answered !== '[private]' && Array.isArray(e.changed);
+    for (const { store, es } of pools) {
+      const pool = es.filter(ok).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+      for (const e of pool) {
+        const day = e.at.slice(0, 10);
+        if (day < from || day > to) continue;
+        const before = pool.filter((x) => x.at < e.at), mine = new Set(e.changed.map(cleanPath));
+        const want = new Set(before.filter((x) => x.changed.some((c) => mine.has(cleanPath(c)))).map((x) => x.key));
+        if (!want.size) continue;
+        const shown = io.lookup(store, e) ?? [];
+        assertBlind(shown.map((x) => ({ name: x.key, created: x.at })), e);
+        const rank = (list) => { const i = list.slice(0, 3).findIndex((x) => want.has(x.key)); return i === -1 ? 0 : 1 / (i + 1); };
+        const base = before.slice().reverse().slice(0, 3), r = rank(shown), br = rank(base);
+        replay.cases++; replay.rr += r; replay.bRr += br; if (r) replay.hit++; if (br) replay.bHit++;
+      }
+    }
+  }
+  if (replay.cases) {
+    numbers.m3ReplayCases = replay.cases;
+    numbers.m3ReplayHitAt3 = round(replay.hit / replay.cases, 2); numbers.m3ReplayMrr = round(replay.rr / replay.cases, 2);
+    numbers.m3BaselineHitAt3 = round(replay.bHit / replay.cases, 2); numbers.m3BaselineMrr = round(replay.bRr / replay.cases, 2);
+  } else notChecked.push({ number: 'M3 hint precision, replay', why: typeof io.lookup === 'function' ? 'no case in the window' : 'no look-up in this run' });
+
+  // M4 and M5: the briefing as of each session start in the window (io.briefing), against the first typed prompt; its size per start.
+  const keys = (store) => new Set((pools.find((p) => p.store === store)?.es ?? []).map((e) => e?.key).filter((k) => typeof k === 'string'));
+  const sizes = []; let cov = 0;
+  if (typeof io.briefing === 'function') {
+    for (const b of begun) {
+      const shown = io.briefing(b.store, b.ms);
+      if (typeof shown !== 'string') continue;
+      sizes.push(shown.length);
+      if (coveredBy(b.prompt, shown, keys(b.store))) cov++;
+    }
+  }
+  if (sizes.length) {
+    numbers.m4Starts = sizes.length; numbers.m4Covered = cov; numbers.m4CoveredPct = round(cov / sizes.length * 100, 1);
+    numbers.m5StartupMedian = median(sizes); numbers.m5StartupMax = Math.max(...sizes);
+    numbers.m5TokensPerMonth = Math.round(sizes.reduce((a, b) => a + b, 0) / 4 * 30 / days);
+  } else {
+    if (files) notChecked.push({ number: 'M4 briefing coverage', why: typeof io.briefing === 'function' ? 'no session start with a typed prompt in the window' : 'no briefing rebuild in this run' });
+    notChecked.push({ number: 'M5 startup size and tokens a month', why: typeof io.briefing === 'function' ? 'no session start with a typed prompt in the window' : 'no briefing rebuild in this run' });
   }
   if (unreadable) notChecked.push({ number: 'transcripts', why: named.join('; ') });
   notChecked.push(ledgers ? { number: 'M3 hint precision, live', why: 'not computed in this version' } : { number: 'M3 hint precision, live', why: NO_LEDGER },
-    { number: 'M3 hint precision, replay', why: 'not computed in this version' },
-    ledgers ? { number: 'M5 characters injected per prompt', why: 'not computed in this version' } : { number: 'M5 characters injected per prompt', why: NO_LEDGER },
-    { number: 'M5 startup size and tokens a month', why: 'not computed in this version' });
-  return { numbers, notChecked };
+    ledgers ? { number: 'M5 characters injected per prompt', why: 'not computed in this version' } : { number: 'M5 characters injected per prompt', why: NO_LEDGER });
+
+  // Item 2: one verdict per built-but-off feature, by the Q5 bar. io.features() → [{ name, precision, baseline, perFive, shown }].
+  const verdicts = [];
+  if (typeof io.features === 'function') {
+    for (const f of io.features() ?? []) {
+      if (f && typeof f.name === 'string' && [f.precision, f.baseline, f.perFive, f.shown].every((v) => typeof v === 'number' && Number.isFinite(v))) verdicts.push({ feature: f.name, verdict: verdictOf(f) });
+      else if (f && typeof f.name === 'string') notChecked.push({ number: `item 2 verdict: ${f.name}`, why: NO_LEDGER });
+    }
+  } else notChecked.push({ number: 'item 2 verdicts', why: 'no per-feature numbers in this run' });
+  return { numbers, notChecked, verdicts };
 }
 
 // The table, one line per number, with the baseline beside it when one is recorded, then one `not checked` line per number left out.
-export function format({ numbers: n, notChecked }, { days, baseline }) {
+export function format({ numbers: n, notChecked, verdicts }, { days, baseline }) {
   const b = baseline ?? {}, beside = (have, text) => (have ? ` (baseline ${text})` : '');
   const out = [`M1 re-explain: ${n.reexplain} of ${n.typedPrompts} typed prompts, ${n.reexplainPer100.toFixed(1)} per 100, ${n.reexplainPerDay.toFixed(2)} a day, last ${days} days${beside(b.reexplainPer100 !== undefined, b.reexplainPer100?.toFixed(1))}`,
     `M1 where were we: ${n.whereWeLeft} prompts, last ${days} days${beside(b.whereWeLeft !== undefined, b.whereWeLeft)}`];
@@ -135,6 +274,12 @@ export function format({ numbers: n, notChecked }, { days, baseline }) {
     const had = b[`latency_${h}_p50`] !== undefined;
     out.push(`M6 ${h}: p50 ${n[`latency_${h}_p50`]} ms, p90 ${n[`latency_${h}_p90`]} ms, ${n[`latency_${h}_runs`]} runs${beside(had, `p50 ${b[`latency_${h}_p50`]} ms, p90 ${b[`latency_${h}_p90`]} ms`)}`);
   }
+  const p = (k) => (n[k] === undefined ? '' : beside(b[k] !== undefined, b[k]));
+  if (n.m2Compactions !== undefined) out.push(`M2 compaction survival: ${n.m2Compactions} compactions; ask ${n.m2AskKept ?? 0} of ${n.m2AskSeeds ?? 0}, commands ${n.m2CommandKept} of ${n.m2CommandSeeds}, tasks ${n.m2TaskKept} of ${n.m2TaskSeeds} kept`);
+  if (n.m3ReplayCases !== undefined) out.push(`M3 replay: ${n.m3ReplayCases} cases, hit rate at 3 ${n.m3ReplayHitAt3} (newest-3 baseline ${n.m3BaselineHitAt3}), MRR ${n.m3ReplayMrr} (newest-3 baseline ${n.m3BaselineMrr})${p('m3ReplayHitAt3')}`);
+  if (n.m4Starts !== undefined) out.push(`M4 briefing coverage: ${n.m4Covered} of ${n.m4Starts} starts, ${n.m4CoveredPct.toFixed(1)}%${p('m4CoveredPct')}`);
+  if (n.m5StartupMedian !== undefined) out.push(`M5 startup size: median ${n.m5StartupMedian} characters, largest ${n.m5StartupMax}, about ${n.m5TokensPerMonth} tokens a month${p('m5TokensPerMonth')}`);
+  for (const v of verdicts ?? []) out.push(`verdict: ${v.feature}: ${v.verdict}`);
   return [...out, ...notChecked.map((x) => `not checked: ${x.number} (${x.why})`)];
 }
 

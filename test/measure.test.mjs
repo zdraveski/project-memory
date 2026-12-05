@@ -186,6 +186,97 @@ const io = (o = {}) => { const j = o.journal ?? (() => fixture); return { ...noI
   ok(!format(base, { days: 30 }).join('\n').includes('baseline'), 'no baseline recorded: none printed');
 }
 
+// --- H6c fixtures: transcript records as Claude Code writes them ---
+const iso = (daysBack, hm = '10:00') => new Date(`${ymd(NOW - daysBack * 864e5)}T${hm}:00`).toISOString();
+const rec = (o) => JSON.stringify(o);
+const user = (ts, content, extra = {}) => rec({ type: 'user', timestamp: ts, message: { role: 'user', content }, ...extra });
+const toolUse = (ts, id, name, input) => rec({ type: 'assistant', timestamp: ts, message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+const bash = (ts, id, command) => toolUse(ts, id, 'Bash', { command });
+const summary = (ts, text) => user(ts, text, { isCompactSummary: true });
+
+// 9. M2: the seeds before a compaction, scored against its summary. Hand-scored: the ask (the last typed prompt of 6+ words, a private one
+// and a short one passed over) has 7 content words, 6 of them in the summary in order (85.7%, over 80%: kept); the last 5 distinct commands
+// (`git status` is the 6th and falls out, the repeat of `npm test` counts once) have 3 whole in the summary; the open tasks (the completed one
+// is no seed) have 1 of 2 by subject.
+{
+  const d = 2;
+  const lines = [
+    user(iso(d, '09:00'), 'run the staging deploy'),
+    user(iso(d, '09:05'), 'please migrate the billing invoices table into the archive schema'),
+    toolUse(iso(d, '09:07'), 'a1', 'TodoWrite', { todos: [{ content: 'write migration script', status: 'completed', activeForm: 'x' }, { content: 'verify row counts', status: 'in_progress', activeForm: 'x' }, { content: 'update the runbook', status: 'pending', activeForm: 'x' }] }),
+    ...['npm test', 'git status', 'npm test', 'node build.mjs --prod', 'ls -la', 'git diff HEAD~1', 'echo done'].map((c, i) => bash(iso(d, `09:${10 + i}`), `b${i}`, c)),
+    user(iso(d, '09:25'), '<private>secret plan for the migration of staging tables tonight</private>'),
+    user(iso(d, '09:30'), 'ok'),
+    summary(iso(d, '09:40'), 'Summary. The user asked to migrate the billing invoices table into the archive schema. Commands run: npm test, node build.mjs --prod, git diff HEAD~1, git status. Open: verify row counts.'),
+  ];
+  const r = measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines }] }) });
+  const n = r.numbers;
+  eq([n.m2Compactions, n.m2AskSeeds, n.m2AskKept, n.m2CommandSeeds, n.m2CommandKept, n.m2TaskSeeds, n.m2TaskKept], [1, 1, 1, 5, 3, 2, 1], `M2 scores ask, commands and tasks against a compaction summary (got ${JSON.stringify(n)})`);
+  eq([n.m2AskPct, n.m2CommandPct, n.m2TaskPct], [100, 60, 50], 'and the share of each');
+  // An ask whose words the summary lost is not kept; a command only when whole.
+  const lost = [...lines.slice(0, -1), summary(iso(d, '09:40'), 'Summary. Billing was discussed. Commands run: npm tes and node build.mjs.')];
+  const q = measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines: lost }] }) }).numbers;
+  eq([q.m2AskKept, q.m2CommandKept, q.m2TaskKept], [0, 0, 0], `1 of 7 words is not enough; a part of a command is not the command (got ${JSON.stringify(q)})`);
+  ok(r.notChecked.some((x) => x.number === 'M2 decision survival' && x.why === 'ruling detector arrives with H3'), `M2 prints not checked for decisions until the ruling detector exists (got ${JSON.stringify(r.notChecked)})`);
+  ok(!r.notChecked.some((x) => x.number === 'M2 compaction survival'), 'with a compaction found, M2 itself is no longer not checked');
+  // Transcripts with no compaction in them: said.
+  const none = measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c2', lines: lines.slice(0, 3) }] }) });
+  ok(none.notChecked.some((x) => x.number === 'M2 compaction survival' && /no compaction/.test(x.why)) && none.numbers.m2Compactions === undefined, 'no compaction in the transcripts: not checked, no number');
+}
+
+// 10. M3 replay: the look-up run blind over past prompts, scored against own-history cases, beside the newest-3 baseline.
+// a4 and a5 are the cases (each changed a file an earlier exchange changed): a4's expected is {a1}, a5's {a2}. The look-up shows [a1, a3] for a4
+// (rank 1) and [a4, a3, a1] for a5 (a2 absent). Hit rate at 3: 1 of 2 = 0.5, MRR (1 + 0) / 2 = 0.5. The newest 3 before a4 are a3, a2, a1 (a1 third:
+// hit, 1/3); before a5 they are a4, a3, a2 (a2 third: hit, 1/3): hit rate 1, MRR 0.33.
+const X = (key, daysBack, file) => ({ ...E(key, at(daysBack, '10:00'), `work on ${key}`, `s-${key}`), changed: [file] });
+const hist = [X('a1', 5, 'src/a.js'), X('a2', 4, 'src/b.js'), X('a3', 3, 'src/c.js'), X('a4', 2, 'src/a.js'), X('a5', 1, 'src/b.js')];
+{
+  const byKey = Object.fromEntries(hist.map((e) => [e.key, e]));
+  const shows = { a4: ['a1', 'a3'], a5: ['a4', 'a3', 'a1'] };
+  const r = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => hist, lookup: (s, e) => (shows[e.key] ?? []).map((k) => byKey[k]) }) });
+  const n = r.numbers;
+  eq([n.m3ReplayCases, n.m3ReplayHitAt3, n.m3ReplayMrr, n.m3BaselineHitAt3, n.m3BaselineMrr], [2, 0.5, 0.5, 1, 0.33], `M3 replay: hit rate at 3 and MRR beside the newest-3 baseline (got ${JSON.stringify(n)})`);
+  ok(!r.notChecked.some((x) => x.number === 'M3 hint precision, replay'), 'the replay half is no longer not checked');
+  // Blind: the look-up showing an exchange newer than the prompt throws.
+  assert.throws(() => measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => hist, lookup: (s, e) => (e.key === 'a4' ? [byKey.a5] : []) }) }), /replay leak/);
+  checks++;
+  const no = measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => hist }) });
+  ok(no.notChecked.some((x) => x.number === 'M3 hint precision, replay') && no.numbers.m3ReplayCases === undefined, 'no look-up handed in: not checked');
+}
+
+// 11. M4: the briefing rebuilt as of a start, and whether the first typed prompt names what it showed; M5: its size per start.
+{
+  const start = (name, daysBack, prompt) => ({ name, lines: [user(iso(daysBack, '08:00'), prompt), user(iso(daysBack, '08:05'), 'second prompt')] });
+  const ts = [start('t1', 3, 'why does src/login.mjs redirect twice'), start('t2', 2, 'rename the thing everywhere'), start('t3', 1, 'refactor the payment webhook handler')];
+  const shown = (store, ms) => (ymd(ms) === ymd(NOW - 3 * 864e5) ? 'Last session ended on: fix src/login.mjs redirect' : ymd(ms) === ymd(NOW - 2 * 864e5) ? 'Last session ended on: write docs' : 'Last session ended on: payment webhook retries');
+  const r = measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => ts, briefing: shown }) });
+  eq([r.numbers.m4Starts, r.numbers.m4Covered, r.numbers.m4CoveredPct], [3, 2, 66.7], `M4: a file named, or 2 content terms shown, is covered; nothing shown is not (got ${JSON.stringify(r.numbers)})`);
+  // M5: sizes of 800 and 1200 and 1000 characters: median 1000, max 1200, 3000 / 4 = 750 tokens over 30 days; 15 days doubles it to a month.
+  const sized = (store, ms) => 'x'.repeat(ymd(ms) === ymd(NOW - 3 * 864e5) ? 800 : ymd(ms) === ymd(NOW - 2 * 864e5) ? 1200 : 1000);
+  const m = measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => ts, briefing: sized }) }).numbers;
+  eq([m.m5StartupMedian, m.m5StartupMax, m.m5TokensPerMonth], [1000, 1200, 750], `M5: startup size per start and tokens a month (got ${JSON.stringify(m)})`);
+  const h = measure(['store-a'], { days: 15, now: NOW, io: io({ transcripts: () => ts, briefing: sized }) }).numbers;
+  eq(h.m5TokensPerMonth, 1500, '15 days of starts: scaled to a month');
+  const none = measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => ts }) });
+  ok(none.numbers.m4Starts === undefined && none.notChecked.some((x) => x.number === 'M4 briefing coverage'), 'no briefing rebuild handed in: M4 not checked');
+}
+
+// 12. Item 2 verdicts follow the Q5 bar (spec): turn on at precision >= 0.6, +0.1 over the baseline and <= 1 hint per 5 prompts; remove under 0.3
+// over >= 50 shown; otherwise keep off.
+{
+  const v = (f) => measure(['store-a'], { days: 30, now: NOW, io: io({ features: () => [{ name: 'recall pointers', ...f }] }) }).verdicts[0].verdict;
+  eq(v({ precision: 0.6, baseline: 0.5, perFive: 1, shown: 80 }), 'turn on', 'precision 0.6, +0.1, one hint per 5 prompts: turn on');
+  eq(v({ precision: 0.59, baseline: 0.4, perFive: 1, shown: 80 }), 'keep off', 'just under 0.6');
+  eq(v({ precision: 0.7, baseline: 0.65, perFive: 1, shown: 80 }), 'keep off', 'under +0.1 over the baseline');
+  eq(v({ precision: 0.7, baseline: 0.4, perFive: 1.2, shown: 80 }), 'keep off', 'over one hint per 5 prompts');
+  eq(v({ precision: 0.29, baseline: 0.1, perFive: 1, shown: 50 }), 'remove', '0.29 over 50 shown: remove');
+  eq(v({ precision: 0.29, baseline: 0.1, perFive: 1, shown: 49 }), 'keep off', '0.29 over 49 shown: keep off');
+  eq(v({ precision: 0.3, baseline: 0.1, perFive: 1, shown: 90 }), 'keep off', '0.3 is not under 0.3');
+  const r = measure(['store-a'], { days: 30, now: NOW, io: io({ features: () => [{ name: 'routing line', precision: 0.6, baseline: 0.5, perFive: 0.5, shown: 60 }] }) });
+  ok(format(r, { days: 30 }).includes('verdict: routing line: turn on'), `one verdict line per feature (got ${format(r, { days: 30 }).join(' | ')})`);
+  ok(measure(['store-a'], { days: 30, now: NOW, io: io() }).notChecked.some((x) => x.number === 'item 2 verdicts'), 'no feature numbers handed in: not checked');
+}
+
 // 8b. A scheduled prompt leaves no `asked`, a typed one does: the real marker (probe P4) is isMeta + turnOrigin 'scheduled' on the user
 // line, so the save path (turns()) drops it. M1 counts journal entries, so nothing of a cron prompt can reach it.
 {
