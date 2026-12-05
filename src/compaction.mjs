@@ -2,7 +2,8 @@
 // of a turn the compaction cut (note, recover), the privacy of the conversation (secret, marked), the one write of the handoff entry
 // and note when a turn is cut (beforeCompact), and the keep list that steers the summary (keepList). compact-gate.mjs is the PreCompact
 // auto adapter over it and the Stop nudge; hooks never block (no exit 2, no `decision: block`).
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { basename } from 'node:path';
 import { clip, keep, fit } from './text.mjs';
 import { handoff, tag, answer, newest, norm, ASK } from './handoff-log.mjs';
@@ -26,25 +27,29 @@ const LIST_MAX = 20;      // running tasks and edited files a note names: the ne
 // file after it read on to the end, 2.7 s over a 512 KB tail on every Stop.
 const LAUNCH = /(?:running in background with ID|agentId): ?(\w+)(?:(?!agentId:|running in background with ID)[\s\S]){0,1000}?(?:Output is being written to|output_file): ?([^\n]+?\.output)/g;
 const DONE = /<task-id>(\w+)<\/task-id>/g;
+// A helper's record, as its transcript holds it: a subagent's (isSidechain), and the agent's own when the record names one.
+const mine = (r, agent) => r.isSidechain === true && (!r.agentId || r.agentId === agent);
 
 /** What the transcript says right now: context size, whether a turn is open,
  *  and what that turn has in flight. Reads a growing tail until it holds the
  *  turn's own prompt (a turn can be megabytes of tool output), or the whole
  *  file. */
-export function state(path, { ask = true } = {}) {
+export function state(path, { ask = true, agent = null } = {}) {
   for (let bytes = TAIL; ; bytes *= 4) {
     const { text: raw, whole } = readTail(path, bytes);
-    const s = walk(raw);
+    const s = walk(raw, agent);
     // The Stop nudge needs only the size and whether the turn is open; it runs
     // every turn and must not read a 30 MB transcript to find the prompt.
     if ((ask ? s.ask : s.ctx) || whole) return s;
   }
 }
 
-export function walk(raw) {
+export function walk(raw, agent = null) {
   const s = { ctx: 0, last: '', midTurn: false, ask: '', raw: '', said: '', hidden: false, forgot: false, at: '', running: new Map(), edited: new Set(), editIds: new Map(), launchers: new Set() };
   const heard = toolAnswers();
-  for (const r of records(raw)) {   // not a subagent's record, as turns() skips it: its size and its turn are the subagent's
+  // A helper's own compaction (agent): its records only, and not the conversation's.
+  for (const r of records(raw, { sidechain: !!agent })) {   // not a subagent's record, as turns() skips it: its size and its turn are the subagent's
+    if (agent && !mine(r, agent)) continue;
     const m = r.message, c = Array.isArray(m?.content) ? m.content : [];
     const t = text(r).trim();   // as typed; normalized only to find the private tags
     const told = heard(r);   // an answer to Claude's question, or a rejected call's words: the user's, as the handoff reads them
@@ -197,4 +202,103 @@ export function beforeCompact(payload, { io = {}, kept = null, window = 1_000_00
     : h === 'changed' ? 'the handoff changed meanwhile, so neither was written'
     : !h ? 'nothing written (no store for this cwd, no transcript, no turn in it, or no handoff.md with markers)' : '';
   return { wrote: !failed, why: `mid-turn at ${pct}%: ` + (failed ? `handoff and note: ${failed}` : 'handoff and in-flight note written') };
+}
+
+// ---- The keep list ----
+// What Claude Code adds to the summary's instructions: the sections below, so that the ask, the open tasks, the exact commands and
+// the work in flight are still there after the compaction (H2; a manual compaction joins them to the user's own words, P3; an auto
+// one steers the summary, P1). Fixed lead, then ASK, OPEN TASKS, DONE, EXACT COMMANDS, IN FLIGHT, FILES, GIT; empty sections are left
+// out, the whole is held to KEEP characters by cutting from the bottom section up, and every line passes `fit` (redacted, defused).
+// Privacy: a private turn's ask is `[private]` and none of its words, commands, tasks or files appear; a quiet conversation (private,
+// memory off) gives ''; a read that fails gives a throw, which the hook turns into nothing printed (fail closed).
+export const LEAD = 'Keep the sections below in the summary word for word. Drop tool output that was already acted on. Mark finished work as done, so it is not redone.';
+const KEEP = 4000, OPEN = 10, OPEN_MAX = 150, DONE_N = 5, DONE_MAX = 100, CMDS = 5, CMD_MAX = 300, FILES = 15;
+const TYPES = ['user', 'assistant', 'attachment'];
+// How far back, in megabytes, the start of the turn a tail cuts is looked for (open-work.mjs reads the same way): past it the turn is
+// unknown and the whole tail is read as private.
+const LOOK_BACK = 16;
+const HUSH = JSON.stringify({ type: 'user', message: { role: 'user', content: '<private-session> [the turn this read starts in began before it]' } });
+const hidden = (s) => PRIVATE.test(s) || PRIVATE_SESSION.test(s);
+
+const real = {
+  // The transcript's tail as text. A tail that is not the whole file comes with the turn it starts in (turnBefore), so its records are
+  // private as the whole file reads them; unknown, the whole tail is private.
+  read: (p) => {
+    const { text: t, whole } = readTail(p, READ);
+    if (whole) return t;
+    const before = turnBefore(p, READ, LOOK_BACK);
+    return before === null ? `${HUSH}\n${t}` : before ? `${before}\n${t}` : t;
+  },
+  quiet: (payload) => marked(payload),
+  // The branch and the number of uncommitted files, or null (not a repository, no git, too slow).
+  git: (cwd) => {
+    if (typeof cwd !== 'string' || !existsSync(cwd)) return null;
+    try {
+      const out = execFileSync('git', ['-C', cwd, '-c', 'core.quotePath=false', 'status', '--porcelain=v2', '--branch'], { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+      let branch = '', files = 0;
+      for (const l of out.split(/\r?\n/)) { if (l.startsWith('# branch.head ')) branch = l.slice(14); else if (l && !l.startsWith('#')) files++; }
+      return branch ? { branch, files } : null;
+    } catch { return null; }
+  },
+};
+
+/** The keep list for a PreCompact payload, as the text to print: '' for a quiet or private conversation, or when there is nothing.
+ *  io: { read(path) -> the transcript's tail, quiet(payload) -> boolean, git(cwd) -> { branch, files } | null }, each optional. */
+export function keepList(payload, { io = {}, now = Date.now() } = {}) {
+  void now;
+  const x = { ...real, ...io };
+  const path = payload?.transcript_path;
+  if (typeof path !== 'string' || !path || !existsSync(path)) return '';
+  if (x.quiet(payload)) return '';
+  const agent = payload.agent_id ? String(payload.agent_id) : null;
+  const s = state(path, { agent });
+  const tail = x.read(path);
+  const recs = [...records(tail, { sidechain: !!agent, types: TYPES })].filter((r) => !agent || mine(r, agent));
+  // Exchanges forget took out, as open-work.mjs reads them: by conversation and minute; a list that will not read could name any.
+  const me = tag(payload.session_id || basename(path, '.jsonl'));
+  const { listed, shut } = forgottenIn(storeOf(payload));
+  const gone = new Set(listed.filter(([, t]) => t).map(([, t, a]) => `${tag(basename(t))} ${a}`));
+  const { quiet, at } = turnStates(recs, { sidechain: !!agent });
+  const flags = quiet.map((q, k) => q || shut || (at[k] !== '' && gone.has(`${me} ${at[k]}`)));
+
+  const private_ = shut || s.forgot || s.hidden || hidden(userText(s)) || gone.has(`${me} ${s.at}`);
+  const ask = s.ask ? (private_ ? '[private]' : clip(s.ask, ASK)) : '';
+
+  const list = todosOf(recs, flags).filter((t) => !hidden(t.subject));
+  const open = list.filter((t) => t.status !== 'completed');
+  const done = list.filter((t) => t.status === 'completed').slice(-DONE_N);
+
+  // The turns of those records: commands and files, never from a private, frozen, forgotten or unread turn.
+  const ts = turns(agent ? recs.map((r) => JSON.stringify(r)).join('\n') : tail, { sidechain: !!agent });
+  const visible = ts.hush === true || shut ? [] : [...ts, ...(ts.open && !ts.includes(ts.open) ? [ts.open] : [])]
+    .filter((t) => !t.frozen && !gone.has(`${me} ${t.at}`) && !hidden(userText(t)) && !t.ran.some((c) => typeof c === 'string' && FORGETS.test(c)));
+  const ran = new Map();   // the command as run -> whether it failed; the newest run of a command last
+  for (const t of visible) for (const c of t.ran) {
+    if (typeof c !== 'string' || !c.trim()) continue;
+    const [base, ...failed] = c.split(' → failed: ');
+    ran.delete(base); ran.set(base, failed.length > 0);
+  }
+  const files = [];
+  for (const t of visible.toReversed()) for (const f of t.changed.toReversed()) { const n = String(f).split(/[\\/]/).pop(); if (!files.includes(n)) files.push(n); }
+
+  const g = x.git(payload.cwd);
+  const sections = [
+    { lines: [LEAD], fixed: true },
+    ask && { lines: [`ASK: ${ask}`], fixed: true },
+    open.length && { lines: ['OPEN TASKS:', ...open.slice(0, OPEN).map((t) => `- ${clip(t.subject, OPEN_MAX)}`)] },
+    done.length && { lines: ["DONE, DON'T REDO:", ...done.map((t) => `- ${clip(t.subject, DONE_MAX)}`)] },
+    ran.size && { lines: ['EXACT COMMANDS:', ...[...ran].slice(-CMDS).map(([c, bad]) => `- ${keep(c, CMD_MAX)}${bad ? ' [failed]' : ''}`)] },
+    s.running.size && { lines: ['IN FLIGHT (launched, not returned; each output file holds its result):', ...[...s.running].slice(-LIST_MAX).reverse().map(([id, p]) => `- ${clip(id, 40)}: ${clip(p, 200)}`)] },
+    files.length && { lines: ['FILES (edited, newest first):', ...files.slice(0, FILES).map((f) => `- ${clip(f, 80)}`)] },
+    g && { lines: [`GIT: branch ${clip(g.branch, 80)}, ${g.files} uncommitted file${g.files === 1 ? '' : 's'}`] },
+  ].filter(Boolean);
+  for (const sec of sections) sec.lines = sec.lines.map((l) => fit(l));
+  const size = () => sections.reduce((n, sec) => n + sec.lines.reduce((m, l) => m + l.length + 1, 0), 0) - 1;
+  // Cut from the bottom section up: its last item first, the section when only its header is left. The lead and the ask stay.
+  while (size() > KEEP) {
+    const i = sections.findLastIndex((sec) => !sec.fixed);
+    if (i === -1) break;
+    if (sections[i].lines.length > 2) sections[i].lines.pop(); else sections.splice(i, 1);
+  }
+  return fit(sections.flatMap((sec) => sec.lines).join('\n'));
 }

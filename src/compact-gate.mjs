@@ -38,7 +38,7 @@ import { redact } from './secrets.mjs';
 import { isQuiet, isOff } from './privacy.mjs';
 import { storeOf, projectsRoot, memoryOff, envOn, tagOf, setting, configDir } from './store.mjs';
 import { homedir } from 'node:os';
-import { state, secret, recover, beforeCompact } from './compaction.mjs';
+import { state, secret, recover, beforeCompact, keepList } from './compaction.mjs';
 
 export { recover };
 
@@ -187,14 +187,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   // listener, exited 1 (P1 hunt, 2026-10-29).
   process.stdout.on('error', () => {}); process.stderr.on('error', () => {});
   T.mark('input');
-  let r = { code: 0, why: 'no payload' };
+  let r = { code: 0, why: 'no payload' }, on = false;
   // The journal guarded, as the Stop hook loads it: a journal.mjs that cannot load costs the fork-copy check, never the gate,
   // and memory.mjs, which imports this module, keeps working without one.
   let kept = null; try { ({ keptUnder: kept } = await import('./journal.mjs')); } catch {}
   if (payload && memoryOff()) r = { code: 0, why: 'auto memory is off: nothing done' };
   else if (payload && (() => { try { return isOff(storeOf(payload)); } catch { return false; } })()) r = { code: 0, why: 'memory is off in this project (.project-off): nothing done' };
-  else if (payload) { try { r = gate(payload, kept); } catch (e) { r = { code: 0, why: `gate failed, compaction not held: ${e.message}` }; } }
+  else if (payload) { on = true; try { r = gate(payload, kept); } catch (e) { r = { code: 0, why: `gate failed, compaction not held: ${e.message}` }; } }
   T.mark('gate');
+  // The keep list: the summary's instructions, on stdout. A conversation that is private, or a read that fails, prints nothing: the
+  // compaction runs as in 1.8.8, and the failure is named on stderr.
+  let list = '';
+  if (on && payload.trigger === 'auto') { try { list = keepList(payload); } catch (e) { process.stderr.write(`keep list failed: ${redact(String(e.message))}\n`); } }
+  T.mark('keep');
+  if (list) process.stdout.write(`${list}\n`);
   // Always said, so the hooks debug log shows what the gate did for each
   // compaction; it exits 0 every time, so nothing here reaches the user.
   process.stderr.write(`compaction gate: ${redact(r.why)}\n`);
