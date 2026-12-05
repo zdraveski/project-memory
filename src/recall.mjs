@@ -81,21 +81,23 @@ export const starts = (t, w = t) => {
   const [r, f, d] = /^[a-z]+$/.test(w) ? cutEn(w) : [], B = `(?<!${NC}[\\p{L}\\p{N}])`;
   const ure = f === 'ure' || f === 'ures';   // a 4-letter root cut from -ure(s) is a root of its forms too: feature is not feather
   const nom = f === 'ment' || f === 'ments' || f === 'ation' || f === 'ations';   // and from -ment(s), -ation(s): statement is not status
+  // An uncut consonant + y word also finds its plural and past: library, libraries; story, stories (not store); try, tries, tried.
+  const y = !f && /[^aeiou]y$/.test(t) ? `|${t.slice(0, -1)}i(?:es|ed)` : '';
   if (!r || r.length > 4 || !(f ? INFL.has(f) || ure || nom : r.length === 3)) {
-    // An uncut consonant + y word also finds its plural and past: library, libraries; story, stories (not store).
-    const y = !f && /[^aeiou]y$/.test(t) ? `|${t.slice(0, -1)}i(?:es|ed)` : '';
     return new RegExp(`${B}(?:${t}${y}${f ? '' : eing(t)})`, 'gu');
   }
   const l = r.at(-1), o = [`e?(?:s|es|d|ed|ing|ings|ies|ied|${l}ed|${l}ing|${l}ings)`];
   if (ure) o.push('ures?');
   if (nom) o.push(f.startsWith('ment') ? `${d}ments?` : 'ations?|at(?:e|es|ed|ing)');   // migration: migrate, migrated
-  if (f === 'ies' || f === 'ied') o.push('y');   // queries: query
+  if (f === 'ies' || f === 'ied' || d === 'y') o.push('y(?:ing)?');   // queries: query, querying; replying: reply
+  // tries, tried (cut to tri by es/ed) are try, not tri: the y word, its -ying form, and no bare root.
+  const iy = (f === 'es' || f === 'ed') && r.length === 3 && /[^aeiou]i$/.test(r);
   // The bare root of a plural or past is not a hit when it is a stop word: notes, noted find note, not "not" (ones has no "one" either).
   const stop = f !== '' && STOP.has(r);
-  if (!d && !(f === 'ed' && r.endsWith('e')) && !(stop && r.endsWith('e'))) o.push(stop ? 'e' : ['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
+  if (!d && !iy && !(f === 'ed' && r.endsWith('e')) && !(stop && r.endsWith('e'))) o.push(stop ? 'e' : ['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
   // A word that only looks inflected (embed, alias, speed, bias) also has its own forms: embeds, embedding, embedded.
   const own = f === 's' || f === 'es' || f === 'ed' ? `${w}(?:e?(?:s|es|d|ed|ing|ings)|${w.at(-1)}ed|${w.at(-1)}ing)?` : w;
-  return new RegExp(`${B}(?:${own}${f ? '' : eing(t)}|${r}(?:${o.join('|')}))(?!${NC}[\\p{L}\\p{N}])`, 'gu');
+  return new RegExp(`${B}(?:${own}${y}${f ? '' : eing(t)}${iy ? `|${r.slice(0, -1)}y(?:ing)?` : ''}|${r}(?:${o.join('|')}))(?!${NC}[\\p{L}\\p{N}])`, 'gu');
 };
 // A term is matched as word forms when it was cut, is a 3-letter English word, or ends in a consonant and y (library: libraries).
 export const forms = (t, cut) => (cut || /^[a-z]{3}$/.test(t) || /^[a-z]*[^aeiou]y$/.test(t)) && plain(t);

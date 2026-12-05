@@ -126,6 +126,12 @@ const hit = (hay, q) => hits(hay, q)[0][0];
 ok(!hit('this is not it', 'notes') && !hit('do not deploy', 'noted') && !hit('not not not', 'noting'), 'notes, noted, noting do not match the stop word not');
 ok(hit('my notes', 'notes') && hit('a note', 'notes') && hit('it was noted', 'notes') && hit('noting it', 'noted') && hit('the note', 'noting'), 'notes, noted, noting still find note, notes, noted, noting');
 ok(hit('a log', 'logs') && hit('a box', 'boxes') && hit('fix it', 'fixed') && !hit('login', 'logs'), 'other short roots still match their bare word and not longer words');
+// 1.8.8 (R29): a consonant + y word, its -ies/-ied forms and its -ying form find each other
+ok(hit('we tried the fix', 'try') && hit('it tries again', 'try') && hit('it flies', 'fly') && hit('he cried', 'cry') && hit('spies', 'spy') && hit('it dried', 'dry') && hit('trying', 'try'), 'a 3-letter y word finds its -ies and -ied forms');
+ok(hit('try again', 'tries') && hit('try again', 'tried') && hit('trying', 'tried') && hit('it will fly', 'flies') && hit('dry', 'dried'), 'tries and tried find try and trying');
+ok(hit('the reply', 'replying') && hit('replying to it', 'replies') && hit('replied', 'replying') && hit('copying it', 'copies') && hit('copying', 'copied') && hit('applying', 'applied') && hit('retrying', 'retries'), 'a root cut from -ying, -ies or -ied finds the y word and its -ying form');
+ok(!hit('a tree', 'try') && !hit('a trip', 'tries') && !hit('the trial', 'try') && !hit('country', 'try') && !hit('a fish', 'flies') && !hit('flyer', 'fly') && !hit('dryer', 'dry'), 'a short y word does not over-match');
+ok(hit('try', 'try') && hit('tries', 'tries') && hit('copy', 'copies') && hit('queries', 'querying') && hit('querying', 'queries'), 'the old y forms still match');
 // 1.8.8 (R28): a word ending in a silent e finds its -ing form
 for (const [b, g] of [['update', 'updating'], ['change', 'changing'], ['create', 'creating'], ['delete', 'deleting'], ['write', 'writing'], ['save', 'saving'], ['use', 'using'], ['merge', 'merging'], ['parse', 'parsing'], ['cache', 'caching']]) {
   ok(hit(`we are ${g} it`, b) && hit(`${g}s`, b), `${b} finds ${g}`);
