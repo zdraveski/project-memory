@@ -851,6 +851,37 @@ rmSync(join(root, '.stop-ran'), { force: true });
   ok(sh.status !== 0 && !/nothing would be shown/.test(sh.stdout + sh.stderr), `preview --shared is refused, not answered nothing (got ${sh.stdout}${sh.stderr})`);
   rmSync(push); if (was === undefined) delete process.env.PROJECT_MEMORY_LESSONS; else process.env.PROJECT_MEMORY_LESSONS = was;
 }
+// 1.8.8 R12: a project folder named past 64 characters (most are: Claude Code slugs the whole path) is no CLAUDE_CODE_PROJECT_DIR_NAME,
+// so preview --store reaches it by a transcript path in its folder. From inside another project's repository that path leads to that
+// repository's store, and preview says so, in place of answering for it.
+{
+  const mem = join(root, `C--${'l'.repeat(70)}`, 'memory'), was = process.env.PROJECT_MEMORY_LESSONS, old = new Date(Date.now() - 12 * 864e5 - 36e5);
+  mkdirSync(mem, { recursive: true });
+  writeFileSync(join(mem, 'MEMORY.md'), '- [long-a](long-a.md) — Never edit a.mjs by hand\n');
+  writeFileSync(join(mem, 'long-a.md'), '---\nname: long-a\ndescription: Never edit a.mjs by hand\ntype: feedback\napplies_to: [src/a.mjs]\n---\n\nbody\n');
+  writeFileSync(join(mem, 'long-push.md'), '---\nname: long-push\ndescription: Never force push\ntype: feedback\napplies_when: [push]\n---\n\nbody\n');
+  for (const f of ['long-a.md', 'long-push.md']) utimesSync(join(mem, f), old, old);
+  const at = new Date(Date.now() - 864e5).toLocaleString('sv-SE').slice(0, 16);
+  writeFileSync(join(mem, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n- **asked** ${at} [ffffffff]: long-store ask\n  **did:** long-store answer\n<!-- auto:end -->\n`);
+  process.env.PROJECT_MEMORY_LESSONS = 'edit,command';
+  const away = join(home, 'no-repo-long'), here = process.cwd(), ceiling = process.env.GIT_CEILING_DIRECTORIES;
+  mkdirSync(away, { recursive: true }); process.chdir(away); process.env.GIT_CEILING_DIRECTORIES = home;
+  let f, c, s;
+  try {
+    f = await run(['preview', '--file', 'src/a.mjs', '--store', mem]);
+    c = await run(['preview', '--command', 'git push --force', '--store', mem]);
+    s = await run(['preview', '--store', mem]);
+  } finally {
+    process.chdir(here);
+    if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES; else process.env.GIT_CEILING_DIRECTORIES = ceiling;
+  }
+  ok(f.status === 0 && /^Before an edit of src\/a\.mjs: 1 lesson,/.test(f.stdout) && /long-a/.test(f.stdout), `preview --file --store judges a store named past 64 characters (got ${f.stdout}${f.stderr})`);
+  ok(c.status === 0 && /: 1 lesson,/.test(c.stdout) && /long-push/.test(c.stdout), `preview --command --store judges a store named past 64 characters (got ${c.stdout}${c.stderr})`);
+  ok(s.status === 0 && /^Startup briefing:/.test(s.stdout) && /long-store ask/.test(s.stdout), `preview --store prints that store's briefing, its handoff (got ${s.stdout}${s.stderr})`);
+  const inRepo = await run(['preview', '--file', 'src/a.mjs', '--store', mem]);
+  ok(inRepo.status !== 0 && /cannot judge/.test(inRepo.stdout + inRepo.stderr) && !/nothing would be shown/.test(inRepo.stdout + inRepo.stderr), `from another project's repository it is refused, not answered for that repository's store (got ${inRepo.stdout}${inRepo.stderr})`);
+  if (was === undefined) delete process.env.PROJECT_MEMORY_LESSONS; else process.env.PROJECT_MEMORY_LESSONS = was;
+}
 
 // 1.7.0 step 9, `memory preview --command "<command>"`: the lessons Claude would see before that command, the hook's block byte for byte,
 // then why each matched. Read-only like --file (no session line, no marker).

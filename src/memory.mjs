@@ -475,19 +475,30 @@ const PREVIEW = fileURLToPath(new URL('./briefing.mjs', import.meta.url));
 // With --file: the lessons before an edit of that file (lessons.mjs onEdit, dry), for the conversation asking or a fresh one.
 // 1.8.8 R12: the hooks pick the store from the environment (storeOf), so --store is handed to them the way Claude Code names a project: CLAUDE_CODE_PROJECT_DIR_NAME. A store that name cannot reach
 // (--shared, or a folder outside projects/<name>/memory) cannot be previewed, and says so, in place of answering for the cwd's store.
+// A name past 64 characters (most: Claude Code slugs the whole path) is no CLAUDE_CODE_PROJECT_DIR_NAME, which storeOf caps at 64 as Claude
+// Code does: it is reached by a transcript path in its folder (the --session one when it is there; else one that need not exist), and storeOf
+// takes the store from that. From inside another project's repository that path leads to the repository's store: checked, and refused.
 function previewIn(here, explicit, fn) {
   if (!explicit) return fn({});
-  const name = basename(dirname(here)), reach = basename(here) === 'memory' && resolve(dirname(dirname(here))) === resolve(projectsRoot()) && /^[A-Za-z0-9_-]{1,64}$/.test(name) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|_shared)$/i.test(name);
-  if (!reach) return { ok: false, lines: [`preview cannot judge ${here}: it reads the store of a project, named by its folder under ${projectsRoot()}; use --store <that project's memory folder>, or no store option`] };
-  const env = { CLAUDE_CONFIG_DIR: dirname(projectsRoot()), CLAUDE_CODE_PROJECT_DIR_NAME: name }, was = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  const name = basename(dirname(here)), under = basename(here) === 'memory' && resolve(dirname(dirname(here))) === resolve(projectsRoot());
+  const plain = /^[A-Za-z0-9_-]{1,64}$/.test(name) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|_shared)$/i.test(name), long = /^[A-Za-z0-9_-]{65,}$/.test(name);
+  if (!under || !(plain || long)) return { ok: false, lines: [`preview cannot judge ${here}: it reads the store of a project, named by its folder under ${projectsRoot()}; use --store <that project's memory folder>, or no store option`] };
+  let transcript;
+  if (long) { const own = session && transcriptOf(session); transcript = own && same(dirname(own), dirname(here)) ? own : join(dirname(here), `${session ? tag(session) : 'preview'}.jsonl`); }
+  // '' and not unset: one set by the caller's own environment would win over the transcript.
+  const env = { CLAUDE_CONFIG_DIR: dirname(projectsRoot()), CLAUDE_CODE_PROJECT_DIR_NAME: long ? '' : name }, was = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
   Object.assign(process.env, env);
-  try { return fn(env); } finally { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  try {
+    const reached = long && storeOf({ transcript_path: transcript, cwd: process.cwd() });
+    if (long && !same(reached, here)) return { ok: false, lines: [`preview cannot judge ${here} from ${process.cwd()}: a conversation here would use ${reached}; run it from that project's folder, or from a folder in no repository`] };
+    return fn(env, transcript);
+  } finally { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 }
 function preview(here, path, prompt, command, explicit = false) {
-  return previewIn(here, explicit, (env) => previewAt(here, path, prompt, command, env));
+  return previewIn(here, explicit, (env, transcript) => previewAt(here, path, prompt, command, env, transcript));
 }
-function previewAt(here, path, prompt, command, env) {
-  const transcript = session && transcriptOf(session);
+function previewAt(here, path, prompt, command, env, forced) {
+  const transcript = forced ?? (session && transcriptOf(session));
   if (command !== undefined) {
     if (noEdit) return { ok: false, lines: [`preview --command needs lessons.mjs, which did not load: ${noEdit}`] };
     const { say, shown } = onCommand({ hook_event_name: 'PreToolUse', tool_name: 'Bash', session_id: session || 'preview', cwd: process.cwd(), tool_input: { command }, ...(transcript ? { transcript_path: transcript } : {}) }, familyOf(command), { dry: true });
