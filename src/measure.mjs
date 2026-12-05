@@ -72,20 +72,90 @@ export const askKept = (ask, summary) => {
   for (const w of want) { const i = have.indexOf(w, at); if (i !== -1) { got++; at = i + 1; } }
   return got / want.length >= ASK_KEEP;
 };
-// A command's signatures (KIRE's rule, H6c fix round 2): it is split on &&, ||, ;, | and new lines (not inside quotes); a `cd`, a plain
-// assignment and `date` go, as does an assignment before a program; a segment's signature is its program and first subcommand (a lower-case
-// word: `git merge-tree`; gh's are two words: `gh pr checks`), or the program alone, never echo, printf, cat or rm alone.
+// A command's signatures (KIRE's rule, spec line 36): it is split on &&, ||, ;, |, &, ( ) and new lines (not inside quotes); a `cd`, a plain
+// assignment and `date` go, as does an assignment before a program. A segment's signature is its program and first subcommand: a lower-case
+// word right after the program or its option pairs (`git -C x diff` is `git diff`; gh's are two words: `gh pr checks`), or an interpreter and
+// the file name of the script it runs (`node tools/check.mjs` is `node check.mjs`). A segment with neither gives none: a program alone (head,
+// cut, timeout) is an English word, and echo, printf, cat and rm give none at all.
+// H6c fix round 3 (the real store scored 151 of 215 kept, 13 of 20 sampled pairs spurious): a heredoc's or a here-string's body, a comment,
+// a `$(...)` or backtick substitution and the shell's own keywords are no program.
 const NOISE = new Set(['echo', 'printf', 'cat', 'rm', 'cd', 'date']), BARE = /^[a-z][a-z0-9-]*$/, ASSIGN = /^[A-Za-z_]\w*=/;
+// A keyword before a program is passed over; a segment that starts with one of DROP is no command (`for f in ...` included).
+const LEAD = new Set(['do', 'then', 'else', 'elif', 'if', 'while', 'until', '!', 'time', '{']);
+const DROP = new Set(['done', 'fi', 'esac', 'for', 'select', 'case', '}']);
+// The options a program may take before its subcommand, and whether each takes a value (`--git-dir=x` carries its own).
+const OPTIONS = new Map([
+  ['git', new Map([['-C', 1], ['-c', 1], ['--git-dir', 1], ['--work-tree', 1], ['--namespace', 1], ['--no-pager', 0], ['-P', 0]])],
+  ['gh', new Map([['-R', 1], ['--repo', 1]])],
+  ['npm', new Map([['--prefix', 1]])],
+]);
+const RUNNERS = new Set(['node', 'deno', 'bun', 'tsx', 'python', 'python3', 'py', 'bash', 'sh', 'zsh', 'ruby', 'perl']);
+const SCRIPT = /^[^\s$`]*\.(?:mjs|cjs|js|ts|mts|py|sh|rb|pl|ps1)$/i, PROGRAM = /^[\w.~/\\][\w.~/\\:+-]*$/;
+// A heredoc's body, to the line that holds only its word, goes with its `<<WORD` (the rest of that line stays: it is the command); one with
+// no such line is left as it is. A here-string's word and a PowerShell here-string go too: their text is no command.
+const unheredoc = (s) => {
+  s = s.replace(/@(['"])\r?\n[\s\S]*?\r?\n\1@/g, '$_').replace(/<<<[ \t]*(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|)]+)/g, ' ');
+  const re = /(?<!<)<<-?[ \t]*(['"]?)([A-Za-z_][\w-]*)\1/g;
+  for (let m; (m = re.exec(s));) {
+    const eol = s.indexOf('\n', re.lastIndex);
+    if (eol === -1) continue;
+    let at = eol + 1, end = -1;
+    for (;;) {
+      const nl = s.indexOf('\n', at), line = s.slice(at, nl === -1 ? s.length : nl);
+      if (line.trim() === m[2]) { end = nl === -1 ? s.length : nl; break; }
+      if (nl === -1) break;
+      at = nl + 1;
+    }
+    if (end === -1) continue;
+    s = s.slice(0, m.index) + s.slice(re.lastIndex, eol) + s.slice(end);
+    re.lastIndex = m.index;
+  }
+  return s;
+};
+// The index of the `)` or backtick that closes the substitution opening at i, or -1.
+const closeOf = (s, i) => {
+  if (s[i] === '`') { for (let j = i + 1; j < s.length; j++) { if (s[j] === '\\') j++; else if (s[j] === '`') return j; } return -1; }
+  let depth = 0, q = '';
+  for (let j = i + 1; j < s.length; j++) {
+    const c = s[j];
+    if (q) { if (c === q) q = ''; else if (c === '\\' && q === '"') j++; continue; }
+    if (c === '\\') { j++; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if (c === '(') depth++;
+    else if (c === ')' && --depth === 0) return j;
+  }
+  return -1;
+};
+// A `$(...)` or backtick substitution (not in single quotes) becomes `$_`: it keeps an argument's place (`git -C $(pwd) status`), and no
+// program or subcommand comes from its inside or from it.
+const unsub = (s) => {
+  let out = '', q = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q === "'") { out += c; if (c === "'") q = ''; continue; }
+    if (c === '\\') { out += c + (s[i + 1] ?? ''); i++; continue; }
+    if (c === '"' || (c === "'" && !q)) { q = q ? '' : c; out += c; continue; }
+    const close = (c === '$' && s[i + 1] === '(') || c === '`' ? closeOf(s, i) : -1;
+    if (close !== -1) { out += '$_'; i = close; continue; }
+    out += c;
+  }
+  return out;
+};
 const split = (command) => {
   const segs = [[]];
   let tok = '', q = '', has = false;
   const end = () => { if (has) segs.at(-1).push(tok); tok = ''; has = false; };
   for (let i = 0; i < command.length; i++) {
     const c = command[i];
-    if (q) { if (c === q) q = ''; else tok += c; continue; }
+    // In double quotes a backslash keeps the next ", \, $ or ` as text: `"a \"b\" c"` is one word.
+    if (q) { if (c === q) q = ''; else if (q === '"' && c === '\\' && /["\\$`]/.test(command[i + 1] ?? '')) tok += command[++i]; else tok += c; continue; }
     if (c === '"' || c === "'") { q = c; has = true; continue; }
-    if (c === '\\' && i + 1 < command.length && command[i + 1] !== '\n') { tok += command[++i]; has = true; continue; }
-    if (c === '&' && command[i + 1] === '&' || c === '|' || c === ';' || c === '\n') { end(); segs.push([]); if (command[i + 1] === c) i++; continue; }
+    if (c === '\\' && command[i + 1] === '\n') { i++; continue; }
+    if (c === '\\' && i + 1 < command.length) { tok += command[++i]; has = true; continue; }
+    // A # that starts a word starts a comment, to the end of its line.
+    if (c === '#' && !has) { while (i + 1 < command.length && command[i + 1] !== '\n') i++; continue; }
+    const amp = c === '&' && command[i - 1] !== '>' && command[i + 1] !== '>';
+    if (amp || c === '|' || c === ';' || c === '\n' || c === '(' || c === ')') { end(); segs.push([]); if (command[i + 1] === c && c !== '(' && c !== ')') i++; continue; }
     if (/\s/.test(c)) { end(); continue; }
     tok += c; has = true;
   }
@@ -94,17 +164,29 @@ const split = (command) => {
 };
 export const signatures = (command) => {
   const out = [];
-  for (const seg of split(String(command))) {
-    const t = seg.slice(seg.findIndex((x) => !ASSIGN.test(x)));
-    if (!seg.length || seg.every((x) => ASSIGN.test(x)) || NOISE.has(t[0])) continue;
-    const sub = t.slice(1, t[0] === 'gh' ? 3 : 2), words = [];
-    for (const w of sub) { if (!BARE.test(w)) break; words.push(w); }
-    const sig = [t[0], ...words].join(' ');
-    if (!out.includes(sig)) out.push(sig);
+  for (const seg of split(unsub(unheredoc(String(command))))) {
+    let k = 0;
+    while (k < seg.length && (ASSIGN.test(seg[k]) || LEAD.has(seg[k]))) k++;
+    const [prog, ...args] = seg.slice(k);
+    if (!prog || DROP.has(prog) || NOISE.has(prog) || !PROGRAM.test(prog)) continue;
+    const options = OPTIONS.get(prog) ?? new Map();
+    let a = 0;
+    for (let o; options.has((o = args[a] ?? '').split('=')[0]);) a += options.get(o) && !o.includes('=') ? 2 : 1;
+    const sub = [];
+    for (const w of args.slice(a, a + (prog === 'gh' ? 2 : 1))) { if (!BARE.test(w)) break; sub.push(w); }
+    const sig = sub.length ? [prog, ...sub].join(' ')
+      : RUNNERS.has(prog) && SCRIPT.test(args[0] ?? '') ? `${prog} ${args[0].split(/[\\/]/).pop()}` : '';
+    if (sig && !out.includes(sig)) out.push(sig);
   }
   return out;
 };
-const sigIn = (sig, summary) => new RegExp(`(^|[^\\w-])${sig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(summary);
+// A signature is in the summary as whole words; a script's name may carry any folder there (`node tools/check.mjs` names `node check.mjs`).
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const sigIn = (sig, summary) => {
+  const [prog, ...rest] = sig.split(' ');
+  const body = rest.map((w) => (w.includes('.') ? `(?:[^\\s\`'"]*[\\\\/])?${esc(w)}` : esc(w)));
+  return new RegExp(`(^|[^\\w-])${[esc(prog), ...body].join(' ')}(?![\\w-])`).test(summary);
+};
 // A command is kept when any of its signatures is in the summary, a task by its subject in any case.
 export const commandKept = (command, summary) => signatures(command).some((s) => sigIn(s, summary));
 export const taskKept = (subject, summary) => summary.toLowerCase().includes(subject.toLowerCase());
@@ -118,7 +200,7 @@ function compactions(recs) {
     if (r?.type === 'user' && r.isCompactSummary === true && r.isSidechain !== true) {
       const distinct = [], seen = new Set();
       for (const c of [...ran].reverse()) {
-        const sig = signatures(c).join('\n');
+        const sig = signatures(c).sort().join('\n');
         if (!sig || seen.has(sig) || distinct.length >= COMMANDS) continue;
         seen.add(sig); distinct.push(c);
       }

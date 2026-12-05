@@ -196,18 +196,18 @@ const summary = (ts, text) => user(ts, text, { isCompactSummary: true });
 
 // 9. M2: the seeds before a compaction, scored against its summary. Hand-scored: the ask (the last typed prompt of 6+ words, a private one
 // and a short one passed over) has 7 content words, 6 of them in the summary in order (85.7%, over 80%: kept); the last 5 distinct commands
-// (`git status` is the 6th and falls out, the repeat of `npm test` counts once) have 3 whole in the summary; the open tasks (the completed one
-// is no seed) have 1 of 2 by subject.
+// with a signature (`ls -la` and `echo done` have none, the repeat of `npm test` counts once, `git log` is the 6th and falls out) have 4 in
+// the summary (`docker ps` is not); the open tasks (the completed one is no seed) have 1 of 2 by subject.
 {
   const d = 2;
   const lines = [
     user(iso(d, '09:00'), 'run the staging deploy'),
     user(iso(d, '09:05'), 'please migrate the billing invoices table into the archive schema'),
     toolUse(iso(d, '09:07'), 'a1', 'TodoWrite', { todos: [{ content: 'write migration script', status: 'completed', activeForm: 'x' }, { content: 'verify row counts', status: 'in_progress', activeForm: 'x' }, { content: 'update the runbook', status: 'pending', activeForm: 'x' }] }),
-    ...['npm test', 'git status', 'npm test', 'node build.mjs --prod', 'ls -la', 'git diff HEAD~1', 'echo done'].map((c, i) => bash(iso(d, `09:${10 + i}`), `b${i}`, c)),
+    ...['git log -3', 'npm test', 'git status', 'npm test', 'node build.mjs --prod', 'ls -la', 'docker ps -a', 'git diff HEAD~1', 'echo done'].map((c, i) => bash(iso(d, `09:${10 + i}`), `b${i}`, c)),
     user(iso(d, '09:25'), '<private>secret plan for the migration of staging tables tonight</private>'),
     user(iso(d, '09:30'), 'ok'),
-    summary(iso(d, '09:40'), 'Summary. The user asked to migrate the billing invoices table into the archive schema. Commands run: npm test, node build.mjs --prod, git diff HEAD~1, git status. Open: verify row counts.'),
+    summary(iso(d, '09:40'), 'Summary. The user asked to migrate the billing invoices table into the archive schema. Commands run: npm test, node build.mjs --prod, git diff HEAD~1, git status, git log. Open: verify row counts.'),
   ];
   const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines }] }) });
   const n = r.numbers;
@@ -216,7 +216,7 @@ const summary = (ts, text) => user(ts, text, { isCompactSummary: true });
   // An ask whose words the summary lost is not kept; a command only when whole.
   const lost = [...lines.slice(0, -1), summary(iso(d, '09:40'), 'Summary. Billing was discussed. Commands run: npm tes and node build.mjs.')];
   const q = (await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c1', lines: lost }] }) })).numbers;
-  eq([q.m2AskKept, q.m2CommandKept, q.m2TaskKept], [0, 1, 0], `1 of 7 words is not enough; "npm tes" is not npm test, "node build.mjs" names node (got ${JSON.stringify(q)})`);
+  eq([q.m2AskKept, q.m2CommandKept, q.m2TaskKept], [0, 1, 0], `1 of 7 words is not enough; "npm tes" is not npm test, "node build.mjs" names its script (got ${JSON.stringify(q)})`);
   ok(r.notChecked.some((x) => x.number === 'M2 decision survival' && x.why === 'ruling detector arrives with H3'), `M2 prints not checked for decisions until the ruling detector exists (got ${JSON.stringify(r.notChecked)})`);
   ok(!r.notChecked.some((x) => x.number === 'M2 compaction survival'), 'with a compaction found, M2 itself is no longer not checked');
   // Transcripts with no compaction in them: said.
@@ -345,8 +345,8 @@ const hist = [X('a1', 5, 'src/a.js'), X('a2', 4, 'src/b.js'), X('a3', 3, 'src/c.
   const { signatures } = await import('../src/measure.mjs');
   eq(signatures('cd "C:/x" && gh pr checks 5 --watch'), ['gh pr checks'], 'cd goes; gh keeps its group and command');
   eq(signatures('f="/c/a"; printf x >> "$f"'), [], 'an assignment and printf give no signature');
-  eq(signatures('git merge-tree HEAD origin/x | head -5\ndate'), ['git merge-tree', 'head'], 'a pipe and a new line split; date goes');
-  eq(signatures('MSYS_NO_PATHCONV=1 node test/a.test.mjs; echo done; grep -E "a|b" x'), ['node', 'grep'], 'an assignment before a program goes, a | in quotes splits nothing');
+  eq(signatures('git merge-tree HEAD origin/x | head -5\ndate'), ['git merge-tree'], 'a pipe and a new line split; date goes');
+  eq(signatures('MSYS_NO_PATHCONV=1 node test/a.test.mjs; echo done; grep -E "a|b" x'), ['node a.test.mjs'], 'an assignment before a program goes, a | in quotes splits nothing');
   ok(commandKept('cd "C:/x" && gh pr checks 5 --watch', 'Then ran `gh pr checks N --watch` until green.'), 'kept by a summary that names its signature');
   ok(!commandKept('git status', 'the digit status'), 'a signature matches as words, not inside one');
   const d = 3, lines = [
@@ -358,6 +358,45 @@ const hist = [X('a1', 5, 'src/a.js'), X('a2', 4, 'src/b.js'), X('a3', 3, 'src/c.
   ];
   const n = (await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c5', lines }] }) })).numbers;
   eq([n.m2CommandSeeds, n.m2CommandKept], [1, 1], `no signature is no seed, the same signatures are one seed (got ${JSON.stringify(n)})`);
+}
+
+// 14b. H6c fix round 3: the real store scored 151 of 215 commands kept, 13 of 20 sampled pairs spurious. A heredoc's or a here-string's body,
+// a comment, a `$(...)` or backtick substitution and the shell's own keywords are no program; a segment with no subcommand gives no signature
+// (head, cut, timeout and done are English words); a subcommand is a lower-case word right after the program or its option pairs (git -C,
+// gh -R); an interpreter running a script file gives the script's file name, matched in a summary with or without its folder.
+{
+  const { signatures } = await import('../src/measure.mjs');
+  eq(signatures("cat > notes.md <<'EOF'\n## Summary\n- no signature here\nthen done\nEOF\ngit add notes.md"), ['git add'], 'a heredoc body is no command');
+  eq(signatures('git commit -m "$(cat <<\'EOF\'\nfix: it\'s "quoted"\n\nmore text\nEOF\n)" && gh pr create --fill'), ['git commit', 'gh pr create'], 'a heredoc inside a $( ) message is no command and its quotes break nothing');
+  eq(signatures("python - <<-EOF\n\tprint('a')\n\tEOF\nnpm test"), ['npm test'], 'a <<- heredoc ends at its tab-indented word');
+  eq(signatures('read -r a b <<< "x; rm y"; npm run build'), ['npm run'], 'a here-string is no command');
+  eq(signatures('for f in a b; do echo "$f"; done\nwhile true; do gh run view 5; sleep 30; done\nuntil gh pr checks 7; do sleep 10; done'), ['gh run view', 'gh pr checks'], 'loop keywords are no program; done goes');
+  eq(signatures('if [ -f x ]; then git add x; elif true; then ! git diff --quiet; else time git rm x; fi'), ['git add', 'git diff', 'git rm'], 'if/then/elif/else/!/time lead to the program after them; fi goes');
+  eq(signatures('(cd sub && git status) && { git fetch; }'), ['git status', 'git fetch'], 'a subshell or a group is no program');
+  eq(signatures('# check the branch\ngit branch -a'), ['git branch'], 'a comment is no command');
+  eq(signatures('echo "KIRE \\"1\\": dco was red (4 unsigned commits); rest waits for KIRE" >> log.md; node -e "x=\\"a\\"; y (dco too)"'), [], 'an escaped quote inside double quotes does not end them');
+  eq(signatures('git -C x diff; gh -R o/r pr view 5; git --git-dir=.git log'), ['git diff', 'gh pr view', 'git log'], 'option pairs before the subcommand are skipped');
+  eq(signatures('T=$(date +%H:%M); printf "%s\\n" "$T"'), [], 'a $( ) substitution gives nothing from inside');
+  eq(signatures('echo `git rev-parse HEAD` && cd $(git rev-parse --show-toplevel)'), [], 'nor does a backtick one');
+  eq(signatures('git -C $(pwd) status'), ['git status'], 'a substitution still holds its place as an argument');
+  eq(signatures('head -5 file'), [], 'a flag is no subcommand: head gives no signature');
+  eq(signatures('sed -n 5p f'), [], 'nor does sed -n');
+  eq(signatures('timeout 30 npm test; cut -d, -f1 x; sort'), [], 'a segment with no subcommand gives none');
+  eq(signatures('node tools/check.mjs --base origin/x'), ['node check.mjs'], 'an interpreter and its script give the script name');
+  eq(signatures('python3 "C:\\x\\run.py" && bash ./a.sh'), ['python3 run.py', 'bash a.sh'], 'any folder and either slash');
+  ok(commandKept('node tools/check.mjs --base origin/x', 'Ran `node tools/check.mjs` once; it passed.'), 'kept by a summary naming the script with its folder');
+  ok(commandKept('node tools/check.mjs', 'then node check.mjs passed'), 'or without it');
+  ok(!commandKept('node tools/check.mjs', 'ran node memory.mjs --help'), 'not by another script');
+  ok(!commandKept('node tools/check.mjs', 'the old-check.mjs and node x/old-check.mjs'), 'nor by a longer name ending the same');
+  const d = 3, lines = [
+    user(iso(d, '09:00'), 'merge the release branch after checks pass now'),
+    bash(iso(d, '09:01'), 'y1', 'head -5 file'),
+    bash(iso(d, '09:02'), 'y2', "cat > f.md <<'EOF'\nno more\nEOF"),
+    bash(iso(d, '09:03'), 'y3', 'git -C x diff'),
+    summary(iso(d, '09:10'), 'Summary. head was read; no more to say.'),
+  ];
+  const n = (await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c6', lines }] }) })).numbers;
+  eq([n.m2CommandSeeds, n.m2CommandKept], [1, 0], `a command with no signature is no seed, and English words keep nothing (got ${JSON.stringify(n)})`);
 }
 
 // 14. M2 tasks: a todo written in a private turn is no seed (the ask and the commands already left such a turn out).

@@ -155,7 +155,8 @@ async function afterCompact(input, dir, me, skip) {
 // the present: no transcript newer than it, no live session file, no git line, health, moved or edited note, stalled mark or shared index.
 // The days after the start are passed over, their bytes uncounted (a newer day past the cap hid the past), and an exchange of the start's own
 // minute is not before it (blindSet's cut). `journal`: recent()'s byDay from one wider read (measure's), cut here as recent() would have read it.
-export const REBUILD_DAYS = 30, REBUILD_BYTES = 16 * 1024 * 1024;
+const REBUILD_DAYS = 30;
+export const REBUILD_BYTES = 16 * 1024 * 1024;
 function asOf(dir, at, me, journal) {
   let es = null;
   const keepIt = (e) => !isHelper(e) && e.at < local(at), o = { days: REBUILD_DAYS, bytes: REBUILD_BYTES, now: at };
