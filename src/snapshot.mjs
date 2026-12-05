@@ -64,7 +64,7 @@ const stores = (root) => readdirSync(root).map((p) => join(root, p, 'memory')).f
 // store; ignore every path that is not the resolved one.
 const within = (base, p) => { const r = relative(base, p); return r !== '' && !r.startsWith('..') && !isAbsolute(r); };
 export function gitignore() {
-  const root = projectsRoot(), real = realpathSync(root), elsewhere = new Set();
+  const root = projectsRoot(), real = realpathSync.native(root), elsewhere = new Set();
   const linked = stores(root)
     // Case-blind on Windows: a home dir spelt one way in USERPROFILE and another
     // on disk would otherwise read as fifteen junctions and ignore every store.
@@ -76,7 +76,7 @@ export function gitignore() {
     // Two links to one folder elsewhere: the first is its path, as allStores()
     // takes it; tracked by both, every note was in the history twice.
     .filter((d) => {
-      const r = realpathSync(d), k = pathKey(r);
+      const r = realpathSync.native(d), k = pathKey(r);
       if (within(real, r)) return !same(r, join(real, d.slice(root.length + 1)));
       const twice = elsewhere.has(k); elsewhere.add(k); return twice;
     })
@@ -86,11 +86,11 @@ export function gitignore() {
   // A journal day follows once it is over: today's file grows with every reply,
   // and each version would stay in the history. The line changes at midnight.
   const today = local().slice(0, 10);
-  return ['*', '!*/', '!*/memory/*.md', '*/memory/handoff.md', '!*/memory/journal/*.md', `*/memory/journal/${today}.md`, '!.gitignore', ...linked].join('\n') + '\n';
+  return ['*', '!*/', '!*/memory/*.[mM][dD]', '*/memory/handoff.md', '!*/memory/journal/*.[mM][dD]', `*/memory/journal/${today}.md`, '!.gitignore', ...linked].join('\n') + '\n';
 }
 // What this tool's .gitignore starts with: a repository that has it is one
 // this tool made before it marked them.
-const IGNORE_HEAD = '*\n!*/\n!*/memory/*.md\n';
+const IGNORE_HEADS = ['*\n!*/\n!*/memory/*.md\n', '*\n!*/\n!*/memory/*.[mM][dD]\n'];   // older repositories start with the case-sensitive form
 // A repository this tool made: snapshot() marks its config when it makes or adopts one. One the user made there is theirs.
 export const isOurs = () => { try { return /^\[project-memory\]/m.test(readFileSync(join(projectsRoot(), '.git', 'config'), 'utf8')); } catch { return false; } };
 // The message of a history's first commit (snapshot(), below), which took in what was already there.
@@ -158,7 +158,7 @@ function take(gitWait, batch) {
     // Only a repository this tool made: one the user made there is theirs, and
     // its .gitignore, its lock, its index and its history are not this tool's.
     const ours = isOurs();
-    if (!ours && !(raw(ignorePath) ?? '').startsWith(IGNORE_HEAD)) return said({ off: `${root} is a git repository project-memory did not make, so it commits nothing there` });
+    if (!ours && !IGNORE_HEADS.some((h) => (raw(ignorePath) ?? '').startsWith(h))) return said({ off: `${root} is a git repository project-memory did not make, so it commits nothing there` });
     // An install from before the modes: its .git is still open to others, so the files are too. Tightened once, when found so.
     if (process.platform !== 'win32' && (statSync(join(root, '.git')).mode & 0o077)) {
       const to = (p, m) => { try { chmodSync(p, m); } catch {} };
@@ -325,6 +325,8 @@ function take(gitWait, batch) {
       // `diff --name-only`, not `status`: tracked files only, no scan of untracked ones (80-300 ms), and a path `add -A` can never add (nul.md) never shows.
       let later = 0;   // not `rest`: that one is the first snapshot's parts, and this is any history's
       if (!rest) { try { later = owed(); } catch {} }
+      // A busy session's write may have come after this add, and `diff` cannot see a new untracked note: after a busy record, look for those too (bounded: the next success has no busySince).
+      if (!rest && !later) { try { if (readHealth().health?.busySince) later = git('ls-files', '-o', '--exclude-standard', '-z').split('\0').filter(Boolean).length; } catch {} }
       return said({ rest, later, made: fresh ? 'initialised' : 'committed' });
     }, 2 * gitWait);   // a git may take gitWait, and the lock is touched only before each: stale after twice that
     return done ?? said({ busy: true });
@@ -598,8 +600,8 @@ export function verdict() {
     `The user's fix: run git -C "${projectsRoot()}" status in a terminal to see git's own message; if git says the repository is damaged, rename its .git folder and the next reply starts a new history` }
     : h.partial ? { level: true, say: `snapshots: the first is being taken in parts, ${h.partial} file(s) still to add; each reply adds more${waiting}` }
     : !h.lastOk ? { level: true, say: `snapshots: none taken yet${waiting}` }
+    : h.missed?.length ? { level: false, say: `snapshots: ok, last ${local(h.lastOk)}, but they leave out ${h.missed.join(', ')}: ${MISSED}` + (h.held?.length ? ` Also skipped: ${h.held.join(', ')}: ${HELD}` : '') }   // a problem first: a held note must not hide a store left out
     : h.held?.length ? { level: 'note', say: `snapshots: ok, last ${local(h.lastOk)}, but they skip ${h.held.join(', ')}: ${HELD}` }
-    : h.missed?.length ? { level: false, say: `snapshots: ok, last ${local(h.lastOk)}, but they leave out ${h.missed.join(', ')}: ${MISSED}` }
     : { level: true, say: `snapshots: ok, last ${local(h.lastOk)}${waiting}` };
 }
 

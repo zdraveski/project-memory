@@ -156,6 +156,15 @@ ok(root.startsWith(home), 'the projects root is under the throwaway HOME');
   ok(h.failures === 0 && !('pending' in h) && !('error' in h) && typeof h.lastOk === 'string', 'a success clears the failures and what is owed');
   ok(owed() === false, 'a committed snapshot owes nothing');
   const lastOk = h.lastOk;
+  // Another session's success must not clear a busy session's mark while a new untracked note waits: owed() reads tracked files only.
+  const busyRec = () => writeFileSync(p, JSON.stringify({ lastOk: h.lastOk, failures: 0, pending: true, busySince: new Date().toISOString() }));
+  busyRec(); scripted((sub, a) => (sub === 'ls-files' && a.includes('-o') ? 'C--a/memory/new-a.md\0' : ''));  snapshot();
+  ok(health().pending === true && owed() === true && !('busySince' in health()), 'a success after a busy record, with an untracked note left, stays owed');
+  snapshot();
+  ok(!('pending' in health()) && owed() === false, 'the next success has no busy record to look back on, and clears it');
+  busyRec(); scripted(() => ''); snapshot();
+  ok(!('pending' in health()), 'a success after a busy record, with nothing untracked, clears it');
+  ok((writeFileSync(p, JSON.stringify({ lastOk: h.lastOk, failures: 1, error: 'x', pending: true })), scripted(() => ''), snapshot(), owed() === false), 'a failure mark, with no busy session, is still cleared by one success');
   writeFileSync(join(g, 'project-memory-parts'), '');
   scripted((sub, a) => (sub === 'ls-files' && a.includes('-o') ? 'a\0b\0c\0d\0e\0f\0g\0h\0' : ''));
   ok(snapshot({ batch: 1 }) === 'in parts: 7 file(s) still to add; each reply adds more', 'a snapshot in parts says what is left');
@@ -315,7 +324,7 @@ ok(root.startsWith(home), 'the projects root is under the throwaway HOME');
     [{ failures: 2, error: 'fatal: boom', lastOk: ok1, held: ['h'], missed: ['m'] }, false, 'snapshots: failing, 2 in a row (fatal: boom)'],
     [{ failures: 0, partial: 4, lastOk: ok1 }, true, 'snapshots: the first is being taken in parts, 4 file(s)'],
     [{ failures: 0, busySince: ok1 }, true, 'snapshots: none taken yet; waiting since'],
-    [{ failures: 0, lastOk: ok1, held: ['p/memory/a.md'], missed: ['m'] }, 'note', 'snapshots: ok, last'],
+    [{ failures: 0, lastOk: ok1, held: ['p/memory/a.md'], missed: ['m'] }, false, 'snapshots: ok, last'],
     [{ failures: 0, lastOk: ok1, missed: ['C--ext/memory'] }, false, 'snapshots: ok, last'],
     [{ failures: 0, lastOk: ok1 }, true, 'snapshots: ok, last'],
   ]) {
@@ -323,6 +332,9 @@ ok(root.startsWith(home), 'the projects root is under the throwaway HOME');
     ok(v.level === level && v.say.startsWith(starts), `${JSON.stringify(rec)}: ${level}, "${starts}" (got ${v.level}, "${v.say}")`);
   }
   ok(said({ lastOk: ok1, held: ['p/memory/a.md'] }).say.includes('but they skip p/memory/a.md: ' + HELD) && said({ lastOk: ok1, missed: ['C--ext/memory'] }).say.includes('but they leave out C--ext/memory: ' + MISSED), 'held and missed are named, with the fix');
+  { const both = said({ lastOk: ok1, held: ['p/memory/a.md'], missed: ['C--ext/memory'] });
+    ok(both.level === false && both.say.includes('C--ext/memory') && both.say.includes('p/memory/a.md'), `a held note does not hide a store left out (got ${both.level}, "${both.say}")`);
+    ok(said({ lastOk: ok1, held: ['p/memory/a.md'] }).level === 'note', 'a held note alone is still a note'); }
   rmSync(hp);
   ok(verdict().level === 'note' && verdict().say === 'snapshots: none recorded yet', 'no health file: none recorded yet');
   ok(MISSED.startsWith('it is reached through a link to a folder outside ~/.claude/projects') && HELD.startsWith('it holds what looks like a key, token or password'), 'the reasons a store is left out are said here');

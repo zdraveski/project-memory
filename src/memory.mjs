@@ -67,7 +67,7 @@ import { join, relative, basename, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { storeOf, sharedStore, isShared, projectsRoot, opener, withLock, replaceIfUnchanged, utf8Only, budgetOf, POINTER, ARCHIVE, isIndex, frontEnd, pointerLine, eolOf, wraps, unmark, overflowWaiting, staleLock, raw, reason, front, allStores, pathKey, same, configDir, autoMemory, local, startCwd, offSince, transcriptKey, writePage, dropPage, dropMistakes, MISTAKES, claimPage, appendCapped } from './store.mjs';
+import { storeOf, sharedStore, isShared, projectsRoot, opener, withLock, replaceIfUnchanged, utf8Only, budgetOf, POINTER, ARCHIVE, isIndex, isNoteFile, frontEnd, pointerLine, eolOf, wraps, unmark, overflowWaiting, staleLock, raw, reason, front, allStores, pathKey, same, configDir, autoMemory, local, startCwd, offSince, transcriptKey, writePage, dropPage, dropMistakes, MISTAKES, claimPage, appendCapped } from './store.mjs';
 import { readText, readJson, plugins, healthOf, lostHandoff, unsaved, stopRan, stopRuns, deployed, deployedCommit, edited, DEPLOYED, moved, movedText } from './run-records.mjs';
 import { busy, BUSY, packOrphans, gitWhy, git, gitBytes, real, tracked, ever, unsnapped, missing, gitInstalled, verdict, isOurs, versionsOf, changedLately, dropDays, daysHolding, scanHistory, scrubHistory, keptCopies, keepReplaced, leftoverPurges } from './snapshot.mjs';
 import { gate, PRIVATE, PRIVATE_SESSION, isOff, switchOff, switchOn, hushed, isHushed, forgotten, FORGOTTEN } from './privacy.mjs';
@@ -239,7 +239,7 @@ export function memories(dir) {
   // One listing for the store: read once a line, a 5 MB index hung status for good.
   const opens = opener(dir, files);
   const hot = new Set([...new Set(targets(readText(join(dir, 'MEMORY.md'))))].map(opens)), cold = new Set([...new Set(targets(readText(join(dir, ARCHIVE))))].map(opens));
-  return files.filter((f) => f.endsWith('.md') && !isIndex(f)).flatMap((file) => {
+  return files.filter((f) => isNoteFile(f) && !isIndex(f)).flatMap((file) => {
     const path = join(dir, file);
     const text = readText(path);
     if (text === null) return [];
@@ -356,7 +356,7 @@ export function search(dirs, query, { since, until, failed, file, asked: mine, c
 }
 
 // What a [[link]] may name: a memory's file name without `.md`, or its `name:`.
-const names = (ms) => ms.flatMap((m) => [m.file.replace(/\.md$/, ''), m.name].filter(Boolean));
+const names = (ms) => ms.flatMap((m) => [m.file.replace(/\.md$/i, ''), m.name].filter(Boolean));
 
 // handoff.md past this is hard to read, for people and for Claude (audit: 89 to 204 KB in real projects, +25 to 35 KB a week).
 const HANDOFF_WARN = 64 * 1024;
@@ -426,11 +426,11 @@ function recent(dir) {
   for (const [st, p] of ch) {
     const f = p && p.split('/').pop();
     // Nor a journal day: every finished one was listed as a memory added.
-    if (!f || !f.endsWith('.md') || f === 'handoff.md' || isIndex(f) || p.includes('/journal/')) continue;
+    if (!f || !isNoteFile(f) || f === 'handoff.md' || isIndex(f) || p.includes('/journal/')) continue;
     if (!last.has(f)) last.set(f, st);                 // git lists the newest first
     if (st === 'A') born.add(f);
   }
-  const of = (want) => [...last].filter(([f, st]) => want(f, st)).map(([f]) => f.replace(/\.md$/, ''));
+  const of = (want) => [...last].filter(([f, st]) => want(f, st)).map(([f]) => f.replace(/\.md$/i, ''));
   return [['added', of((f, st) => st !== 'D' && born.has(f))], ['edited', of((f, st) => st !== 'D' && !born.has(f))], ['deleted', of((f, st) => st === 'D')]]
     .filter(([, xs]) => xs.length).map(([w, xs]) => `${w} ${more(xs, 6)}`).join(' · ');
 }
@@ -517,7 +517,7 @@ const rescan = (stores, apply, yes) => {
   const root = projectsRoot(), found = [];
   for (const dir of stores) for (const sub of ['', 'journal']) {
     let names = []; try { names = readdirSync(join(dir, sub)); } catch {}
-    for (const n of names.filter((x) => x.endsWith('.md') || (!sub && x === 'handoff.md.prev'))) {
+    for (const n of names.filter((x) => isNoteFile(x) || (!sub && x === 'handoff.md.prev'))) {
       const f = join(dir, sub, n); let text;
       try { text = readFileSync(f, 'utf8'); } catch { continue; }   // a folder named x.md, or a file that cannot be read
       const [to, c] = scrub(text);
@@ -1353,7 +1353,7 @@ export function main(given) {
         const f = named(dir, basename(k).replace(/(\.md)?$/i, '.md')), text = readText(join(dir, f));
         if (text === null) continue;
         const { name, desc } = front(text), by = isShared(dir) ? ['shared'] : changersOf(dir, f, failed);
-        blocks.push(join(dir, f), `  name: ${name || f.replace(/\.md$/, '')}`, ...(desc ? [`  description: ${desc}`] : []),
+        blocks.push(join(dir, f), `  name: ${name || f.replace(/\.md$/i, '')}`, ...(desc ? [`  description: ${desc}`] : []),
           ...(by.length > 1 ? [`  ${byLine(by[0], 'first by')}`, `  ${byLine(by.at(-1), 'last exchange that changed it')}`] : [`  ${byLine(by[0])}`]));
         if (!rest.includes('--all')) break;
       }

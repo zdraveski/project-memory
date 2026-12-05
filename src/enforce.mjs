@@ -3,7 +3,7 @@
 // allowed to block (L11); it never runs or blocks a command (the hook does). Imports store.mjs, privacy.mjs and transcript.mjs only, so a hook can load it fast.
 import { readFileSync, writeFileSync, readdirSync, openSync, closeSync, fstatSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { frontEnd, front, isIndex, sharedStore, tag, appendCapped, keyed } from './store.mjs';
+import { frontEnd, front, isIndex, isNoteFile, sharedStore, tag, appendCapped, keyed } from './store.mjs';
 import { records, readHead, typedMark } from './transcript.mjs';
 import { gate, PRIVATE } from './privacy.mjs';
 import { scan } from './note-checks.mjs';
@@ -65,7 +65,7 @@ export function ruleOf(text) {
 // Every note of a store that has an enforce: block, archive and the indexes left out: [{ file, rule | bad }].
 export function rulesOf(dir) {
   let names = [];
-  try { names = readdirSync(dir).filter((n) => n.endsWith('.md') && !isIndex(n)).sort(); } catch {}
+  try { names = readdirSync(dir).filter((n) => isNoteFile(n) && !isIndex(n)).sort(); } catch {}
   return names.flatMap((file) => {
     try {
       const text = readFileSync(join(dir, file)).subarray(0, HEAD).toString('utf8'), r = front(text).tier === 'archive' ? null : ruleOf(text);
@@ -330,7 +330,7 @@ const lessonShaped = (l) => l == null || (typeof l === 'object' && (typeof l.bad
 export function notesOf(dir, { write = true } = {}) {
   let old = {}, names = [], changed = false;
   try { const j = JSON.parse(readFileSync(join(dir, CACHE), 'utf8')); if (j?.v === CACHE_V && j.files && typeof j.files === 'object' && !Array.isArray(j.files)) old = j.files; } catch {}
-  try { names = readdirSync(dir).filter((n) => n.endsWith('.md') && !isIndex(n)).sort(); } catch { return []; }
+  try { names = readdirSync(dir).filter((n) => isNoteFile(n) && !isIndex(n)).sort(); } catch { return []; }
   const now = {}, out = [];
   for (const file of names) {
     try {

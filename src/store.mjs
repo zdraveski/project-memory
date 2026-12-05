@@ -286,13 +286,15 @@ export const POINTER = /^- \[(?:[^[\]]|\[[^[\]]*\])*\]\(([^)/\\:]+)\)/;
 export const ARCHIVE = 'MEMORY-archive.md';
 // The two index files the plugin writes; any other MEMORY-*.md is a note.
 export const isIndex = (f) => f === 'MEMORY.md' || f === ARCHIVE;
+// Whether a file name is a note's: .md in any case (Foo.MD is one), as notes-health, tiering, the store listing and the snapshots all read it.
+export const isNoteFile = (f) => /\.md$/i.test(f);
 // A line for a memory no index names, from its file name and description. One
 // builder for tiering and promote: promote's kept the brackets of
 // `[draft] plan.md`, and POINTER never read its line back. The hook is the
 // description's first 140 characters, each one billed at every session start,
 // and never half an emoji: a cut through one wrote U+FFFD into the index.
 export const pointerLine = (file, desc) =>
-  `- [${redact(file).replace(/\.md$/, '').replace(/-/g, ' ').replace(/[[\]]/g, '')}](${file}) — ${redact(desc).slice(0, 140).replace(/[\uD800-\uDBFF]$/, '')}`;
+  `- [${redact(file).replace(/\.md$/i, '').replace(/-/g, ' ').replace(/[[\]]/g, '')}](${file}) — ${redact(desc).slice(0, 140).replace(/[\uD800-\uDBFF]$/, '')}`;
 
 // The rest of the index format, for tiering, restore, promote and the briefing alike: two copies had drifted, and
 // promote wrote a CRLF index back LF for good.
@@ -320,13 +322,15 @@ export const overflowWaiting = (dir) => { try { return readFileSync(join(dir, AR
 // opens that very file: NTFS keeps the Kelvin sign and k apart, and a plain
 // fold let one note's line replace another's.
 export function opener(dir, listed) {
+  // Grouped by name folded in case and in Unicode form: macOS lists a file written decomposed (NFD) that an index line spells composed (NFC).
+  const fold = (s) => s.normalize('NFC').toLowerCase();
   const names = new Set(listed), low = new Map();
-  for (const n of listed) low.set(n.toLowerCase(), [...(low.get(n.toLowerCase()) ?? []), n]);
+  for (const n of listed) low.set(fold(n), [...(low.get(fold(n)) ?? []), n]);
   const id = (t) => { const s = statSync(join(dir, t), { bigint: true }); return `${s.dev}:${s.ino}`; };
   return (t) => {
-    if (names.has(t) || !low.has(t.toLowerCase())) return t;
+    if (names.has(t) || !low.has(fold(t))) return t;
     let me; try { me = id(t); } catch { return t; }
-    for (const n of low.get(t.toLowerCase()) ?? []) { try { if (id(n) === me) return n; } catch {} }
+    for (const n of low.get(fold(t)) ?? []) { try { if (id(n) === me) return n; } catch {} }
     return t;
   };
 }
@@ -368,7 +372,7 @@ export function allStores() {
   const root = projectsRoot(), seen = new Set();
   let all = []; try { all = readdirSync(root); } catch {}
   return all.map((p) => join(root, p, 'memory')).filter((d) => {
-    let real; try { real = realpathSync(d); } catch { return false; }
+    let real; try { real = realpathSync.native(d); } catch { return false; }   // native: on Windows a junction spelt with an 8.3 name is the long one
     if (seen.has(pathKey(real)) || !existsSync(join(d, 'MEMORY.md'))) return false;
     seen.add(pathKey(real));
     return true;

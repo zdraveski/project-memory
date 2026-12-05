@@ -71,3 +71,30 @@ test('F9: a note with an upper-case extension is held for a key, and one without
   assert.ok(show('Clean.MD').includes('no secret here'), 'a .MD note without a key is snapshotted');
   assert.ok(dir);
 });
+test('md case: on a case-sensitive git (core.ignorecase=false) a Foo.MD note and a Day.MD journal day are still snapshotted', () => {
+  const dir = note('C--cs', 'MEMORY.md', '- [x](x.md) — x\n'); note('C--cs', 'x.md', 'clean\n');
+  assert.ok(!/failed|off:/.test(String(snapshot())), 'first snapshot ok');
+  spawnSync('git', ['-C', root, 'config', 'core.ignorecase', 'false'], { env });
+  note('C--cs', 'Foo.MD', 'upper ext note\n'); note('C--cs', 'plain.md', 'plain note\n');
+  mkdirSync(join(dir, 'journal'), { recursive: true }); writeFileSync(join(dir, 'journal', '2020-01-01.MD'), 'old day\n'); writeFileSync(join(dir, 'journal', '2020-01-02.md'), 'old day 2\n');
+  snapshot();
+  const show = (f) => spawnSync('git', ['-C', root, 'show', `HEAD:C--cs/memory/${f}`], { env, encoding: 'utf8' }).stdout;
+  assert.ok(show('plain.md').includes('plain note'), 'a plain .md note is snapshotted');
+  assert.ok(show('journal/2020-01-02.md').includes('old day 2'), 'a plain .md journal day is snapshotted');
+  assert.ok(show('Foo.MD').includes('upper ext note'), 'Foo.MD must reach the snapshot');
+  assert.ok(show('journal/2020-01-01.MD').includes('old day'), 'a .MD journal day must reach the snapshot');
+  assert.ok(!show('handoff.md'), 'no handoff.md here');
+});
+test('8.3 junction: a store reached by a junction spelt with an 8.3 name is in the history once', { skip: process.platform !== 'win32' }, async () => {
+  const { symlinkSync } = await import('node:fs');
+  const { execFileSync } = await import('node:child_process');
+  const own = join(root, 'C--own83', 'memory'); mkdirSync(own, { recursive: true });
+  writeFileSync(join(own, 'MEMORY.md'), '- [n](n.md) — n\n'); writeFileSync(join(own, 'n.md'), 'one copy\n');
+  let s83 = ''; try { s83 = execFileSync('powershell', ['-NoProfile', '-Command', '(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:PM_LONG).ShortPath'], { encoding: 'utf8', env: { ...process.env, PM_LONG: own } }).trim(); } catch {}
+  if (!s83 || s83.toLowerCase() === own.toLowerCase()) return;   // this machine has no 8.3 names
+  mkdirSync(join(root, 'C--via83')); symlinkSync(s83, join(root, 'C--via83', 'memory'), 'junction');
+  snapshot();
+  const files = spawnSync('git', ['-C', root, 'ls-files'], { env, encoding: 'utf8' }).stdout.split('\n');
+  assert.ok(files.includes('C--own83/memory/n.md'), 'the store itself is snapshotted');
+  assert.ok(!files.some((f) => f.startsWith('C--via83/')), 'the junction is not a second copy: ' + files.filter((f) => /83/.test(f)).join(', '));
+});
