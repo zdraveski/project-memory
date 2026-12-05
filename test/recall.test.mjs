@@ -133,6 +133,11 @@ ok(hit('the reply', 'replying') && hit('replying to it', 'replies') && hit('repl
 ok(!hit('a tree', 'try') && !hit('a trip', 'tries') && !hit('the trial', 'try') && !hit('country', 'try') && !hit('a fish', 'flies') && !hit('flyer', 'fly') && !hit('dryer', 'dry'), 'a short y word does not over-match');
 ok(hit('try', 'try') && hit('tries', 'tries') && hit('copy', 'copies') && hit('queries', 'querying') && hit('querying', 'queries'), 'the old y forms still match');
 // 1.8.8 (R28): a word ending in a silent e finds its -ing form
+// 1.8.8 (R28): the -ing word finds the base word too, when the cut leaves 2 letters: using is use, trying is try
+ok(hit('use node 22', 'using') && hit('we used it', 'using') && hit('try again', 'trying') && hit('it tried', 'trying') && hit('save it', 'saving') && hit('saved', 'saving'), 'using, trying and saving find use, try and save');
+ok(hit('using it', 'using') && hit('trying it', 'trying') && hit('it tries', 'trying') && hit('uses', 'using'), 'using and trying find themselves and their forms');
+ok(!hit('the user', 'using') && !hit('the usage', 'using') && !hit('a trip', 'trying') && !hit('the trial', 'trying') && !hit('us', 'using'), 'using and trying do not over-match');
+ok(!hit('a str', 'string') && hit('a string', 'string') && !hit('br', 'bring') && hit('bring it', 'bring') && !hit('k', 'king') && hit('the king', 'king'), 'string, bring and king are not cut to str, br and k');
 for (const [b, g] of [['update', 'updating'], ['change', 'changing'], ['create', 'creating'], ['delete', 'deleting'], ['write', 'writing'], ['save', 'saving'], ['use', 'using'], ['merge', 'merging'], ['parse', 'parsing'], ['cache', 'caching']]) {
   ok(hit(`we are ${g} it`, b) && hit(`${g}s`, b), `${b} finds ${g}`);
 }
