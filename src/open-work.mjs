@@ -1,15 +1,18 @@
 // The Open block's reader (H1a, spec section 3): what is still open from the session the last start should pick up. Pure over what
 // `io` reads; it prints nothing and writes nothing. openWork({ store, cwd, now, io, skip }) -> { lines, missing }.
 //   lines    in the spec's order, each left out when empty: Gap, Next, Open tasks (a header and "- " items), Unanswered, Open failures
-//            (a header and "- " items). CI, Since you left and Missing are H1b's.
+//            (a header and "- " items). CI, Since you left and Missing (H1b) follow.
 //   missing  what could not be read, in words ("open tasks, question and failures (transcript gone)").
 // Which session: the newest with SUBSTANTIAL exchanges or a file change, else the newest (handoff-log.mjs, as the briefing picks its
 // last session), never one in `skip` (the session starting). Privacy: a conversation that is quiet gives nothing; a private turn
 // (transcript.mjs privacyStates: <private>, <private-session>, a forget) adds nothing; every text is redacted by `clip` and cut.
 // io: { entries(store) -> handoff entries oldest first, transcripts(store) -> [{ s, p, m }], read(path) -> the transcript's tail as
-// text, handoff(store) -> handoff.md's hand-written text, quiet(store, s) -> boolean }. Each is optional (the real one is the default)
+// text, handoff(store) -> handoff.md's hand-written text, quiet(store, s) -> boolean, head(cwd) -> { sha, branch } | null (from .git files),
+// left(store) -> the .left record | null, ci(store) -> the .ci record | null, log(cwd, fromSha) -> commit subjects, newest first (the only
+// process openWork starts, and only when HEAD is not .left's) }. Each is optional (the real one is the default)
 // and each may throw: that costs its lines, never the call.
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join, basename } from 'node:path';
 import { clip } from './text.mjs';
 import { PRIVATE, PRIVATE_SESSION, isQuiet } from './privacy.mjs';
@@ -19,6 +22,7 @@ import { tag } from './store.mjs';
 import { parse, sectionOf, START, SUBSTANTIAL, handWritten } from './handoff-log.mjs';
 import { openTasks } from './todos.mjs';
 import { failuresOf, targetOf } from './mistakes.mjs';
+import { headOf } from './memory-tier.mjs';
 
 const TASKS = 5, TASK_MAX = 120, ASK_MAX = 200, FAILS = 3, FAIL_MAX = 150;
 const MISSING = 'open tasks, question and failures (transcript gone)';
@@ -30,6 +34,9 @@ const TYPES = ['user', 'assistant', 'attachment'];
 const LOOK_BACK = 16;
 const HUSH = JSON.stringify({ type: 'user', message: { role: 'user', content: '<private-session> [the turn this read starts in began before it]' } });
 
+// The run records memory-tier.mjs writes (one JSON line each). GIT is gitLine's: no index lock, no fsmonitor from a repository's own config.
+const GIT = { GIT_OPTIONAL_LOCKS: '0', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: 'false' };
+const record = (store, name) => { try { const r = JSON.parse(readFileSync(join(store, name), 'utf8').replace(/^\uFEFF/, '')); return r && typeof r === 'object' ? r : null; } catch { return null; } };
 const real = {
   entries: (store) => { const doc = readFileSync(join(store, 'handoff.md'), 'utf8'), { a, b } = sectionOf(doc); return a === -1 ? [] : parse(doc.slice(a + START.length, b)); },
   transcripts: (store) => transcripts(store, '', undefined),
@@ -44,6 +51,10 @@ const real = {
   },
   handoff: (store) => handWritten(readFileSync(join(store, 'handoff.md'), 'utf8')),
   quiet: (store, s) => isQuiet(store, s, 1),
+  head: (cwd) => headOf(cwd),
+  left: (store) => record(store, '.left'),
+  ci: (store) => record(store, '.ci'),
+  log: (cwd, from) => String(execFileSync('git', ['log', '--format=%s', '--max-count=100', `${from}..HEAD`], { cwd, timeout: 1500, windowsHide: true, encoding: 'utf8', maxBuffer: 1 << 20, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, ...GIT } })).split(/\r?\n/).filter(Boolean),
 };
 const tryOr = (fn, none) => { try { return fn(); } catch { return none; } };
 const squeeze = (s) => clip(s, Infinity);
@@ -146,7 +157,6 @@ function failures(tail, gone = new Set(), s = '') {
 }
 
 export function openWork({ store, cwd, now = Date.now(), io = {}, skip = [] } = {}) {
-  void cwd;   // H1b reads .left and .ci against it
   const x = { ...real, ...io };
   const out = { lines: [], missing: [] };
   const entries = tryOr(() => x.entries(store), []) ?? [], files = tryOr(() => x.transcripts(store), []) ?? [];
@@ -183,5 +193,29 @@ export function openWork({ store, cwd, now = Date.now(), io = {}, skip = [] } = 
     const bad = tryOr(() => failures(tailText, gone, s), []);
     if (bad.length) out.lines.push('Open failures:', ...bad.map((l) => `- ${l}`));
   }
+  repo(out, { store, cwd, now, x });
   return out;
+}
+
+// CI, Since you left and Missing (H1b): from .ci and .left, written by the last Stops' tidy-ups (memory-tier.mjs), and HEAD from .git files.
+// The only process is `git log`, and only when HEAD is not where .left says it was. No .left (the first start after the upgrade): no Since
+// line and nothing missing for it; the same for .ci.
+const DAY = 86400000, RED = new Set(['failure', 'timed_out', 'startup_failure']), HEX = /^[0-9a-f]{7,64}$/;
+const hhmm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+function repo(out, { store, cwd, now, x }) {
+  const head = tryOr(() => x.head(cwd), null), left = tryOr(() => x.left(store), null), ci = tryOr(() => x.ci(store), null);
+  // CI: the newest run on the branch we are on, red, and under a day old.
+  if (ci && head?.branch && ci.branch === head.branch && RED.has(ci.conclusion) && Number.isFinite(ci.at) && now - ci.at <= DAY) {
+    const url = typeof ci.url === 'string' && /^https:\/\/\S+$/.test(ci.url) ? ` ${ci.url}` : '';
+    out.lines.push(`CI red on ${clip(head.branch, 60)}: ${clip(String(ci.name ?? ''), 60)} (as of ${hhmm(ci.at)})${url}`);
+  }
+  // Since you left: another branch than .left's, and the commits since its sha.
+  if (left && head && typeof left.sha === 'string' && HEX.test(left.sha)) {
+    if (typeof left.branch === 'string' && left.branch && head.branch && left.branch !== head.branch) out.lines.push(`Since you left: branch changed from ${clip(left.branch, 60)}`);
+    if (left.sha !== head.sha) {
+      const subjects = tryOr(() => x.log(cwd, left.sha), []) ?? [], n = subjects.length;
+      if (n) out.lines.push(`${n >= 100 ? '100+' : n} commit${n === 1 ? '' : 's'} since you left:`, ...subjects.slice(0, 3).map((s) => `- ${clip(String(s), 100)}`));
+    }
+  }
+  if (ci && typeof ci.why === 'string' && /^gh [a-z ]+$/.test(ci.why)) { out.missing.push(`CI (${ci.why})`); out.lines.push(`Not checked: CI (${ci.why})`); }
 }
