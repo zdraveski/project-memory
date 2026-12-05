@@ -320,4 +320,30 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   env(undefined);
 }
 
+// F20 (1.8.8): after a compaction, a conversation with no exchange of its own still hears who else is working here, and never
+// has its own private or forgotten exchanges printed back.
+{
+  const p = project();
+  env('0');
+  mkdirSync(sessionsOf(p.dir), { recursive: true });
+  const now = new Date().toISOString();
+  writeFileSync(join(sessionsOf(p.dir), 'dddddddd'), sessionLine('asked', 'refactor the auth module', '', now) + sessionLine('file', `${p.cwd}/src/auth.js`, '', now));
+  const re = /Another session is working[^\n]*dddddddd/;
+  ok(re.test(await start(p, 'startup', undefined, 'eeeeeeee-1')), 'startup names the other session (baseline)');
+  ok(re.test(await start(p, 'compact', undefined, 'eeeeeeee-1')), 'a compaction with no handoff entry of its own still names the other session');
+  const q = project();
+  const at = (m) => new Date(Date.now() - 3600e3 + m * 60000).toLocaleString('sv-SE').slice(0, 16);
+  const e = (s, i, w) => `- **asked** ${at(i)} [${s}]: ${w} ask ${i}\n  **did:** ${w} answer ${i}`;
+  writeFileSync(join(q.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${[e('aaaaaaaa', 0, 'SECRETA'), e('aaaaaaaa', 1, 'FORGOTTENA'), e('aaaaaaaa', 2, 'VISIBLEA'), e('bbbbbbbb', 3, 'OTHERB')].join('\n')}\n<!-- auto:end -->\n`);
+  mkdirSync(join(q.dir, 'journal'), { recursive: true });
+  writeFileSync(join(q.dir, 'journal', '.forgotten'), `k-1\taaaaaaaa-1\t${at(1)}\n`);
+  const shown = await start(q, 'compact');
+  ok(shown.includes('VISIBLEA') && !shown.includes('OTHERB') && !shown.includes('FORGOTTENA') && shown.includes('SECRETA'), `a forgotten exchange of its own is not printed back, the rest are (got ${shown})`);
+  const { hushed } = await import('../src/privacy.mjs');
+  hushed(q.dir, 'aaaaaaaa', true);
+  const priv = await start(q, 'compact');
+  ok(!/SECRETA|FORGOTTENA|VISIBLEA/.test(priv), `a conversation marked private has none of its exchanges printed back (got ${priv})`);
+  env(undefined);
+}
+
 console.log(`briefing.test.mjs: ${checks} checks passed`);

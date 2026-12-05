@@ -255,7 +255,9 @@ async function print(input, { dry = false, run, info } = {}) {
   try { note = recover(input); } catch {}
   // Its own exchanges only. None yet (cut in its first turn, or a private
   // conversation) is none: another session's, shown here, read as its own.
-  const mine = all.filter((t) => t.s === me).map(render), journal = await journalLine(dir);
+  // Not a conversation marked private, nor an exchange forget took out (a list that won't read could name any), as at a startup (F20).
+  const { listed, shut } = forgottenIn(dir), gone = new Set(listed.filter(([, t]) => t).map(([, t, at]) => `${tag(basename(t))} ${at}`));
+  const mine = shut || quiet(me) ? [] : all.filter((t) => t.s === me && !gone.has(`${t.s} ${t.at}`)).map(render), journal = await journalLine(dir);
   T.mark('journal');
   const recall = await afterCompact(input, dir, me, new Set(all.filter((t) => t.s === me).map((t) => `${t.s} ${t.at}`)));
   T.mark('recall');
@@ -263,7 +265,7 @@ async function print(input, { dry = false, run, info } = {}) {
   T.mark('shared');
   // G06/G29: what is left out is said, with where it is.
   let left = 0;
-  const say = () => [...(note || mine.length || left ? ['The last exchanges before this compaction, from handoff.md:', ...(note ? [note] : []), ...(left ? [`${left} earlier exchange${left === 1 ? '' : 's'} left out to fit this briefing: memory skill, search ${me ? `--conversation ${me}` : 'the journal'}`] : []), ...mine, ...others] : []), ...tail].join('\n') + '\n';
+  const say = () => [...(note || mine.length || left ? ['The last exchanges before this compaction, from handoff.md:', ...(note ? [note] : []), ...(left ? [`${left} earlier exchange${left === 1 ? '' : 's'} left out to fit this briefing: memory skill, search ${me ? `--conversation ${me}` : 'the journal'}`] : []), ...mine] : []), ...others, ...tail].join('\n') + '\n';
   // The oldest exchanges go first, until it fits: measured as fit() prints it (a "<" grows to "&lt;", and the cut takes the shared
   // lessons at the end), not as it is here (F10).
   const cut = (t) => fit(t).endsWith('startup limit)\n');
