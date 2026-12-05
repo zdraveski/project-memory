@@ -269,8 +269,8 @@ ok(said(r).additionalContext === [
   '- 2026-11-17 10:15 [9a1c22e0] asked: "which port should the dev server use" · changed: vite.config.js · shares: port, dev, server · key: "9a1c22e0 2026-11-17T10:15 5d4c3b2a1908"',
   'Open one in full: memory skill, show "<key>"'].join('\n'), `the prompt pointer (got ${said(r).additionalContext})`);
 lines = readSession(p.session());
-ok(lines.map((l) => l.kind).join() === 'told,asked,hint' && lines[0].rest === '9a1c22e0 2026-11-17T10:15 5d4c3b2a1908' && lines[1].rest === 'what port does the dev server use now',
-  `a told line, the asked line, then the hint line (H4b): the change hook counts its blocks after the newest prompt line (got ${JSON.stringify(lines)})`);
+ok(lines.map((l) => l.kind).join() === 'asked,hint,told' && lines[2].rest === '9a1c22e0 2026-11-17T10:15 5d4c3b2a1908' && lines[0].rest === 'what port does the dev server use now',
+  `the asked line, the hint line (H4b), then the told line appended after allow; the change hook leaves that run out of its blocks (got ${JSON.stringify(lines)})`);
 ok(readTimes(0, join(projectsRoot(), TIMING)).some((l) => l.h === 'prompt' && l.e === 'UserPromptSubmit' && l.n === 1), 'its timing line has its own name and counts the pointer');
 quiet(run(ask(p, 'what port does the dev server use now')), 'never twice: the same request again says nothing');
 ok(readSession(p.session()).filter((l) => l.kind === 'asked').length === 2, 'and adds its asked line');
@@ -289,9 +289,32 @@ ok(readSession(p.session()).filter((l) => l.kind === 'asked').length === 2, 'and
   }
   ok(s.status === 0 && /9a1c22e0 2026-11-17T10:15/.test(s.stdout), `a slow start still leaves the look-up its 400 ms (got ${s.status} ${s.stdout} ${s.stderr})`);
 }
-// The change hook after a prompt pointer: its first block still comes (the told line sits before the prompt line).
+// The change hook after a prompt pointer: its first block still comes (the prompt's told lines are in the run after its asked line, which the change hook skips).
 p.day('2026-11-18', [p.entry({ key: 'c1', asked: 'which server closes the day', changed: ['src/close.js'] })]);
 ok((await look(p.payload('src/close.js'))).n === 1, 'a prompt pointer uses up none of the change blocks');
+
+// H4b carry: the commit appends; it never reads the file and rewrites it whole, which lost a line another hook (a helper's change hook) appended
+// between the read and the rename. `io` is the seam: `readFileSync` stands for the old read (it races: another hook appends right after it), and
+// `appendFileSync` for the append (it races too, before the line goes). The line must survive, and the told line must follow `asked`.
+{
+  const q = project();
+  q.day('2026-11-17', [...Array.from({ length: 9 }, (_, i) => other(q, i)),
+    other(q, 9, { key: '9a1c22e0 2026-11-17T10:15 5d4c3b2a1908', at: '2026-11-17 10:15', asked: 'which port should the dev server use', answered: 'Port 5173, set in vite.config.js.', changed: ['vite.config.js'] })]);
+  const racer = sessionLine('file', 'src/helper.js', 'ag1', '2026-11-17T10:16:00.000Z');
+  let held, tries = 0;
+  do { dropSessions(q.store, SID.slice(0, 8)); rmSync(join(q.store, '.hints'), { force: true });
+    held = await hear(ask(q, 'what port does the dev server use now'), { defer: true, io: {
+      readFileSync: (f, e) => { const t = readFileSync(f, e); appendFileSync(f, racer); return t; },
+      appendFileSync: (f, t, o) => { appendFileSync(f, sessionLine('file', 'src/helper2.js', 'ag2', '2026-11-17T10:16:01.000Z')); appendFileSync(f, t, o); } } });
+  } while (!held.parts?.commit && ++tries < 5);
+  ok(typeof held.parts?.commit === 'function', 'a deferred prompt with a pointer holds a commit');
+  ok(!readSession(q.session()).some((l) => l.kind === 'told'), 'nothing is told before the commit');
+  held.parts.commit();
+  const after = readSession(q.session());
+  ok(after.filter((l) => l.kind === 'file' && /^ag[12]$/.test(l.by)).length === 1, `a line another hook appends during the commit survives (got ${JSON.stringify(after.map((l) => `${l.kind}:${l.by}`))})`);
+  ok(after.some((l) => l.kind === 'told' && l.rest === '9a1c22e0 2026-11-17T10:15 5d4c3b2a1908' && l.by === ''), 'and the told line is written');
+  ok(after.findLastIndex((l) => l.kind === 'told') > after.findLastIndex((l) => l.kind === 'asked'), 'after the asked line (ADR 0008: appended, not put before it)');
+}
 
 // A short request, the kill switch, a helper's prompt, a private conversation: nothing shown.
 p = project(); p.day('2026-11-17', [other(p, 1, { asked: 'nightly export cron' })]);

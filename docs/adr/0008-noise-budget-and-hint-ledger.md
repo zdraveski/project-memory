@@ -66,7 +66,7 @@ Two places, each safe under parallel sessions by design.
 **This turn: the session file.** A new line kind **`hint`**, `told` left exactly as it is (gap K2, decided by KIRE
 2026-12-05). The line is `hint <ISO time> [agent:<id>] <kind> <chars> <12 hex>`: the hint's kind, its character
 count, and the first 12 hex of the SHA-256 of its key. A turn begins at the last `asked` line, and `allow` sums the
-`hint` lines after it. `recall.mjs` :435 writes the title, the `told` lines and then the `asked` line in one write; the
+`hint` lines after it. `recall.mjs` writes the title and the `asked` line in one write, and the prompt's `told` lines are appended after allow (never by rewriting the file, which lost a helper's line appended meanwhile); the
 `hint` lines of that prompt are written **after** `asked`, so they belong to the turn it opens, and the `hint` lines
 written after an edit or command in the same turn count toward the same allowance.
 
