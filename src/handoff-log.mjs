@@ -80,7 +80,7 @@ function latest(path, since = null, all) {
     // back: read in part, a long one listed each turn twice (fuzz, review,
     // 2026-10-30). Not at its own minute too: two identical exchanges are no move.
     const moved = since && !there && got.some(same);
-    const back = !moved && (!since || got[0]?.at < since.at || there);
+    const back = !moved && (!since || (got[0]?.at < since.at && got.at(-1).at >= since.at) || there);
     if ((got.length && back && !all) || whole || bytes >= 32e6) {
       // 32 MB read and no prompt in them: the turn's prompt is further back (a long browser task's screenshots), and its
       // own Stops never wrote it (audit H-F6). Found by a look back, and read with the tail: its tools are the tail's.
@@ -233,7 +233,17 @@ function build(before, fresh, drop = null, me = fresh[0]?.s, whole = false, note
   // line of the key lost the first when only the second was read again.
   const uniq = have.filter((t) => last.get(whole1(t)) === t), left = new Map(), gone = new Set();
   for (const f of fresh) left.set(key(f), (left.get(key(f)) ?? 0) + 1);
-  for (const t of [...uniq].reverse()) { const n = left.get(key(t)); if (n) { gone.add(t); left.set(key(t), n - 1); } }
+  // Read in part, the read is the end of the transcript: the entries it reads again are the newest of the session, in the same order
+  // as the turns, the oldest of them first. An older entry of the same key is another turn: "continue" at 10:05 twice, the first
+  // beyond the tail, was taken for the second read again and dropped (R21). Aligned from the oldest fresh turn; none aligned, as before.
+  const again = new Set();
+  for (const s of new Set(fresh.map((f) => f.s))) {
+    const U = uniq.filter((t) => t.s === s), F = fresh.filter((f) => f.s === s);
+    let m = whole ? 0 : Math.min(U.length, F.length);
+    while (m > 0 && !U.slice(-m).every((t, i) => key(t) === key(F[i]))) m--;
+    for (const t of m ? U.slice(-m) : U) again.add(t);
+  }
+  for (const t of [...uniq].reverse()) { const n = again.has(t) ? left.get(key(t)) : 0; if (n) { gone.add(t); left.set(key(t), n - 1); } }
   // Read whole, the writer's turns are all fresh: an entry of its own left over
   // is no turn now, as a clock moved to another time zone leaves every minute.
   // Kept, each turn was listed twice, and the old zone's later-sorting minutes
