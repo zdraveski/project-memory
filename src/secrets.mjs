@@ -768,6 +768,32 @@ export const redact = (s) => {
   }
   return out;
 };
+// The spans of src that red shows as `[redacted]` (red is src with some spans cut), as [start, end] pairs in order, or null when red is no such copy.
+// One pass: each kept piece of red is found in src after the one before it (the last one at src's end). shortcut: a kept piece that also stands inside the
+// cut before it is found there (the leftmost place), so the two cuts split around it; what stays visible is still exactly what red shows.
+const CUT = '[redacted]';
+const cutSpans = (src, red) => {
+  const segs = red.split(CUT), spans = [];
+  if (!src.startsWith(segs[0])) return null;
+  let pos = segs[0].length;
+  for (let k = 1; k < segs.length; k++) {
+    const seg = segs[k], at = k === segs.length - 1 ? src.length - seg.length : src.indexOf(seg, pos + 1);
+    if (at <= pos || (k === segs.length - 1 && !src.endsWith(seg))) return null;
+    spans.push([pos, at]); pos = at + seg.length;
+  }
+  return spans;
+};
+// src with each span cut; spans may overlap or touch (they come from two copies), and those are merged into one cut.
+const cutAt = (src, spans) => {
+  spans.sort((x, y) => x[0] - y[0]);
+  let out = '', pos = 0;
+  for (const [a, b] of spans) {
+    if (a < pos) { if (b > pos) pos = b; continue; }
+    if (a === pos && out.endsWith(CUT)) { pos = b; continue; }
+    out += src.slice(pos, a) + CUT; pos = b;
+  }
+  return out + src.slice(pos);
+};
 const redactOnce = (s) => {
   // Not before a bare `key:` line: no shell command goes on with one, and a markdown line break (`\`) glued a YAML head onto prose (fuzz 1059385974).
   // 1.8.8 F3: the join glues a token onto the word before a hard break (`word\` + newline + `ghp_...`), which hides it from the vendor rules' lookbehind. So the text is
@@ -778,11 +804,28 @@ const redactOnce = (s) => {
   if (u === s) return out;
   const v = s.replace(JOIN, ' '), rv = redactRaw(v);
   if (rv === v) return out;
-  const a = v.split(/(\s+)/), b = rv.split(/(\s+)/);
-  if (a.length !== b.length) return out === s ? rv : out;   // shortcut: a cut that changed the word count, with nothing found in the joined copy: the blank copy's result stands
-  let res = out;
-  for (let i = 0; i < a.length; i += 2) if (a[i] !== b[i] && a[i].length >= 3) res = res.split(a[i]).join('[redacted]');
-  return res;
+  // Release review: the blank copy's cuts are placed by offset, not by word (a cut that changed the word count let the glued token leak; a word cut by text
+  // also cut it inside other words, `port 14821`; and once per word it was quadratic). When only the folded pass found a secret, the same is done on the
+  // folded text (as out is then folded): a cut of the blank copy made first would hide what folding finds (`--pass\` + newline + `wórd`).
+  if (g === f) return joinCuts(s, JOIN, u, r0, r0 === u ? r : r0, v, rv);
+  const fs = fold(s), fu = fs.replace(JOIN, ''), fr0 = redactRaw(fu), fv = fs.replace(JOIN, ' ');
+  return joinCuts(fs, JOIN, fu, fr0, fr0 === fu ? redactRaw(fs) : fr0, fv, redactRaw(fv));
+};
+// The result of a text s with joins: its joined copy u (r0 its cuts) and its blank copy v (rv its cuts). The result is built on u, or on s when u's copy found
+// nothing (R: the cuts there). v and that text differ only at the joins: each join is one blank in v and its own text (or nothing) there, so v's cuts are
+// placed there by offset, and both copies' cuts are made. A copy that cannot be aligned (no rule makes one) falls back to the blank copy whole.
+const joinCuts = (s, JOIN, u, r0, R, v, rv) => {
+  const T = r0 === u ? s : u, own = cutSpans(T, R), blank = cutSpans(v, rv);
+  if (!own || !blank) return rv;
+  // A v offset past a join's blank moves by that join's length in T, less the blank; one at the blank (a cut that starts there) does not. Offsets only grow: one pointer.
+  const joins = [...s.matchAll(JOIN)], keep = T === s;
+  let j = 0, inV = 0, shift = 0;   // inV: what the joins before j took out of s to make v
+  const map = (x) => {
+    for (; j < joins.length && joins[j].index - inV < x; j++) { inV += joins[j][0].length - 1; shift += (keep ? joins[j][0].length : 0) - 1; }
+    return x + shift;
+  };
+  for (const [a, b] of blank) own.push([map(a), map(b)]);
+  return cutAt(T, own);
 };
 // Does a note's own text hold a secret? Anything inside the <private> tag does, closed or not ("<private/>" opens one too): the
 // tag is where a user puts what no rule names, such as a PIN (1.4.3 review). A note that only explains the tag holds none (defect

@@ -3,7 +3,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { redact, holdsSecret, BARE } from '../src/secrets.mjs';
-import { fastest, linearTime } from './harness.mjs';
+import { fastest, linearTime, vary } from './harness.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -1404,6 +1404,26 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(!holdsSecret('Typing <private> hides the turn from the journal.') && !holdsSecret('Typing <private-session> hides the whole conversation from it.'), 'a single mention holds none (control)');
   const ms = fastest((_, i) => holdsSecret('Typing <private> hides the turn. '.repeat(3000) + 'x' + ' '.repeat(i)), { lim: 500 });
   ok(ms < 500, `many mentions are read fast (${ms.toFixed(1)} ms)`);
+}
+
+// 1.8.8 release review F3: the blank copy's cuts are placed by offset. A second secret of several words (a passphrase, a PEM block, a seed phrase) changed the word
+// count, and the glued token was let through; a cut word was also cut inside other words (`port 14821`), and once per word, so many joins took seconds.
+{
+  const GH = ['gh', 'p_', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'].join(''), AWS = 'AKIAIOSFODNN7EXAMPLE', PK = ['RSA PRI', 'VATE KEY'].join('');
+  const PEM = `-----BEGIN ${PK}-----\nMIIEowIBAAKCAQEA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v2W3x4Y\nZ5a6B7c8D9e0F1g2H3i4J5k6L7m8N9o0P1q2R3s4T5u6V7w8X9y0Z1a2B3c4D5e6\n-----END ${PK}-----`;
+  const SEED = 'seed phrase: abandon ability able about above absent absorb abstract absurd abuse access accident';
+  for (const s of [`Here it is\\\n${GH}\npassword: correct horse battery staple`, `Here it is\\\n${GH}\n${PEM}`, `Here it is\\\n${GH}\n${SEED}`, `see\\\n${AWS}\npassword: correct horse battery staple`, `${PEM}\nsee\\\n${AWS}`]) {
+    const o = redact(s);
+    ok(!/ghp_A1b2|AKIAIOSF|MIIEow|horse|abandon/.test(o) && holdsSecret(s), `a glued token beside a multi-word secret is cut: ${JSON.stringify(o)}`);
+  }
+  ok(redact(`Here it is\\\n${GH}\npassword: correct horse battery staple`) === 'Here it is[redacted]\npassword: [redacted]', 'the words around the cuts stay');
+  // neighbours: a cut number is cut where it stands, not inside other words.
+  ok(redact('pin is\\\n4821\nport 14821 and 48210 and build 4821 ok') === 'pin is\\\n[redacted]\nport 14821 and 48210 and build 4821 ok', 'only the PIN itself is cut');
+  ok(redact(`password: Hunt3r!x9q\nsee\\\n${AWS} and ${AWS.slice(0, 12)}x`).endsWith(`and ${AWS.slice(0, 12)}x`), 'a word that holds part of a cut one stays');
+  // Many joins, each before its own token: linear (one pass), not once per word.
+  const build = (n) => { let t = 'password: Hunt3r!x9q\n', i = 0; while (t.length < n) t += `w\\\n${GH.slice(0, -4)}${String(i++).padStart(4, '0')} `; return t; };
+  const small = build(100000), big = build(800000), ts = Math.max(5, fastest((_, i) => redact(vary(small, i)), { runs: 3 })), tb = fastest((_, i) => redact(vary(big, i)), { runs: 3 });
+  ok(tb < 24 * ts, `many joins with a token each are read in linear time (800k ${tb.toFixed(0)} ms, 100k ${ts.toFixed(0)} ms)`);
 }
 
 console.log(`secrets.test.mjs:${checks} checks passed`);
