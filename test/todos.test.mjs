@@ -100,3 +100,22 @@ import { handoffOpenLines } from '../src/todos.mjs';
   ok(handoffOpenLines('## Done\n- nothing open'), [], 'no match gives []');
 }
 console.log(`todos.test.mjs (handoff): ${n} checks passed`);
+
+// ---- openTasks({ records, handoff }) ----
+import { openTasks } from '../src/todos.mjs';
+{
+  const recs = [write(['Build it', 'in_progress'], ['Done thing', 'completed'], ['Ship it', 'pending']), agent('Review one'), launched('a1')];
+  ok(openTasks({ records: recs, handoff: '## NEXT\n- Ship it\n- Call KIRE' }), [
+    { source: 'todo', id: '1', text: 'Build it', status: 'in_progress' },
+    { source: 'todo', id: '3', text: 'Ship it', status: 'pending' },
+    { source: 'helper', id: 'a1', text: 'Review one', status: 'running' },
+    { source: 'handoff', id: '', text: 'Call KIRE', status: 'open' },
+  ], 'todo open items, running helpers, handoff lines; completed dropped; deduped by text (first wins)');
+  ok(openTasks({}), [], 'nothing given');
+  ok(openTasks({ records: recs }).length, 3, 'handoff is optional');
+  ok(openTasks({ handoff: '## NEXT\n- x' }).map((t) => t.source), ['handoff'], 'records are optional');
+  ok(openTasks({ records: [agent('  Same  '), agent('same')] }).length, 1, 'dedupe ignores case and spaces');
+  ok(openTasks(null), [], 'null input');
+  ok(JSON.stringify(openTasks({ records: [agent('Review one')] })).includes('SECRET PROMPT'), false, 'no prompt text leaves');
+}
+console.log(`todos.test.mjs (openTasks): ${n} checks passed`);

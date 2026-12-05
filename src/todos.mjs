@@ -141,3 +141,20 @@ export function handoffOpenLines(text) {
   }
   return out.slice(0, LINES_MAX);
 }
+
+// ---- Open tasks, all sources ----
+// One list for the open-tasks line and the keep list: the todo replay's tasks not completed (source 'todo'), helpers still
+// running ('helper') and the handoff's open lines ('handoff'), in that order, a repeat (same words, case and spacing aside)
+// dropped. Each: { source, id, text, status }. The caller gates the text (privacy.mjs) before it is printed.
+export function openTasks(input) {
+  const { records, handoff } = input ?? {};
+  const recs = [];
+  try { for (const r of records ?? []) recs.push(r); } catch { /* what the reader gave */ }
+  const all = [
+    ...todosOf(recs).filter((t) => t.status !== 'completed').map((t) => ({ source: 'todo', id: t.id, text: t.subject, status: t.status })),
+    ...helpersRunning(recs).map((h) => ({ source: 'helper', id: h.id, text: h.description, status: h.status })),
+    ...handoffOpenLines(handoff).map((l) => ({ source: 'handoff', id: '', text: l, status: 'open' })),
+  ];
+  const seen = new Set();
+  return all.filter((t) => { const k = t.text.toLowerCase().replace(/\s+/g, ' ').trim(); if (!k || seen.has(k)) return false; seen.add(k); return true; });
+}
