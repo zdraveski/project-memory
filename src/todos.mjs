@@ -157,15 +157,15 @@ export function helpersRunning(records) {
 //   * a hot section has START HERE, NEXT or Open in its heading (whole word, any case). Only the highest-ranked hot section
 //     counts: every other section is superseded by it. With no hot section, every section counts, in rank order;
 //   * a line that, after a bullet mark, bold marks and an "HH:MM:" stamp, starts with Open, a "NEXT:" label, START HERE or
-//     RUNNING, or holds "Left:" or the word "running" (any case), or a "- " bullet that holds a "NEXT:" label mid-line (not
-//     "OLD NEXT:", any case and spacing), counts; when it ends with ":", the bullets right under it count too;
+//     RUNNING (whole word, any case), or holds "Left:" anywhere, or a "- " bullet that holds a "NEXT:" label mid-line (not
+//     "OLD NEXT:", any case and spacing), counts; "running" mid-line does not (a log line that says a helper was running is
+//     history); when it ends with ":", the bullets right under it count too;
 //   * a hot section with no such line: all its bullets count, except bullets that start with an HH:MM stamp (the log). With such
 //     lines, only they and the bullets under them count;
 //   * inside a section, bottom-up (new bullets are appended): the newest line first, a label keeping its bullets under it in
 //     order; each loses its bullet mark, is cut to 160, and a repeat is dropped; at most 10.
 const HEAD = /\b(Open|NEXT|START HERE)\b/i;
 const LEAD = /^(Open\b|NEXT\s*:|START HERE\b|RUNNING\b)/i;
-const RUNNING = /\brunning\b/i;
 const MIDNEXT = /(?<!\b[Oo][Ll][Dd]\s+)\bNEXT:/;
 const STAMP = /^\d{1,2}:\d{2}:?\s+/;
 const LINE_MAX = 160, LINES_MAX = 10;
@@ -207,7 +207,7 @@ const linesOf = (s) => {
     const bullet = /^[-*]\s+/.test(line);
     const bare = line.replace(/^[-*]\s+/, '').replace(/^\*\*|\*\*/g, '');
     const body = bare.replace(STAMP, '');
-    const match = LEAD.test(body) || /\bLeft:/i.test(body) || RUNNING.test(body) || (bullet && MIDNEXT.test(body));
+    const match = LEAD.test(body) || /\bLeft:/i.test(body) || (bullet && MIDNEXT.test(body));
     return { line, bullet, body, match, stamped: STAMP.test(bare) };
   });
   const all = HEAD.test(s.head) && !rows.some((r) => r.match);   // a hot block with no explicit line: its plain bullets

@@ -87,7 +87,7 @@ import { handoffOpenLines } from '../src/todos.mjs';
     'step X BUILT, check green. NEXT: reviewer on X',
   ], 'only the newest hot section (the top block, ~10:10), bottom-up; stamped log bullets and plain prose skipped; older hot and other sections superseded');
   ok(handoffOpenLines('## START HERE (2026-12-05 10:10)\n- NEXT: first\n- 10:20: log\n- NEXT: second\n- RUNNING: helper x\n- reviewer y running\n\n## START HERE 2026-12-05 04:08\nOpen:\n- stale one\n- NEXT: stale two\n'),
-    ['reviewer y running', 'RUNNING: helper x', 'NEXT: second', 'NEXT: first'], 'two START HERE blocks: only the newer one, newest bullet first; RUNNING: and "running" count');
+    ['RUNNING: helper x', 'NEXT: second', 'NEXT: first'], 'two START HERE blocks: only the newer one, newest bullet first; RUNNING at the start counts, "running" mid-line does not');
   ok(handoffOpenLines('## Other\n- Left: stale\n\n## NEXT\n- a'), ['a'], 'a hot section supersedes the other sections');
   ok(handoffOpenLines('## NEXT\n- NEXT: one\nOpen:\n- x\n- y\n- NEXT: two'), ['NEXT: two', 'Open:', 'x', 'y', 'NEXT: one'], 'bottom-up by line; a label keeps its bullets under it, in order');
   ok(handoffOpenLines('## A START HERE 2026-12-05\n- NEXT: top untimed\n\n## B START HERE 2026-12-05 04:08\n- NEXT: old timed'), ['NEXT: top untimed'], 'an untimed same-date heading above a timed one ranks above it');
