@@ -54,6 +54,11 @@ const USAGE = `node memory.mjs <command> [--store <dir> | --shared] [--session <
                                           only, --show adds each firing's request, on this PC; --all every
                                           project, --except leaves out the project of <folder>; read-only
                                           but for a numbers-only line in this store's .replay-history
+  measure [--all] [--days N] [--baseline]
+                                          how often you re-explain (typed prompts per 100) and how long each hook takes, over the last
+                                          30 days (--days 1 to 365), with a "not checked:" line for each number it cannot compute;
+                                          --all every project but never the shared store; --baseline marks this run as the one later
+                                          runs are shown beside; read-only but for a numbers-only line in this store's .measure-history
   preview [--prompt "<text>"]             the startup briefing the next conversation here would get, with its size; read-only;
                                           --prompt adds what the correction nudge would say to that prompt
   preview --file <path>                   the lessons Claude would see before an edit of that file, and why each matched; read-only
@@ -114,6 +119,10 @@ catch (e) {
 let replayRun, lessonsList, noReplay;
 try { ({ replayRun, lessonsList } = await import('./replay.mjs')); }
 catch (e) { noReplay = reason(e); }
+// measure.mjs (`measure`) loads apart too: a copy of this CLI without it still runs everything else, and `measure` says why it cannot.
+let measureRun, measureFormat, measureLine, measureBaseline, noMeasure;
+try { ({ measure: measureRun, format: measureFormat, historyLine: measureLine, baselineOf: measureBaseline } = await import('./measure.mjs')); }
+catch (e) { noMeasure = reason(e); }
 // lessons.mjs loads apart for `preview --file` and `--command`, as replay.mjs does for `lessons`.
 let onEdit, onCommand, whyPath, whyFamily, lessonsOn, relPath, noEdit;
 try { ({ onEdit, onCommand, whyPath, whyFamily, lessonsOn, relPath } = await import('./lessons.mjs')); }
@@ -1105,6 +1114,31 @@ function lessonsCommand(here, args, rest, opt, every, failed) {
   return { ok: true, lines };
 }
 
+// `measure`: measure.mjs works the numbers out from the journal, the transcripts and the .timing file this hands it; this prints them and
+// appends one numbers-only line to this store's .measure-history (capped at 64 KB). --all: every project's store, never the shared one.
+const MEASURE_HISTORY = '.measure-history', MEASURE_DAYS = 30;
+function measureCommand(here, rest, opt, every, failed) {
+  if (noMeasure) return { ok: false, lines: [`measure needs measure.mjs, which did not load: ${noMeasure}`] };
+  if (!recentOf) return { ok: false, lines: ['measure needs journal.mjs, which did not load'] };
+  if (isShared(here)) return { ok: false, lines: ['measure never reads the shared store: run it in a project, or with --all'] };
+  const days = opt('--days') === undefined ? MEASURE_DAYS : Number(opt('--days')), now = Date.now(), file = join(here, MEASURE_HISTORY);
+  const stores = rest.includes('--all') ? every().filter((d) => !isShared(d) && !isOff(d)) : [here];
+  const since = now - days * 864e5;
+  const io = {
+    journal: (d) => recentOf(d, { days: days + 1, bytes: 64 * 1024 * 1024, deadline: performance.now() + 120_000, now }, () => true),
+    // Each transcript the window touched, by its session id; read as lines, which measure parses.
+    transcripts: (d) => { const out = []; for (const t of transcripts(d, null, null)) { if (t.m < since) continue; try { out.push({ name: t.s, lines: readFileSync(t.p, 'utf8').replace(/^﻿/, '').split(/\r?\n/) }); } catch (e) { failed.push({ path: t.p, code: e.code }); } } return out; },
+    timing: () => readTimes(since, join(projectsRoot(), TIMING)),
+    ledger: () => null,   // the hint ledger comes with 1.9.0's hints (section 5)
+  };
+  const result = measureRun(stores, { days, now, io });
+  let before = ''; try { before = readFileSync(file, 'utf8'); } catch {}
+  const lines = measureFormat(result, { days, baseline: measureBaseline(before) });
+  const version = (() => { try { return JSON.parse(readFileSync(new URL('../.claude-plugin/plugin.json', import.meta.url), 'utf8')).version; } catch { return '0'; } })();
+  try { appendCapped(file, measureLine(result, { v: version, now, days, baseline: rest.includes('--baseline') }) + '\n', 64 * 1024); } catch (e) { failed.push({ path: file, code: e.code, write: true }); }
+  return { ok: true, lines };
+}
+
 // Whether the note's rule is on `list` at its current hash and the note still has a valid instead (conditions 1 and 2 of the hook).
 const mayBlock = (here, file, list) => { const t = readText(join(here, file)) ?? '', r = ruleOf(t)?.rule; return !!r && !!lessonOf(t)?.lesson?.instead && list.get(file) === ruleHash(r); };
 // Each rule note with the hits the live log holds for it in the last 30 local days, and what the log cannot say.
@@ -1204,11 +1238,11 @@ function page(stores, days, want, failed) {
 // the unknown-option refusal and where a value ends all read this one list: an option valued in one list and a flag
 // in another was how audit 5 and C-7 came about. USAGE names each one (memory-cli checks it).
 export const OPTIONS = { '--store': true, '--rev': true, '--limit': true, '--session': true, '--since': true, '--until': true, '--conversation': true, '--key': true, '--file': true, '--command': true, '--days': true, '--project': true, '--except': true, '--prompt': true,
-  '--all': false, '--shared': false, '--yes': false, '--force': false, '--same': false, '--purge': false, '--apply': false, '--help': false, '--asked': false, '--words': false, '--show': false, '--strict': false };
+  '--all': false, '--shared': false, '--yes': false, '--force': false, '--same': false, '--purge': false, '--apply': false, '--help': false, '--asked': false, '--words': false, '--show': false, '--strict': false, '--baseline': false };
 const valued = new Set(Object.keys(OPTIONS).filter((o) => OPTIONS[o]));
 // Each command takes some options; --store, --shared and --session are for all. One it does not take was ignored:
 // `search x --rev R` listed every revision's hits (audit 5). A command not listed gets its own refusal in main().
-const TAKES = { search: ['--since', '--until', '--all', '--limit', '--file', '--asked', '--conversation', '--words'], show: ['--same', '--all'], forget: ['--key', '--same', '--since', '--until', '--conversation', '--yes', '--purge', '--all'], rescan: ['--apply', '--yes'], status: ['--all'], audit: ['--all', '--strict'], history: ['--all', '--limit'], restore: ['--rev', '--force'], promote: ['--force'], enforce: ['--all', '--yes'], incognito: [], off: [], on: [], doctor: [], preview: ['--file', '--prompt', '--command'], page: ['--days', '--project'], lessons: ['--days', '--all', '--show', '--except'] };
+const TAKES = { search: ['--since', '--until', '--all', '--limit', '--file', '--asked', '--conversation', '--words'], show: ['--same', '--all'], forget: ['--key', '--same', '--since', '--until', '--conversation', '--yes', '--purge', '--all'], rescan: ['--apply', '--yes'], status: ['--all'], audit: ['--all', '--strict'], history: ['--all', '--limit'], restore: ['--rev', '--force'], promote: ['--force'], enforce: ['--all', '--yes'], incognito: [], off: [], on: [], doctor: [], preview: ['--file', '--prompt', '--command'], page: ['--days', '--project'], lessons: ['--days', '--all', '--show', '--except'], measure: ['--days', '--all', '--baseline'] };
 
 // The command line's words, read before any store is touched: { cmd, rest, args, opt } or the refusal to print.
 // rest is every word but the command, in order (--key repeats, and the first of an option wins in opt()); args
@@ -1245,6 +1279,8 @@ export function parseArgs(given) {
   if (cmd === 'page' && opt('--days') !== undefined && opt('--days') !== 'all' && !/^[1-9]\d*$/.test(opt('--days'))) return `--days takes a number of days or all, not ${clip(opt('--days'), 100)}`;
   // A year at most: the report walks every day of it.
   if (cmd === 'lessons' && opt('--days') !== undefined && !(/^[1-9]\d*$/.test(opt('--days')) && Number(opt('--days')) <= 366)) return `--days takes a number of days from 1 to 366, not ${clip(opt('--days'), 100)}`;
+  // A year at most, as lessons: the window bounds the journal read.
+  if (cmd === 'measure' && opt('--days') !== undefined && !(/^[1-9]\d*$/.test(opt('--days')) && Number(opt('--days')) <= 365)) return `--days takes a number of days from 1 to 365, not ${clip(opt('--days'), 100)}`;
   const args = [...rest.filter((a, i) => !a.startsWith('--') && !valued.has(rest[i - 1])), ...given.slice(cut + 1)];
   return { cmd, rest, args, opt };
 }
@@ -1400,6 +1436,7 @@ export function main(given) {
   } else if (cmd === 'forget') r = forgetting(here, args, rest, range, opt('--conversation'), failed);
   else if (cmd === 'enforce') r = args[0] === 'status' ? enforceStatus(here) : args[0] === 'block' || args[0] === 'unblock' ? blockCommand(here, args, rest.includes('--yes'), project, failed) : replay(here, args, rest.includes('--all'), project, failed);
   else if (cmd === 'lessons') r = lessonsCommand(here, args, rest, opt, every, failed);
+  else if (cmd === 'measure') r = measureCommand(here, rest, opt, every, failed);
   else if (cmd === 'rescan') r = rescan(every(), rest.includes('--apply'), rest.includes('--yes'));
   else if (cmd === 'incognito') r = incognito(opt('--session'));
   else if (cmd === 'off' || cmd === 'on') r = projectSwitch(here, cmd === 'off');
