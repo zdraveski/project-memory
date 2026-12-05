@@ -1283,4 +1283,18 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(ms < 200, `a long run of counts is read fast (${ms.toFixed(1)} ms)`);
 }
 
+// 1.8.8 F7: a parenthesised qualifier may stand between the label and `is`/`was` too (B1 added it to the `:`/`=` rules only).
+{
+  for (const s of ['the password (prod) is Hunt3r!x9q', 'password (staging) is Hunt3r!x9q', 'token (prod) is abcd1234efgh', 'API key (ci) was Hunt3r!x9q', 'pw (prod) is Hunt3r!x9q', 'my pin (atm) is 4821', 'passcode (door) is now 48213377', 'password (prod, eu) is: Hunt3r!x9q']) {
+    const o = redact(s);
+    ok(!/Hunt3r|abcd1234|\b4821\b|48213377/.test(o) && /\(.*\) (?:is|was)(?::| now)? ?:? ?\[redacted\]/.test(o) && holdsSecret(s), `a qualifier before is/was: ${JSON.stringify(s)} -> ${JSON.stringify(o)}`);
+  }
+  // neighbours: prose around the same shape stays.
+  for (const s of ['password (prod) is in the vault', 'the password (see below) is stored hashed', 'token (see above) is valid', 'pw (prod) is stored in vault', 'my pin (atm) is required', 'password (prod) is now expired!', 'Password (optional) is none']) {
+    ok(redact(s) === s && !holdsSecret(s), `prose with a qualifier stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  const ms = fastest((_, i) => redact('password (' + 'a '.repeat(14) + ') is '.repeat(300) + ' '.repeat(i)), { lim: 300 });
+  ok(ms < 300, `a hostile qualifier line is read fast (${ms.toFixed(1)} ms)`);
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
