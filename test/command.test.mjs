@@ -4,6 +4,13 @@ import assert from 'node:assert';
 import { commandsIn, segments, tokens } from '../src/command.mjs';
 import { familyOf, hits } from '../src/enforce.mjs';
 import { targetOf } from '../src/mistakes.mjs';
+import { turns } from '../src/transcript.mjs';
+import { atStop, readCounters, lessonLine } from '../src/lessons.mjs';
+import { sessionsOf, sessionLine } from '../src/sessions.mjs';
+import { tempHome, storeFor } from './harness.mjs';
+import { mkdirSync, writeFileSync, appendFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -133,5 +140,33 @@ for (const c of ['rm -Recurse -Force build', 'Remove-Item -Recurse -Force build'
   ok(familyOf(c, 'PowerShell').includes('destroy'), `F22: ${c} is destroy`);
 }
 for (const c of ['del build\\a.txt', 'rmdir build', 'rd build', 'ri a.txt']) ok(!familyOf(c, 'PowerShell').includes('destroy'), `F22: ${c} is not destroy`);
+
+// F12: the Stop judge reads each ran command under the tool that ran it. A PowerShell here-string body is text there, so a push whose
+// here-string only quotes a force push is no force push. The tool comes from the transcript, in memory: the journal's format is the same.
+const HERE = "git commit -m @'\nDon't force push: the hook refuses\ngit push --force\n'@";
+{
+  const rec = (type, content) => JSON.stringify({ type, timestamp: '2026-12-05T10:00:00Z', uuid: Math.random().toString(36), message: { role: type, content } });
+  const use = (id, name, command) => rec('assistant', [{ type: 'tool_use', id, name, input: { command } }]);
+  const tail = [rec('user', 'push it'), use('t1', 'Bash', 'git push'), use('t2', 'PowerShell', HERE), use('t3', 'Bash', 'git status'),
+    rec('user', [{ type: 'tool_result', tool_use_id: 't3', is_error: true, content: 'The user doesn\'t want to proceed with this tool use' }]), rec('assistant', [{ type: 'text', text: 'done' }])].join('\n');
+  const got = turns(tail).at(-1);
+  ok(got && got.ran.join() === `git push,${HERE}` && got.tools?.join() === 'Bash,PowerShell', `F12: the turn keeps each command's tool beside it, a refused call gone with its tool (got ${got?.tools})`);
+}
+{
+  const { home } = tempHome('command-');
+  const cwd = mkdtempSync(join(tmpdir(), 'cmd-stop-')), store = storeFor(home, cwd), at = join(sessionsOf(store), 'abcd1234');
+  for (const d of [cwd, store, sessionsOf(store)]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(store, 'a.md'), '---\nname: Never force push\ndescription: Do not force push to main.\ntype: feedback\napplies_when: [push]\nenforce:\n  on: git push\n  has: [--force]\n---\n\nbody\n');
+  const verdict = async (turn) => {
+    rmSync(at, { force: true }); writeFileSync(join(store, '.lessons.json'), JSON.stringify({ v: 1, notes: {}, errors: {} }));
+    appendFileSync(at, sessionLine('asked', 'push it') + sessionLine('lesson', lessonLine('a.md', 'cmd:push')));
+    await atStop({ session_id: 'abcd1234-aaaa', cwd, hook_event_name: 'Stop' }, { got: [{ changed: [], raw: 'push it', ask: 'push it', frozen: false, ...turn }], quiet: false }, { now: Date.parse('2026-12-05T12:00:00Z') });
+    const c = readCounters(store).notes['a.md'];
+    return c.broken ? 'b' : c.followed ? 'f' : c.unknown ? 'u' : 'n';
+  };
+  ok(await verdict({ ran: ['git push', HERE], tools: ['Bash', 'PowerShell'] }) === 'f', 'F12: a push, and a here-string that only quotes a force push under PowerShell, is followed');
+  ok(await verdict({ ran: ['git push', HERE] }) === 'b', 'F12: a command with no tool is read as bash, as the replay reads it');
+  ok(await verdict({ ran: ['git push --force'], tools: ['PowerShell'] }) === 'b', 'F12: a real force push under PowerShell is broken');
+}
 
 console.log(`command: ${checks} checks passed`);

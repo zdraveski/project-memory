@@ -28,6 +28,7 @@ const MEMORY = ['test/memory-cli.test.mjs', 'test/memory-doctor.test.mjs', 'test
 
 export const sourceSuites = {
   'src/store.mjs': ['test/store.test.mjs', 'test/lessons.test.mjs', 'test/mistakes.test.mjs'],
+  'src/command.mjs': ['test/command.test.mjs', 'test/enforce.test.mjs', 'test/enforce-timed.test.mjs', 'test/mistakes.test.mjs', 'test/lessons.test.mjs'],
   'src/mistakes.mjs': ['test/mistakes.test.mjs', 'test/briefing.test.mjs'],
   // Most of the detector's corpus still lives in handoff-log.test.mjs.
   'src/secrets.mjs': ['test/secrets.test.mjs', 'test/secrets-matrix.test.mjs', 'test/secrets-external.test.mjs', 'test/handoff-log.test.mjs', 'test/golden.test.mjs'],
