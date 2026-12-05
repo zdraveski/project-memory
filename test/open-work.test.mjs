@@ -387,6 +387,10 @@ const at = (io, o = {}) => run({ ...solid1, ...io }, o);
   let procs = 0;
   const r = at({ head: () => ({ sha: A, branch: 'main' }), left: () => ({ sha: A, branch: 'main', at: 1 }), ci: () => null, log: () => { procs++; return []; }, run: () => { procs++; return ''; } });
   ok(procs === 0 && !r.lines.some((l) => /since you left/i.test(l)), 'HEAD equals .left: nothing started, no Since line');
+  // The counter counts: the same io with HEAD one commit on starts exactly one process (the log), and never gh.
+  const gh = [];
+  at({ head: () => ({ sha: B, branch: 'main' }), left: () => ({ sha: A, branch: 'main', at: 1 }), ci: () => null, log: () => { procs++; return ['x']; }, run: (file) => { gh.push(file); return ''; } });
+  ok(procs === 1 && gh.length === 0, `HEAD moved: one log, no gh (log ${procs}, gh ${gh.length})`);
 }
 
 // 14. The branch changed: the line names the old one, with or without new commits.
@@ -411,6 +415,14 @@ const at = (io, o = {}) => run({ ...solid1, ...io }, o);
   const store = tempDir('ow-up-');
   const r = openWork({ store, cwd: '/proj', now: NOW, io: { ...solid1, head: () => ({ sha: B, branch: 'main' }) } });
   ok(r.lines.length >= 1 && !r.lines.some((l) => /ince you left|Not checked|^CI /.test(l)) && r.missing.length === 0, `no .left, no .ci: only the old lines (got ${JSON.stringify(r)})`);
+  // The same store with the records in it, through the real readers: the lines come (so the absence above was the missing files).
+  writeFileSync(join(store, '.left'), JSON.stringify({ sha: A, branch: 'feat', at: 1 }) + '\n');
+  writeFileSync(join(store, '.ci'), JSON.stringify({ checked: NOW, branch: 'main', conclusion: 'cancelled', name: 'test', url: 'https://github.com/o/r/actions/runs/9', sha: B, at: NOW - 60000 }) + '\n');
+  const full = openWork({ store, cwd: '/proj', now: NOW, io: { ...solid1, head: () => ({ sha: B, branch: 'main' }), log: () => ['one'] } }).lines;
+  ok(full.some((l) => /^CI red on main: test/.test(l)) && full.includes('Since you left: branch changed from feat') && full.includes('1 commit since you left:'), `with .left and .ci present the real readers give the lines (got ${JSON.stringify(full)})`);
+  // Red is any conclusion that is not green: cancelled counts, a run still going or skipped does not.
+  const reds = (c) => at({ head: () => ({ sha: B, branch: 'main' }), left: () => null, ci: () => ({ checked: NOW, branch: 'main', conclusion: c, name: 't', url: '', sha: B, at: NOW - 60000 }) }).lines.some((l) => /^CI red/.test(l));
+  ok(['failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure'].every(reds) && !['success', 'skipped', 'neutral', ''].some(reds), 'every conclusion but success, skipped, neutral and none is red');
   // skip: the session that is starting is never the one read.
   const w = world({ s1: [user('go'), say('x')], s0: [user('old'), say('older')] }, [...solid('s0'), ...solid('s1')]);
   ok(/\[s0\]/.test(openWork({ store, cwd: '/proj', now: NOW, io: { ...w, head: () => null }, skip: ['s1'] }).lines[0]), 'skip keeps the starting session out');

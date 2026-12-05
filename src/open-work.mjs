@@ -200,12 +200,12 @@ export function openWork({ store, cwd, now = Date.now(), io = {}, skip = [] } = 
 // CI, Since you left and Missing (H1b): from .ci and .left, written by the last Stops' tidy-ups (memory-tier.mjs), and HEAD from .git files.
 // The only process is `git log`, and only when HEAD is not where .left says it was. No .left (the first start after the upgrade): no Since
 // line and nothing missing for it; the same for .ci.
-const DAY = 86400000, RED = new Set(['failure', 'timed_out', 'startup_failure']), HEX = /^[0-9a-f]{7,64}$/;
+const DAY = 86400000, GREEN = new Set(['', 'success', 'skipped', 'neutral']), HEX = /^[0-9a-f]{7,64}$/;
 const hhmm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 function repo(out, { store, cwd, now, x }) {
   const head = tryOr(() => x.head(cwd), null), left = tryOr(() => x.left(store), null), ci = tryOr(() => x.ci(store), null);
   // CI: the newest run on the branch we are on, red, and under a day old.
-  if (ci && head?.branch && ci.branch === head.branch && RED.has(ci.conclusion) && Number.isFinite(ci.at) && now - ci.at <= DAY) {
+  if (ci && head?.branch && ci.branch === head.branch && typeof ci.conclusion === 'string' && !GREEN.has(ci.conclusion) && Number.isFinite(ci.at) && now - ci.at <= DAY) {
     const url = typeof ci.url === 'string' && /^https:\/\/\S+$/.test(ci.url) ? ` ${ci.url}` : '';
     out.lines.push(`CI red on ${clip(head.branch, 60)}: ${clip(String(ci.name ?? ''), 60)} (as of ${hhmm(ci.at)})${url}`);
   }
