@@ -10,7 +10,6 @@ import { assertBlind } from './replay.mjs';
 import { stats, HOOKS, MAX } from './timing.mjs';
 
 // HOOKS (timing.mjs): a field name in the history line is one of these, never a word from a file.
-export const DAYS_MAX = 365;
 // correction.mjs's F3-long: over 500 characters, or past its 100,000-character read cap, is a paste.
 const LONG = 500, LONG_CAP = 100_000;
 const NO_LEDGER = 'no hint ledger before 1.9.0';
@@ -73,10 +72,11 @@ export const askKept = (ask, summary) => {
   return got / want.length >= ASK_KEEP;
 };
 // A command's signatures (KIRE's rule, spec line 36): it is split on &&, ||, ;, |, &, ( ) and new lines (not inside quotes); a `cd`, a plain
-// assignment and `date` go, as does an assignment before a program. A segment's signature is its program and first subcommand: a lower-case
-// word right after the program or its option pairs (`git -C x diff` is `git diff`; gh's are two words: `gh pr checks`), or an interpreter and
+// assignment and `date` go, as does an assignment before a program, and a wrapper (cmd /c, timeout, env, nice, sudo, xargs) leads to the
+// program it runs. A segment's signature is its program and first subcommand: a lower-case word right after the program or its option pairs
+// (`git -C x diff` is `git diff`; gh's are two words: `gh pr checks`), for a program known to have subcommands (SUBS), or an interpreter and
 // the file name of the script it runs (`node tools/check.mjs` is `node check.mjs`). A segment with neither gives none: a program alone (head,
-// cut, timeout) is an English word, and echo, printf, cat and rm give none at all.
+// cut) is an English word, and echo, printf, cat and rm give none at all.
 // H6c fix round 3 (the real store scored 151 of 215 kept, 13 of 20 sampled pairs spurious): a heredoc's or a here-string's body, a comment,
 // a `$(...)` or backtick substitution and the shell's own keywords are no program.
 const NOISE = new Set(['echo', 'printf', 'cat', 'rm', 'cd', 'date']), BARE = /^[a-z][a-z0-9-]*$/, ASSIGN = /^[A-Za-z_]\w*=/;
@@ -91,55 +91,59 @@ const OPTIONS = new Map([
 ]);
 const RUNNERS = new Set(['node', 'deno', 'bun', 'tsx', 'python', 'python3', 'py', 'bash', 'sh', 'zsh', 'ruby', 'perl']);
 const SCRIPT = /^[^\s$`]*\.(?:mjs|cjs|js|ts|mts|py|sh|rb|pl|ps1)$/i, PROGRAM = /^[\w.~/\\][\w.~/\\:+-]*$/;
-// A heredoc's body, to the line that holds only its word, goes with its `<<WORD` (the rest of that line stays: it is the command); one with
-// no such line is left as it is. A here-string's word and a PowerShell here-string go too: their text is no command.
-const unheredoc = (s) => {
-  s = s.replace(/@(['"])\r?\n[\s\S]*?\r?\n\1@/g, '$_').replace(/<<<[ \t]*(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|)]+)/g, ' ');
-  const re = /(?<!<)<<-?[ \t]*(['"]?)([A-Za-z_][\w-]*)\1/g;
-  for (let m; (m = re.exec(s));) {
-    const eol = s.indexOf('\n', re.lastIndex);
-    if (eol === -1) continue;
-    let at = eol + 1, end = -1;
-    for (;;) {
-      const nl = s.indexOf('\n', at), line = s.slice(at, nl === -1 ? s.length : nl);
-      if (line.trim() === m[2]) { end = nl === -1 ? s.length : nl; break; }
+// Only these take a subcommand (H6c re-review): any other program's first word is a file, a folder or a pattern (`ls clones`, `grep foo`).
+const SUBS = new Set(['git', 'gh', 'npm', 'npx', 'pnpm', 'yarn', 'deno', 'bun', 'docker', 'kubectl', 'claude', 'cargo', 'go', 'pip', 'pip3',
+  'brew', 'apt', 'apt-get', 'winget', 'choco', 'az', 'gcloud', 'aws', 'terraform', 'dotnet']);
+// A wrapper runs the program after it. Its options go with it (those listed here take a value), then timeout's duration and the .cmd or .bat
+// that cmd /c runs the rest through (capped.cmd); env's NAME=value words go as any assignment does.
+const WRAPPERS = new Map([
+  ['cmd', new Set()], ['timeout', new Set(['-s', '-k', '--signal', '--kill-after'])], ['env', new Set(['-u', '--unset', '-C', '--chdir'])],
+  ['nice', new Set(['-n', '--adjustment'])], ['sudo', new Set(['-u', '-g', '-h', '-p', '-C', '-D', '-r', '-t', '-U'])],
+  ['xargs', new Set(['-I', '-i', '-n', '-P', '-L', '-l', '-s', '-d', '-a', '-E', '-e', '--max-args', '--max-procs', '--delimiter', '--arg-file'])],
+]);
+const DURATION = /^\d+(?:\.\d+)?[smhd]?$/, VIA = /\.(?:cmd|bat)$/i;
+// One pass over the command as the shell reads it (quotes, $( ), backticks, comments). A heredoc's body goes with its `<<WORD`, to the line
+// that holds only its word or, with no such line, to the end (the shell reads it so); the rest of the marker's line stays, it is the command.
+// A here-string goes too; a `<<` in quotes or in a comment is text. Each `$(...)` or backtick substitution becomes `$_`: it keeps an
+// argument's place (`git -C $(pwd) status`), and no program or subcommand comes from it. A PowerShell here-string's text is no command either.
+const HEREDOC = /<<-?[ \t]*(['"]?)([A-Za-z_][\w-]*)\1/y, HERESTRING = /<<<[ \t]*(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|[^\s;&|()]+)?/y;
+const clean = (command) => {
+  let s = command.replace(/@(['"])\r?\n[\s\S]*?\r?\n\1@/g, '$_');
+  const open = [];   // the quotes and parentheses open at i: { c, at, sub }
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i], top = open.at(-1)?.c;
+    if (top === "'") { if (c === "'") open.pop(); continue; }
+    if (c === '\\') { i++; continue; }
+    if (top === '"' && c !== '"' && c !== '`' && !(c === '$' && s[i + 1] === '(')) continue;
+    if (c === '"') { if (top === '"') open.pop(); else open.push({ c }); continue; }
+    if (c === "'") { open.push({ c }); continue; }
+    if (c === '$' && s[i + 1] === '(') { open.push({ c: '(', at: i++, sub: true }); continue; }
+    if (c === '(') { open.push({ c }); continue; }
+    if (c === ')' || (c === '`' && top === '`')) {
+      if (top !== (c === ')' ? '(' : '`')) continue;
+      const o = open.pop();
+      if (o.sub) { s = s.slice(0, o.at) + '$_' + s.slice(i + 1); i = o.at + 1; }
+      continue;
+    }
+    if (c === '`') { open.push({ c, at: i, sub: true }); continue; }
+    if (c === '#' && (i === 0 || /[\s;&|(]/.test(s[i - 1]))) { while (i + 1 < s.length && s[i + 1] !== '\n') i++; continue; }
+    if (c !== '<' || s[i + 1] !== '<') continue;
+    HERESTRING.lastIndex = HEREDOC.lastIndex = i;
+    const here = HERESTRING.exec(s), m = here ? null : HEREDOC.exec(s);
+    if (here) { s = s.slice(0, i) + ' ' + s.slice(i + here[0].length); continue; }
+    if (!m) { i++; continue; }
+    const from = i + m[0].length, eol = s.indexOf('\n', from);
+    let end = s.length;
+    for (let at = eol + 1; eol !== -1;) {
+      const nl = s.indexOf('\n', at);
+      if (s.slice(at, nl === -1 ? s.length : nl).trim() === m[2]) { end = nl === -1 ? s.length : nl; break; }
       if (nl === -1) break;
       at = nl + 1;
     }
-    if (end === -1) continue;
-    s = s.slice(0, m.index) + s.slice(re.lastIndex, eol) + s.slice(end);
-    re.lastIndex = m.index;
+    s = s.slice(0, i) + (eol === -1 ? s.slice(from) : s.slice(from, eol) + s.slice(end));
+    i--;
   }
   return s;
-};
-// The index of the `)` or backtick that closes the substitution opening at i, or -1.
-const closeOf = (s, i) => {
-  if (s[i] === '`') { for (let j = i + 1; j < s.length; j++) { if (s[j] === '\\') j++; else if (s[j] === '`') return j; } return -1; }
-  let depth = 0, q = '';
-  for (let j = i + 1; j < s.length; j++) {
-    const c = s[j];
-    if (q) { if (c === q) q = ''; else if (c === '\\' && q === '"') j++; continue; }
-    if (c === '\\') { j++; continue; }
-    if (c === "'" || c === '"') { q = c; continue; }
-    if (c === '(') depth++;
-    else if (c === ')' && --depth === 0) return j;
-  }
-  return -1;
-};
-// A `$(...)` or backtick substitution (not in single quotes) becomes `$_`: it keeps an argument's place (`git -C $(pwd) status`), and no
-// program or subcommand comes from its inside or from it.
-const unsub = (s) => {
-  let out = '', q = '';
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (q === "'") { out += c; if (c === "'") q = ''; continue; }
-    if (c === '\\') { out += c + (s[i + 1] ?? ''); i++; continue; }
-    if (c === '"' || (c === "'" && !q)) { q = q ? '' : c; out += c; continue; }
-    const close = (c === '$' && s[i + 1] === '(') || c === '`' ? closeOf(s, i) : -1;
-    if (close !== -1) { out += '$_'; i = close; continue; }
-    out += c;
-  }
-  return out;
 };
 const split = (command) => {
   const segs = [[]];
@@ -164,16 +168,23 @@ const split = (command) => {
 };
 export const signatures = (command) => {
   const out = [];
-  for (const seg of split(unsub(unheredoc(String(command))))) {
+  for (const seg of split(clean(String(command)))) {
     let k = 0;
-    while (k < seg.length && (ASSIGN.test(seg[k]) || LEAD.has(seg[k]))) k++;
+    for (;;) {
+      const w = seg[k];
+      if (w !== undefined && (ASSIGN.test(w) || LEAD.has(w))) { k++; continue; }
+      const name = w?.toLowerCase().replace(/\.exe$/, ''), pairs = WRAPPERS.get(name);
+      if (!pairs) break;
+      for (k++; k < seg.length && (name === 'cmd' ? /^\/[a-z]$/i : /^-/).test(seg[k]);) k += pairs.has(seg[k]) ? 2 : 1;
+      if ((name === 'timeout' && DURATION.test(seg[k] ?? '')) || (name === 'cmd' && VIA.test(seg[k] ?? ''))) k++;
+    }
     const [prog, ...args] = seg.slice(k);
     if (!prog || DROP.has(prog) || NOISE.has(prog) || !PROGRAM.test(prog)) continue;
     const options = OPTIONS.get(prog) ?? new Map();
     let a = 0;
     for (let o; options.has((o = args[a] ?? '').split('=')[0]);) a += options.get(o) && !o.includes('=') ? 2 : 1;
     const sub = [];
-    for (const w of args.slice(a, a + (prog === 'gh' ? 2 : 1))) { if (!BARE.test(w)) break; sub.push(w); }
+    for (const w of SUBS.has(prog) ? args.slice(a, a + (prog === 'gh' ? 2 : 1)) : []) { if (!BARE.test(w)) break; sub.push(w); }
     const sig = sub.length ? [prog, ...sub].join(' ')
       : RUNNERS.has(prog) && SCRIPT.test(args[0] ?? '') ? `${prog} ${args[0].split(/[\\/]/).pop()}` : '';
     if (sig && !out.includes(sig)) out.push(sig);
@@ -249,7 +260,7 @@ const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 
 // ---- Item 2: the Q5 bar (spec, open question 5) ----
 // "turn on" at precision >= 0.6, +0.1 over the dumb baseline and <= 1 hint per 5 typed prompts; "remove" under 0.3 over >= 50 shown; else "keep off".
 const r3 = (v) => Math.round(v * 1000) / 1000;
-export function verdictOf({ precision, baseline, perFive, shown }) {
+function verdictOf({ precision, baseline, perFive, shown }) {
   if (r3(precision) >= 0.6 && r3(precision - baseline) >= 0.1 && perFive <= 1) return 'turn on';
   if (r3(precision) < 0.3 && shown >= 50) return 'remove';
   return 'keep off';

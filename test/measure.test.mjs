@@ -362,7 +362,7 @@ const hist = [X('a1', 5, 'src/a.js'), X('a2', 4, 'src/b.js'), X('a3', 3, 'src/c.
 
 // 14b. H6c fix round 3: the real store scored 151 of 215 commands kept, 13 of 20 sampled pairs spurious. A heredoc's or a here-string's body,
 // a comment, a `$(...)` or backtick substitution and the shell's own keywords are no program; a segment with no subcommand gives no signature
-// (head, cut, timeout and done are English words); a subcommand is a lower-case word right after the program or its option pairs (git -C,
+// (head, cut and done are English words); a subcommand is a lower-case word right after the program or its option pairs (git -C,
 // gh -R); an interpreter running a script file gives the script's file name, matched in a summary with or without its folder.
 {
   const { signatures } = await import('../src/measure.mjs');
@@ -381,7 +381,7 @@ const hist = [X('a1', 5, 'src/a.js'), X('a2', 4, 'src/b.js'), X('a3', 3, 'src/c.
   eq(signatures('git -C $(pwd) status'), ['git status'], 'a substitution still holds its place as an argument');
   eq(signatures('head -5 file'), [], 'a flag is no subcommand: head gives no signature');
   eq(signatures('sed -n 5p f'), [], 'nor does sed -n');
-  eq(signatures('timeout 30 npm test; cut -d, -f1 x; sort'), [], 'a segment with no subcommand gives none');
+  eq(signatures('cut -d, -f1 x; sort; head x'), [], 'a segment with no subcommand gives none');
   eq(signatures('node tools/check.mjs --base origin/x'), ['node check.mjs'], 'an interpreter and its script give the script name');
   eq(signatures('python3 "C:\\x\\run.py" && bash ./a.sh'), ['python3 run.py', 'bash a.sh'], 'any folder and either slash');
   ok(commandKept('node tools/check.mjs --base origin/x', 'Ran `node tools/check.mjs` once; it passed.'), 'kept by a summary naming the script with its folder');
@@ -397,6 +397,22 @@ const hist = [X('a1', 5, 'src/a.js'), X('a2', 4, 'src/b.js'), X('a3', 3, 'src/c.
   ];
   const n = (await measure(['store-a'], { days: 30, now: NOW, io: io({ transcripts: () => [{ name: 'c6', lines }] }) })).numbers;
   eq([n.m2CommandSeeds, n.m2CommandKept], [1, 0], `a command with no signature is no seed, and English words keep nothing (got ${JSON.stringify(n)})`);
+}
+
+// 14c. H6c re-review: a wrapper (cmd /c and its .cmd, timeout, env, nice, sudo, xargs) leads to the program it runs; a heredoc marker in
+// quotes is no heredoc; a heredoc with no closing line runs to the end of the command; only a program known to have subcommands takes one.
+{
+  const { signatures } = await import('../src/measure.mjs');
+  eq(signatures("MSYS_NO_PATHCONV=1 cmd /c 'C:\\x\\capped.cmd' node tools/check.mjs --base o"), ['node check.mjs'], 'cmd /c and its .cmd run the program after them');
+  eq(signatures('cmd.exe /C git status'), ['git status'], 'cmd.exe too');
+  eq(signatures('timeout 60 git fetch; timeout -s KILL 30 gh run watch 5'), ['git fetch', 'gh run watch'], 'timeout, its options and its duration');
+  eq(signatures('env X=1 git push; env -i -u HOME Y=2 npm test'), ['git push', 'npm test'], 'env, its options and its assignments');
+  eq(signatures('nice -n 5 npm test; sudo -u bob docker ps'), ['npm test', 'docker ps'], 'nice and sudo with their option pairs');
+  eq(signatures('ls | xargs -I {} git show {}; xargs grep foo; xargs -0 rm'), ['git show'], 'xargs leads to its program; grep and rm give none');
+  eq(signatures('echo "use <<EOF for one"\ngrep -n \'<<END\' a.md\ngit diff\ncat <<EOF\nbody\nEOF\nEND'), ['git diff'], 'a heredoc marker in quotes is no heredoc');
+  eq(signatures('git status\ncat <<EOF\nno closing line\ngh pr view 5'), ['git status'], 'a heredoc with no closing line runs to the end');
+  eq(signatures('ls clones; grep foo x; cp a b; make test'), [], 'a program not known to have subcommands takes none');
+  eq(signatures('claude plugin update x; cargo build; pnpm install'), ['claude plugin', 'cargo build', 'pnpm install'], 'one known to have them does');
 }
 
 // 14. M2 tasks: a todo written in a private turn is no seed (the ask and the commands already left such a turn out).
