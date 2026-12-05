@@ -6,8 +6,10 @@ import { join } from 'node:path';
 import assert from 'node:assert';
 import { pathToFileURL } from 'node:url';
 import { tool, tempHome, capture } from './harness.mjs';
+import { QUIET } from '../src/privacy.mjs';
 
-const { home } = tempHome('measure-');
+// Two spaces and Cyrillic letters in the home path, as a real one has them.
+const { home } = tempHome('measure Дом  x-');
 const { measure, format, historyLine, baselineOf } = await import('../src/measure.mjs');
 const { render, recent } = await import('../src/journal.mjs');
 const { turns } = await import('../src/transcript.mjs');
@@ -237,6 +239,21 @@ put(S, [E('z1', day(1), 'I told you again'), E('z2', day(1).replace('10:00', '11
   const read = (bytes) => recent(C, { days: 30, bytes, deadline: performance.now() + 5000, now }, () => true);
   eq([read(64 * 1024 * 1024).oldest, read(64 * 1024 * 1024).length], [days[0], 3], 'no cap hit: the oldest day of the window');
   eq(read(1).oldest, days[2], 'the cap hit after the newest day: that day is the oldest read');
+}
+
+// 15. A hushed (incognito) session's transcript adds nothing and is never named; another session's is counted.
+{
+  const D = store('C--measure-hush'), proj = join(root, 'C--measure-hush');
+  const sid = { open: '11111111', hush: '22222222' };
+  writeFileSync(join(proj, `${sid.open}.jsonl`), '{"type":"user"}\nbroken{\n');
+  writeFileSync(join(proj, `${sid.hush}.jsonl`), '{"type":"user"}\nsecret broken{\n{"type":"assistant"}\n');
+  writeFileSync(join(D, QUIET), `${sid.hush}\n`);
+  const r = await run(['measure', '--store', D]);
+  ok(r.status === 0 && /1 unreadable record in 11111111/.test(r.stdout), `the open session is counted and named (got ${r.stdout})`);
+  ok(!r.stdout.includes(sid.hush), `the hushed session is never named (got ${r.stdout})`);
+  const h = JSON.parse(readFileSync(join(D, '.measure-history'), 'utf8').trim().split('\n').at(-1));
+  ok(h.numbers.transcriptRecords === 2 && h.numbers.unreadableRecords === 1, `and adds no records (got ${JSON.stringify(h.numbers)})`);
+  ok(h.v === JSON.parse(readFileSync(tool('.claude-plugin/plugin.json'), 'utf8')).version, `the plugin version is on the line (got ${h.v})`);
 }
 
 // 13. .measure-history is capped at 64 KB.

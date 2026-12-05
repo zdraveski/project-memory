@@ -75,7 +75,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { storeOf, sharedStore, isShared, projectsRoot, opener, withLock, replaceIfUnchanged, utf8Only, budgetOf, POINTER, ARCHIVE, isIndex, isNoteFile, frontEnd, pointerLine, eolOf, wraps, unmark, overflowWaiting, staleLock, raw, reason, front, allStores, pathKey, same, configDir, autoMemory, local, startCwd, offSince, transcriptKey, writePage, dropPage, dropMistakes, MISTAKES, claimPage, appendCapped } from './store.mjs';
 import { readText, readJson, plugins, healthOf, lostHandoff, unsaved, stopRan, stopRuns, deployed, deployedCommit, edited, DEPLOYED, moved, movedText } from './run-records.mjs';
 import { busy, BUSY, packOrphans, gitWhy, git, gitBytes, real, tracked, ever, unsnapped, missing, gitInstalled, verdict, isOurs, versionsOf, changedLately, dropDays, daysHolding, scanHistory, scrubHistory, keptCopies, keepReplaced, leftoverPurges } from './snapshot.mjs';
-import { gate, PRIVATE, PRIVATE_SESSION, isOff, switchOff, switchOn, hushed, isHushed, forgotten, FORGOTTEN } from './privacy.mjs';
+import { gate, PRIVATE, PRIVATE_SESSION, isOff, switchOff, switchOn, hushed, isHushed, QUIET, forgotten, FORGOTTEN } from './privacy.mjs';
 import { pageHtml, addDays } from './page.mjs';
 import { ruleOf, hits, commandsOf, tally, familyOf, lessonOf, ruleHash, blockList, BLOCK as ENFORCE_BLOCK } from './enforce.mjs';
 import { health as notesHealth, audit as auditNotes, linksOf, workRoot } from './notes-health.mjs';
@@ -1127,7 +1127,7 @@ function measureCommand(here, rest, opt, every, failed) {
   const io = {
     journal: (d) => { const es = recentOf(d, { days: days + 1, bytes: 64 * 1024 * 1024, deadline: performance.now() + 120_000, now }, () => true); return es && { entries: es, oldest: es.oldest }; },
     // Each transcript the window touched, by its session id; read as lines, which measure parses.
-    transcripts: (d) => { const out = []; for (const t of transcripts(d, null, null)) { if (t.m < since) continue; try { out.push({ name: t.s, lines: readFileSync(t.p, 'utf8').replace(/^﻿/, '').split(/\r?\n/) }); } catch (e) { failed.push({ path: t.p, code: e.code }); } } return out; },
+    transcripts: (d) => { const out = []; for (const t of transcripts(d, null, null)) { if (t.m < since || isHushed(d, t.s, QUIET, 1)) continue; try { out.push({ name: t.s, lines: readFileSync(t.p, 'utf8').replace(/^﻿/, '').split(/\r?\n/) }); } catch (e) { failed.push({ path: t.p, code: e.code }); } } return out; },
     timing: () => readTimes(0, join(projectsRoot(), TIMING)),   // all of it: measure cuts the window and says where the file starts
     ledger: () => null,   // the hint ledger comes with 1.9.0's hints (section 5)
   };
