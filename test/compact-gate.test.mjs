@@ -1,8 +1,7 @@
-// Self-check for compact-gate.mjs: a turn boundary lets the compaction run, a
-// turn in flight defers it, the ceiling lets it through with the in-flight
-// note written, the Stop nudge fires once per cycle and re-arms after a
+// Self-check for compact-gate.mjs: the gate never blocks a compaction (1.9.0: no exit 2, no
+// decision: block), and a turn it cuts, at any size, gets its handoff entry and in-flight note written, the Stop nudge fires once per cycle and re-arms after a
 // compaction, and the next Stop drops the note. Run: node compact-gate.test.mjs
-import { mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, rmSync, symlinkSync, readdirSync } from 'node:fs';
 import { execFileSync, spawnSync, spawn } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import assert from 'node:assert';
@@ -32,8 +31,8 @@ const launch = (id) => `Command running in background with ID: ${id}. Output is 
 const agentLaunch = (id) => `Async agent launched successfully.\nagentId: ${id} (internal ID - do not mention to user. ${'x'.repeat(420)})\noutput_file: C:\\Temp\\tasks\\${id}.output`;
 
 const gate = (trigger = 'auto') => {
-  try { execFileSync(process.execPath, [GATE], { input: JSON.stringify({ cwd, transcript_path: transcript, trigger, session_id: 's1' }), env, stdio: ['pipe', 'pipe', 'pipe'], timeout: 30_000 }); return { code: 0, err: '' }; }
-  catch (e) { return { code: e.status, err: String(e.stderr) }; }
+  const r = spawnSync(process.execPath, [GATE], { input: JSON.stringify({ cwd, transcript_path: transcript, trigger, session_id: 's1' }), env, encoding: 'utf8', timeout: 30_000 });
+  return { code: r.status, err: r.stderr };
 };
 // The same run, whole: its exit code and what it said, for a session.
 const gateRun = (session = 's1') => spawnSync(process.execPath, [GATE], { input: JSON.stringify({ cwd, transcript_path: transcript, trigger: 'auto', session_id: session }), env, encoding: 'utf8', timeout: 30_000 });
@@ -58,49 +57,104 @@ write(user('build it'), asst('done.', 870_000, 'end_turn'), rec('assistant', [{ 
   { isSidechain: true, message: { stop_reason: 'tool_use', usage: { input_tokens: 3, cache_read_input_tokens: 870_000, cache_creation_input_tokens: 0, output_tokens: 9 } } }));
 ok(gate().code === 0, "a subagent's unfinished turn does not defer the compaction");
 
-// 2. Mid-turn under the ceiling: deferred, and only for an auto compaction.
-write(user('build it'), asst('running the suites', 870_000, 'tool_use'), result(launch('bg1')));
-const d = gate();
-ok(d.code === 2 && /mid-turn/.test(d.err), `mid-turn under the ceiling is deferred (got ${d.code}: ${d.err})`);
-// Its reader gone before the line is written: the deferral holds. Thrown with
-// no listener, the pipe's EPIPE made it exit 1, and the compaction ran (P1 hunt, 2026-10-29).
+// 2. H2a: the gate never blocks. A mid-turn auto compaction at any size exits 0, writes no defer mark, and leaves the handoff entry
+// and the in-flight note of the cut turn.
+const fresh = () => writeFileSync(join(dir, 'handoff.md'), '---\nname: handoff\n---\n\n<!-- auto:start -->\n<!-- auto:end -->\n');
+const deferMarks = () => { try { return readdirSync(join(dirname(dirname(dir)), '.nudge')).filter((f) => f.endsWith('.defer')); } catch { return []; } };
+{
+  fresh();
+  write(user('build it'), asst('running the suites', 300_000, 'tool_use'), result(launch('bg1')));
+  const d = gate();
+  ok(d.code === 0 && /mid-turn/.test(d.err) && deferMarks().length === 0, `a mid-turn auto payload at 300k of a 1M window exits 0 and writes no defer mark (got ${d.code}: ${d.err})`);
+  ok(/cut mid-turn/.test(readFileSync(join(dir, 'handoff.md'), 'utf8')), 'and the cut turn gets its in-flight note');
+}
+// No trigger, size or turn state blocks: nothing printed with a decision, no exit 2, from either PreCompact hook.
+{
+  const hooks = { gate: (p) => spawnSync(process.execPath, [GATE], { input: JSON.stringify(p), env, encoding: 'utf8', timeout: 30_000 }),
+    tier: (p) => spawnSync(process.execPath, [...STOP], { input: JSON.stringify({ ...p, hook_event_name: 'PreCompact' }), env, encoding: 'utf8', timeout: 30_000 }) };
+  const bad = [];
+  for (const [name, run] of Object.entries(hooks)) for (const trigger of ['auto', 'manual']) for (const stopReason of ['tool_use', 'end_turn']) for (const k of [50, 150, 199, 200, 300, 500, 870, 900, 950]) {
+    fresh();
+    write(user('matrix'), asst('working', k * 1000, stopReason));
+    const r = run({ cwd, transcript_path: transcript, trigger, session_id: `m${k}` });
+    if (r.status !== 0 || /"decision"|decision: ?block/.test(r.stdout + r.stderr)) bad.push(`${name} ${trigger} ${stopReason} ${k}k: ${r.status}`);
+  }
+  ok(bad.length === 0, `no trigger, size or turn state prints decision: block or exits 2 (got ${bad.slice(0, 4).join('; ')})`);
+}
+// A cut turn at 150k, under the old floor, gets its entry and note: a smaller window's turn is cut just the same.
+{
+  fresh();
+  write(user('small job'), asst('half way', 150_000, 'tool_use'), result('ok'));
+  const r = gateRun();
+  const doc150 = readFileSync(join(dir, 'handoff.md'), 'utf8');
+  ok(r.status === 0 && /\*\*asked\*\*[^\n]*small job/.test(doc150) && /cut mid-turn[^\n]* at 150k tokens/.test(doc150), `a cut turn at 150k gets its handoff entry and in-flight note (got ${r.status}: ${doc150})`);
+}
+// A turn boundary writes nothing: the Stop has already.
+{
+  fresh();
+  const before = readFileSync(join(dir, 'handoff.md'), 'utf8');
+  write(user('all done'), asst('done.', 600_000, 'end_turn'));
+  ok(gate().code === 0 && readFileSync(join(dir, 'handoff.md'), 'utf8') === before, 'a turn boundary writes nothing');
+}
+// A private conversation: exit 0, nothing written, said why.
+{
+  fresh();
+  const before = readFileSync(join(dir, 'handoff.md'), 'utf8');
+  writeFileSync(join(dir, '.private-sessions'), 's1\n');
+  write(user('secret plan'), asst('working', 300_000, 'tool_use'), result('ok'));
+  const r = gateRun();
+  rmSync(join(dir, '.private-sessions'));
+  ok(r.status === 0 && readFileSync(join(dir, 'handoff.md'), 'utf8') === before && /private conversation/.test(r.stderr), `a private conversation writes nothing and exits 0 (got ${r.status}: ${r.stderr.trim()})`);
+}
+// Upgrade: a 1.8.8 <tag>.defer mark is ignored (never read, never rewritten), and the weekly prune removes it.
+{
+  const nd = join(dirname(dirname(dir)), '.nudge');
+  mkdirSync(nd, { recursive: true });
+  const mark = join(nd, 's1.defer');
+  writeFileSync(mark, 'uuid-from-1.8.8');
+  fresh();
+  write(user('long job'), rec('assistant', [{ type: 'text', text: 'working' }], { uuid: 'rec-new', message: { stop_reason: 'tool_use', usage: { input_tokens: 3, cache_read_input_tokens: 300_000, cache_creation_input_tokens: 0, output_tokens: 9 } } }));
+  const r = gateRun();
+  ok(r.status === 0 && readFileSync(mark, 'utf8') === 'uuid-from-1.8.8', `a 1.8.8 .defer mark is ignored: exit 0, and the mark is left as it was (got ${r.status}: ${r.stderr.trim()})`);
+  const old = new Date(Date.now() - 8 * 86400000); utimesSync(mark, old, old);
+  write(user('q'), asst('grown', T + 70_000, 'end_turn'));
+  stop('defer-prune');
+  ok(!existsSync(mark), 'the weekly prune removes a 1.8.8 .defer mark');
+}
 const gone = await new Promise((done) => {
   const c = spawn(process.execPath, [GATE], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   c.stderr.destroy();
   c.on('exit', done);
   c.stdin.end(JSON.stringify({ cwd, transcript_path: transcript, trigger: 'auto', session_id: 's1' }));
 });
-ok(gone === 2, `a deferral whose reader is gone still exits 2 (got ${gone})`);
+ok(gone === 0, `a gate whose reader is gone still exits 0 (got ${gone})`);
 ok(gate('manual').code === 0, 'a manual /compact is never blocked');
 
 // A reply cut off or refused ended its turn: only tool_use and pause_turn go on. Escape after a tool call ends it too.
 for (const stop of ['max_tokens', 'stop_sequence', 'refusal']) { write(user('q'), asst('cut', 870_000, stop)); ok(gate().code === 0, `${stop} is a finished turn: the compaction runs`); }
 write(user('q'), asst('wait', 870_000, 'pause_turn'));
-ok(gate().code === 2, 'pause_turn is mid-turn');
+{ const r = gate(); ok(r.code === 0 && /mid-turn/.test(r.err), 'pause_turn is mid-turn: read as one, never held'); }
 write(user('q'), asst('x', 870_000, 'tool_use'), rec('user', [{ type: 'text', text: '[Request interrupted by user for tool use]' }]));
-ok(gate().code === 0, 'Escape after a tool call ends the turn: the compaction runs');
+{ const r = gate(); ok(r.code === 0 && /turn boundary/.test(r.err), 'Escape after a tool call ends the turn: the compaction runs'); }
 
-// 1.5.0 item 30: a new prompt ends the turn (the deferral is for work in flight, not for a turn the user has moved on from).
+// 1.5.0 item 30: a new prompt ends the turn (it is not cut: no note).
 write(user('build it'), asst('running the suites', 870_000, 'tool_use'), user('never mind, something else'));
-ok(gate().code === 0, 'a user prompt after an unfinished turn ends it: the compaction runs');
-// And a compaction is put off once for the same last assistant record, never twice (a stuck turn would hold it past the ceiling).
+{ const r = gate(); ok(r.code === 0 && /turn boundary/.test(r.err), 'a user prompt after an unfinished turn ends it: the compaction runs'); }
+// Twice for the same last assistant record, and for a newer one: never put off, always noted.
 {
   const au = (id) => rec('assistant', [{ type: 'text', text: 'working' }], { uuid: id, message: { stop_reason: 'tool_use', usage: { input_tokens: 3, cache_read_input_tokens: 870_000, cache_creation_input_tokens: 0, output_tokens: 9 } } });
-  writeFileSync(join(dir, 'handoff.md'), '---\nname: handoff\n---\n\n<!-- auto:start -->\n<!-- auto:end -->\n');
+  fresh();
   write(user('long job'), au('rec-1'));
-  ok(gate().code === 2, 'the first compaction for a record is put off');
-  ok(gate().code === 0, 'the second one for the same record runs');
-  // ...and it still leaves the in-flight note: the cut turn needs it.
-  ok(/cut mid-turn/.test(readFileSync(join(dir, 'handoff.md'), 'utf8')), 'the second one, under the ceiling, writes the in-flight note');
+  ok(gate().code === 0 && gate().code === 0, 'the same record twice: both run');
+  ok(/cut mid-turn/.test(readFileSync(join(dir, 'handoff.md'), 'utf8')), 'and the in-flight note is written');
   write(user('long job'), au('rec-1'), au('rec-2'));
-  ok(gate().code === 2, 'a newer assistant record is put off once again');
-  // A mark that cannot be written (the folder is a file): a deferral that could not be remembered would be repeated at every check
-  // (a PreCompact that exits 2 fires again), so the compaction runs.
+  ok(gate().code === 0, 'a newer assistant record runs too');
+  // An unwritable .nudge folder changes nothing: the gate does not touch it.
   const nd = join(dirname(dirname(dir)), '.nudge');
   rmSync(nd, { recursive: true, force: true }); writeFileSync(nd, 'in the way');
   try {
     write(user('long job'), au('rec-9'));
-    ok(gate().code === 0 && gate().code === 0, 'with the mark unwritable, the compaction runs rather than being put off for ever');
+    ok(gate().code === 0 && gate().code === 0, 'with the nudge folder unwritable, the compaction runs');
   } finally { rmSync(nd, { force: true }); }
 }
 
@@ -150,15 +204,15 @@ ok(!/<\n- \*\*cut mid-turn/.test(doc) && /edited this turn:\*\* a\.py\n<!-- auto
     rec('user', [{ type: 'tool_result', tool_use_id: 'z', content: [null, { type: 'text', text: launch('bgnull') }] }]), sw({ type: 'text', text: 'working' }));
   let st = {}; try { st = JSON.parse(execFileSync(process.execPath, [GATE, '--state', transcript], { env, encoding: 'utf8' })); } catch {}
   ok(st.ctx === 870_003 && st.midTurn === true && st.running?.[0]?.[0] === 'bgnull', `an odd transcript is read through (got ${JSON.stringify(st).slice(0, 200)})`);
-  ok(gate().code === 2, 'an odd transcript still defers a mid-turn compaction');
+  ok(gate().code === 0, 'an odd transcript is read through and never defers');
 }
-// Deferred once per session: another session's mark does not stand for this one's.
+// Each session is its own: nothing is put off for any of them.
 {
   const au = (id) => rec('assistant', [{ type: 'text', text: 'working' }], { uuid: id, message: { stop_reason: 'tool_use', usage: { input_tokens: 3, cache_read_input_tokens: 870_000, cache_creation_input_tokens: 0, output_tokens: 9 } } });
   writeFileSync(join(dir, 'handoff.md'), '---\nname: handoff\n---\n\n<!-- auto:start -->\n<!-- auto:end -->\n');
   write(user('long job'), au('rec-two'));
   const got = ['sess-a', 'sess-b', 'sess-a', 'sess-b'].map((s) => gateRun(s).status);
-  ok(got.join() === '2,2,0,0', `each session's compaction is put off once, by its own mark (got ${got})`);
+  ok(got.join() === '0,0,0,0', `no session's compaction is put off (got ${got})`);
 }
 // A handoff that cannot be read says so in the gate's word: the note's failure is named, as the handoff's is.
 {
@@ -697,12 +751,12 @@ ok(recover({ cwd, transcript_path: transcript, session_id: 's1' }) === '', 'no r
 const lost = spawnSync(process.execPath, [GATE], { input: JSON.stringify({ cwd, transcript_path: gone2, trigger: 'auto', session_id: 's1' }), env, encoding: 'utf8', timeout: 30_000 });
 ok(lost.status === 0 && /not an auto compaction/.test(lost.stderr), `a missing transcript lets the compaction run, said plainly (got ${lost.status}: ${lost.stderr.trim()})`);
 
-// The floor and the ceiling are exact: 200,000 mid-turn is deferred, 900,000 is not.
+// The old floor and ceiling are nothing now: 200,000 and 900,000 mid-turn both run.
 write(user('build it'), asst('running', 200_000, 'tool_use'));
-ok(gate().code === 2, 'mid-turn at exactly the floor is deferred');
+{ const r = gate(); ok(r.code === 0 && /mid-turn/.test(r.err), 'mid-turn at exactly the old floor is not deferred'); }
 emptyHandoff();
 write(user('build it'), asst('running', 900_000, 'tool_use'));
-ok(gate().code === 0, 'mid-turn at exactly the ceiling runs');
+ok(gate().code === 0, 'mid-turn at the old ceiling runs');
 
 // TRIGGER from CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: only 1 to 95 moves it.
 const triggerWith = (pct) => {
@@ -734,7 +788,7 @@ fs.openSync = (p, ...a) => { if (String(p) === ${JSON.stringify(bad)}) throw new
 require('node:module').syncBuiltinESMExports();
 `);
   const threw = spawnSync(process.execPath, ['--require', pre, GATE], { input: JSON.stringify({ cwd, transcript_path: bad, trigger: 'auto', session_id: 's1' }), env, encoding: 'utf8', timeout: 30_000 });
-  ok(threw.status === 0 && /gate failed, not deferred: EBUSY/.test(threw.stderr), `a gate that throws exits 0 and says so (got ${threw.status}: ${threw.stderr})`);
+  ok(threw.status === 0 && /gate failed, compaction not held: EBUSY/.test(threw.stderr), `a gate that throws exits 0 and says so (got ${threw.status}: ${threw.stderr})`);
 }
 
 // nudge(): each way out before the read.
