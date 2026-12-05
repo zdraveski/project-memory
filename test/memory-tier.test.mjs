@@ -2937,4 +2937,86 @@ rmSync(home, { recursive: true, force: true });
   r = await call(['--tidy', mem]);
   ok(/duplicate pointers dropped: a\.md/.test(r.stdout), `no archive at the start: a pointer written in the gap is tidied by the next pass (got ${r.stdout.trim()})`);
 }
+// --- the project marker (H12a, ADR 0006): .project-id at the first Stop of 1.9.0 ---
+{
+  const place = join(tempDir('memtier-marker-'), 'DD  STORE', 'Проект');
+  const repoAt = (name, url) => {
+    const d = join(place, name);
+    mkdirSync(join(d, '.git'), { recursive: true });
+    writeFileSync(join(d, '.git', 'config'), url ? `[remote "origin"]\r\n\turl = ${url}\r\n` : '[core]\r\n');
+    return d;
+  };
+  // A Stop in `cwd`, its transcript in the projects folder `folder` (so the store is <folder>/memory).
+  let seq = 0;
+  // `first`: the cwd the transcript's first record names; `args`: more options of the run.
+  const stopIn = async (folder, cwd, { first = null, args = [] } = {}) => {
+    const mem = join(root, folder, 'memory'), tp = join(root, folder, `session${++seq}.jsonl`);   // a transcript of its own per Stop: startCwd keeps its answer per path
+    mkdirSync(mem, { recursive: true });
+    const at = new Date().toISOString(), rec = (type, uuid, content) => JSON.stringify({ type, uuid, sessionId: 'mark1234', cwd: first ?? cwd, timestamp: at, message: { role: type, content } });
+    writeFileSync(tp, `${rec('user', 'm-1', 'fix the parser')}\n${rec('assistant', 'm-2', [{ type: 'text', text: 'edited a.mjs' }])}\n`);
+    return { ...(await call(['--stop', ...args], JSON.stringify({ cwd, transcript_path: tp, session_id: 'mark1234', hook_event_name: 'Stop', last_assistant_message: 'edited a.mjs' }))), mem };
+  };
+  const files = (d) => readdirSync(d).sort();
+  const eq = (got, want, msg) => { assert.deepStrictEqual(got, want, msg); checks++; };
+  const sleepMs = (ms) => new Promise((go) => setTimeout(go, ms));
+  const r1 = repoAt('first', 'git@github.com:A/B.git'), plainRepo = repoAt('plain', null);
+  // A 1.8.8 store: a note and its index, no marker; and the same store of a repository with no remote, as the control.
+  const old = (f) => {
+    const m = join(root, f, 'memory');
+    mkdirSync(m, { recursive: true });
+    writeFileSync(join(m, 'a.md'), '---\nname: a\ndescription: "a"\nmetadata:\n  type: project\n---\nbody\n');
+    writeFileSync(join(m, 'MEMORY.md'), '# Memory Index\n\n- [a](a.md) — a\n');
+  };
+  old('mk-old'); old('mk-ctl');
+  const r = await stopIn('mk-old', r1);
+  const control = await stopIn('mk-ctl', plainRepo);
+  ok(r.status === 0 && existsSync(join(r.mem, '.project-id')), `the first Stop writes .project-id (got ${r.stderr})`);
+  eq(readFileSync(join(r.mem, '.project-id'), 'utf8'), `git:b703f2afd864\n${r1}\n`, 'the marker holds the id, then the repo root');
+  ok(!existsSync(join(control.mem, '.project-id')), 'a repository with no remote gets no marker');
+  eq(files(r.mem).filter((f) => f !== '.project-id'), files(control.mem), 'a 1.8.8 store gets its marker at its first Stop and nothing else changes');
+  eq(readFileSync(join(r.mem, 'MEMORY.md'), 'utf8'), readFileSync(join(control.mem, 'MEMORY.md'), 'utf8'), "its index is the same as the control's");
+  // A second Stop leaves the marker as it is.
+  const when = statSync(join(r.mem, '.project-id')).mtimeMs;
+  await sleepMs(30);
+  await stopIn('mk-old', r1);
+  ok(statSync(join(r.mem, '.project-id')).mtimeMs === when, 'a second Stop with the same remote writes nothing');
+  // A changed remote rewrites it.
+  writeFileSync(join(r1, '.git', 'config'), '[remote "origin"]\n\turl = https://example.com/x/y\n');
+  await stopIn('mk-old', r1);
+  const now = readFileSync(join(r.mem, '.project-id'), 'utf8');
+  ok(/^git:[0-9a-f]{12}\n/.test(now) && !now.startsWith('git:b703f2afd864') && now.endsWith(`${r1}\n`), `a changed remote rewrites the marker (got ${now})`);
+  ok(!files(r.mem).some((f) => /\.tmp\d*$/.test(f)), 'no temp file is left');
+  // The shared store never gets one.
+  const sh = await stopIn('_shared', r1);
+  ok(!existsSync(join(sh.mem, '.project-id')), 'the shared store never gets a marker');
+
+  // A leftover temp of a Stop that died: the store sweeper takes it (its name ends .tmp<pid>, store.mjs sweepTemps).
+  const dead = join(r.mem, '.project-id.tmp2147483');
+  writeFileSync(dead, 'git:000000000000\n');
+  await stopIn('mk-old', r1);
+  ok(!existsSync(dead), 'a leftover .project-id.tmp<deadpid> is swept by the next Stop');
+
+  // A changed repo root with the same remote rewrites the marker.
+  const r2 = repoAt('second', 'git@github.com:A/B.git');
+  await stopIn('mk-old', r2);
+  ok(readFileSync(join(r.mem, '.project-id'), 'utf8').endsWith(`${r2}\n`), 'a changed repo root rewrites the marker');
+
+  // The cwd the session started in (the transcript's) wins over the payload's.
+  await stopIn('mk-first', plainRepo, { first: r1 });
+  ok(readFileSync(join(root, 'mk-first', 'memory', '.project-id'), 'utf8').endsWith(`${r1}\n`), 'startCwd wins over payload.cwd');
+  ok(!existsSync(join(root, 'mk-ctl', 'memory', '.project-id')), 'control: the payload cwd alone (no remote) gives no marker');
+
+  // A dry run writes no marker (the control store takes one at its real Stop).
+  const dry = await stopIn('mk-dry', r1, { args: ['--dry-run'] });
+  ok(!existsSync(join(dry.mem, '.project-id')), 'a --dry-run Stop writes no marker');
+  const wet = await stopIn('mk-wet', r1);
+  ok(existsSync(join(wet.mem, '.project-id')), 'control: the same Stop without --dry-run does');
+
+  // A throw inside the marker code costs the marker only: the handoff is written as in the control store.
+  const boom = await swap('node:fs', 'writeFileSync', (real) => (p, ...a) => { if (String(p).includes('.project-id')) throw new Error('disk says no'); return real(p, ...a); }, () => stopIn('mk-boom', r1));
+  ok(boom.status === 0 && !existsSync(join(boom.mem, '.project-id')), 'a marker that cannot be written leaves none and the Stop ends 0');
+  ok(existsSync(join(wet.mem, 'handoff.md')), 'control: the Stop writes a handoff here');
+  ok(existsSync(join(boom.mem, 'handoff.md')), 'and the handoff is written all the same');
+}
+
 console.log(`memory-tier: ${checks} checks passed`);

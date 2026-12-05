@@ -11,12 +11,12 @@ agree on them. Doctor lists stores that share an id, and stores with no marker w
 of the normalized origin URL.
 
 **Normalization.** Credentials are removed. `git@host:owner/repo` and `ssh://` forms are rewritten to
-`host/owner/repo`. The scheme, a trailing `/` and a trailing `.git` are dropped. The result is lowercased. A remote
+`host/owner/repo`. The scheme, a trailing `/` and a trailing `.git` are dropped. Credentials are everything up to the last `@` of the part after the scheme, so a password holding `/`, `@` or `:` never reaches the hash. A query and a fragment are dropped. The default port of the scheme is dropped (`:22` for ssh, `:443` for https, `:80` for http), so `https://github.com:443/a/b`, `ssh://git@github.com:22/a/b` and `git@github.com:a/b` give one id. The result is lowercased. A remote
 that is a local path is case-folded and `\` becomes `/`, and the same trailing `/` and `.git` rules apply to it. The same repository written as `git@github.com:A/B.git`,
 `https://user:tok@github.com/a/b` or `ssh://git@github.com/A/B/` gives one id.
 
 **How it is read.** From the main repository's config (`.git/config`, or `config` in a bare repository), with no
-git process. `url.insteadOf` and `include` entries are not followed. A worktree's `.git` is a file
+git process. `url.insteadOf` and `include` entries are not followed. An unquoted `#` or `;` ends the `url` value, as in git. A `.git` file outside worktrees gives no id, because nothing can check it. A worktree's `.git` is a file
 that points at its gitdir, so the read goes through the worktree-aware root, never a raw `.git/config` path.
 
 **No id.** No remote, no git, or `CLAUDE_CODE_PROJECT_DIR_NAME` set and accepted by `storeOf` (`CLAUDE_CONFIG_DIR` also
