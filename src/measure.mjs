@@ -40,14 +40,20 @@ const typedOf = (e) => {
 const ymd = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const round = (v, n) => Math.round(v * 10 ** n) / 10 ** n;
 
+// The one window of M1, M6 and the transcripts the CLI hands in: the last `days` local calendar days, today included, from local midnight
+// of the first (DST-safe). Returns its start in ms.
+export function windowStart(now, days) {
+  const start = new Date(now); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - (days - 1));
+  return start.getTime();
+}
+
 // io: journal(store) → { entries, oldest (the oldest day read, YYYY-MM-DD), cut (true when the byte cap ended the read) } | null, transcripts(store) → [{ name, lines }], timing() → every [{ t, h, ms }] line (the window is cut here), timingBytes() → the .timing file's size (0 or absent: unknown), ledger(store) → records | null.
 export function measure(stores, { days, now, io }) {
   const numbers = {}, notChecked = [];
-  // One window for M1 and M6: the last `days` local calendar days, today included, from local midnight of the first (DST-safe).
-  const start = new Date(now); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - (days - 1));
-  const from = ymd(start.getTime()), to = ymd(now);
-  let oldest = '', typed = 0, reexplain = 0, where = 0, unreadable = 0, records = 0, files = 0, ledgers = 0;
-  const named = [];
+  // One window for M1 and M6 (windowStart).
+  const start = windowStart(now, days), from = ymd(start), to = ymd(now);
+  let oldest = '', unreadable = 0, records = 0, files = 0, ledgers = 0;
+  const named = [], prompts = [];
   for (const store of stores) {
     const j = io.journal(store), es = j?.entries ?? null;
     if (j === null) notChecked.push({ number: 'M1 re-explain rate', why: 'a journal could not be read' });
@@ -57,10 +63,7 @@ export function measure(stores, { days, now, io }) {
       const day = typeof e?.at === 'string' ? e.at.slice(0, 10) : '';
       if (day < from || day > to) continue;
       const text = typedOf(e);
-      if (text === null) continue;
-      typed++;
-      if (REEXPLAIN.some((re) => re.test(text))) reexplain++;
-      if (WHERE.test(text)) where++;
+      if (text !== null) prompts.push({ day, again: REEXPLAIN.some((re) => re.test(text)), where: WHERE.test(text) });
     }
     for (const t of io.transcripts(store) ?? []) {
       let bad = 0;
@@ -75,12 +78,16 @@ export function measure(stores, { days, now, io }) {
     }
     if (io.ledger(store)) ledgers++;
   }
-  numbers.typedPrompts = typed;
-  numbers.reexplain = reexplain;
-  numbers.reexplainPer100 = typed ? round(reexplain / typed * 100, 1) : 0;
   // Only a read the byte cap stopped after the window start covers fewer days: divide by those, and say so. A young journal, or a window
   // whose first days have no file, divides by the whole window (spec section 1).
   const short = oldest > from, covered = short ? Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${oldest}T00:00:00Z`)) / 864e5) + 1 : days;
+  // Every M1 number covers those same days: with --all, a store not cut may reach past the cut one's oldest day, and its older prompts
+  // would count against fewer days.
+  const kept = short ? prompts.filter((p) => p.day >= oldest) : prompts;
+  const typed = kept.length, reexplain = kept.filter((p) => p.again).length, where = kept.filter((p) => p.where).length;
+  numbers.typedPrompts = typed;
+  numbers.reexplain = reexplain;
+  numbers.reexplainPer100 = typed ? round(reexplain / typed * 100, 1) : 0;
   numbers.reexplainPerDay = round(reexplain / covered, 2);
   if (short) notChecked.push({ number: 'M1', why: `journal read back to ${oldest} only` });
   numbers.whereWeLeft = where;
@@ -89,7 +96,7 @@ export function measure(stores, { days, now, io }) {
 
   // M6: p50 and p90 per hook, from the lines of the window.
   const all = (io.timing() ?? []).filter((r) => r && typeof r.t === 'number' && typeof r.ms === 'number');
-  const times = all.filter((r) => r.t >= start.getTime() && r.t <= now);
+  const times = all.filter((r) => r.t >= start && r.t <= now);
   const first = all.length ? Math.min(...all.map((r) => r.t)) : Infinity;
   for (const h of HOOKS) {
     const ms = times.filter((r) => r.h === h).map((r) => r.ms);
@@ -100,6 +107,8 @@ export function measure(stores, { days, now, io }) {
   if (!times.length) notChecked.push({ number: 'M6 hook latency', why: 'no hook times in the window' });
   // Only a file near its cap may have lost its start: past MAX, appendCapped keeps the newer half of the lines, so a rotated file holds
   // about MAX/2 (0.4 leaves room for lines of uneven length). A smaller file that starts late lost nothing: the hooks were not timed before.
+  // shortcut: 0.4 * MAX assumes the .timing lines are of similar length. appendCapped (store.mjs) keeps half the lines, not half the bytes,
+  // so a file whose dropped half held much longer lines than the kept one may sit under 0.4 * MAX after a rotation and get no note.
   else if ((Number(io.timingBytes?.()) || 0) >= 0.4 * MAX && ymd(first) > from) notChecked.push({ number: 'M6 hook latency', why: `the .timing file starts ${ymd(first)}, after the window start ${from}` });
 
   // What this version does not compute: said, never skipped silently.

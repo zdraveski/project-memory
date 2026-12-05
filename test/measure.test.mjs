@@ -1,7 +1,7 @@
 // Self-check for measure.mjs (1.9.0 step H6a): M1 (re-explain rate) and M6 (hook latency) over fixtures, the `not checked` lines, and
 // `memory measure` with its numbers-only .measure-history. Expected values are worked by hand from the fixtures below.
 // Run: node test/measure.test.mjs
-import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert';
 import { pathToFileURL } from 'node:url';
@@ -132,6 +132,12 @@ const io = (o = {}) => { const j = o.journal ?? (() => fixture); return { ...noI
   ok(idle.numbers.reexplainPerDay === 0.07 && !idle.notChecked.some((n) => n.number === 'M1'), `no file on the window's first days: 2 over 30 days, nothing said (got ${JSON.stringify(idle.numbers)})`);
   const mixed = measure(['cut', 'young'], { days: 30, now: NOW, io: io({ journal: (s) => (s === 'cut' ? { entries: es, oldest: ymd(NOW - 9 * 864e5), cut: true } : { entries: [], oldest: ymd(NOW - 2 * 864e5), cut: false }) }) });
   ok(mixed.numbers.reexplainPerDay === 0.2 && format(mixed, { days: 30 }).includes(`not checked: M1 (journal read back to ${ymd(NOW - 9 * 864e5)} only)`), `the cut store sets the days, not the young one (got ${JSON.stringify(mixed.numbers)} ${format(mixed, { days: 30 }).join(' | ')})`);
+  // A store not cut that reaches past the cut one's oldest day: its older prompts are left out of every M1 number, so all of them cover the
+  // same 10 days the rate divides by. Kept: y1, y2 (2 re-explains) and f4 (plain), 3 typed. Left out: f1 (day 15), f2 (day 20, "where were we").
+  const full = [E('f1', at(15, '09:00'), 'I told you again'), E('f2', at(20, '09:00'), 'where were we?'), E('f4', at(5, '09:00'), 'go on')];
+  const older = measure(['cut', 'full'], { days: 30, now: NOW, io: io({ journal: (s) => (s === 'cut' ? { entries: es, oldest: ymd(NOW - 9 * 864e5), cut: true } : { entries: full, oldest: ymd(NOW - 29 * 864e5), cut: false }) }) });
+  const n = older.numbers;
+  eq([n.typedPrompts, n.reexplain, n.reexplainPer100, n.reexplainPerDay, n.whereWeLeft], [3, 2, 66.7, 0.2, 0], `M1 counts only the days the cut store covers (got ${JSON.stringify(n)})`);
 }
 
 // 4. No transcripts: not checked for M2 and M4, no throw.
@@ -299,6 +305,18 @@ put(S, [E('z1', day(1), 'I told you again'), E('z2', day(1).replace('10:00', '11
   const h = JSON.parse(readFileSync(join(D, '.measure-history'), 'utf8').trim().split('\n').at(-1));
   ok(h.numbers.transcriptRecords === 2 && h.numbers.unreadableRecords === 1, `and adds no records (got ${JSON.stringify(h.numbers)})`);
   ok(h.v === JSON.parse(readFileSync(tool('.claude-plugin/plugin.json'), 'utf8')).version, `the plugin version is on the line (got ${h.v})`);
+}
+
+// 15b. Transcripts share the M1 and M6 window: one last written at 23:59 the day before the window's first day is out, today's is in.
+{
+  const D = store('C--measure-since'), proj = join(root, 'C--measure-since'), d = new Date(now);
+  const evening = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 3, 23, 59);   // --days 3: the first day is two days back
+  writeFileSync(join(proj, 'aaaaaaaa.jsonl'), '{"type":"user"}\nbroken{\n');
+  utimesSync(join(proj, 'aaaaaaaa.jsonl'), evening, evening);
+  writeFileSync(join(proj, 'bbbbbbbb.jsonl'), '{"type":"user"}\n');
+  const r = await run(['measure', '--days', '3', '--store', D]);
+  const h = JSON.parse(readFileSync(join(D, '.measure-history'), 'utf8').trim().split('\n').at(-1));
+  ok(r.status === 0 && h.numbers.transcriptRecords === 1 && h.numbers.unreadableRecords === 0 && !r.stdout.includes('aaaaaaaa'), `the transcript of the evening before is out (got ${JSON.stringify(h.numbers)} ${r.stdout})`);
 }
 
 // 13. .measure-history is capped at 64 KB.

@@ -120,8 +120,8 @@ let replayRun, lessonsList, noReplay;
 try { ({ replayRun, lessonsList } = await import('./replay.mjs')); }
 catch (e) { noReplay = reason(e); }
 // measure.mjs (`measure`) loads apart too: a copy of this CLI without it still runs everything else, and `measure` says why it cannot.
-let measureRun, measureFormat, measureLine, measureBaseline, noMeasure;
-try { ({ measure: measureRun, format: measureFormat, historyLine: measureLine, baselineOf: measureBaseline } = await import('./measure.mjs')); }
+let measureRun, measureFormat, measureLine, measureBaseline, measureStart, noMeasure;
+try { ({ measure: measureRun, format: measureFormat, historyLine: measureLine, baselineOf: measureBaseline, windowStart: measureStart } = await import('./measure.mjs')); }
 catch (e) { noMeasure = reason(e); }
 // lessons.mjs loads apart for `preview --file` and `--command`, as replay.mjs does for `lessons`.
 let onEdit, onCommand, whyPath, whyFamily, lessonsOn, relPath, noEdit;
@@ -1123,7 +1123,7 @@ function measureCommand(here, rest, opt, every, failed) {
   if (isShared(here)) return { ok: false, lines: ['measure never reads the shared store: run it in a project, or with --all'] };
   const days = opt('--days') === undefined ? MEASURE_DAYS : Number(opt('--days')), now = Date.now(), file = join(here, MEASURE_HISTORY);
   const stores = rest.includes('--all') ? every().filter((d) => !isShared(d) && !isOff(d)) : [here];
-  const since = now - days * 864e5;
+  const since = measureStart(now, days);   // the window M1 and M6 count in, so a transcript of the evening before is out
   const io = {
     journal: (d) => { const es = recentOf(d, { days: days + 1, bytes: 64 * 1024 * 1024, deadline: performance.now() + 120_000, now }, () => true); return es && { entries: es, oldest: es.oldest, cut: !!es.cut }; },
     // Each transcript the window touched, by its session id; read as lines, which measure parses.
