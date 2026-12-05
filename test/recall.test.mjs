@@ -1,6 +1,8 @@
 // Self-check for recall.mjs: the word splitter and the tests on a journal entry. Run: node recall.test.mjs
 import assert from 'node:assert';
-import { tame, about, whole, cleanPath, words, has, count, termRe, changedFile, isHelper, inConversation, changers, whoChanged } from '../src/recall.mjs';
+import { mkdtempSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { tame, about, whole, cleanPath, words, has, count, termRe, changedFile, isHelper, inConversation, changers, whoChanged, near } from '../src/recall.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -174,5 +176,19 @@ const got = await ask('支付回调又失败了');
 ok(got.length === 1 && got[0].asked === '修复支付回调', `an unspaced Chinese prompt finds its entry: ${JSON.stringify(got)}`);
 ok((await ask('支付回调又失败了', { test: true }))(es[0]), 'and the change hook test matches it');
 ok((await ask("the webhook isn't firing")).map((x) => x.asked).join() === 'the stripe webhook stopped, fix it', 'a contraction does not block the pointer');
+// near(): the cwd is cut off the front of a path, the case compared as the disk folds it, the kept part in its own case.
+// The disk is the one diskFolds probes: a projects folder holding one lettered name, asked in the other case.
+{
+  const cfg = mkdtempSync(join(tmpdir(), 'pm-near-')); mkdirSync(join(cfg, 'projects', 'abc'), { recursive: true });
+  process.env.CLAUDE_CONFIG_DIR = cfg;
+  const folds = existsSync(join(cfg, 'projects', 'ABC'));
+  const cased = near('C:/Users/A/proj/src/x.mjs', 'c:\\users\\a\\proj');
+  if (folds) ok(cased === 'src/x.mjs', `near shortens a differently cased path on a folding disk: ${cased}`);
+  else ok(cased === 'C:/Users/A/proj/src/x.mjs', `near leaves case alone on a case-sensitive disk: ${cased}`);
+  ok(near('/h/u/proj/src/x.mjs', '/h/u/proj') === 'src/x.mjs', 'near shortens an equally cased path');
+  ok(near('/h/u/proj2/x.mjs', '/h/u/proj') === '/h/u/proj2/x.mjs', 'near never shortens a sibling folder');
+  ok(near('C:/Users/A/proj2/x', 'c:/users/a/proj') === 'C:/Users/A/proj2/x', 'near never shortens a sibling folder, other case');
+  ok(near('/h/u/Proj/Src/X.mjs', '/h/u/Proj') === 'Src/X.mjs' && near('C:/U/P/Src/X.mjs', 'c:/u/p') === (folds ? 'Src/X.mjs' : 'C:/U/P/Src/X.mjs'), 'near keeps the original case of the kept part');
+}
 
 console.log(`recall.test.mjs: ${checks} checks passed`);
