@@ -1,6 +1,6 @@
 // Self-check for project-id.mjs (1.9.0 step H12a): the project id read from a repository's config, and the stores that share one.
 // Run: node test/project-id.test.mjs
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert';
 import { tempDir, tempHome } from './harness.mjs';
