@@ -4,7 +4,6 @@ import assert from 'node:assert';
 import * as budget from '../src/budget.mjs';
 const { pack, allow } = budget;
 import { createHash } from 'node:crypto';
-import { sessionLine } from '../src/sessions.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
