@@ -262,7 +262,7 @@ function take(gitWait, batch) {
       // password stays out of it (unstaged, so its last clean version stays) until the secret is gone. Told in .snapshot-health.
       const heldRaw = new Set();
       // `--diff-filter=d`: a staged deletion has no blob and no file, and is not a note to hold.
-      const listed = git('diff', '--cached', '--name-only', '--diff-filter=d', '-z').split('\0').filter((x) => /^[^/]+\/memory\/(?!handoff\.md$|journal\.md$)[^/]+\.md$/.test(x));   // not the journal or handoff: scrubbed as written
+      const listed = git('diff', '--cached', '--name-only', '--diff-filter=d', '-z').split('\0').filter((x) => /^[^/]+\/memory\/(?!handoff\.md$|journal\.md$)[^/]+\.md$/i.test(x));   // not the journal or handoff: scrubbed as written
       // A name that is no UTF-8 (a Linux file system takes any bytes) reads here with U+FFFD, and no string names it to git: its blob
       // would read as missing and its reset match nothing, and the note, secret and all, went into the commit. Held unread, unstaged by its bytes.
       // shortcut: a name with a real U+FFFD in it is held too, unchecked; upgrade to a byte-exact read if one is ever seen.

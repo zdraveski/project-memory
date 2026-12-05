@@ -56,3 +56,18 @@ test('B11: a restore --force the disk refuses leaves no replaced ref behind', as
   assert.equal(readFileSync(join(dir, 'pie.md'), 'utf8'), 'pie one\n');
   assert.equal(refs(), before + 1, 'a write that goes through keeps the replaced note');
 });
+
+test('F9: a note with an upper-case extension is held for a key, and one without a key is snapshotted', () => {
+  const key = 'api key: sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKlMnOpQrStUvWxYz012345ABCDEF\n';
+  const dir = note('C--case', 'MEMORY.md', '- [x](x.md) — x\n'); note('C--case', 'x.md', 'clean\n');
+  assert.ok(!/failed|off:/.test(String(snapshot())), 'first snapshot ok');
+  note('C--case', 'Keys.MD', key); note('C--case', 'mixed.Md', key); note('C--case', 'keys2.md', key);
+  note('C--case', 'Clean.MD', 'no secret here\n');
+  snapshot();
+  const show = (f) => spawnSync('git', ['-C', root, 'show', `HEAD:C--case/memory/${f}`], { env, encoding: 'utf8' }).stdout;
+  assert.ok(!show('Keys.MD').includes('sk-ant-api03'), 'Keys.MD key must not reach the history');
+  assert.ok(!show('mixed.Md').includes('sk-ant-api03'), 'mixed.Md key must not reach the history');
+  assert.ok(!show('keys2.md').includes('sk-ant-api03'), 'a .md note with a key is still held');
+  assert.ok(show('Clean.MD').includes('no secret here'), 'a .MD note without a key is snapshotted');
+  assert.ok(dir);
+});
