@@ -1,4 +1,4 @@
-// The briefing's character budget: `pack` fits ranked blocks of lines under one limit. Pure: no reads, no clock.
+// The briefing character budget (`pack`, pure: no reads, no clock) and, from 1.9.0 H4a, the hint allowance (`allow`, ADR 0008; reads and writes only through its io).
 // Each block is { id, rank, share, lines, failed? }, lines in print order, newest first. `failed`: the block's builder threw, so it is
 // empty and named in the Left-out line. A block gets its share plus what
 // the blocks above it left unused. When the shares still add up past the limit, the highest rank number is cut
@@ -7,6 +7,10 @@
 // highest rank first. 100 characters are always held back for the Left-out line, which names every block cut.
 // Returns { text, dropped, lines, counts }: `lines` are the kept lines in print order and `counts[id]` how many of each block were kept,
 // so a caller counts what was printed from the result, never by matching text.
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync, statSync, renameSync, unlinkSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { hintLine, hintState, readSession } from './sessions.mjs';
 const LEFT_OUT = 100;
 const MIN_CLIP = 20;
 
@@ -73,3 +77,61 @@ export const pack = (blocks, limit) => {
   if (text.length > limit) text = text.slice(0, Math.max(0, limit));
   return { text, dropped, lines: out, counts: Object.fromEntries(sorted.map((b) => [b.id, kept.get(b).length])) };
 };
+
+// H4a (ADR 0008). The per-turn allowance and the hint ledger. allow(payload, candidates, { io, now }) -> the candidates kept, in rank
+// order. A candidate is { kind, key, text, rank }; payload is { agent_id?, silent? } (silent: the caller found a silent prompt).
+// io: session() -> lines (readSession's) | null, ledger() -> text | null, appendSession(text), appendLedger(text). Never throws: a
+// failing io call is skipped, and the ledger unreadable leaves only the 14-day rule out. The ledger line is
+// `<ISO time> <kind> <12 hex> <chars> <shown|reason>`; no text, path or key goes in. Reasons by precedence: silent, edit-once,
+// repeat, turn-cap.
+const HINTS = 3, HINT_CHARS = 800, REPEAT_DAYS = 14, LEDGER_MAX = 64 * 1024;
+const hex12 = (key) => createHash('sha256').update(String(key)).digest('hex').slice(0, 12);
+const tryIo = (f, fallback) => { try { return f() ?? fallback; } catch { return fallback; } };
+export function allow(payload, candidates, { io, now = Date.now() } = {}) {
+  const by = typeof payload?.agent_id === 'string' ? payload.agent_id : '', t = new Date(now).toISOString();
+  const { n: n0, chars: c0, once } = hintState(tryIo(() => io.session(), []));
+  // Builder choice: ledger text that does not parse is skipped line by line; null or a throw skips the 14-day rule.
+  const recent = new Set();
+  for (const l of String(tryIo(() => io.ledger(), '')).split('\n')) {
+    const f = l.split(' ');
+    if (f.length === 5 && f[4] === 'shown' && now - Date.parse(f[0]) < REPEAT_DAYS * 864e5) recent.add(f[2]);
+  }
+  let n = n0, chars = c0;
+  // Stable by rank: a lower number first, ties in input order.
+  const sorted = (candidates ?? []).map((c, i) => ({ c, i })).sort((a, b) => a.c.rank - b.c.rank || a.i - b.i);
+  const kept = [], sessionOut = [], ledgerOut = [];
+  for (const { c } of sorted) {
+    // Builder choice: `outside: true` is the other-session note: passed through, not counted, not logged (ADR 0008, "Exempt").
+    if (c.outside) { kept.push(c); continue; }
+    const hex = hex12(c.key), len = String(c.text ?? '').length, edit = c.kind === 'edit' || c.kind === 'cmd';
+    const why = payload?.silent ? 'silent' : edit && once.has(hex) ? 'edit-once' : recent.has(hex) ? 'repeat' : n >= HINTS || chars + len > HINT_CHARS ? 'turn-cap' : '';
+    ledgerOut.push(`${t} ${c.kind} ${hex} ${len} ${why || 'shown'}\n`);
+    if (why) continue;
+    kept.push(c); n++; chars += len; recent.add(hex);
+    if (edit) once.add(hex);
+    sessionOut.push(hintLine(c.kind, len, hex, by, t));
+  }
+  // The session lines first: they are the turn's cap, which must hold even when the ledger will not write.
+  if (sessionOut.length) tryIo(() => io.appendSession(sessionOut.join('')), 0);
+  if (ledgerOut.length) tryIo(() => io.appendLedger(ledgerOut.join('')), 0);
+  return kept;
+}
+// The real io for a session file and a ledger file. The ledger is cut to its newest lines at LEDGER_MAX (oldest first).
+export const fsIo = (sessionFile, ledgerFile, read = (f) => readFileSync(f, 'utf8')) => ({
+  session: () => { try { return readSession(sessionFile); } catch { return null; } },
+  ledger: () => { try { return read(ledgerFile); } catch (e) { return e.code === 'ENOENT' ? '' : null; } },
+  appendSession: (text) => { mkdirSync(dirname(sessionFile), { recursive: true, mode: 0o700 }); appendFileSync(sessionFile, text, { mode: 0o600 }); },
+  appendLedger: (text) => {
+    mkdirSync(dirname(ledgerFile), { recursive: true });
+    let size = 0;
+    try { size = statSync(ledgerFile).size; } catch {}
+    if (size + text.length <= LEDGER_MAX) return appendFileSync(ledgerFile, text, { mode: 0o600 });
+    const all = (read(ledgerFile) + text).split('\n').filter(Boolean).map((l) => `${l}\n`);
+    let out = all.join('');
+    while (out.length > LEDGER_MAX && all.length) out = (all.shift(), all.join(''));
+    // Temp file, then rename: a kill mid-write never loses the ledger.
+    const tmp = `${ledgerFile}.tmp${process.pid}`;
+    writeFileSync(tmp, out, { mode: 0o600 });
+    try { renameSync(tmp, ledgerFile); } catch (e) { try { unlinkSync(tmp); } catch {} throw e; }
+  },
+});
