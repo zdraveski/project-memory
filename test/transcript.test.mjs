@@ -1082,5 +1082,18 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(ide.length === 2 && ide[0].did === 'build fixed' && ide[1].ask === 'why does the log end with </ide_opened_file>' && ide[1].did === 'the IDE wrote it', `a question quoting the IDE block's close tag opens its own turn (got ${JSON.stringify(ide.map((x) => [x.ask, x.did]))})`);
 }
 
+// privacyStates marks a turn that ran forget, as the journal saves it ([private]); turns() itself returns what it did (a forget turn
+// is still a turn, with its ask and its forget command).
+{
+  const { privacyStates } = await import('../src/transcript.mjs');
+  const recs = [u('tidy up kumquat'), a([use('f1', 'TodoWrite', { todos: [{ content: 'x', status: 'pending' }] })], 'tool_use'),
+    a([use('f2', 'Bash', { command: 'node "C:/p/memory.mjs" forget "zanzibar"' })], 'tool_use'), u([res('f2', 'removed')]), a('done'),
+    u('next plain ask'), a('fine')];
+  const flags = privacyStates(recs);
+  ok(same(flags, [true, true, true, true, true, false, false]), `every record of a forget turn is private, the next turn not (got ${flags})`);
+  const t = turns(recs.map((r) => JSON.stringify(r)).join(String.fromCharCode(10)));
+  ok(t.length === 2 && t[0].ask === 'tidy up kumquat' && t[0].ran.length === 1 && /forget/.test(t[0].ran[0]) && t[0].did === 'done', 'turns() still returns the forget turn whole');
+}
+
 rmSync(home, { recursive: true, force: true });
 console.log(`transcript.test.mjs: ${checks} checks passed`);

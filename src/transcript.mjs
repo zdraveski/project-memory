@@ -427,14 +427,24 @@ export function privacyStates(recs, { sidechain = false } = {}) {
   const list = [];
   try { for (const r of recs ?? []) list.push(r); } catch { /* a reader that failed midway: what it gave so far */ }
   const quiet = new Array(list.length).fill(true);
-  let i = 0, now = false;
+  const turnOf = new Array(list.length).fill(null);   // the turn each record fell in
+  let i = 0, now = false, turn = null;
   const read = (r) => r !== null && typeof r === 'object' && ['user', 'assistant', 'attachment'].includes(r.type) && (sidechain || r.isSidechain !== true);
-  function* feed() { for (; i < list.length; i++) { if (read(list[i])) yield list[i]; quiet[i] = now; } }
-  try { walk(feed(), (q) => { now = q; }); } catch { /* the rest stay private */ }
+  function* feed() { for (; i < list.length; i++) { if (read(list[i])) yield list[i]; quiet[i] = now; turnOf[i] = turn; } }
+  try { walk(feed(), (q, p) => { now = q; turn = p; }); } catch { /* the rest stay private */ }
+  // A turn that ran forget is saved [private] whole (journal.mjs entryOf): a record before the command is private too, so it is
+  // read once the turn is done. Only here: turns() returns the turn as it was.
+  const forgot = new Map();
+  for (let k = 0; k < list.length; k++) {
+    const p = turnOf[k];
+    if (!p) continue;
+    if (!forgot.has(p)) forgot.set(p, p.ran.some((c) => typeof c === 'string' && FORGETS.test(c)));
+    if (forgot.get(p)) quiet[k] = true;
+  }
   return quiet;
 }
 
-// The turns of records already read. seen(quiet), when given: called after each record, with whether the conversation is
+// The turns of records already read. seen(quiet, turn), when given: called after each record, with whether the conversation is
 // private there (privacyStates).
 function walk(recs, seen = null) {
   const out = [];
@@ -455,7 +465,7 @@ function walk(recs, seen = null) {
   // Told after the loop's body for each record, whichever way it ended (the body has no break).
   const tagged = new WeakMap(), quiet = () => out.hush === true || pending?.frozen === true
     || (!!pending && (tagged.get(pending) ?? tagged.set(pending, PRIVATE.test(userText(pending))).get(pending)));
-  const each = seen ? (function* () { for (const r of recs) { yield r; seen(quiet()); } })() : recs;
+  const each = seen ? (function* () { for (const r of recs) { yield r; seen(quiet(), pending); } })() : recs;
   for (const r of each) {
     // A turn's edits are tool calls with no text: taken before the text test skips them.
     // Once a nudge or a private message froze the turn, what follows is the
