@@ -9,15 +9,15 @@ import { join, basename, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import * as T from './timing.mjs';
-import { clip, fit } from './text.mjs';
+import { clip, fit, plain } from './text.mjs';
 import { lastTurn, transcripts, readTail, records, text, asked, own, TAIL } from './transcript.mjs';
 import { OFF, PRIVATE, PRIVATE_SESSION, isOff, isQuiet, hushed, off, offLine, forgottenIn } from './privacy.mjs';
 import { readHealth, MISSED, HELD } from './snapshot.mjs';
 import { tag, storeOf, projectsRoot, sharedStore, SHARED_BUDGET, local, POINTER, ARCHIVE, indexLines, emptyArchive, memoryOff, autoMemory } from './store.mjs';
 import { notes, edited, movedOnce, moved, movedText } from './run-records.mjs';
-import { START, render, parse, sectionOf, stalled, SUBSTANTIAL } from './handoff-log.mjs';
-import { firstDay, rel } from './journal.mjs';
-import { byWords, sharesBlock, DEADLINE, doing, about, near, tame } from './recall.mjs';
+import { START, render, parse, sectionOf, stalled, keep, SUBSTANTIAL } from './handoff-log.mjs';
+import { firstDay, rel, recent } from './journal.mjs';
+import { byWords, sharesBlock, DEADLINE, doing, about, near, tame, isHelper } from './recall.mjs';
 import { readSession, sessionLine, sessionsOf, others as liveOthers, ACTIVE } from './sessions.mjs';
 import { recover } from './compact-gate.mjs';
 import { lessonsOn, lessonsOff, readCounters, deadEnds, retiredLines, updateCounters } from './lessons.mjs';
@@ -150,7 +150,15 @@ async function afterCompact(input, dir, me, skip) {
 // here. At startup (or a /clear, a fresh context too): who is working here
 // now, or where the last session stopped, and anything failing. Either way the
 // shared store last: what the compaction summarised away, or never loaded.
-// `now` (ms; M4 of `memory measure`): the clock of the run, and no exchange newer than it: the briefing a start at that time would have printed.
+// `now` (ms; M4 of `memory measure`): the briefing a start at that time would have printed. Its exchanges are the journal's up to then, picked
+// as handoff.md's writer picks them (handoff.md keeps 3 sessions of 10 turns, so an older start would show nothing), and it reads nothing of
+// the present: no transcript newer than it, no live session file, no git line, health, moved or edited note, stalled mark or shared index.
+const REBUILD_DAYS = 30, REBUILD_BYTES = 16 * 1024 * 1024;
+function asOf(dir, at, me) {
+  let es = null;
+  try { es = recent(dir, { days: REBUILD_DAYS, bytes: REBUILD_BYTES, deadline: performance.now() + 30_000, now: at }, (e) => !isHelper(e) && e.at <= local(at)); } catch {}
+  return keep((es ?? []).map((e) => ({ at: e.at, s: e.s, ask: e.asked, did: plain(e.answered), changed: e.changed.slice(-8).join(', ') })), me);
+}
 async function print(input, { dry = false, run, info, now: at } = {}) {
   const clock = () => at ?? Date.now();
   const dir = storeOf(input);
@@ -160,15 +168,15 @@ async function print(input, { dry = false, run, info, now: at } = {}) {
   let doc = ''; try { doc = readFileSync(file, 'utf8'); } catch {}
   const { a, b } = sectionOf(doc);
   const section = a === -1 ? '' : doc.slice(a + START.length, b);
-  const all = parse(section).filter((t) => at === undefined || t.at <= local(at));
-  const me = tag(input.session_id);
+  const me = tag(input.session_id), past = at !== undefined;
+  const all = past ? asOf(dir, at, me) : parse(section);
   // `at` is local time, and so is a date-time without an offset.
   const age = (t) => clock() - Date.parse(t.at.replace(' ', 'T'));
   // Working is judged by the transcript, not the entry: an entry carries the
   // time of the ask, and a session an hour into one prompt read as ended.
   // Recent, with a turn still open: one that finished its turn is closed, or
   // waiting for its user, and the one closed for a restart read as working.
-  const live = transcripts(dir, me, input.transcript_path);
+  const live = transcripts(dir, me, input.transcript_path).filter((t) => !past || t.m <= at);
   // Newest first, the first two only: each is a 512 KB read.
   const busy = (t) => { try { return lastTurn(t.p).open; } catch { return false; } };
   const working = [];
@@ -182,9 +190,9 @@ async function print(input, { dry = false, run, info, now: at } = {}) {
   // ask read as the current one (audit H-F8).
   // 1.6.0 headline 4: its title and newest files from its session file, and a session only its session file shows as live
   // (another worktree's, whose conversation file lies in another folder) when that file says what it does.
-  const files = liveOthers(dir, me), cwd = typeof input.cwd === 'string' ? input.cwd.replaceAll('\\', '/') : '';
+  const files = past ? [] : liveOthers(dir, me), cwd = typeof input.cwd === 'string' ? input.cwd.replaceAll('\\', '/') : '';
   // The git reads start now and are awaited where the lines are put together: they run beside the transcript and journal reads.
-  const gitting = input.source === 'startup' && !lessonsOff() && cwd ? gitLine(cwd, files.length > 0, run) : null;
+  const gitting = input.source === 'startup' && !past && !lessonsOff() && cwd ? gitLine(cwd, files.length > 0, run) : null;
   const extra = (s) => { const o = files.find((x) => x.s === s); if (!o) return ''; const { title, files: fs } = doing(o.lines); return `${title ? `; titled "${title}"` : ''}${fs.length ? `; files it changed: ${fs.slice(0, 3).map((f) => tame(near(f, cwd))).join(', ')}` : ''}`; };
   // Not by `live`: one live by its session file but waiting for its user is in neither list, and read as ended (audit start#0).
   const elsewhere = files.filter((o) => !working.some((t) => t.s === o.s) && Object.values(doing(o.lines)).some((x) => x.length));
@@ -229,11 +237,11 @@ async function print(input, { dry = false, run, info, now: at } = {}) {
     T.mark('journal');
     // 1.7.0: at a startup only. The counters a line earns (a retired lesson told, an error listed) are written unless this is a dry run.
     const start = input.source === 'startup', w = { write: !dry }, now = clock();
-    const retired = start && !lessonsOff() ? retiredLines(dir, w) : { names: [], lines: [] };
+    const retired = start && !past && !lessonsOff() ? retiredLines(dir, w) : { names: [], lines: [] };
     const ends = start && lessonsOn('deadend') ? deadEnds(dir, now, w) : [];
     const again = start && lessonsOn('recurring') ? recurringLines(dir, now, { errors: readCounters(dir).errors, ...w }) : { ids: [], lines: [] };
     if (!dry && (retired.names.length || again.ids.length)) updateCounters(dir, (c) => { for (const n of retired.names) if (c.notes[n]) c.notes[n].told = true; for (const id of again.ids) (c.errors[id] ??= { listed: 0 }).listed = (c.errors[id].listed || 0) + 1; });
-    const rest = [...journal, ...(gitting ? await gitting : []), ...health(dir), ...retired.lines, ...(dry ? moved(dir).map((m) => movedText(dir, m)) : movedOnce(dir)), ...(doc ? stalled(live[0]) : []), ...ends, ...again.lines, ...edited(), ...shared()];
+    const rest = past ? [...journal, ...ends, ...again.lines] : [...journal, ...(gitting ? await gitting : []), ...health(dir), ...retired.lines, ...(dry ? moved(dir).map((m) => movedText(dir, m)) : movedOnce(dir)), ...(doc ? stalled(live[0]) : []), ...ends, ...again.lines, ...edited(), ...shared()];
     T.mark('shared');
     // G29: what was left out is said, with where it is. The tail stays whole: a candidate that fit() cut (it ends in its cut line)
     // never fits, whatever its length, or the exchanges push the shared lessons off the end (B16).
@@ -263,7 +271,7 @@ async function print(input, { dry = false, run, info, now: at } = {}) {
   T.mark('journal');
   const recall = await afterCompact(input, dir, me, new Set(all.filter((t) => t.s === me).map((t) => `${t.s} ${t.at}`)));
   T.mark('recall');
-  const tail = [...recall, ...journal, ...shared()];
+  const tail = [...recall, ...journal, ...(past ? [] : shared())];
   T.mark('shared');
   // G06/G29: what is left out is said, with where it is.
   let left = 0;

@@ -190,7 +190,7 @@ const byAt = (x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0);
 // And one more when none of those did real work (a file changed, or SUBSTANTIAL exchanges): the newest session that did, so that quick
 // check-ins do not push out the last real session the briefing names (G17). With a real one among them, the briefing names that one.
 export const SUBSTANTIAL = 3;
-function keep(all, me) {
+export function keep(all, me) {
   const by = new Map();
   for (const t of [...all].sort(byAt)) { if (!by.has(t.s)) by.set(t.s, []); by.get(t.s).push(t); }
   const ranked = [...by.values()].sort((x, y) => (y[0].s === me) - (x[0].s === me) || byAt(y[y.length - 1], x[x.length - 1]));

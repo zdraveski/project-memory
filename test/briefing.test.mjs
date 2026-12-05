@@ -362,19 +362,58 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   env(undefined);
 }
 
-// H6c (M4's clock seam): with `now` set, the briefing is the one a start at that time would have printed: no exchange newer than now. Without it, all.
+// H6c (M4's clock seam): with `now` set, the briefing is the one a start at that time would have printed. It is rebuilt from the
+// journal, not handoff.md (which keeps 3 sessions of 10 turns, so an older start would lose its last session), and it reads nothing of today.
 {
+  const { render } = await import('../src/journal.mjs');
+  const J = (key, at, s, w) => ({ key, at, s, t: `proj/${s}-full`, branch: '', asked: `${w} ask`, answered: `${w} answer`, changed: [], ran: [] });
+  const put = (dir, es) => { mkdirSync(join(dir, 'journal'), { recursive: true }); for (const d of new Set(es.map((e) => e.at.slice(0, 10)))) writeFileSync(join(dir, 'journal', `${d}.md`), `# Journal ${d}\n\n${es.filter((e) => e.at.startsWith(d)).map(render).join('\n\n')}\n`); };
   const p = project();
   env('0');
-  const e = (at, w) => `- **asked** ${at} [cccccccc]: ${w} ask\n  **did:** ${w} answer`;
-  writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${[e('2026-12-01 10:00', 'ALPHA'), e('2026-12-01 10:30', 'BRAVO'), e('2026-12-01 11:00', 'CHARLIE')].join('\n')}\n<!-- auto:end -->\n`);
+  // An old session (oldoldold, 4 exchanges), then four later ones; handoff.md holds only the newest 3 sessions, as the Stop hook leaves it.
+  const old = ['ALPHA', 'BRAVO', 'CHARLIE', 'DELTA'].map((w, i) => J(`o${i}`, `2026-11-01 10:0${i}`, 'oldoldold', w));
+  const later = ['s1', 's2', 's3', 's4'].map((s, i) => J(`l${i}`, `2026-11-2${i} 09:00`, s, `LATER${i}`));
+  put(p.dir, [...old, ...later]);
+  const entry = (e) => `- **asked** ${e.at} [${e.s}]: ${e.asked}\n  **did:** ${e.answered}`;
+  writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${later.slice(1).map(entry).join('\n')}\n<!-- auto:end -->\n`);
   const all = await start(p, 'startup', { dry: true });
-  ok(/ALPHA/.test(all) && /BRAVO/.test(all) && /CHARLIE/.test(all), `without now, every exchange shows (got ${all})`);
-  const then = await start(p, 'startup', { dry: true, now: new Date(2026, 11, 1, 10, 45).getTime() });
-  ok(/ALPHA/.test(then) && /BRAVO/.test(then) && !/CHARLIE/.test(then), `briefing with now set shows no exchange newer than now (got ${then})`);
-  const early = await start(p, 'startup', { dry: true, now: new Date(2026, 11, 1, 9, 0).getTime() });
-  ok(!/ALPHA|BRAVO|CHARLIE/.test(early), `and none when now is before them all (got ${early})`);
+  ok(/LATER3/.test(all) && !/ALPHA|DELTA/.test(all), `without now it is handoff.md as before (got ${all})`);
+  const then = await start(p, 'startup', { dry: true, now: new Date(2026, 10, 1, 10, 1).getTime() });
+  ok(/ALPHA/.test(then) && /BRAVO/.test(then) && !/CHARLIE|DELTA|LATER/.test(then), `with now set: the journal's exchanges up to then, none after (got ${then})`);
+  ok(/Last session here ended 2026-11-01 10:01 on: BRAVO ask/.test(then), `a start older than what handoff.md keeps still shows its last session (got ${then})`);
+  const full = await start(p, 'startup', { dry: true, now: new Date(2026, 10, 1, 11, 0).getTime() });
+  ok(/Its last exchanges, oldest first:/.test(full) && /ALPHA/.test(full) && /DELTA/.test(full), `and its exchanges (got ${full})`);
+  const early = await start(p, 'startup', { dry: true, now: new Date(2026, 9, 1, 9, 0).getTime() });
+  ok(!/ALPHA|BRAVO|CHARLIE|LATER/.test(early), `and none when now is before them all (got ${early})`);
+  // A journal exchange of a helper is none.
+  put(p.dir, [...old, ...later, { ...J('subagent-1', '2026-11-01 10:03', 'oldoldold', 'HELPERSAYS'), key: 'subagent-1' }]);
+  ok(!/HELPERSAYS/.test(await start(p, 'startup', { dry: true, now: new Date(2026, 10, 1, 11, 0).getTime() })), "a helper's exchange is not one of the session's");
   env(undefined);
+}
+
+// H6c: a rebuilt briefing reads nothing of the present: no transcript or session file newer than `now`, no git line, no shared index.
+{
+  const { render } = await import('../src/journal.mjs');
+  const p = project();
+  env(undefined);
+  mkdirSync(join(p.dir, 'journal'), { recursive: true });
+  const e = { key: 'k1', at: '2026-11-01 10:00', s: 'oldoldold', t: 'proj/oldoldold-full', branch: '', asked: 'REBUILT ask', answered: 'REBUILT answer', changed: [], ran: [] };
+  writeFileSync(join(p.dir, 'journal', '2026-11-01.md'), `# Journal 2026-11-01\n\n${render(e)}\n`);
+  const sh = sharedStore(); mkdirSync(sh, { recursive: true });
+  writeFileSync(join(sh, 'MEMORY.md'), '- [Shared lesson](shared.md) — SHARED-INDEX-LINE\n');
+  mkdirSync(sessionsOf(p.dir), { recursive: true });
+  const stamp = new Date().toISOString();
+  writeFileSync(join(dirname(p.dir), 'newwwwww-1.jsonl'), JSON.stringify({ type: 'user', timestamp: stamp, message: { role: 'user', content: 'work on it' } }) + '\n');
+  writeFileSync(join(sessionsOf(p.dir), 'newwwwww'), sessionLine('asked', 'newer work', '', stamp) + sessionLine('file', `${p.cwd}/src/leak.js`, '', stamp));
+  const calls = [], run = async (args) => { calls.push(args[0]); return args.includes('status') ? '# branch.head main\n' : ''; };
+  const live = await start(p, 'startup', { dry: true, run });
+  ok(/Another session is working/.test(live) && /Git here now/.test(live) && /SHARED-INDEX-LINE/.test(live), `without now the present shows (control; got ${live})`);
+  calls.length = 0;
+  const then = await start(p, 'startup', { dry: true, run, now: new Date(2026, 10, 1, 10, 30).getTime() });
+  ok(/REBUILT ask/.test(then), `the rebuilt briefing has the journal's session (got ${then})`);
+  ok(!/Another session is working|leak\.js|newwwwww/.test(then), `no session newer than now is working (got ${then})`);
+  ok(calls.length === 0 && !/Git here now/.test(then), `no git read, no git line (got ${calls.join()})`);
+  ok(!/SHARED-INDEX-LINE/.test(then), `no shared index of today (got ${then})`);
 }
 
 console.log(`briefing.test.mjs: ${checks} checks passed`);
