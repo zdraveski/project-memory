@@ -406,8 +406,10 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   // hooks.json: one wide filter per risky command word, in both shells, Remove-Item in both and Deploy in Bash (1.7.1 G5 widened them: familyOf decides).
   const FILTERS = ['*git *', '*git.exe *', '*publish*', '*twine *', '*gh *', '*docker *', '*deploy*', '*release.mjs*', '*rm *', '*kubectl *',
     '*twine.exe *', '*gh.exe *', '*docker.exe *', '*rm.exe *', '*kubectl.exe *']; // no terraform filter: `*rm *` matches every terraform command ("terraform " ends in "rm "), so one would start the hook twice; `*rm.exe *` does the same for terraform.exe (1.7.2 P2 added the other .exe twins)
-  const want = ['Bash(*Deploy*)', 'Bash(*Remove-Item *)', 'PowerShell(*Remove-Item *)', ...FILTERS.flatMap((f) => [`Bash(${f})`, `PowerShell(${f})`])].sort().join('\n');
-  ok(pre[0].hooks.length === 33 && pre[0].hooks.map((h) => h.if).sort().join('\n') === want, `the Bash|PowerShell group holds 33 entries: ${FILTERS.length} filters in both shells, Deploy, Remove-Item (got ${pre[0].hooks.length})`);
+  // S3: Remove-Item's PowerShell aliases, in PowerShell only (they are no commands in bash): without a filter the F22 fix never ran live.
+  const PS_ALIASES = ['*del *', '*ri *', '*erase *', '*rd *', '*rmdir *'];
+  const want = ['Bash(*Deploy*)', 'Bash(*Remove-Item *)', 'PowerShell(*Remove-Item *)', ...PS_ALIASES.map((f) => `PowerShell(${f})`), ...FILTERS.flatMap((f) => [`Bash(${f})`, `PowerShell(${f})`])].sort().join('\n');
+  ok(pre[0].hooks.length === 38 && pre[0].hooks.map((h) => h.if).sort().join('\n') === want, `the Bash|PowerShell group holds 38 entries: ${FILTERS.length} filters in both shells, Deploy, Remove-Item, ${PS_ALIASES.length} PowerShell aliases (got ${pre[0].hooks.length})`);
   ok(pre[0].hooks.every((h) => h.type === 'command' && h.command === 'node' && h.timeout === 5 && !('onFailure' in h) && !('statusMessage' in h) && h.args.join() === '${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs'), 'every entry is the same command as the git ones');
 }
 
@@ -429,8 +431,10 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
     // 1.7.2 P2: the .exe forms of the commands start the hook as well; P3: an option with a value before the subcommand.
     'rm.exe -rf x', 'sudo rm.exe -rf x', 'terraform.exe apply', 'terraform.exe destroy', 'kubectl.exe apply -f x.yaml', 'kubectl.exe delete pod x', 'docker.exe push me/x:1', 'gh.exe pr merge 5 --squash', 'gh.exe release create v1',
     'twine.exe upload dist/*', 'C:\\tools\\rm.exe -rf x', 'kubectl -n x delete pod y'];
-  const PS = ['Remove-Item -Recurse x', 'remove-item x -recurse -force', 'cd x; Remove-Item x -Rec'];
-  for (const c of [...BOTH, ...PS]) ok(familyOf(c).length > 0, `${c} is a positive of familyOf`);
+  const PS = ['Remove-Item -Recurse x', 'remove-item x -recurse -force', 'cd x; Remove-Item x -Rec',
+    'del -Recurse x', 'ri -r x', 'erase -r x', 'rd -Recurse x', 'rmdir -Recurse x', 'DEL -Recurse -Force x', 'cd x; ri -Recurse y'];
+  for (const c of BOTH) ok(familyOf(c).length > 0, `${c} is a positive of familyOf`);
+  for (const c of PS) ok(familyOf(c, 'PowerShell').length > 0, `PowerShell: ${c} is a positive of familyOf`);
   for (const c of BOTH) for (const shell of ['Bash', 'PowerShell']) ok(started(c, shell), `${shell}: \`${c}\` matches an \`if\` filter`);
   for (const c of PS) ok(started(c, 'PowerShell'), `PowerShell: \`${c}\` matches an \`if\` filter`);
   for (const c of ['ls', 'cat notes.md', 'echo hello', 'node build.js']) ok(!started(c, 'Bash') && !started(c, 'PowerShell'), `\`${c}\` starts no hook`);

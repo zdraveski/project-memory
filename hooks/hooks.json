@@ -46,7 +46,12 @@
         { "type": "command", "if": "PowerShell(*kubectl.exe *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
         { "type": "command", "if": "Bash(*Deploy*)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
         { "type": "command", "if": "Bash(*Remove-Item *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
-        { "type": "command", "if": "PowerShell(*Remove-Item *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 }
+        { "type": "command", "if": "PowerShell(*Remove-Item *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "PowerShell(*del *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "PowerShell(*ri *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "PowerShell(*erase *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "PowerShell(*rd *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "PowerShell(*rmdir *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 }
       ] },
       { "matcher": "Edit|Write|NotebookEdit|MultiEdit", "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 }] }
     ],
