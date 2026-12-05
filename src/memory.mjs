@@ -1695,7 +1695,7 @@ function forgetting(here, args, rest, range, conversation, failed) {
     const look = forget(here, terms, o), m = look.matched, cards = look.rulings ?? [], byRange = !terms.length && !named.length && !conversation;
     const ds = m.map((e) => e.day).sort(), shown = byRange ? m.slice(0, RANGE_SHOWN) : m;
     if (m.length > LOOK && !byRange) r = { ok: !yes, lines: [`${m.length} entries in ${here} match; narrow it: a look lists ${LOOK} at most${yes ? ', and --yes removes only what a look can list: nothing removed' : ''}`] };
-    else if (!m.length) {
+    else if (!m.length && !cards.length) {
       // The words of a sentence ("the password I pasted yesterday"): the ones no entry holds are why nothing matched.
       // Not when the keys left no entry to hold them: the words were blamed for a key of another store.
       // One read, each word tried on it: a look per word read the journal once a word.
@@ -1717,7 +1717,8 @@ function forgetting(here, args, rest, range, conversation, failed) {
       r = { ok: true, lines: [...shown.map(line), ...(m.length > shown.length ? [`and ${m.length - shown.length} more`] : []),
         ...cards.slice(0, LOOK).map(rl), ...(cards.length > LOOK ? [`and ${cards.length - LOOK} more rulings`] : []),
         ...(cards.length ? [`${cards.length} ruling${cards.length === 1 ? '' : 's'} would go with them`] : []),
-        `${m.length} entr${m.length === 1 ? 'y' : 'ies'} in ${here}${byRange ? ` from ${ds[0]} to ${ds.at(-1)}` : ''} would go; run again with --yes to remove them`] };
+        m.length ? `${m.length} entr${m.length === 1 ? 'y' : 'ies'} in ${here}${byRange ? ` from ${ds[0]} to ${ds.at(-1)}` : ''} would go; run again with --yes to remove them`
+          : `no entry in ${here} matches; the ${cards.length === 1 ? 'ruling' : 'rulings'} above would go; run again with --yes to remove ${cards.length === 1 ? 'it' : 'them'}`] };
     }
     else {
       // What this look found and nothing since: --yes removes only what a look lists.
@@ -1743,7 +1744,7 @@ function forgetting(here, args, rest, range, conversation, failed) {
         : { ok: true, lines: [...(gone.length > LOOK ? [] : gone.map(line)), ...(old.length && purged === null ? [`the snapshots still hold the journal of ${more(old, 6)}: forget --purge removes it from them, or deleting ${join(projectsRoot(), '.git')} removes them, and every older version of every memory with them`] : []),
           // As PRIVACY.md says it: forget empties project-memory's files, and said nothing of Claude Code's own (audit C-6).
           ...(gone.length ? [`Claude Code still keeps these exchanges in its own conversation files (the .jsonl files in ${projectsRoot()}): forget does not change them`] : []),
-          `removed ${gone.length}${gone.length === tried.length ? '' : ` of ${tried.length}`} from ${here}${purged ? `; ${purged}` : ''}`] };
+          `removed ${gone.length}${gone.length === tried.length ? '' : ` of ${tried.length}`} from ${here}${!m.length ? ` (no entry matched; ${cards.length} ruling${cards.length === 1 ? '' : 's'} removed)` : ''}${purged ? `; ${purged}` : ''}`] };
     }
     r.lines.splice(-1, 0, ...again);
     if (lost.length) { r.lines.splice(-1, 0, ...lost); r.ok = false; }

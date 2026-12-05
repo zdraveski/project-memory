@@ -120,4 +120,25 @@ ${render(e2)}
   ok(has('sc0'), 'a --since forget leaves an older card that holds the words');
 }
 
+// H3b carry: a card whose words appear in no journal entry still goes by a word forget (what holds the words goes), in the same scope.
+{
+  const { writeRulings, readRulings } = await import('../src/rulings.mjs');
+  const st = join(root, 'C--forget-nomatch', 'memory'), w = 'zebra-' + 'nm';
+  mkdirSync(join(st, 'journal'), { recursive: true });
+  writeFileSync(join(st, 'journal', '2020-03-10.md'), `# Journal 2020-03-10\n\n${render({ key: 'nm1', at: '2020-03-10 10:00', s: 'cccc3333', t: 'C--forget-nomatch/cccc3333-full', branch: 'main', asked: 'unrelated talk', answered: 'ok', changed: [], ran: [] })}\n`);
+  const card = (key, at, question, answer = 'yes') => ({ key, question, answer, at, source: 'user-said', status: 'active' });
+  writeRulings(st, { add: [card('nm-a', '2020-03-10 10:00', `Is the ${w} fine?`), card('nm-b', '2020-01-10 10:00', 'Old', `the ${w} is fine`), card('nm-c', '2020-03-10 10:05', 'Which colour?', 'blue')] });
+  const id = (k) => readRulings(st, { archive: true }).find((c) => c.key === k)?.id, has = (k) => !!id(k);
+  const fs = (...a) => spawnSync(process.execPath, [tool('src/memory.mjs'), 'forget', ...a, '--store', st], { encoding: 'utf8' });
+  const [ia, ib] = ['nm-a', 'nm-b'].map(id);
+  let r = fs(w, '--since', '2020-03-01');
+  ok(r.status === 0 && r.stdout.includes(ia) && !r.stdout.includes(ib) && has('nm-a') && has('nm-b'), `the look lists the card in range with no entry saying the word, and drops none (got ${r.stdout})`);
+  r = fs(w, '--since', '2020-03-01', '--yes');
+  ok(r.status === 0 && !has('nm-a') && has('nm-b') && has('nm-c'), `--yes drops that card; the one outside --since and the unrelated one stay (got ${r.status} ${r.stdout})`);
+  r = fs(w, '--yes');
+  ok(r.status === 0 && !has('nm-b') && has('nm-c') && readFileSync(join(st, 'journal', '2020-03-10.md'), 'utf8').includes('unrelated talk'), `with no range the older card goes too, other cards and the journal stay (got ${r.status} ${r.stdout})`);
+  r = fs(w);
+  ok(r.status === 0 && /nothing/.test(r.stdout), `and nothing is left to find (got ${r.stdout})`);
+}
+
 console.log(`forget-look: ${checks} checks passed`);
