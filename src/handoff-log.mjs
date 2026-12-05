@@ -252,12 +252,16 @@ function build(before, fresh, drop = null, me = fresh[0]?.s, whole = false, note
   // Read in part, the read is the end of the transcript: the entries it reads again are the newest of the session, in the same order
   // as the turns, the oldest of them first. An older entry of the same key is another turn: "continue" at 10:05 twice, the first
   // beyond the tail, was taken for the second read again and dropped (R21). Aligned from the oldest fresh turn; none aligned, as before.
-  const again = new Set();
+  // A turn whose Stop was busy has no entry: then the entries are the turns in order with a gap. Aligned across a gap only when each
+  // entry's answer is its turn's too, so "continue", "yes" (no entry), "continue" in one minute is not the first "continue" twice
+  // (R21, release review), and a first "continue" beyond the tail, the turn read being another, is still not taken for it.
+  const again = new Set(), one = (t, f) => key(t) === key(f) && clip(t.did, DID) === clip(f.did, DID);
   for (const s of new Set(fresh.map((f) => f.s))) {
     const U = uniq.filter((t) => t.s === s), F = fresh.filter((f) => f.s === s);
+    // The oldest entry is the oldest fresh turn; each later one a later turn (j: the turn the last entry was).
+    const gap = (B) => { let j = -1; return B.every((t, i) => (j = i ? F.findIndex((f, k) => k > j && one(t, f)) : one(t, F[0]) ? 0 : -1) >= 0); };
     let m = whole ? 0 : Math.min(U.length, F.length);
-    while (m > 0 && !U.slice(-m).every((t, i) => key(t) === key(F[i]))) m--;
-    for (const t of m ? U.slice(-m) : U) again.add(t);
+    while (m > 0 && !U.slice(-m).every((t, i) => key(t) === key(F[i])) && !gap(U.slice(-m))) m--;    for (const t of m ? U.slice(-m) : U) again.add(t);
   }
   for (const t of [...uniq].reverse()) { const n = again.has(t) ? left.get(key(t)) : 0; if (n) { gone.add(t); left.set(key(t), n - 1); } }
   // Read whole, the writer's turns are all fresh: an entry of its own left over

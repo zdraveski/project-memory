@@ -33,7 +33,8 @@ export const verRe = (t) => new RegExp(`(?<![\\p{L}\\p{N}.])v?${t.replaceAll('.'
 // and logging but not login, and "planned" finds plan but not planet. A 3-letter root needs a vowel and one of s, es, ed, ing, ies, ied.
 // A root from ies or ied also finds the y word (queries: query). A cut of ly leaves 5 letters or more (supply is not "supp"); ure may leave 4 (failure: fail), and
 // such a root is its forms (fail, failed, failing, failure, failures) like the others, not a word start: feature is not feather.
-// A final y or e is dropped only when an ending was cut, so "ready" is not "read". "-us" and "-is" words (status) keep their s.
+// A final y or e is dropped only when an ending was cut, so "ready" is not "read". "-us" and "-is" words (status) keep their s,
+// and so does a 4-letter -ews word: news is not new (views, crews stay plurals; dews, pews, sews lose their word, rare here).
 const EN_SUF = ['ational', 'ations', 'ation', 'ments', 'ment', 'ingly', 'ings', 'ing', 'edly', 'ies', 'ied', 'ures', 'ure', 'ed', 'es', 's', 'ly'];
 // Macedonian: articles, plurals and common verb endings; the stem stays 3 letters or more.
 const MK_SUF = ['ињата', 'ијата', 'ување', 'увања', 'ите', 'ата', 'ото', 'ета', 'ови', 'еви', 'ања', 'ање', 'вме', 'вте', 'ше', 'ме', 'те', 'та', 'то', 'от', 'ов', 'ва', 'во', 'ве', 'он', 'на', 'но', 'не', 'ат', 'ам', 'аш', 'и', 'а', 'е', 'о', 'у'];
@@ -43,7 +44,7 @@ function cutEn(t) {
   let x = t, cut = '', drop = '';
   for (const f of EN_SUF) {
     const n = x.length - f.length;
-    if (x.endsWith(f) && (n >= (f === 'ly' ? 5 : 4) || n === 3 && ['s', 'es', 'ed', 'ing', 'ies', 'ied'].includes(f) && /[aeiou]/.test(x.slice(0, 3))) && !(f === 's' && /(ss|us|is)$/.test(x))) { x = x.slice(0, -f.length); cut = f; break; }
+    if (x.endsWith(f) && (n >= (f === 'ly' ? 5 : 4) || n === 3 && ['s', 'es', 'ed', 'ing', 'ies', 'ied'].includes(f) && /[aeiou]/.test(x.slice(0, 3))) && !(f === 's' && /(ss|us|is)$|^.ews$/.test(x))) { x = x.slice(0, -f.length); cut = f; break; }
   }
   if (DOUBLED.has(cut) && x.length >= 4 && /([b-df-hj-np-tv-z])\1$/.test(x) && !/(ll|ss|zz|ff)$/.test(x)) x = x.slice(0, -1);
   else if (cut && x.length > 4 && /[^aeiou][ye]$/.test(x)) { drop = x.at(-1); x = x.slice(0, -1); }
@@ -97,13 +98,17 @@ export const starts = (t, w = t) => {
   if (ure) o.push('ures?');
   if (nom) o.push(f.startsWith('ment') ? `${d}ments?` : 'ations?|at(?:e|es|ed|ing)');   // migration: migrate, migrated
   if (f === 'ies' || f === 'ied' || d === 'y') o.push('y(?:ing)?');   // queries: query, querying; replying: reply
-  // tries, tried (cut to tri by es/ed) are try, not tri: the y word, its -ying form, and no bare root.
-  const iy = (f === 'es' || f === 'ed') && r.length === 3 && /[^aeiou]i$/.test(r);
+  // tries, tried (cut to tri by es/ed) are try, not tri: the y word, its -ying form, and no bare root after -es (skies is sky).
+  // After -ed the bare root is a whole word too: skied is ski's past (tri, cri, dri are no words to hit).
+  const iy = (f === 'es' || f === 'ed') && r.length === 3 && /[^aeiou]i$/.test(r) && f;
   // The bare root of a plural or past is not a hit when it is a stop word: notes, noted find note, not "not" (ones has no "one" either).
   const stop = f !== '' && STOP.has(r);
-  if (!d && !iy && !(f === 'ed' && r.endsWith('e')) && !(stop && r.endsWith('e'))) o.push(stop ? 'e' : ['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
+  if (!d && iy !== 'es' && !(f === 'ed' && r.endsWith('e')) && !(stop && r.endsWith('e'))) o.push(stop ? 'e' : ['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
+  if (nom && f.startsWith('ment')) o.push(d || 'e');   // and its bare base word: statement is state, argument is argue
   // A word that only looks inflected (embed, alias, speed, bias) also has its own forms: embeds, embedding, embedded.
-  const own = f === 's' || f === 'es' || f === 'ed' ? `${w}(?:e?(?:s|es|d|ed|ing|ings)|${w.at(-1)}ed|${w.at(-1)}ing)?` : w;
+  // A -ment or -ation word has its endings too: document, documented, documenting, documentation.
+  const own = f === 's' || f === 'es' || f === 'ed' ? `${w}(?:e?(?:s|es|d|ed|ing|ings)|${w.at(-1)}ed|${w.at(-1)}ing)?`
+    : nom ? `${f.endsWith('s') ? w.slice(0, -1) : w}(?:s|ed|ing|ation|ations)?` : w;
   return new RegExp(`${B}(?:${own}${y}${f ? '' : eing(t)}${iy ? `|${r.slice(0, -1)}y(?:ing)?` : ''}|${r}(?:${o.join('|')}))(?!${NC}[\\p{L}\\p{N}])`, 'gu');
 };
 // A term is matched as word forms when it was cut, is a 3-letter English word, or ends in a consonant and y (library: libraries).

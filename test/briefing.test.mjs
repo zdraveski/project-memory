@@ -2,7 +2,7 @@
 // line, and that the briefing stays within BRIEF. The other briefing lines are held by handoff-log.test.mjs. Run: node briefing.test.mjs
 import { mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, readdirSync, statSync, rmSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import assert from 'node:assert';
 import { tempHome, tempDir, storeFor } from './harness.mjs';
 
@@ -343,6 +343,20 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   hushed(q.dir, 'aaaaaaaa', true);
   const priv = await start(q, 'compact');
   ok(!/SECRETA|FORGOTTENA|VISIBLEA/.test(priv), `a conversation marked private has none of its exchanges printed back (got ${priv})`);
+  env(undefined);
+}
+
+// F25 (1.8.8): a session working now (its turn open) has its changed files printed through tame, as its ask and title are.
+{
+  const p = project();
+  env('0');
+  mkdirSync(sessionsOf(p.dir), { recursive: true });
+  const now = new Date().toISOString(), evil = `${p.cwd.replaceAll('\\', '/')}/src/a\u001b]0;owned\u0007\u202eb.js`;
+  writeFileSync(join(dirname(p.dir), 'ffffffff-1.jsonl'), JSON.stringify({ type: 'user', timestamp: now, message: { role: 'user', content: 'work on it' } }) + '\n');
+  writeFileSync(join(sessionsOf(p.dir), 'ffffffff'), sessionLine('asked', 'work on it', '', now) + sessionLine('title', 'the\u001b[2J title', '', now) + sessionLine('file', evil, '', now));
+  const out = await start(p, 'startup');
+  const line = out.split('\n').find((l) => l.includes('[ffffffff]')) ?? '';
+  ok(line.includes('files it changed: ') && line.includes('/src/a') &&!/[\u001b\u0007\u202e]/.test(line), `a working session's file prints without ESC, BEL or bidi (got ${JSON.stringify(line)})`);
   env(undefined);
 }
 

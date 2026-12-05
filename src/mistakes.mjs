@@ -183,8 +183,9 @@ export function recurringLines(store, now, { errors = {}, ...opts } = {}) {
 
 // L6: a reply that says the checks are green, over a last check that failed. `said` is the reply, `ran` the turn's commands.
 const CLAIMS = [[/\btests? (?:all )?pass(?:es|ing)?/gi, 'test'], [/\ball green\b/gi, 'any'], [/\bbuild succeeds\b/gi, 'build'], [/\blint is clean\b/gi, 'lint'], [/\bno errors\b(?! (?:in|on|from|with)\b)/gi, 'any'], [/\bno failures\b(?! (?:in|on|from|with)\b)/gi, 'any']];
-// A claim after a negation in its own clause ("not all tests pass", "none of the tests pass") says the opposite.
-const NEGATED = /\b(?:not|no|none|never|zero)\b[^.!?\n,;]{0,20}$/i;
+// A claim right after a negating quantifier ("not all tests pass", "none of the tests pass") says the opposite.
+// Only directly before it: "no regressions and tests pass" is a claim.
+const NEGATED = /\b(?:not all|none of|no|not)\s+(?:the\s+|of the\s+)?$/i;
 const HEDGE = /\b(?:but|if|will|once|should|still|expected|except)\b|fail|not yet|\?/i;
 const KINDS = {
   test: (t, cmd) => (/^node\b/.test(t) && /(?:^|\s)--test(?:\s|$)/.test(cmd)) || /^(?:npm|pnpm|yarn|bun) (?:run )?test$/.test(t) || /^(?:go|cargo|dotnet) test$/.test(t) || /^(?:(?:npx|pnpm dlx) )?(?:pytest|vitest|jest|mocha)$/.test(t) || /^(?:node|python|deno|ruby|bun) \S*(?:test|spec)/i.test(t),

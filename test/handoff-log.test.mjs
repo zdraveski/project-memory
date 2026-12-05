@@ -1743,6 +1743,25 @@ if (process.platform === 'win32') {
   const d2 = fdoc();
   ok((d2.match(/\[sameask2\]: rework it/g) ?? []).length === 1, 'a turn read again is still one line');
 }
+// The same ask twice in a minute with a turn between whose entry is missing (its Stop was busy): the next Stop, reading all three turns
+// but not the whole file, aligns the entries past the gap and lists the first "continue" once, not twice (R21, release review).
+{
+  const tw = join(dirF, 'samegap.jsonl'), id = 'samegapp-1';
+  const stop = () => handoff({ cwd: cwdF, transcript_path: tw, session_id: id });
+  writeFileSync(tw, [JSON.stringify({ type: 'user', timestamp: '2026-10-29T09:00:00Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'y'.repeat(700_000) }] } }),
+    user('continue', { ts: '2026-10-29T12:05:01Z' }), asst('First continue done.', { ts: '2026-10-29T12:05:10Z' }),
+    user('yes', { ts: '2026-10-29T12:05:20Z' }), asst('Yes done.', { ts: '2026-10-29T12:05:25Z' }),
+    user('continue', { ts: '2026-10-29T12:05:30Z' }), asst('Second continue done.', { ts: '2026-10-29T12:05:40Z' })].join('\n') + '\n');
+  stop();
+  const cut = fdoc().replace(/- \*\*asked\*\* \S+ \S+ \[samegapp\]: yes\n {2}\*\*did:\*\* Yes done\.\n/, '');
+  ok(!/\[samegapp\]: yes/.test(cut), 'the busy turn\'s entry is taken out');
+  writeFileSync(join(dirF, 'handoff.md'), cut);
+  appendFileSync(tw, [user('ship it', { ts: '2026-10-29T12:06:00Z' }), asst('Shipped.', { ts: '2026-10-29T12:06:10Z' })].join('\n') + '\n');
+  stop();
+  const got = (fdoc().match(/\[samegapp\]: .*\n.*did:\*\* .*/g) ?? []).map((l) => l.replace(/\n\s*/, ' / '));
+  ok(got.filter((l) => l.includes('First continue done.')).length === 1 && got.length === 4 && got.some((l) => l.includes('Yes done.')) && got.some((l) => l.includes('Shipped.')),
+    `a missing entry between two same-minute asks does not double the first (got ${got.join(' | ')})`);
+}
 // The same in a transcript read in part, with an ask cut at 240 characters in the middle of a code reference (`api_key = process.env.API_KEY`
 // is kept whole, and cut it reads as a secret): the entry as written is not the turn as read, and every turn was listed twice (F15, fuzz 1154192254).
 {

@@ -106,6 +106,10 @@ for (const [q, text] of [['statement', 'fixed the status page'], ['statement', '
 for (const [q, text] of [['statement', 'two statements'], ['statement', 'it stated so'], ['formation', 'the formation'], ['formation', 'a form'], ['document', 'the documents'], ['operations', 'an operation'], ['migration', 'we migrate it'], ['replacement', 'replace it']]) {
   ok(hits(text, q)[0][0], `${q} finds "${text}"`);
 }
+// and the typed word keeps its own endings and its bare base word, as 1.8.7 found them
+for (const [q, text] of [['document', 'it is documented'], ['document', 'documenting it'], ['document', 'the documentation'], ['documents', 'documented it'], ['statement', 'the state file'], ['statements', 'the state'], ['argument', 'we argue'], ['argument', 'an argument']]) {
+  ok(hits(text, q)[0][0], `${q} finds "${text}"`);
+}
 // 1.8.8 (F25): a file path is printed through tame, like the request and the title
 const evil = cleanPath(whole('src/a\u001b]0;owned\u0007\u202eb.js', '/home/u/p'));
 const line = about({ s: 'abcd1234', lines: [{ kind: 'asked', rest: 'do it' }, { kind: 'file', rest: evil }] }, '/home/u/p');
@@ -131,6 +135,10 @@ ok(hit('we tried the fix', 'try') && hit('it tries again', 'try') && hit('it fli
 ok(hit('try again', 'tries') && hit('try again', 'tried') && hit('trying', 'tried') && hit('it will fly', 'flies') && hit('dry', 'dried'), 'tries and tried find try and trying');
 ok(hit('the reply', 'replying') && hit('replying to it', 'replies') && hit('replied', 'replying') && hit('copying it', 'copies') && hit('copying', 'copied') && hit('applying', 'applied') && hit('retrying', 'retries'), 'a root cut from -ying, -ies or -ied finds the y word and its -ying form');
 ok(!hit('a tree', 'try') && !hit('a trip', 'tries') && !hit('the trial', 'try') && !hit('country', 'try') && !hit('a fish', 'flies') && !hit('flyer', 'fly') && !hit('dryer', 'dry'), 'a short y word does not over-match');
+// R11: news is not the plural of new; the -ews plurals of longer words (views, crews) and other 3-letter plurals stay
+ok(!hit('a new build', 'news') && hit('the news feed', 'news') && hit('two views', 'view') && hit('the view', 'views') && hit('a crew', 'crews') && hit('the row', 'rows') && hit('a log', 'logs') && hit('news', 'new'), 'news does not find new; views, crews, rows, logs find their word');
+// skied is ski's past too: a 3-letter root cut from -ed also finds itself whole (skis, skiing were found; the ski was not)
+ok(hit('the ski lift', 'skied') && hit('skiing', 'skied') && hit('the sky', 'skies') && hit('try again', 'tried') && !hit('a trip', 'tried') && !hit('the tribe', 'tried'), 'skied finds ski; tried still finds try and no prefix');
 ok(hit('try', 'try') && hit('tries', 'tries') && hit('copy', 'copies') && hit('queries', 'querying') && hit('querying', 'queries'), 'the old y forms still match');
 // 1.8.8 (R28): a word ending in a silent e finds its -ing form
 // 1.8.8 (R28): the -ing word finds the base word too, when the cut leaves 2 letters: using is use, trying is try
