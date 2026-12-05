@@ -1,10 +1,11 @@
 // Self-check for the 1.7.0 lines of the startup briefing (step 10): H3 dead ends, H4 recurring errors, E2's git line and L4's retired-lesson
 // line, and that the briefing stays within BRIEF. The other briefing lines are held by handoff-log.test.mjs. Run: node briefing.test.mjs
 import { mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, readdirSync, statSync, rmSync } from 'node:fs';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync, spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { join, dirname } from 'node:path';
 import assert from 'node:assert';
-import { tempHome, tempDir, storeFor } from './harness.mjs';
+import { tempHome, tempDir, storeFor, tool } from './harness.mjs';
 
 const { home } = tempHome('brief-');
 const { briefing } = await import('../src/briefing.mjs');
@@ -719,6 +720,103 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   // A resumed conversation has its history: nothing.
   ok((await start(project(), 'resume')) === '', 'resume prints nothing');
   env(undefined);
+}
+
+// 12. H12c: adoption at a startup. A new empty store of a repository whose remote another store knows is filled from it.
+{
+  const { projectId } = await import('../src/project-id.mjs');
+  let m = 0;
+  const git = (url) => { const d = tempDir('h12c-repo-'); mkdirSync(join(d, '.git'), { recursive: true }); if (url) writeFileSync(join(d, '.git', 'config'), `[core]\n\tbare = false\n[remote "origin"]\n\turl = ${url}\n`); return d; };
+  const URL = 'https://example.com/acme/widgets.git';
+  // An old store: its marker, a note and its index line, a journal day.
+  const old = (id, name = 'old-note') => {
+    const d = join(home, '.claude', 'projects', `C--h12c-old-${++m}`, 'memory'); mkdirSync(join(d, 'journal'), { recursive: true });
+    writeFileSync(join(d, '.project-id'), `${id}\nC:\\old\\${m}\n`);
+    writeFileSync(join(d, `${name}.md`), `---\nname: ${name}\ndescription: "kept"\nmetadata:\n  type: project\n---\n\nbody ${m}\n`);
+    writeFileSync(join(d, 'MEMORY.md'), `# Memory Index\n\n- [Kept](${name}.md) — kept\n`);
+    writeFileSync(join(d, 'journal', '2026-11-01.md'), '# Journal 2026-11-01\n\n<!-- j:k1 t:09:00 -->\n## 09:00 · conversation abcd1234 · ask\nasked\n');
+    return d;
+  };
+  const files = (d) => readdirSync(d, { recursive: true }).sort().join(',');
+  const LINE = /Memory copied from (.+) \(same repository: example\.com\/acme\/widgets\)\. The old store is unchanged\./;
+  const a = git(URL), id = projectId(a);
+  ok(/^git:[0-9a-f]{12}$/.test(id), 'fixture: the repository has an id');
+  const src = old(id), before = files(src);
+  const fresh = { cwd: a, session_id: 'aaaaaaaa-1', source: 'startup' };
+  const mine = storeOf({ cwd: a });
+  ok(!existsSync(mine), 'fixture: the new store does not exist yet');
+  const out = await briefing(fresh);
+  ok(LINE.test(out) && LINE.exec(out)[1] === src, `one match, an empty store: filled at the start, the line names the old folder (got ${out})`);
+  ok(existsSync(join(mine, 'old-note.md')) && existsSync(join(mine, 'journal', '2026-11-01.md')) && /old-note/.test(readFileSync(join(mine, 'MEMORY.md'), 'utf8')), 'the notes, the journal and the index came across');
+  ok(files(src) === before, 'the old store is unchanged');
+  ok(!LINE.test(await briefing({ ...fresh, session_id: 'aaaaaaaa-2' })), 'the line is said once: the next start has a non-empty store');
+  // H12c fix round 1: a startup takes no git snapshot (it can outlast the 30 s hook timeout and leave a half copy): adoptAtStart overrides one.
+  {
+    const { adoptAtStart } = await import('../src/project-id.mjs');
+    const e = git('https://example.com/snap/repo'), srcS = old(projectId(e), 'snap-note'); let called = 0;
+    const got = adoptAtStart(e, storeOf({ cwd: e }), { io: { snapshot: () => { called++; return 'snap'; } } });
+    ok(called === 0 && got.length === 1 && /^Memory copied from /.test(got[0]) && existsSync(join(storeOf({ cwd: e }), 'snap-note.md')), 'adoptAtStart copies without calling a snapshot');
+    rmSync(srcS, { recursive: true, force: true });
+  }
+  // Acceptance 8, fixture half: a re-clone of the same remote opens with memory, so no empty start.
+  const clone = git('git@example.com:Acme/Widgets.git'), cm = storeOf({ cwd: clone });
+  const cOut = await briefing({ cwd: clone, session_id: 'cccccccc-1', source: 'startup' });
+  ok(LINE.test(cOut) && existsSync(join(cm, 'old-note.md')), 're-clone (scp-style spelling of the remote): its store is filled at the first start: 0 empty starts');
+  // Two matches: nothing is copied, both named with the command.
+  const src2 = old(id, 'second-note'), b = git(URL), bm = storeOf({ cwd: b });
+  const two = await briefing({ cwd: b, session_id: 'bbbbbbbb-1', source: 'startup' });
+  ok(!existsSync(join(bm, 'old-note.md')) && !existsSync(join(bm, 'second-note.md')), 'two or more matching stores: nothing is copied');
+  ok(two.includes(src) && two.includes(src2) && /memory adopt/.test(two) && !LINE.test(two), `and the briefing names them and the command (got ${two})`);
+  // A non-empty store is never adopted into automatically.
+  const c = git(URL), cs = storeOf({ cwd: c }); mkdirSync(cs, { recursive: true });
+  writeFileSync(join(cs, 'mine.md'), '---\nname: mine\ndescription: "mine"\nmetadata:\n  type: project\n---\n\nbody\n');
+  const non = await briefing({ cwd: c, session_id: 'dddddddd-1', source: 'startup' });
+  ok(!LINE.test(non) && !existsSync(join(cs, 'old-note.md')) && !/memory adopt/.test(non), 'a non-empty store is never adopted into automatically, and is told nothing');
+}
+{
+  // One match only, a switched-off source, and the starts that never adopt.
+  const { switchOff } = await import('../src/privacy.mjs');
+  const { projectId } = await import('../src/project-id.mjs');
+  const git = (url) => { const d = tempDir('h12c-repo-'); mkdirSync(join(d, '.git'), { recursive: true }); if (url) writeFileSync(join(d, '.git', 'config'), `[remote "origin"]\n\turl = ${url}\n`); return d; };
+  const old = (id, tag) => {
+    const d = join(home, '.claude', 'projects', `C--h12c-solo-${tag}`, 'memory'); mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, '.project-id'), `${id}\nC:\\old\n`); writeFileSync(join(d, 'solo.md'), '---\nname: solo\ndescription: "s"\nmetadata:\n  type: project\n---\n\nb\n');
+    writeFileSync(join(d, 'MEMORY.md'), '# Memory Index\n\n- [Solo](solo.md) — s\n'); return d;
+  };
+  const LINE = /Memory copied from /;
+  const a = git('https://example.com/solo/one'), id = projectId(a), src = old(id, 'off');
+  ok(switchOff(src), 'fixture: the source is switched off');
+  const out = await briefing({ cwd: a, session_id: 'eeeeeeee-1', source: 'startup' });
+  ok(!existsSync(join(storeOf({ cwd: a }), 'solo.md')) && !LINE.test(out), 'a switched-off source is not copied');
+  // Not at /clear, not at a compaction, not in a preview: only a real startup copies.
+  const b = git('https://example.com/solo/two'), idb = projectId(b); old(idb, 'two');
+  for (const [source, opts] of [['clear'], ['compact'], ['resume'], ['startup', { dry: true }], ['startup', { dry: true, now: Date.now() }]]) await briefing({ cwd: b, session_id: 'ffffffff-1', source }, opts);
+  ok(!existsSync(join(storeOf({ cwd: b }), 'solo.md')), 'a clear, a compaction, a resume and a preview copy nothing');
+  // No remote: no id, nothing happens.
+  const c = git(null); old('git:000000000000', 'none');
+  ok(!LINE.test(await briefing({ cwd: c, session_id: 'gggggggg-1', source: 'startup' })), 'a repository with no remote: no copy');
+  // Two starts at once in one new folder (H12c fix round 1): two real processes, started together on one fixture store. The copy runs under
+  // the stores' locks, so whichever is second adds nothing: no file overwritten, every source note there once, both exit 0.
+  const d = git('https://example.com/solo/three'), idd = projectId(d), srcD = old(idd, 'three'), target = storeOf({ cwd: d });
+  const bodies = new Map();
+  for (let i = 0; i < 60; i++) { const f = `race-${i}.md`, b = `---\nname: race-${i}\ndescription: "r"\nmetadata:\n  type: project\n---\n\nbody ${i}\n`; writeFileSync(join(srcD, f), b); bodies.set(f, b); }
+  writeFileSync(join(srcD, 'MEMORY.md'), `# Memory Index\n\n${[...bodies.keys()].map((f) => `- [${f}](${f}) — r`).join('\n')}\n`);
+  const child = () => new Promise((done) => {
+    const p = spawn(process.execPath, ['--input-type=module', '-e', 'const { adoptAtStart } = await import(process.argv[1]); process.stdout.write(JSON.stringify(adoptAtStart(process.argv[2], process.argv[3])));', pathToFileURL(tool('src/project-id.mjs')).href, d, target], { env: process.env, windowsHide: true });
+    let out = ''; p.stdout.on('data', (c) => { out += c; }); p.on('exit', (code) => done({ code, out }));
+  });
+  const [p1, p2] = await Promise.all([child(), child()]);
+  ok(p1.code === 0 && p2.code === 0, `both processes exit 0 (got ${p1.code} ${p2.code})`);
+  ok([...bodies].every(([f, b]) => readFileSync(join(target, f), 'utf8') === b), 'every source note is in the target, whole and not overwritten');
+  ok(readdirSync(target).filter((f) => /^race-/.test(f)).length === 60 && !readdirSync(target).some((f) => /\.tmp\d+$/.test(f)), 'each note is there once, with no temp file left');
+  const idx = readFileSync(join(target, 'MEMORY.md'), 'utf8');
+  ok([...bodies.keys()].every((f) => idx.split(`(${f})`).length === 2), 'and each note has one index line');
+  ok([p1, p2].filter((p) => LINE.test(JSON.parse(p.out).join('\n'))).length === 1, 'exactly one of them said it copied (the other skips or is busy)');
+  // A matching folder that is no store (no MEMORY.md, no journal) is named and skipped: the start never throws.
+  const e = git('https://example.com/solo/four'), ide = projectId(e), bad = join(home, '.claude', 'projects', 'C--h12c-solo-bad', 'memory');
+  mkdirSync(bad, { recursive: true }); writeFileSync(join(bad, '.project-id'), `${ide}\nC:\\bad\n`);
+  const bo = await briefing({ cwd: e, session_id: 'iiiiiiii-1', source: 'startup' });
+  ok(typeof bo === 'string' && !LINE.test(bo), 'a matching folder that is no store is skipped, and the start goes on');
 }
 
 console.log(`briefing.test.mjs: ${checks} checks passed`);

@@ -69,16 +69,18 @@ The store is this session's own (outside a session: the cwd's project, or the ne
 folder above it with one) unless --store or --shared says otherwise. --session names
 the conversation asking (the skill passes it): its store is this session's, and doctor
 reads its transcript. After --, every word is a term, one that starts with -- too.`;
-import { readFileSync, readdirSync, existsSync, statSync, mkdirSync, rmSync, unlinkSync, realpathSync, writeFileSync, linkSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, statSync, mkdirSync, rmSync, unlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, relative, basename, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { listOf, storeOf, sharedStore, isShared, projectsRoot, opener, withLock, replaceIfUnchanged, utf8Only, budgetOf, POINTER, ARCHIVE, isIndex, isNoteFile, frontEnd, pointerLine, eolOf, wraps, unmark, overflowWaiting, staleLock, raw, reason, front, allStores, pathKey, same, configDir, autoMemory, local, startCwd, offSince, transcriptKey, writePage, dropPage, dropMistakes, MISTAKES, claimPage, appendCapped } from './store.mjs';
+import { storeOf, sharedStore, isShared, projectsRoot, opener, withLock, replaceIfUnchanged, utf8Only, budgetOf, POINTER, ARCHIVE, isIndex, isNoteFile, frontEnd, pointerLine, eolOf, wraps, unmark, overflowWaiting, staleLock, raw, reason, front, allStores, pathKey, same, configDir, autoMemory, local, startCwd, offSince, transcriptKey, writePage, dropPage, dropMistakes, MISTAKES, claimPage, appendCapped } from './store.mjs';
 import { readText, readJson, plugins, healthOf, lostHandoff, unsaved, stopRan, stopRuns, deployed, deployedCommit, edited, DEPLOYED, moved, movedText } from './run-records.mjs';
 import { snapshot, busy, BUSY, packOrphans, gitWhy, git, gitBytes, real, tracked, ever, unsnapped, missing, gitInstalled, verdict, isOurs, versionsOf, changedLately, dropDays, daysHolding, scanHistory, scrubHistory, keptCopies, keepReplaced, leftoverPurges } from './snapshot.mjs';
 import { gate, PRIVATE, PRIVATE_SESSION, isOff, switchOff, switchOn, hushed, isHushed, QUIET, forgotten, FORGOTTEN } from './privacy.mjs';
 import { pageHtml, addDays } from './page.mjs';
+import { adopt, doctorLines as projectLines } from "./project-id.mjs";
+export { adopt };
 import { ruleOf, hits, commandsOf, tally, familyOf, lessonOf, ruleHash, blockList, BLOCK as ENFORCE_BLOCK } from './enforce.mjs';
 import { health as notesHealth, audit as auditNotes, linksOf, workRoot } from './notes-health.mjs';
 import { read as readTimes, stats, FILE as TIMING } from './timing.mjs';
@@ -721,114 +723,8 @@ export function restore(dir, file, { rev, force = false } = {}) {
   return { ok: r.startsWith('restored'), lines: [r] };
 }
 
-// adopt: another store's memory copied into this one (a project that moved, a fresh clone). Never loses or overwrites a file: a note
-// both stores hold differently stays as each has it, listed as a conflict; the other store is only read. Copied: notes, both indexes,
-// handoff.md, the journal days, the forgotten list, off periods, rulings (they are notes) and the mistakes file. Not run records, session
-// files or the old store's marker. With `merge` false a store that already holds notes, a handoff or journal days is refused; `dry`
-// writes nothing. Both stores are locked (in path order, so two adopts the other way round cannot wait on each other) and a snapshot is
-// taken first. `busy`: a lock stayed held past its wait, nothing was copied; `why`: refused.
-const dayParts = (text) => {
-  const ps = text.split(/^(?=<!-- j:.+ t:)/m), head = /^<!-- j:/.test(ps[0]) ? '' : ps.shift();
-  return { head, blocks: ps.map((b) => ({ key: /^<!-- j:(.+) t:/.exec(b)[1], text: b })) };
-};
-const daysIn = (d) => { try { return readdirSync(join(d, 'journal')).filter((f) => /^\d{4}-\d\d-\d\d\.md$/.test(f)).sort(); } catch { return []; } };
-const noteFiles = (d) => { try { return readdirSync(d, { withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith('.') && isNoteFile(e.name) && !isIndex(e.name) && e.name !== 'handoff.md').map((e) => e.name).sort(); } catch { return []; } };
-export function adopt(from, to, { merge = false, dry = false, io = {} } = {}) {
-  const res = { copied: [], skipped: [], conflicts: [], why: null, busy: false, snapshot: null };
-  const refuse = (why) => ((res.why = why), res);
-  let st = null; try { st = statSync(from); } catch {}
-  if (!st?.isDirectory()) return refuse(`${from} is not a folder`);
-  if (isShared(to) || isShared(from)) return refuse('the shared store is not adopted from or into');
-  const key = (p) => { try { return pathKey(realpathSync(p)); } catch { return pathKey(resolve(p)); } };
-  if (key(from) === key(to)) return refuse('that is the same store');
-  if (!existsSync(join(from, 'MEMORY.md')) && !existsSync(join(from, 'journal'))) return refuse(`${from} is not a memory store (no MEMORY.md and no journal folder)`);
-  // Conversations marked private in either store stay out of the journal copied; the source's list is joined into the target's.
-  let priv; try { priv = new Set([...listOf(raw(join(from, QUIET))), ...listOf(raw(join(to, QUIET)))]); } catch (e) { return refuse(`the private-conversation list could not be read (${reason(e)}); nothing copied`); }
-  if (!merge && (noteFiles(to).length || daysIn(to).length || existsSync(join(to, 'handoff.md')))) return refuse(`${to} already holds memory; adopt only merges into it when asked to`);
-  const work = (write) => {
-    const have = new Map(); try { for (const n of readdirSync(to)) have.set(n.toLowerCase(), n); } catch {}
-    // A new file, never over one: the flag fails where it exists.
-    const put = (name, bytes) => {
-      if (!write) return true;
-      const p = join(to, name);
-      mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
-      // Written whole to a temp file, then linked into place: a crash leaves no cut-off note, and an existing name still fails.
-      // The temp is `<name>.tmp<pid>` beside it, the name sweepTemps removes once its process is gone; the walkers skip it.
-      // A disk with no hard links (exFAT, FAT32: EPERM, ENOTSUP) gets an exclusive write instead.
-      const tmp = `${p}.tmp${process.pid}`;
-      try {
-        writeFileSync(tmp, bytes, { mode: 0o600 });
-        try { linkSync(tmp, p); } catch (e) { if (e.code !== 'EPERM' && e.code !== 'ENOTSUP') throw e; writeFileSync(p, bytes, { flag: 'wx', mode: 0o600 }); }
-        return true;
-      } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
-      finally { try { unlinkSync(tmp); } catch {} }
-    };
-    const once = (name) => {   // a whole file: copied when the target has none, listed when it has another
-      let sb; try { sb = readFileSync(join(from, name)); } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
-      const tn = have.get(name.toLowerCase());
-      if (tn === undefined) { (put(name, sb) ? res.copied : res.conflicts).push(name); return true; }
-      (readFileSync(join(to, tn)).equals(sb) ? res.skipped : res.conflicts).push(name);
-      return false;
-    };
-    const union = (name, keyOf) => {   // lines the target lacks, added to the end
-      const sb = (() => { try { return readFileSync(join(from, name)); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } })();
-      if (!sb) return;
-      const before = raw(join(to, name));
-      if (before === null) { (put(name, sb) ? res.copied : res.conflicts).push(name); return; }
-      const mine = new Set(listOf(before).map(keyOf)), add = listOf(sb.toString('utf8')).filter((l) => !mine.has(keyOf(l)));
-      if (!add.length) { res.skipped.push(name); return; }
-      if (write && replaceIfUnchanged(join(to, name), before, before + (!before || before.endsWith('\n') ? '' : '\n') + add.join('\n') + '\n') === 'conflict') res.conflicts.push(name);
-      else res.copied.push(name);
-    };
-    const copiedNotes = new Set();
-    for (const f of noteFiles(from)) if (once(f)) copiedNotes.add(f.toLowerCase());
-    once('handoff.md'); once(MISTAKES);
-    union(FORGOTTEN, (l) => l.split('\t')[0]);
-    union('.off-periods', (l) => l);
-    union(QUIET, (l) => l);
-    // The journal: a day the target lacks is copied as it is; a day both have gets the entries it lacks, by key. An exchange the target
-    // (or the source) has forgotten stays out.
-    const gone = new Set([...forgotten(raw(join(to, FORGOTTEN))), ...forgotten(raw(join(from, FORGOTTEN)))].map(([k]) => k));
-    const theirs = new Set();
-    for (const d of daysIn(to)) for (const m of (raw(join(to, 'journal', d)) ?? '').matchAll(/^<!-- j:(.+) t:/gm)) theirs.add(m[1]);
-    for (const d of daysIn(from)) {
-      const name = join('journal', d), sText = readFileSync(join(from, name), 'utf8'), { head, blocks } = dayParts(sText);
-      const sess = (b) => /^## \S+ · conversation (\S+)/m.exec(b.text)?.[1];
-      const fresh = blocks.filter((b) => !gone.has(b.key) && !theirs.has(b.key) && !priv.has(sess(b))), tn = have.get('journal') && raw(join(to, name));
-      // Nothing to add: every entry is there, forgotten or private, or the day is its heading alone.
-      if (!fresh.length && (blocks.length || !head.replace(/^# Journal \d{4}-\d\d-\d\d\s*/, '').trim() || (tn ?? null) !== null)) { res.skipped.push(name); continue; }
-      for (const b of fresh) theirs.add(b.key);
-      if (tn === null || tn === undefined) {
-        (put(name, fresh.length === blocks.length ? Buffer.from(sText) : head + fresh.map((b) => b.text).join('')) ? res.copied : res.conflicts).push(name);
-      } else {
-        const nl = tn.includes('\r\n') ? '\r\n' : '\n';
-        if (write && replaceIfUnchanged(join(to, name), tn, tn.replace(/\s*$/, '') + nl + nl + fresh.map((b) => b.text.trimEnd().replace(/\r?\n/g, nl)).join(nl + nl) + nl) === 'conflict') res.conflicts.push(name);
-        else res.copied.push(name);
-      }
-    }
-    // The indexes: a target with none gets the source's; one with lines gets the lines of the notes just copied.
-    const there = new Set(); for (const ix of [join(to, 'MEMORY.md'), join(to, ARCHIVE)]) for (const l of listOf(raw(ix))) { const m = POINTER.exec(l); if (m) there.add(m[1].toLowerCase()); }
-    for (const name of ['MEMORY.md', ARCHIVE]) {
-      let sb; try { sb = readFileSync(join(from, name)); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
-      const before = raw(join(to, name));
-      if (before === null) { (put(name, sb) ? res.copied : res.conflicts).push(name); continue; }
-      const add = listOf(sb.toString('utf8')).filter((l) => { const m = POINTER.exec(l); return m && copiedNotes.has(m[1].toLowerCase()) && !there.has(m[1].toLowerCase()); });
-      if (!add.length) { res.skipped.push(name); continue; }
-      for (const l of add) there.add(POINTER.exec(l)[1].toLowerCase());
-      if (write && replaceIfUnchanged(join(to, name), before, before + (!before || before.endsWith('\n') ? '' : '\n') + add.join('\n') + '\n') === 'conflict') res.conflicts.push(name);
-      else res.copied.push(name);
-    }
-    return true;
-  };
-  if (dry) { work(false); return res; }
-  const snap = io.snapshot === undefined ? snapshot : io.snapshot;
-  if (snap) try { res.snapshot = snap(); } catch (e) { res.snapshot = `snapshot failed: ${reason(e)}`; }
-  mkdirSync(to, { recursive: true, mode: 0o700 });
-  const [a, b] = key(from) < key(to) ? [from, to] : [to, from];
-  const r = withLock(a, () => withLock(b, () => work(true)));
-  if (r === null) { Object.assign(res, { busy: true, copied: [], skipped: [], conflicts: [] }); }
-  return res;
-}
+// adopt lives in project-id.mjs (1.9.0 H12c choice): the startup briefing calls it, and memory.mjs imports the briefing at run time, so
+// adopt here would make briefing -> memory -> briefing a loop (ADR 0003). Re-exported: the command and the tests call it from here.
 const adoptCommand = (here, args, rest) => {
   const given = args.join(' ').replace(/^~(?=[\\/]|$)/, homedir());
   let from = resolve(given);
@@ -1024,6 +920,7 @@ export function doctor(site = sessionStore()) {
     say(!s.length, s[0] || `the Stop hook ${when}${runs.length ? ` (from ${runs.at(-1).from})` : ''}`);
   }
   for (const m of moved(site)) say('note', movedText(site, m));
+  for (const t of projectLines()) say('note', t);
   for (const t of timingLines()) say('note', t);
   // The last mistakes build (F4), so a silent startup is no mystery: how many failures it saw and how many groups kept coming back.
   // Counted by recurring(), the startup's rule; the startup lists them only with the recurring trigger on, so the line says when it is off.

@@ -829,7 +829,7 @@ lemur lemur lemur lemur
   // A journal.mjs that will not load costs search the journal, said, never the rest of the CLI.
   const nj = join(home, 'cli-nojournal');
   mkdirSync(nj, { recursive: true });
-  for (const f of ['memory.mjs', 'recall.mjs', 'sessions.mjs', 'page.mjs', 'store.mjs', 'secrets.mjs', 'timing.mjs', 'handoff-log.mjs', 'text.mjs', 'privacy.mjs', 'transcript.mjs', 'snapshot.mjs', 'run-records.mjs', 'command.mjs', 'enforce.mjs', 'note-checks.mjs', 'compact-gate.mjs', 'compaction.mjs', 'todos.mjs', 'notes-health.mjs', 'lessons.mjs', 'mistakes.mjs', 'switches.mjs', 'correction.mjs']) writeFileSync(join(nj, f), readFileSync(tool(`src/${f}`)));
+  for (const f of ['memory.mjs', 'project-id.mjs', 'recall.mjs', 'sessions.mjs', 'page.mjs', 'store.mjs', 'secrets.mjs', 'timing.mjs', 'handoff-log.mjs', 'text.mjs', 'privacy.mjs', 'transcript.mjs', 'snapshot.mjs', 'run-records.mjs', 'command.mjs', 'enforce.mjs', 'note-checks.mjs', 'compact-gate.mjs', 'compaction.mjs', 'todos.mjs', 'notes-health.mjs', 'lessons.mjs', 'mistakes.mjs', 'switches.mjs', 'correction.mjs']) writeFileSync(join(nj, f), readFileSync(tool(`src/${f}`)));
   writeFileSync(join(nj, 'journal.mjs'), 'this is not javascript (');
   const njs = spawnSync(process.execPath, [join(nj, 'memory.mjs'), 'status', '--store', jd], { env, encoding: 'utf8' });
   r = spawnSync(process.execPath, [join(nj, 'memory.mjs'), 'search', 'deploy', '--store', jd], { env, encoding: 'utf8' });
@@ -2246,6 +2246,27 @@ After the log: narwhalqq stays.
     ok(/stale check skipped: another project's store/.test(b.stdout) && !/no repository/.test(b.stdout), `(b) a store above the repo: the skip names the real reason (got ${b.stdout})`);
   } finally { process.chdir(cwd0); }
   rmSync(join(root, 'C--other-up'), { recursive: true });
+}
+
+// H12c: doctor lists the stores that share a project id, and the marker-less stores whose last conversation started in a folder that is gone.
+{
+  const mk = (slug, { marker, cwd } = {}) => {
+    const d = join(root, slug, 'memory'); mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, 'MEMORY.md'), '# Memory Index\n\n- [Kept](kept.md) — kept\n'); writeFileSync(join(d, 'kept.md'), '---\nname: kept\ndescription: "k"\nmetadata:\n  type: project\n---\n\nb\n');
+    if (marker) writeFileSync(join(d, '.project-id'), marker);
+    if (cwd) writeFileSync(join(root, slug, 'conv-1.jsonl'), `${JSON.stringify({ type: 'user', cwd, sessionId: 'conv-1' })}\n`);
+    return d;
+  };
+  const here = tempDir('h12c-here-'), gone = join(tempDir('h12c-gone-'), 'no-such-folder');
+  const ID = 'git:0123456789ab';
+  const a = mk('C--h12c-twin-a', { marker: `${ID}\nC:\a\n` }), b = mk('C--h12c-twin-b', { marker: `${ID}\nC:\b\n` });
+  const lonely = mk('C--h12c-lonely', { marker: 'git:ba9876543210\nC:\l\n' });
+  const orphan = mk('C--h12c-orphan', { cwd: gone }), alive = mk('C--h12c-alive', { cwd: here });
+  r = await cli('doctor');
+  const out = r.stdout;
+  ok(/note +.*share the project id git:0123456789ab/.test(out) && out.includes(a) && out.includes(b) && !out.includes(lonely), `doctor lists two stores sharing an id (got ${out.split('\n').filter((l) => /share|marker/.test(l)).join(' | ')})`);
+  ok(/note +.*no project marker.*that is gone now/.test(out) && out.includes(orphan) && out.includes(gone) && !out.includes(alive), 'and an orphan store: no marker, its last conversation started in a folder that is gone');
+  for (const d of ['C--h12c-twin-a', 'C--h12c-twin-b', 'C--h12c-lonely', 'C--h12c-orphan', 'C--h12c-alive']) rmSync(join(root, d), { recursive: true, force: true });
 }
 
 console.log(`memory-doctor: ${checks} checks passed`);

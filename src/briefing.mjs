@@ -24,6 +24,7 @@ import { openAfter } from './compaction.mjs';
 import { lessonsOn, lessonsOff, readCounters, deadEnds, retiredLines, updateCounters } from './lessons.mjs';
 import { recurringLines } from './mistakes.mjs';
 import { pack } from './budget.mjs';
+import { adoptAtStart } from './project-id.mjs';
 
 // A session is substantial (handoff-log.mjs's SUBSTANTIAL), and so may be "the last session", when it changed a file or had that many exchanges (G17).
 
@@ -144,6 +145,7 @@ const ordered = (lines) => lines.map((l, i) => [tier(l), i, l]).sort((a, b) => a
 // read"), is not counted, or a deep store cut the words that name the problem. The stopped-hooks line is the plugin's own words and one
 // path, and ends in the command that says why: clipped, it lost the command. 1,000 stays every line's cap.
 const clipAt = (l) => {
+  if (/^(?:Memory copied from |Memory was not copied from |This folder's memory store is empty)/.test(l)) return 600;
   if (/^Memory hooks look stopped: /.test(l)) return 1000;
   const d = /^Memory store needs attention \((.+?)\): /.exec(l)?.[1];
   return Math.min(1000, WARNING + (d ? (l.split(d).length - 1) * d.length : 0));
@@ -278,6 +280,9 @@ async function print(input, { dry = false, run, info, now: at, journal: byDay, o
   const clock = () => at ?? Date.now();
   const dir = storeOf(input);
   const file = join(dir, 'handoff.md');
+  // 1.9.0 H12c: a real startup in a new empty store of a known repository copies the old store in first, so the reads below see it.
+  // Rank 1 (safety). Not a preview, not a rebuild, not /clear, not a compaction. adoptAtStart never throws; a failure is a line.
+  const adopted = input.source === 'startup' && !dry && at === undefined ? adoptAtStart(input.cwd, dir) : [];
   // One that cannot be read (a folder, a file another program holds) is none:
   // thrown, it took every other line of the briefing with it.
   let doc = ''; try { doc = readFileSync(file, 'utf8'); } catch {}
@@ -355,7 +360,7 @@ async function print(input, { dry = false, run, info, now: at, journal: byDay, o
     const ex = [...theirs].reverse();   // newest first: `pack` cuts the oldest, the last line, first
     const pointer = last?.s ? `memory skill, search --conversation ${last.s}` : 'memory skill, search the journal';
     const blocks = [
-      await block('safety', STARTUP.safety, () => [...(clear ? [] : others), ...(past ? [] : health(dir)), ...(!past && doc ? stalled(live[0]) : [])]),
+      await block('safety', STARTUP.safety, () => [...adopted, ...(clear ? [] : others), ...(past ? [] : health(dir)), ...(!past && doc ? stalled(live[0]) : [])]),
       // The Open block (H1d): where the last session stopped, from openWork. Not in a rebuild (`now` set): it reads the present. One that throws is named.
       await block('open', STARTUP.open, async () => (past ? [] : (await (open ?? (await import('./open-work.mjs')).openWork)({ store: dir, cwd, skip: [...skip] })).lines)),
       await block('inflight', STARTUP.inflight, () => []),
