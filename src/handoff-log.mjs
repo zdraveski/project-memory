@@ -90,6 +90,9 @@ function latest(path, since = null, all) {
     // back: read in part, a long one listed each turn twice (fuzz, review,
     // 2026-10-30). Not at its own minute too: two identical exchanges are no move.
     const moved = since && !there && got.some(same);
+    // R7: a read is enough only once it reaches the newest entry's time. shortcut: after the clock moves west, every
+    // Stop reads on (0.5, 2, 8, 32 MB) until the clock passes that entry again: an hour a year for daylight saving,
+    // longer after travel west; in a transcript past 32 MB each of those Stops reads 32 MB.
     const back = !moved && (!since || (got[0]?.at < since.at && got.at(-1).at >= since.at) || there);
     if ((got.length && back && !all) || whole || bytes >= 32e6) {
       // 32 MB read and no prompt in them: the turn's prompt is further back (a long browser task's screenshots), and its
