@@ -11,7 +11,7 @@ import { tool, tempHome, capture } from './harness.mjs';
 const { home, env } = tempHome('snapshot-real-');
 const root = join(home, '.claude', 'projects');
 const { switchOff } = await import('../src/privacy.mjs');
-const { snapshot, owed } = await import('../src/snapshot.mjs');
+const { snapshot, owed, verdict } = await import('../src/snapshot.mjs');
 const { main } = await import(pathToFileURL(tool('src/memory.mjs')).href);
 
 const note = (p, f, body) => { const d = join(root, p, 'memory'); mkdirSync(d, { recursive: true }); writeFileSync(join(d, f), body); return d; };
@@ -109,4 +109,17 @@ test('8.3 junction: a store reached by a junction spelt with an 8.3 name is in t
   const files = spawnSync('git', ['-C', root, 'ls-files'], { env, encoding: 'utf8' }).stdout.split('\n');
   assert.ok(files.includes('C--own83/memory/n.md'), 'the store itself is snapshotted');
   assert.ok(!files.some((f) => f.startsWith('C--via83/')), 'the junction is not a second copy: ' + files.filter((f) => /83/.test(f)).join(', '));
+});
+test('8.3 junction first: a junction spelt with an 8.3 name, sorting before its store, is not read as a missed store', { skip: process.platform !== 'win32' }, async () => {
+  const { symlinkSync } = await import('node:fs');
+  const { execFileSync } = await import('node:child_process');
+  const own = join(root, 'C--z83real', 'memory'); mkdirSync(own, { recursive: true });
+  writeFileSync(join(own, 'MEMORY.md'), '- [n](n.md) — n\n'); writeFileSync(join(own, 'n.md'), 'one\n');
+  let s83 = ''; try { s83 = execFileSync('powershell', ['-NoProfile', '-Command', '(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:PM_LONG).ShortPath'], { encoding: 'utf8', env: { ...process.env, PM_LONG: own } }).trim(); } catch {}
+  if (!s83 || s83.toLowerCase() === own.toLowerCase()) return;   // this machine has no 8.3 names
+  mkdirSync(join(root, 'C--a83link')); symlinkSync(s83, join(root, 'C--a83link', 'memory'), 'junction');
+  snapshot();
+  const h = JSON.parse(readFileSync(join(root, '.snapshot-health'), 'utf8'));
+  assert.ok(!(h.missed ?? []).length, 'no store is missed: ' + JSON.stringify(h.missed));
+  assert.ok(!/leave out/.test(verdict().say), 'doctor says no PROBLEM: ' + verdict().say);
 });

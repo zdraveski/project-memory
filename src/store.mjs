@@ -368,11 +368,15 @@ export const pathKey = (p) => foldCase(p);
 export const transcriptKey = (p) => `${basename(dirname(p))}/${basename(p, '.jsonl')}`;
 // The local date a project was turned off, for what is said to the user.
 export const offSince = (o) => (o.since ? local(o.since).slice(0, 10) : 'an unknown date');
+// A folder's real path, the native one: on Windows a junction spelt with an 8.3 name is the long one, which the JS one keeps short.
+// The JS one where the native one throws (a volume it cannot read), as worktreeMain does: a store there was otherwise dropped.
+// Throws when both do. allStores(), gitignore() and the snapshot's missed-store check all use it: one spelling, or a store read as two.
+export const realPath = (x) => { try { return realpathSync.native(x); } catch { return realpathSync(x); } };
 export function allStores() {
   const root = projectsRoot(), seen = new Set();
   let all = []; try { all = readdirSync(root); } catch {}
   return all.map((p) => join(root, p, 'memory')).filter((d) => {
-    let real; try { real = realpathSync.native(d); } catch { return false; }   // native: on Windows a junction spelt with an 8.3 name is the long one
+    let real; try { real = realPath(d); } catch { return false; }
     if (seen.has(pathKey(real)) || !existsSync(join(d, 'MEMORY.md'))) return false;
     seen.add(pathKey(real));
     return true;
