@@ -1,0 +1,132 @@
+// Self-check for project-id.mjs (1.9.0 step H12a): the project id read from a repository's config, and the stores that share one.
+// Run: node test/project-id.test.mjs
+import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import assert from 'node:assert';
+import { tempDir, tempHome } from './harness.mjs';
+
+const { home } = tempHome('projid-');
+const { projectId, sameProject } = await import('../src/project-id.mjs');
+let checks = 0;
+const ok = (cond, msg) => { assert(cond, msg); checks++; };
+const eq = (got, want, msg) => { assert.deepStrictEqual(got, want, msg); checks++; };
+
+// A profile path with two spaces and Cyrillic letters: every fixture lives under it (acceptance 7, first half).
+const base = join(tempDir('projid-base-'), 'DD  STORE', 'Проект');
+mkdirSync(base, { recursive: true });
+let n = 0;
+const config = (url, eol = '\n') => ['[core]', '\trepositoryformatversion = 0', '[remote "origin"]', `\turl = ${url}`, '\tfetch = +refs/heads/*:refs/remotes/origin/*', '[branch "main"]', '\tremote = origin', ''].join(eol);
+const repo = (url, { eol = '\n', text = null } = {}) => {
+  const d = join(base, `repo${++n}`);
+  mkdirSync(join(d, '.git'), { recursive: true });
+  writeFileSync(join(d, '.git', 'config'), text ?? (url === null ? '[core]\n\tbare = false\n' : config(url, eol)));
+  return d;
+};
+const ID = /^git:[0-9a-f]{12}$/;
+// Hand-worked: the first 12 hex of SHA-256 of the text `github.com/a/b`.
+const GH = 'git:b703f2afd864';
+
+// --- one repository, three spellings, one id (acceptance 1) ---
+eq(projectId(repo('git@github.com:A/B.git')), GH, 'an scp-style remote gives the hand-worked id');
+eq(projectId(repo('https://user:tok@github.com/a/b')), GH, 'an https remote with credentials gives the same id');
+eq(projectId(repo('ssh://git@github.com/A/B/')), GH, 'an ssh:// remote with a trailing slash gives the same id');
+eq(projectId(repo('https://github.com/a/b.git/')), GH, 'a trailing .git and slash are dropped');
+ok(ID.test(projectId(repo('https://example.com/x/y'))) && projectId(repo('https://example.com/x/y')) !== GH, 'another repository gives another id');
+ok(!/tok/.test(projectId(repo('https://user:tok@github.com/a/b'))), 'the credentials are in no part of the id');
+
+// --- no remote, no git ---
+eq(projectId(repo(null)), null, 'a repository with no remote gives null');
+eq(projectId(repo(null, { text: '[remote "upstream"]\n\turl = https://github.com/a/b\n' })), null, 'a remote that is not origin gives null');
+eq(projectId(join(base, 'nowhere')), null, 'a folder in no repository gives null');
+eq(projectId(base), null, 'a folder with no .git up the tree gives null');
+
+// --- config shapes ---
+eq(projectId(repo('git@github.com:A/B.git', { eol: '\r\n' })), GH, 'a CRLF config');
+eq(projectId(repo(null, { text: '\ufeff[remote "origin"]\r\n\turl = https://github.com/a/b\r\n' })), GH, 'a BOM and CRLF');
+eq(projectId(repo(null, { text: '[REMOTE "origin"]\nURL=https://github.com/a/b\n' })), GH, 'the section and key in capitals, no spaces');
+eq(projectId(repo(null, { text: '[remote "origin"]\n\turl = "https://github.com/a/b"\n' })), GH, 'a quoted url');
+eq(projectId(repo(null, { text: '[remote "origin"]\n\t# url = https://x.example/no\n\turl = https://github.com/a/b\n' })), GH, 'a commented url is skipped');
+eq(projectId(repo(null, { text: '[url "git@github.com:"]\n\tinsteadOf = gh:\n[remote "origin"]\n\turl = gh:A/B\n' })), projectId(repo('gh:A/B')), 'insteadOf is not followed');
+
+// --- a local path: case-folded, backslashes become slashes ---
+const LOCAL = 'git:784a8e611a1d';
+eq(projectId(repo('C:\\Srv\\Repos\\Proj.git')), LOCAL, 'a local path with backslashes and mixed case');
+eq(projectId(repo('c:/srv/repos/proj/')), LOCAL, 'the same path with slashes and a trailing slash');
+
+// --- worktree and main checkout (acceptance 2) ---
+{
+  const main = repo('git@github.com:A/B.git');
+  const wt = join(base, 'wt-of-main');
+  const gd = join(main, '.git', 'worktrees', 'wt');
+  mkdirSync(gd, { recursive: true }); mkdirSync(wt, { recursive: true });
+  writeFileSync(join(wt, '.git'), `gitdir: ${gd}\n`);
+  writeFileSync(join(gd, 'commondir'), '../..\n');
+  writeFileSync(join(gd, 'gitdir'), `${join(wt, '.git')}\n`);
+  eq(projectId(wt), GH, 'a worktree, whose .git is a file, gives its main checkout\'s id');
+  eq(projectId(wt), projectId(main), 'and they agree');
+  mkdirSync(join(wt, 'sub', 'dir'), { recursive: true });
+  eq(projectId(join(wt, 'sub', 'dir')), GH, 'from a subfolder of the worktree');
+  // A .git file that names nothing real is no repository to read: no id, no throw.
+  const fake = join(base, 'fake-wt');
+  mkdirSync(fake, { recursive: true });
+  writeFileSync(join(fake, '.git'), `gitdir: ${join(base, 'elsewhere')}\n`);
+  eq(projectId(fake), null, 'a .git file that points nowhere gives null');
+}
+
+// --- a bare repository's worktree ---
+{
+  const bare = join(base, 'bare.git');
+  mkdirSync(join(bare, 'worktrees', 'w'), { recursive: true });
+  writeFileSync(join(bare, 'config'), config('https://github.com/a/b'));
+  const wt = join(base, 'wt-of-bare');
+  mkdirSync(wt, { recursive: true });
+  writeFileSync(join(wt, '.git'), `gitdir: ${join(bare, 'worktrees', 'w')}\n`);
+  writeFileSync(join(bare, 'worktrees', 'w', 'commondir'), '../..\n');
+  writeFileSync(join(bare, 'worktrees', 'w', 'gitdir'), `${join(wt, '.git')}\n`);
+  eq(projectId(wt), GH, 'a worktree of a bare repository reads the bare folder\'s config');
+}
+
+// --- a config too large is not read whole ---
+{
+  const big = repo(null, { text: `[remote "origin"]\n\turl = https://github.com/a/b\n${'#'.repeat(300000)}\n` });
+  eq(projectId(big), GH, 'a remote at the head of a large config is found');
+  const late = repo(null, { text: `${'#'.repeat(300000)}\n[remote "origin"]\n\turl = https://github.com/a/b\n` });
+  eq(projectId(late), null, 'a remote past the read cap is not looked for');
+}
+
+// --- CLAUDE_CODE_PROJECT_DIR_NAME (store.mjs:252-254) ---
+{
+  const r = repo('https://github.com/a/b');
+  const cfg = join(home, 'cfg'); mkdirSync(cfg, { recursive: true });
+  process.env.CLAUDE_CODE_PROJECT_DIR_NAME = 'named_proj';
+  eq(projectId(r), GH, 'the name alone, with no CLAUDE_CONFIG_DIR, is ignored by storeOf and by the id');
+  process.env.CLAUDE_CONFIG_DIR = cfg;
+  eq(projectId(r), null, 'the name with CLAUDE_CONFIG_DIR gives null');
+  process.env.CLAUDE_CODE_PROJECT_DIR_NAME = 'bad name!';
+  eq(projectId(r), GH, 'a name storeOf ignores does not turn the id off');
+  process.env.CLAUDE_CODE_PROJECT_DIR_NAME = '_shared';
+  eq(projectId(r), GH, 'the reserved _shared is ignored too');
+  delete process.env.CLAUDE_CODE_PROJECT_DIR_NAME; delete process.env.CLAUDE_CONFIG_DIR;
+}
+
+// --- sameProject: the stores of a temp projects root ---
+{
+  const cfg = join(tempDir('projid-cfg-'), 'DD  STORE', 'Проект');
+  process.env.CLAUDE_CONFIG_DIR = cfg;
+  const store = (slug, marker) => {
+    const d = join(cfg, 'projects', slug, 'memory');
+    mkdirSync(d, { recursive: true });
+    if (marker !== undefined) writeFileSync(join(d, '.project-id'), marker);
+    return d;
+  };
+  const a = store('C--a', `${GH}\nC:\\work\\a\n`), b = store('C--b', `${GH}\r\nC:\\work\\b\r\n`);
+  store('C--other', 'git:000000000000\nC:\\work\\o\n'); store('C--bare');
+  store('_shared', `${GH}\nshould never match\n`);
+  eq(sameProject(GH).sort(), [a, b].sort(), 'the stores that hold the id, LF or CRLF; the shared store, other ids and marker-less stores do not');
+  eq(sameProject('git:111111111111'), [], 'an id nobody holds');
+  eq(sameProject(null), [], 'no id, no stores');
+  eq(sameProject(GH, { io: { list: () => [] } }), [], 'an io that lists nothing');
+  delete process.env.CLAUDE_CONFIG_DIR;
+}
+
+console.log(`project-id: ${checks} checks passed`);

@@ -36,6 +36,7 @@ export const sourceSuites = {
   'src/compaction.mjs': ['test/compaction.test.mjs', 'test/compaction-timed.test.mjs', 'test/compact-gate.test.mjs', 'test/recall-compact.test.mjs', 'test/memory-switch.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-tier.test.mjs'],
   'src/handoff-log.mjs': ['test/handoff-log.test.mjs', 'test/briefing.test.mjs'],
   'src/memory-tier.mjs': 'test/memory-tier.test.mjs',
+  'src/project-id.mjs': ['test/project-id.test.mjs', 'test/memory-tier.test.mjs'],
   'src/memory.mjs': [...MEMORY, 'test/sessions.test.mjs', 'test/measure.test.mjs'],
   'hooks/hooks.json': MEMORY,
   'src/journal.mjs': 'test/journal.test.mjs',
