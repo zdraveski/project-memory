@@ -136,7 +136,13 @@ function read(toks, seg, tool, out, depth) {
   for (;;) {
     while (i < toks.length && (!toks[i] || /^[A-Za-z_]\w*=/.test(toks[i]) || KEYWORD.has(toks[i]))) i++; // VAR=x, empty words, `if`, `!`
     if (i >= toks.length) return;
-    if (/^\$[\w:.]+(?:=|$)/.test(toks[i]) && (toks[i].includes('=') || toks[i + 1] === '=')) return; // PowerShell `$env:X = 1` or `$env:X=1` sets a variable and runs nothing
+    // PowerShell `$env:X = 1` or `$env:X=1` sets a variable and runs nothing; `$r = git push 2>&1` runs what follows = when it starts with
+    // a program (a letter), and keeps what it wrote (N1). A number, a string, a $variable or @(...) is a value.
+    if (/^\$[\w:.]+(?:=|$)/.test(toks[i]) && (toks[i].includes('=') || toks[i + 1] === '=')) {
+      const v = seg.slice(seg.indexOf('=', seg.indexOf('$')) + 1).trimStart();
+      if (/^[A-Za-z]/.test(v) && depth < 8) for (const c of commandsIn(v, tool, depth + 1)) out.push(c);
+      return;
+    }
     const word = toks[i], prog = progOf(word), j = after(prog, toks, i);
     if (j === -1) break;
     i = j;

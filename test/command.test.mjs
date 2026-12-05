@@ -196,6 +196,13 @@ for (const sh of ['pwsh', 'powershell']) {
 for (const c of ['powershell -config "git push -f"', 'powershell -ex "git push -f"', 'powershell -exec "git push -f"', 'pwsh -ep "git push -f"', 'powershell -e ZwBpAHQA']) ok(!familyOf(c).length && !hits(forced, c).on, `S2: ${c} takes the line as a value, no command (got ${show(commandsIn(c))})`);
 ok(show(commandsIn('powershell -NonI "git push -f"')).endsWith('| git push -f') && show(commandsIn('powershell -NoP "git push -f"')).endsWith('| git push -f'), 'S2: -NonI and -NoP take no value, so the next word is the command');
 
+// N1: `$r = git push --force 2>&1` runs the push and keeps what it wrote; `$x = 5` and `$p = "git push"` run nothing.
+for (const tool of ['', 'PowerShell']) {
+  ok(hits(forced, '$r = git push --force 2>&1', tool).hit && familyOf('$r = git push --force 2>&1', tool).join() === 'push,destroy', `N1: ${tool || 'Bash'}: $r = git push --force is a forced push`);
+  ok(show(commandsIn('$r=git push -f', tool)) === 'git push -f', `N1: ${tool || 'Bash'}: $r=git push -f reads as the push`);
+  for (const c of ['$x = 5', '$x = "git push -f"', "$x = 'git push -f'", '$env:X = 1', '$x = $true', '$x = $null']) ok(commandsIn(c, tool).length === 0, `N1: ${tool || 'Bash'}: ${c} runs nothing (got ${show(commandsIn(c, tool))})`);
+}
+
 // F22: PowerShell's aliases of Remove-Item with -Recurse are destroy.
 for (const c of ['rm -Recurse -Force build', 'Remove-Item -Recurse -Force build', 'del -Recurse -Force build', 'ri -Recurse build', 'rd -Recurse -Force build', 'rmdir -Recurse build', 'erase -Recurse build']) {
   ok(familyOf(c, 'PowerShell').includes('destroy'), `F22: ${c} is destroy`);
