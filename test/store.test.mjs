@@ -1127,8 +1127,11 @@ ok(tag('abcdefghij') === 'abcdefgh' && tag('abcdefgh') === 'abcdefgh' && tag('ab
     ok(open(nfc) === nfd, 'opener: an NFC link opens the NFD-listed file');
     ok(open(nfd) === nfd && open(other) === other && open('gone.md') === 'gone.md', 'opener: the listed names, and a name nothing lists, are as before');
   } finally { fs.statSync = realStat; syncBuiltinESMExports(); }
+  // Real disk, no stand-in: asked first whether it folds the two forms (macOS APFS / HFS+ does, so stat of the NFC name finds the NFD file).
   const e = join(home, 'nfd-linux'); mkdirSync(e, { recursive: true }); writeFileSync(join(e, nfd), 'x');
-  ok(opener(e, [nfd])(nfc) === nfc, 'opener: where the disk keeps NFC and NFD apart (stat finds no NFC file), they are two files');
+  const folds = existsSync(join(e, nfc));
+  if (folds) ok(opener(e, [nfd])(nfc) === nfd, 'opener: where the disk folds NFC and NFD (stat finds the NFD file for the NFC name), they are one file');
+  else ok(opener(e, [nfd])(nfc) === nfc, 'opener: where the disk keeps NFC and NFD apart (stat finds no NFC file), they are two files');
 }
 
 console.log(`store: ${checks} checks passed`);
