@@ -138,7 +138,7 @@ export function lessonOf(text) {
       let w;
       if (v === '') { // a block list: the `- word` lines below the key
         w = [];
-        for (const l of lines.slice(g.at + 1)) { if (!/\S/.test(l)) continue; const m = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(l); if (!m) break; w.push((m[1] ?? '').trim()); }
+        for (const l of lines.slice(g.at + 1)) { if (!/\S/.test(l)) continue; const m = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(l); if (!m) break; w.push(noComment(m[1] ?? '').trim()); }
         if (!w.length) return [];
       } else {
         if (v.startsWith('[') && !v.endsWith(']')) return { bad: `\`${key}\` list is not closed with ]` };
