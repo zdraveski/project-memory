@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.8.8 (2026-12-05)
+
 ## 1.8.7 (2026-12-05)
 
 A bug-fix release for the release tool and the docs: `release.mjs` checks the changelog it merges, gets past lost CI jobs and a fixed master on its own, and the docs now say what the code does.
