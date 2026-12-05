@@ -1068,6 +1068,14 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   // Neighbours: the user's own words after a whole block, in the same record, still count: a mark marks, a private part freezes.
   ok(turns(text(u('fix the login bug'), a('fixed it'), u('<task-notification>\n<result>done</result>\n</task-notification>\n<private-session> stop saving'), a('ok'))).hush === true, 'a <private-session> typed after a whole notification still marks the conversation');
   ok(turns(text(u('fix the login bug'), a('fixed it'), u('<task-notification><result>a</result></task-notification> <private-session> <task-notification><result>b</result></task-notification>'), a('ok'))).hush === true, 'a <private-session> typed between two whole notifications still marks the conversation');
+  // R2 review: the user's own words, a block quoted in them and a stray close tag after: the block ran on to the stray close, and a
+  // <private> typed between was cut out with it. Only a record that is one block whole runs on to its last close.
+  const said = 'a block opens with <task-notification> and ends at </task-notification>; my pin <private>4411</private>, see the stray </task-notification> in the log';
+  const sq = turns(text(u('fix the build'), a([txt('working'), use('r2q', 'Bash', { command: 'echo hi' })], 'tool_use'), queued(said), a('used pin 4411')));
+  ok(sq.open?.frozen === true && !JSON.stringify(sq.map((x) => x.did)).includes('4411'), `a queued <private> between a quoted block and a stray close still freezes (got ${JSON.stringify(sq.map((x) => [x.ask, x.did]))})`);
+  const su = turns(text(u('fix the build'), a('working'), u(`why? ${said}`), a('used pin 4411')));
+  ok(!su.some((x) => x.did.includes('4411') && !/private/.test(x.ask)), `a typed <private> between a quoted block and a stray close stays private (got ${JSON.stringify(su.map((x) => [x.ask, x.did]))})`);
+  ok(turns(text(u('fix the build'), a('working'), queued('it opens <task-notification> and ends </task-notification> then <private-session> then </task-notification>'), a('ok'))).hush === true, 'a <private-session> typed there still marks the conversation');
 }
 
 rmSync(home, { recursive: true, force: true });

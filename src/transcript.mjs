@@ -229,21 +229,24 @@ const lead = (known) => new RegExp(`\\s*<(?!private|pasted)(?=${known ? '(?:task
 const LEAD = lead(false), KNOWN = lead(true);
 // Where a block opened just before `at` ends: at its own close tag, not the first one. A helper's report can quote the close
 // tag (one reviewing this plugin's tags), and cut there the rest of the report was read as typed: a <private-session> it named
-// marked the conversation, and the rest opened a turn of its own (1.8.8 R2). Opens and closes of its name are counted; a close
-// with no open of its own before the next open is the block's too (a quoted close tag, alone). -1: no close at all.
-const blockEnd = (s, name, at) => {
+// marked the conversation, and the rest opened a turn of its own (1.8.8 R2). Opens and closes of its name are counted. A close
+// with no open of its own after that (a quoted close tag, alone) is the block's too only in a record that is the one block whole:
+// it opens the text (`open`, the opener's index) and its last close ends it. In words of the user's, a block they quoted ran on to
+// a stray close later, and a <private> typed between was cut out with it (R2 review). -1: no close at all.
+const blockEnd = (s, name, at, open) => {
   const re = new RegExp(`<(/?)${name}(?=[\\s>])[^>]{0,200}>`, 'gi');
   re.lastIndex = at;
-  let depth = 1, end = -1, last = -1;
+  let depth = 1, first = -1, last = -1, more = false;
   for (let t; (t = re.exec(s));) {
-    if (t[1]) { last = re.lastIndex; if (end !== -1 || --depth === 0) end = last; } else if (end !== -1) break; else depth++;
+    if (t[1]) { last = re.lastIndex; if (first === -1 && --depth === 0) first = last; } else if (first !== -1) { more = true; break; } else depth++;
   }
-  return end !== -1 ? end : last;
+  if (first === -1) return last;   // never balanced (it quotes an open tag): to its last close
+  return !more && last > first && !s.slice(0, open).trim() && !s.slice(last).trim() ? last : first;
 };
 // The blocks at the front taken off, each to its own close tag. At most 50, as unquote: each can read on to the end.
 const strip = (s, re) => {
   let i = 0;
-  for (let k = 0; k < 50; k++) { re.lastIndex = i; const m = re.exec(s), end = m ? blockEnd(s, m[1], re.lastIndex) : -1; if (end === -1) break; i = end; }
+  for (let k = 0; k < 50; k++) { re.lastIndex = i; const m = re.exec(s), end = m ? blockEnd(s, m[1], re.lastIndex, m.index) : -1; if (end === -1) break; i = end; }
   return s.slice(i);
 };
 export const own = (s) => { const u = unwrap(s); return strip(u, LEAD).trim() || strip(u, KNOWN).trim(); };
@@ -366,7 +369,7 @@ export const unquote = (s) => {
     QUOTES.lastIndex = i;
     const m = QUOTES.exec(s);
     // To the block's own close tag (blockEnd), not the first: a report that quotes it is still the report (1.8.8 R2).
-    const end = m ? blockEnd(s, m[1], m.index + m[0].length) : -1;
+    const end = m ? blockEnd(s, m[1], m.index + m[0].length, m.index) : -1;
     if (end === -1) break;
     out += s.slice(i, m.index);
     i = end;
