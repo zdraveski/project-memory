@@ -265,4 +265,63 @@ const mk = (name) => { const d = join(home, name); mkdirSync(join(d, 'journal'),
   eq(rulingsOf(T(...exchange('Which one, A or B?', 'B'))).length, 1, '"Which" is a choice, not open');
 }
 
+// 8. Round 2: KIRE's real option shapes (emoji, variation selector, bold, number), wh-questions with a decisive reply, permission = act now.
+{
+  const move = '**Your move:**\n1. 🚀 **Start 1.7.3**: build both fixes\n2. ⏸️ **Park it** for later';
+  eq(rulingsOf(T(...exchange(move, '1'))), [], '"1" to "1. 🚀 **Start 1.7.3**": no card');
+  eq(rulingsOf(T(...exchange(move, '2'))), [], '"2" to "2. ⏸️ **Park it**" (with U+FE0F): no card');
+  eq(rulingsOf(T(...exchange('Done.\n\n**Your move:**\n1. 🧪 **Run the check**\n2. ⏸️ **Park it**', '1'))), [], '"1. 🧪 **Run the check**": no card');
+  const go = 'Ready.\n\n**Your move:**\n1. 🔎 **Launch the 4 researchers** now\n2. 👨‍💻 **Kick off** the build\n3. ▶️ Start the timed run';
+  for (const a of ['1', '2', '3']) eq(rulingsOf(T(...exchange(go, a))), [], `"${a}" to a launch / kick off (ZWJ emoji) / start option: no card`);
+  eq(rulingsOf(T(...exchange('**Which look?**\n1. 🎨 **Keep the navy theme**\n2. 🌙 **Switch to the night theme**', '2'))).map((c) => c.answer), ['2'], 'an emoji-led design choice: still a card');
+  eq(rulingsOf(T(user('go'), ...pickLines('g3', 'Next?', '🚀 Start 1.7.3'), asst('x'))), [], 'an AskUserQuestion pick "🚀 Start 1.7.3": no card');
+  eq(rulingsOf(T(user('go'), ...pickLines('g4', 'Next?', 'Launch the 4 researchers'), asst('x'))), [], 'a pick "Launch the 4 researchers": no card');
+  for (const [q, a] of [['What should the cap be?', 'use 40'], ['What name should the module get?', 'use rulings.mjs'], ['What should it run on?', 'only Windows'], ['How many retries?', '3']]) {
+    eq(rulingsOf(T(...exchange(q, a))).map((c) => c.answer), [a], `"${a}" to "${q}": a card`);
+  }
+  eq(rulingsOf(T(...exchange('What happened?', 'no disapointments till now'))), [], 'a plain no to an open wh-question still gives none');
+  eq(rulingsOf(T(...exchange('Should I touch the other files too?', 'yes'))).map((c) => c.answer), ['yes'], 'a yes to a scope question: a card');
+  eq(rulingsOf(T(...exchange("Found. Can I run push-gate.js mark on this round's two fix commits after my own Ship review?", 'Yes, you mark them'))), [], 'a yes to "Can I run ... mark": no card');
+  eq(rulingsOf(T(...exchange('Shall I mark them?', 'Yes, you mark them'))), [], '"Shall I mark them?" still gives none');
+  eq(rulingsOf(T(...exchange('Shall I use tabs?', 'yes'))).length, 1, 'a yes to "Shall I use tabs?" (no go verb): a card');
+  // The option list is the last one: an earlier numbered list (findings, a status) must not decide what "1" names.
+  const twoLists = 'Found:\n1. **Keep the cap** at 4,000\n2. The parser\n\n**Your move:**\n1. 🔧 **Fix both** now\n2. ⏸️ **Park it**';
+  eq(rulingsOf(T(...exchange(twoLists, '1'))), [], '"1" names the last list\'s option (Fix both), not the findings list\'s');
+  for (const opt of ['🔁 **Re-run the failed job** (recommended)', '💾 **Save both lines:** I back up the template first.', '🐞 **Log it for 1.7.3**',
+    '⏳ **Let it run:** I report when it finishes.', '🧪 Have me add the three missing tests', '🚀 Say "deploy": I run the review, then deploy.',
+    '✅ **Done for now.**', '📋 **Plan the audit**: areas, agents, a ceiling', '✅ **Approve the spec** as written', '🔎 **Check the 6 findings** (recommended)',
+    '🧹 **Trim the index**: move older lines', '📝 **Review it now:** run the review']) {
+    eq(rulingsOf(T(...exchange(`Next?\n\n1. ${opt}\n2. ⏸️ Or nothing for now`, '1'))), [], `"1" to "${opt}": a go-ahead`);
+  }
+  eq(rulingsOf(T(...exchange('Next?\n\n1. 🧱 **Build A**\n2. ⏸️ Or nothing: 1.8.0 is complete', '2'))), [], '"Or nothing": no card');
+  eq(rulingsOf(T(...exchange('Done.\n\n1. 🚀 Say yes to deploy: I run `bash deploy.sh`\n2. 🔍 Try it locally first', '1'))), [], '"Say yes to deploy": no card');
+  eq(rulingsOf(T(...exchange('Do you OK the push-gate mark for the wave-3 steps H1b, H6d and H2b?', 'Yes, all three'))), [], 'a yes to "Do you OK the push-gate mark": no card');
+  // An AskUserQuestion pick gets the same go-ahead rules as a typed reply, but not the open wh-question one (its options are the choice).
+  for (const [id, q, a] of [['p1', "Can I run push-gate.js mark on this round's two fix commits after my own Ship review?", 'Yes, you mark them'],
+    ['p2', 'Should I commit the N1 fixes myself in wt-n1?', 'Yes, commit it'], ['p3', 'Should I make the two commits myself and open the PR?', 'Yes, commit + PR']]) {
+    eq(rulingsOf(T(user('go'), ...pickLines(id, q, a), asst('x'))), [], `a pick "${a}" to "${q.slice(0, 30)}…": no card`);
+  }
+  eq(rulingsOf(T(user('go'), ...pickLines('p6', 'Where should the finished fix end up?', 'Merged and deployed live'), asst('x'))), [], 'a pick "Merged and deployed live": no card');
+  eq(rulingsOf(T(user('go'), ...pickLines('p4', 'What should "e2e" mean for the customizer prototype?', 'Full check + fix (Recommended)'), asst('x'))).length, 1, 'a pick to a wh-question: still a card');
+  eq(rulingsOf(T(user('go'), ...pickLines('p5', '[private]', 'Keep dropping (Recommended)'), asst('x'))), [], 'a pick whose question is all private: no card');
+  for (const opt of ['⬆️ Update both', '↩️ **Put one back**: name it and I move it back', '🏷️ **Tag the 3:** I read the page notes first', '🗜️ **Compact now**: type it',
+    '🔑 Change the old password with its service', '🔐 **Leaks first:** 27, 28, 20, then the rest', '🎨 **Customizer next:** grill idea 1', '👍 **Pages look right:** I go on to Task 12',
+    '📋 **Decide on #19 now**: widen the filters or keep them', '📸 **Snapshot now**: I call the snapshot code', '📖 First review the README, then decide.',
+    '🎨 **Keep improving:** tell me what to push next', '📋 **Set order:** choose where item 10 goes']) {
+    eq(rulingsOf(T(...exchange(`Your move:\n\n1. ${opt}\n2. ✅ Keep it as is`, '1'))), [], `"1" to "${opt}": a one-off, no card`);
+  }
+  for (const opt of ['✅ **Keep everything** as it is', '✅ **Keep Sonnet:** follow your table for the build', '🔧 Make builders run the suites their change affects', '✍️ **Add the table** to your global `CLAUDE.md`.', '🧹 **Leave all 8 as they are** (my pick)', '➕ **Add the 150k rule:** one line in the builder brief']) {
+    eq(rulingsOf(T(...exchange(`Which?\n\n1. ${opt}\n2. 🔁 **Re-run** the check`, '1'))).length, 1, `"1" to "${opt}": a card`);
+  }
+}
+// 9. A capture whose write lost to 3 conflicts does not move the since mark: the next Stop reads the same turns again.
+{
+  const d = mk('store-conflict'), path = join(d, 's1.jsonl');
+  const all = T(...exchange('Which one, A or B?', 'A'), ...exchange('Keep the cache?', 'yes'));
+  eq(captureRulings(d, path, all.slice(0, 2), { quiet: false }), 1, 'a first Stop writes its card and sets the mark');
+  eq(captureRulings(d, path, all, { quiet: false, write: () => null }), 0, 'a write lost to conflicts adds none');
+  eq(captureRulings(d, path, all, { quiet: false }), 1, 'and the next Stop still finds the card it lost');
+  eq(readRulings(d).map((c) => c.answer), ['A', 'yes'], 'both cards, in order');
+}
+
 console.log(`rulings.test.mjs: ${checks} checks passed`);

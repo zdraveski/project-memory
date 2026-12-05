@@ -3,15 +3,19 @@
 import assert from 'node:assert';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { tempHome, fastest } from './harness.mjs';
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { tempHome, fastest, ROOT } from './harness.mjs';
 
-const { home } = tempHome('rulings-timed-');
-// The modules a Stop has loaded by then (the handoff and journal use them); rulings.mjs and correction.mjs are what the capture adds.
+const { home, env } = tempHome('rulings-timed-');
+// The cold import, the fastest of 3 fresh processes: one sample swung 25-37 ms on a busy machine. Each process first loads the modules a
+// Stop has loaded by then (the handoff and journal use them); rulings.mjs and correction.mjs are what the capture adds.
+const src = (f) => pathToFileURL(join(ROOT, 'src', f)).href;
+const probe = `${['transcript.mjs', 'store.mjs', 'privacy.mjs', 'secrets.mjs'].map((f) => `await import(${JSON.stringify(src(f))});`).join(' ')}
+const t0 = performance.now(); await import(${JSON.stringify(src('rulings.mjs'))}); console.log(performance.now() - t0);`;
+const cold = Math.min(...[0, 1, 2].map(() => Number(execFileSync(process.execPath, ['--input-type=module', '-e', probe], { env, encoding: 'utf8' }).trim())));
 const { turns } = await import('../src/transcript.mjs');
-await import('../src/store.mjs'); await import('../src/privacy.mjs'); await import('../src/secrets.mjs');
-const t0 = performance.now();
 const { captureRulings, writeRulings, readRulings } = await import('../src/rulings.mjs');
-const cold = performance.now() - t0;
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
 

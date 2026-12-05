@@ -59,27 +59,53 @@ const tailOf = (m, answer = '') => {
   const cut = s.slice(-QUESTION_MAX), at = cut.search(/\s/), tail = (at > 0 && at < 80 ? cut.slice(at) : cut).trim();
   const label = chosen(answer);
   if (!label) return tail;
-  const line = s.split('\n').find((l) => new RegExp(`^\\s*(?:[-*]\\s+)?(?:\\*\\*)?\\(?(?:option\\s+)?${label}[.):]`, 'i').test(l));
+  const line = s.split('\n').findLast((l) => new RegExp(`^\\s*(?:[-*]\\s+)?(?:\\*\\*)?\\(?(?:option\\s+)?${label}[.):]`, 'i').test(l));
   return line && !tail.includes(line.trim()) ? `${line.trim().slice(0, 200)}\n…\n${tail}` : tail;
 };
 // KIRE 2026-12-05, "drop go-aheads": no card when the option picked, or the yes, only says to act now. An option that opens with one of
 // these verbs ("1. Run X", "2. Park"), or a bare yes to a permission question ("Shall I mark them?"), is a go-ahead, not a decision.
-const GO_VERB = /^[*_`"'(]*(?:(?:run|ship|mark|merge|push|park|continue|go(?!\s+with)|proceed|start|retry|stop|wait|resume|deploy|install|commit|release|publish|apply|build|fix|write|send|open|close|restart|rerun|стартувај|пушти|продолжи|чекај|запри|паркирај|продолжуваме|startuj|pushti|prodolzi|cekaj|zapri|parkiraj)|(?:yes|ok|okay|да|ајде),?\s+(?:run|ship|mark|merge|push|park|go|proceed|start))(?![\p{L}\p{N}])/iu;
-const PERMISSION = /(?:may\s+i|shall\s+i|should\s+i|can\s+i|want\s+me\s+to|(?:ok|okay)\s+to|смеам\s+ли|сакаш\s+ли)[^?]{0,120}[?？]\s*[*_`"'”’)\]]*$/iu;
+// The verbs that only say to act now. KIRE's options open with an emoji (often with U+FE0F or a ZWJ sequence) and bold: "1. 🚀 **Start 1.7.3**",
+// so the prefix skips pictographs, variation selectors, joiners, spaces and markdown markers before the verb.
+// The one-off tasks too (round 2, from the real transcripts): re-run, save, log, let it run, have me, plan, approve, check, review, trim, say
+// "deploy", done for now, or nothing.
+const VERBS = 'run|ship|mark|merge|push|park|continue|go(?!\\s+with)|proceed|start|retry|stop|wait|resume|deploy|install|uninstall|commit|release|publish|apply|build|fix|write|send|open|close|restart|re-?run|re-?try|launch|kick\\s+off|fire\\s+off'
+  + '|save|log|let|have\\s+me|plan|approve|confirm|check|review|re-?review|look|test|try|trim|tidy|prune|list|restore|revert|undo|squash|copy|paste|draft|sketch|audit|explore|critique|compare|tell|hold|done|nothing|say\\s+(?=["“\'`])|say\\s+yes'
+  + '|update|upgrade|put|tag|compact|snapshot|change|delete|shorten|grab|type|reply|ask|decide|order|retro|later|meanwhile|optional|i|i[\'’]ll|i\\s+will|first|set\\s+(?:the\\s+)?order|keep\\s+(?!(?:every|any|some|no)thing)\\p{L}+ing'
+  + '|merged|deployed|shipped|pushed|released|published|committed'
+  + '|стартувај|пушти|продолжи|чекај|запри|паркирај|продолжуваме|startuj|pushti|prodolzi|cekaj|zapri|parkiraj';
+const SKIP = '[\\s*_`"\'(\\p{Extended_Pictographic}\\u{FE0E}\\u{FE0F}\\u{200D}\\u{20E3}\\p{Emoji_Modifier}]*';
+const GO_VERB = new RegExp(`^${SKIP}(?:or\\s+)?(?:(?:${VERBS})|(?:yes|ok|okay|да|ајде),?\\s+(?:run|ship|mark|merge|push|park|go|proceed|start|launch))(?![\\p{L}\\p{N}])`, 'iu');
+// A permission question about acting now: "may I / shall I / can I / should I / want me to / OK to" followed by a go verb ("Shall I mark
+// them?", "Can I run push-gate.js mark ...?"). "Should I touch the other files too?" names no go verb: its yes is a scope decision.
+const PERMISSION = new RegExp(`(?:(?:may|shall|can|could|should)\\s+i|want\\s+me\\s+to|(?:ok|okay)\\s+to|(?:ok|okay|approve)\\s+the|смеам\\s+ли\\s+да|сакаш\\s+ли\\s+да)\\s+(?:(?:go\\s+ahead\\s+and|now|just|also)\\s+)?(?:${VERBS})(?![\\p{L}\\p{N}])[^?]{0,120}[?？]\\s*[*_\`"'”’)\\]]*$`, 'iu');
 const YES = /^[\s"'(]*(?:yes|yep|yeah|yup|ok|okay|sure|да|секако|da)(?![\p{L}\p{N}])/iu;
 const OPEN_WH = /(?:^|[.!?\n]\s*)(?:what|why|how|when|where|who)(?![\p{L}\p{N}])[^?]*[?？][*_`"'”’)\]\s]*$/iu;
-const goAhead = (message, answer) => {
+// A reply to an open wh-question that still decides: it opens with a choice word or a number ("use 40", "only Windows", "3 at most").
+// A yes or a no does not count here: "no disappointments till now" answers "What happened?" and decides nothing.
+const WH_LEAD = lead([
+  'go\\s+with', 'going\\s+with', 'stick\\s+with', 'keep', 'use', 'drop', 'pick', 'choose', 'take', 'skip', 'leave', 'remove', 'delete', 'only',
+  'all', 'none', 'both', 'neither', 'never', "don['’]?t", 'do\\s+not', 'call\\s+it', 'name\\s+it', 'make\\s+it', 'set\\s+it\\s+to', '\\d[\\d.,]*',
+  'користи', 'задржи', 'остави', 'тргни', 'избери', 'земи', 'само', 'немој', 'сите', 'двете', 'ниту',
+  'koristi', 'zadrzi', 'ostavi', 'trgni', 'izberi', 'samo', 'nemoj', 'site', 'dvete',
+].join('|'));
+// An option whose label says when, not what ("**Leaks first:**", "**Customizer next:**", "**Snapshot now**"), or that only says it looks
+// right ("**Pages look right:** I go on to Task 12"): an order of work or a sign-off, not a ruling. The label ends at ":", "**" or ".".
+const WHEN_HEAD = new RegExp(`^${SKIP}[^:*.\\n]{0,60}?(?:(?:first|next|now|later|for\\s+now|today)|looks?\\s+(?:right|good|fine|ok))\\s*(?:[:.!]|\\*\\*|$)`, 'iu');
+// `pick`: an AskUserQuestion pick, whose options are the choice: the open wh-question rule and the numbered-option lookup do not apply.
+const goAhead = (message, answer, { pick = false } = {}) => {
   if (GO_VERB.test(answer)) return true;
   // A yes followed by a go ("yes, continue the night theme"), a yes to "...now?", an answer to an open wh-question: no decision.
   if (YES.test(answer) && GO_VERB.test(answer.replace(YES, '').replace(/^[,.!\s]+/, ''))) return true;
   if (YES.test(answer) && /\bnow\s*[?？][*_`"'”’)\]\s]*$/i.test(message.trim()) && answer.split(/\s+/).length <= 5) return true;
-  if (OPEN_WH.test(message.trim()) && !/\bor\b|[а-я]+ или /iu.test(message) && message.split('\n').filter((l) => OPTION_LINE.test(l)).length < 2) return true;
+  if (!pick && OPEN_WH.test(message.trim()) && !/\bor\b|[а-я]+ или /iu.test(message) && message.split('\n').filter((l) => OPTION_LINE.test(l)).length < 2
+    && !WH_LEAD.test(strip(answer))) return true;
   if (YES.test(answer) && PERMISSION.test(message.trim()) && answer.split(/\s+/).length <= 5) return true;
-  const label = chosen(answer);
+  const label = pick ? '' : chosen(answer);
   if (!label) return false;
-  const at = new RegExp(`^\\s*(?:[-*]\\s+)?(?:\\*\\*)?\\(?(?:option\\s+)?${label}[.):]\\s*(.*)`, 'i');
-  const text = message.split('\n').map((l) => at.exec(l)?.[1]).find((m) => m !== undefined);
-  return !!text && GO_VERB.test(text);
+  const at = new RegExp(`^\\s*(?:[-*]\\s+)?(?:\\*\\*)?\\(?(?:option\\s+)?${label}[.):]\\s*(.*)`, 'iu');
+  // The last line with that label: the option list closes the message, an earlier numbered list (findings, a status) is not it.
+  const text = message.split('\n').map((l) => at.exec(l)?.[1]).findLast((m) => m !== undefined);
+  return !!text && (GO_VERB.test(text) || WHEN_HEAD.test(text));
 };
 const ANSWER = (a) => { const s = redact(String(a)).trim(); return s && s.length <= ANSWER_MAX ? s : ''; };
 
@@ -96,7 +122,8 @@ export function rulingsOf(list, { session = '', from = 0, skip = () => false } =
       // A pick of AskUserQuestion always qualifies: the question and the label chosen (transcript.mjs, turn.picks).
       for (const { q, a } of Array.isArray(t.picks) ? t.picks : []) {
         const question = typeof q === 'string' ? tailOf(q) : '', answer = a === '[redacted]' ? '' : ANSWER(a);
-        if (question && answer && !GO_VERB.test(answer)) out.push(card(t, question, answer));
+        // A question that is all private mark ("[private]") gives no card: the answer alone says nothing.
+        if (question && answer && !/^\[(?:private|redacted)\]$/.test(question) && !goAhead(q, answer, { pick: true })) out.push(card(t, question, answer));
       }
       // A typed reply to the message just before it.
       const p = list[i - 1];
@@ -142,29 +169,31 @@ const sig = (c) => `${c.key}\u0000${c.answer}\u0000${c.question}`;
 // replaceIfUnchanged: a card whose exchange was forgotten or that is already there is skipped. Words are redacted here too. Returns how many
 // cards were added; 0 when the lock was not got (the next Stop reads the same turns again).
 export function writeRulings(store, change, { locked = false } = {}) {
-  const run = () => {
-    const file = join(store, FILE), forgot = new Set(forgotten(raw(join(store, FORGOTTEN))).map(([k]) => k));
-    for (let i = 0; i < 3; i++) {
-      const before = raw(file), have = [...parseRulings(before), ...parseRulings(raw(join(store, ARCHIVE)))];
-      const seen = new Set(have.map(sig)), ids = new Set(have.map((c) => c.id)), fresh = [];
-      const today = local().slice(0, 10).replace(/-/g, '');
-      for (const c of change?.add ?? []) {
-        const card = { ...c, question: redact(c.question), answer: redact(c.answer), status: c.status || 'active', source: c.source || 'user-said' };
-        if (!card.question || !card.answer || typeof card.key !== 'string' || forgot.has(card.key) || seen.has(sig(card))) continue;
-        let n = parseInt(createHash('sha1').update(sig(card)).digest('hex').slice(0, 4), 16);
-        const id = () => `R-${today}-${(n & 0xffff).toString(16).padStart(4, '0')}`;
-        while (ids.has(id())) n++;
-        card.id = id();
-        ids.add(card.id); seen.add(sig(card)); fresh.push(card);
-      }
-      if (!fresh.length) return 0;
-      const eol = before ? eolOf(before) : '\n', body = fresh.map(render).join('\n\n');
-      const next = (before ? before.replace(/\s*$/, '') + '\n\n' : `${HEAD('hot', 'Rulings')}\n# Rulings\n\n`) + body + '\n';
-      if (replaceIfUnchanged(file, before, eol === '\n' ? next : next.replace(/\r?\n/g, eol)) !== 'conflict') return fresh.length;
-    }
-    return 0;
-  };
+  const run = () => put(store, change);
   return (locked ? run() : withLock(store, run)) ?? 0;
+}
+// writeRulings's work, under a lock the caller holds: the count added, or null when 3 conflicts in a row kept it from writing.
+function put(store, change) {
+  const file = join(store, FILE), forgot = new Set(forgotten(raw(join(store, FORGOTTEN))).map(([k]) => k));
+  for (let i = 0; i < 3; i++) {
+    const before = raw(file), have = [...parseRulings(before), ...parseRulings(raw(join(store, ARCHIVE)))];
+    const seen = new Set(have.map(sig)), ids = new Set(have.map((c) => c.id)), fresh = [];
+    const today = local().slice(0, 10).replace(/-/g, '');
+    for (const c of change?.add ?? []) {
+      const card = { ...c, question: redact(c.question), answer: redact(c.answer), status: c.status || 'active', source: c.source || 'user-said' };
+      if (!card.question || !card.answer || typeof card.key !== 'string' || forgot.has(card.key) || seen.has(sig(card))) continue;
+      let n = parseInt(createHash('sha1').update(sig(card)).digest('hex').slice(0, 4), 16);
+      const id = () => `R-${today}-${(n & 0xffff).toString(16).padStart(4, '0')}`;
+      while (ids.has(id())) n++;
+      card.id = id();
+      ids.add(card.id); seen.add(sig(card)); fresh.push(card);
+    }
+    if (!fresh.length) return 0;
+    const eol = before ? eolOf(before) : '\n', body = fresh.map(render).join('\n\n');
+    const next = (before ? before.replace(/\s*$/, '') + '\n\n' : `${HEAD('hot', 'Rulings')}\n# Rulings\n\n`) + body + '\n';
+    if (replaceIfUnchanged(file, before, eol === '\n' ? next : next.replace(/\r?\n/g, eol)) !== 'conflict') return fresh.length;
+  }
+  return null;
 }
 // Where the last capture of a conversation stopped: `.rulings-since`, one `<tag> <ms of its last turn>` a line, the newest 50 conversations.
 const SINCE = '.rulings-since', SINCE_KEEP = 50, TURNS_MAX = 20;
@@ -181,8 +210,9 @@ const writeSince = (store, session, ms) => {
 };
 // The Stop's part: the cards of the turns just saved, never in a quiet conversation (`quiet` must be false: unknown is quiet), and only
 // from the last two turns, so the first Stop with 1.9.0 captures nothing from the past (`memory ruling scan` does that, on request).
-// Called inside handoff()'s lock; a failure costs the capture and nothing else.
-export function captureRulings(store, transcriptPath, list, { quiet } = {}) {
+// Called inside handoff()'s lock; a failure costs the capture and nothing else. A write lost to conflicts leaves the since mark where it
+// was, so the next Stop reads the same turns again. `write`: the writer, for the self-check.
+export function captureRulings(store, transcriptPath, list, { quiet, write = put } = {}) {
   try {
     if (quiet !== false || !Array.isArray(list)) return 0;
     // A conversation marked private meanwhile (the journal's sink may have found the mark in a part of the transcript the Stop did not
@@ -196,7 +226,8 @@ export function captureRulings(store, transcriptPath, list, { quiet } = {}) {
     const found = since === null ? Math.max(0, list.length - 2) : list.findIndex((t) => t?.ms > since);
     const from = Math.max(0, list.length - TURNS_MAX, found === -1 ? list.length : found);
     const add = rulingsOf(list, { session, from, skip: (t) => off(t) || t.headless });
-    const n = add.length ? writeRulings(store, { add }, { locked: true }) : 0;
+    const n = add.length ? write(store, { add }) : 0;
+    if (n === null) return 0;
     if (Number.isFinite(newest) && (since === null || newest > since)) writeSince(store, session, newest);
     return n;
   } catch { return 0; }
