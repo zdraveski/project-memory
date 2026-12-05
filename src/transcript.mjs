@@ -232,7 +232,10 @@ const LEAD = lead(false), KNOWN = lead(true);
 // marked the conversation, and the rest opened a turn of its own (1.8.8 R2). Opens and closes of its name are counted. A close
 // with no open of its own after that (a quoted close tag, alone) is the block's too only in a record that is the one block whole:
 // it opens the text (`open`, the opener's index) and its last close ends it. In words of the user's, a block they quoted ran on to
-// a stray close later, and a <private> typed between was cut out with it (R2 review). -1: no close at all.
+// a stray close later, and a <private> typed between was cut out with it (R2 review). And only a block that carries a report
+// (REPORTS: a helper's end, an agent's or another session's message): an IDE's block, then a question quoting its close tag, ran
+// on to it, and the question opened no turn (R2 review). -1: no close at all.
+const REPORTS = /^(?:task-notification|agent-message|teammate-message|cross-session-message)$/i;
 const blockEnd = (s, name, at, open) => {
   const re = new RegExp(`<(/?)${name}(?=[\\s>])[^>]{0,200}>`, 'gi');
   re.lastIndex = at;
@@ -241,7 +244,7 @@ const blockEnd = (s, name, at, open) => {
     if (t[1]) { last = re.lastIndex; if (first === -1 && --depth === 0) first = last; } else if (first !== -1) { more = true; break; } else depth++;
   }
   if (first === -1) return last;   // never balanced (it quotes an open tag): to its last close
-  return !more && last > first && !s.slice(0, open).trim() && !s.slice(last).trim() ? last : first;
+  return !more && last > first && REPORTS.test(name) && !s.slice(0, open).trim() && !s.slice(last).trim() ? last : first;
 };
 // The blocks at the front taken off, each to its own close tag. At most 50, as unquote: each can read on to the end.
 const strip = (s, re) => {

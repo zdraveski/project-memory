@@ -1076,6 +1076,10 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   const su = turns(text(u('fix the build'), a('working'), u(`why? ${said}`), a('used pin 4411')));
   ok(!su.some((x) => x.did.includes('4411') && !/private/.test(x.ask)), `a typed <private> between a quoted block and a stray close stays private (got ${JSON.stringify(su.map((x) => [x.ask, x.did]))})`);
   ok(turns(text(u('fix the build'), a('working'), queued('it opens <task-notification> and ends </task-notification> then <private-session> then </task-notification>'), a('ok'))).hush === true, 'a <private-session> typed there still marks the conversation');
+  // R2 review: an IDE block, then the user's question quoting its close tag. The block ran on to the user's quoted close, so no
+  // turn opened and its answer replaced the turn before. Only a report's block (a helper's, another session's) runs on.
+  const ide = turns(text(u('fix the build'), a('build fixed'), u('<ide_opened_file>The user opened log.txt in the IDE.</ide_opened_file> why does the log end with </ide_opened_file>'), a('the IDE wrote it')));
+  ok(ide.length === 2 && ide[0].did === 'build fixed' && ide[1].ask === 'why does the log end with </ide_opened_file>' && ide[1].did === 'the IDE wrote it', `a question quoting the IDE block's close tag opens its own turn (got ${JSON.stringify(ide.map((x) => [x.ask, x.did]))})`);
 }
 
 rmSync(home, { recursive: true, force: true });
