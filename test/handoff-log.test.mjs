@@ -3031,8 +3031,17 @@ require('node:module').syncBuiltinESMExports();
       const crowded = startup(10, 899);
       ok(/^- \*\*asked\*\* 2026-10-01 10:09 \[ssssssss\]: ask-9 here/m.test(crowded) && !crowded.includes('ask-0 here') && crowded.split('\n').filter((l) => l.startsWith('- [Pad')).length === 30
         && /Last session here ended 2026-10-01 10:09 on: ask-9 here/.test(crowded), `with the shared index full, the newest exchange is still printed, and every shared lesson stays (${crowded.length} characters)`);
+      // The exchanges' own lines (the list's head and each exchange) against their reserve, not the whole briefing: the room is what the
+      // rest of the startup says plus the reserve, so the whole grows with any other line by design. The test HOME's own snapshots run in
+      // the background (a Stop's tidy-up), and on a loaded machine one that fails puts a health line in (check.mjs, TZ=UTC: 5373 > 5000).
+      const reserve = (t) => { const ls = t.split('\n'), i = ls.indexOf('Its last exchanges, oldest first:'); if (i === -1) return 0; let j = i + 1; while (j < ls.length && /^(?:- \*\*asked\*\*| {2}\*\*)/.test(ls[j])) j++; return ls.slice(i, j).join('\n').length + 1; };
       const heads = crowded.split('\n').filter((l) => /^- \*\*asked\*\*/.test(l)).length;
-      ok(crowded.length <= 4000 + 1000 && heads >= 2 && heads <= 5, `and the exchanges, as headlines, take no more than their reserve (${heads}, ${crowded.length} characters)`);
+      ok(reserve(crowded) <= 1000 && heads >= 2 && heads <= 5, `and the exchanges, as headlines, take no more than their reserve (${heads}, ${reserve(crowded)} of ${crowded.length} characters)`);
+      // A failed snapshot's health line (as a background tidy-up can leave it) makes the briefing longer, never the exchanges' share.
+      const hf = join(root_, '.snapshot-health'), keep = existsSync(hf) ? readFileSync(hf, 'utf8') : null;
+      writeFileSync(hf, JSON.stringify({ failures: 3, lastOk: '2026-09-30T10:00:00Z', error: `git add timed out after 30 s: ${mk(500)}` }));
+      let sick; try { sick = startup(10, 899); } finally { if (keep === null) rmSync(hf, { force: true }); else writeFileSync(hf, keep); }
+      ok(reserve(sick) <= 1000 && sick.split('\n').filter((l) => /^- \*\*asked\*\*/.test(l)).length === heads, `with a health line too, the exchanges keep to their reserve (${reserve(sick)} of ${sick.length} characters)`);
       // The newest exchange alone past the reserve (ask, answer and files each at their cap): none is printed, not that one.
       writeFileSync(join(dP4, 'handoff.md'), docOf(entry('2026-10-01 10:00', 'ssssssss', `ask-0 ${mk(600)}`, `did-0 ${mk(1000)}\n  **changed:** ${mk(1000)}`)));
       const huge = print_(cw4, 'pppppppp-1', 'startup', at4);
