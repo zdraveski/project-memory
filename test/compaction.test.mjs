@@ -134,6 +134,16 @@ write(user('plan the work'),
   ok(b.wrote === false && seen === null && /turn boundary/.test(b.why), 'a turn boundary writes nothing');
 }
 
+// 9. A frozen turn (a <private> message queued into it) is private whole: a TodoWrite made before the freeze does not reach the list.
+{
+  const queued = (p) => JSON.stringify({ type: 'attachment', timestamp: '2026-09-13T13:00:00Z', attachment: { type: 'queued_command', prompt: p } });
+  write(user('refactor the parser module'), asst('plan', 40_000, 'tool_use', [todos(['SECRETTODO rewrite the parser', 'pending'])]), back('td', 'ok'),
+    queued('<private>SECRETWORD the plan</private>'), asst('ok', 41_000, 'end_turn'),
+    user('now run the suites'), asst('run', 42_000, 'tool_use', [sh('c', 'node test/a.test.mjs')]), back('c', 'ok'), asst('done', 43_000, 'end_turn'));
+  const k = keep();
+  ok(!/SECRETTODO|SECRETWORD/.test(k) && k.includes('ASK: now run the suites') && k.includes('node test/a.test.mjs'), `a frozen turn's earlier TodoWrite stays out (got ${k})`);
+}
+
 // 8. The hook script: the keep list on stdout, exit 0; a keep list that throws prints nothing, exits 0 and is named on stderr.
 const hook = (p) => spawnSync(process.execPath, [GATE], { input: JSON.stringify(p), env, encoding: 'utf8', timeout: 30_000 });
 write(user(ASKED), asst('working', 150_000, 'tool_use', [sh('c', 'node test/a.test.mjs')]), back('c', 'ok'), asst('more', 151_000, 'tool_use'));
