@@ -121,7 +121,7 @@ function after(prog, t, i) {
   else if (prog === 'timeout' && /^(?:-|\d)/.test(t[j] ?? '')) { opts(TIMEOUT_VALUE); j++; } // the duration; only GNU's: an option or a number comes next (Windows' `timeout /t 5` is a pause)
   else if (prog === 'pnpm') { opts(PNPM_VALUE); if (t[j] !== 'exec') return -1; j++; opts([]); }
   else if (prog === 'cmd') { while (/^\/[a-z](?::\w+)?$/i.test(t[j] ?? '') && !/^\/[ck]$/i.test(t[j])) j++; if (!/^\/[ck]$/i.test(t[j] ?? '')) return -1; j++; }
-  else if (prog === 'start') { while (/^\/[a-z]+$/i.test(t[j] ?? '') || t[j] === '') j += /^\/d$/i.test(t[j]) ? 2 : 1; }
+  else if (prog === 'start') { while (/^\/[a-z]+$/i.test(t[j] ?? '') || t[j] === '') j += /^\/d$/i.test(t[j]) ? 2 : 1; if (/^[a-z][\w+.-]*:\/\//i.test(t[j] ?? '')) return -1; } // a URL is a page to open, no command (N2)
   else return -1;
   return j < t.length ? j : -1;
 }

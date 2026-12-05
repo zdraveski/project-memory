@@ -203,6 +203,10 @@ for (const tool of ['', 'PowerShell']) {
   for (const c of ['$x = 5', '$x = "git push -f"', "$x = 'git push -f'", '$env:X = 1', '$x = $true', '$x = $null']) ok(commandsIn(c, tool).length === 0, `N1: ${tool || 'Bash'}: ${c} runs nothing (got ${show(commandsIn(c, tool))})`);
 }
 
+// N2: a URL after start is a page to open, no command: start is the only command.
+for (const c of ['start https://example.com/deploy', 'start "" https://example.com/deploy', 'start /b http://x/deploy.sh']) ok(!familyOf(c).length && commandsIn(c).map((x) => x.prog).join() === 'start', `N2: ${c} runs start alone, no command after it (got ${show(commandsIn(c))})`);
+ok(familyOf('start ./deploy.sh').join() === 'deploy', 'N2: a script after start is still read');
+
 // F22: PowerShell's aliases of Remove-Item with -Recurse are destroy.
 for (const c of ['rm -Recurse -Force build', 'Remove-Item -Recurse -Force build', 'del -Recurse -Force build', 'ri -Recurse build', 'rd -Recurse -Force build', 'rmdir -Recurse build', 'erase -Recurse build']) {
   ok(familyOf(c, 'PowerShell').includes('destroy'), `F22: ${c} is destroy`);
