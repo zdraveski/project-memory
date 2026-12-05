@@ -6,22 +6,36 @@
 //               (toolUseResult.task.id, or "Task #N created" in the text); with no result, the next number.
 //   TaskUpdate  input { taskId, status?, subject? }: status "deleted" drops the task; an unknown id is ignored.
 // A malformed call is skipped. Only subject, status and id leave: the call's other words never do.
-import { PRIVATE } from './privacy.mjs';
+import { PRIVATE, PRIVATE_SESSION } from './privacy.mjs';
+import { prompt, asked, text, queuedText, unquote, unwrap } from './transcript.mjs';
+import { norm } from './store.mjs';
 
-// The text of a real user prompt (a string, or text blocks with no tool_result), else null. A task-notification is the harness's
-// own message, not a prompt. A private turn (privacy.mjs PRIVATE, as journal.mjs tests it) hides its todo and Agent calls.
-const promptText = (r) => {
-  if (r?.type !== 'user') return null;
-  const c = r.message?.content;
-  let t = null;
-  if (typeof c === 'string') t = c;
-  else if (Array.isArray(c) && !c.some((b) => b?.type === 'tool_result')) {
-    const x = c.filter((b) => typeof b?.text === 'string').map((b) => b.text);
-    if (x.length) t = x.join('\n');
-  }
-  return t === null || t.includes('<task-notification>') ? null : t;
+// What hides a record's calls, read as transcript.mjs reads turns. A turn opens where transcript.mjs prompt() finds one (not a
+// record the harness added: isMeta skill bodies and hook output, a compaction summary, an interrupt notice, a local command's
+// output, a tool result, a task-notification) or at a message queued while Claude worked (a queued_command attachment, not
+// isMeta and not another session's). A private turn (PRIVATE in its words, any spelling) hides its todo and Agent calls up to
+// the next turn; a <private-session> (PRIVATE_SESSION, as transcript.mjs marks it) hides every call after it.
+// Returns hidden(r): true when r's calls are skipped.
+const hider = () => {
+  let turn = false, session = false;
+  return (r) => {
+    if (session) return true;
+    let said = null, typed = '';
+    if (r?.type === 'user') {
+      const t = text(r);
+      if (prompt(r, t)) said = t;
+      if (!r.isMeta && !r.isCompactSummary) typed = unquote(unwrap(norm(t)));
+    } else if (r?.type === 'attachment' && r.attachment?.type === 'queued_command' && !r.attachment.isMeta && r.attachment.origin?.kind !== 'peer') {
+      const q = queuedText(r).trim();
+      typed = unquote(norm(q));
+      // As transcript.mjs reads it: words that ask (not a task-notification), or images only.
+      if (q ? asked(r, q) : Array.isArray(r.attachment.prompt) && r.attachment.prompt.some((b) => b?.type === 'image')) said = q;
+    }
+    if (PRIVATE_SESSION.test(typed)) return (session = true);
+    if (said !== null) turn = PRIVATE.test(said) || PRIVATE.test(norm(said));
+    return turn;
+  };
 };
-const isPrivate = (t) => PRIVATE.test(t) || PRIVATE.test(t.normalize('NFKC'));
 
 const STATUS = new Set(['pending', 'in_progress', 'completed']);
 const str = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : null);
@@ -41,10 +55,9 @@ export function todosOf(records) {
   }
   let list = [];
   let made = 0;
-  let hush = false;   // inside a private turn: its calls are skipped
+  const hidden = hider();
   for (const r of all) {
-    const said = promptText(r);
-    if (said !== null) hush = isPrivate(said);
+    const hush = hidden(r);   // inside a private turn: its calls are skipped
     const c = r?.type === 'assistant' && Array.isArray(r.message?.content) ? r.message.content : [];
     for (const b of c) {
       if (b?.type !== 'tool_use' || !b.input || typeof b.input !== 'object') continue;
@@ -101,11 +114,10 @@ export function helpersRunning(records) {
   const open = new Map();   // tool_use id -> { id, description }
   const byAgent = new Map();   // agent id -> tool_use id
   const close = (key) => { if (open.has(key)) open.delete(key); else if (byAgent.has(key)) open.delete(byAgent.get(key)); };
-  let hush = false;   // inside a private turn: its Agent calls are skipped
+  const hidden = hider();
   try {
     for (const r of records ?? []) {
-      const said = promptText(r);
-      if (said !== null) hush = isPrivate(said);
+      const hush = hidden(r);   // inside a private turn: its Agent calls are skipped
       const c = Array.isArray(r?.message?.content) ? r.message.content : [];
       for (const b of c) {
         if (r.type === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string') {

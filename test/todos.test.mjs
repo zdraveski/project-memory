@@ -140,6 +140,24 @@ console.log(`todos.test.mjs (openTasks): ${n} checks passed`);
   ok(helpersRunning([prompt('go <private>'), agent('Secret helper')]), [], 'an Agent call in a private turn is skipped');
   ok(helpersRunning([prompt('<private>'), prompt('plain'), agent('Open helper')]).map((h) => h.description), ['Open helper'], 'a plain turn after it is kept');
   ok(helpersRunning([agent('Before'), prompt('<private>x'), agent('Hidden')]).map((h) => h.description), ['Before'], 'only calls inside the private turn drop');
+
+  // Turn boundaries are transcript.mjs prompt(): a user record the harness added, or one that is no ask, does not end the turn.
+  const queued = (p, extra = {}) => ({ type: 'attachment', attachment: { type: 'queued_command', prompt: p, ...extra } });
+  const leak = (recs) => JSON.stringify(openTasks({ records: recs, handoff: '' }));
+  const secret = [write(['SECRET todo', 'pending']), agent('SECRET helper')];
+  ok(leak([prompt('<private> plan'), { ...prompt('Base directory for this skill: foo'), isMeta: true }, ...secret]).includes('SECRET'), false, 'an isMeta skill body does not end a private turn');
+  ok(leak([prompt('<private> plan'), prompt([{ type: 'text', text: '[Request interrupted by user]' }]), ...secret]).includes('SECRET'), false, 'an interrupt notice does not end a private turn');
+  ok(leak([prompt('<private> plan'), { ...prompt('This session is being continued from a previous conversation...'), isCompactSummary: true }, ...secret]).includes('SECRET'), false, 'a compaction summary does not end a private turn');
+  ok(leak([prompt('<private> plan'), prompt('<local-command-stdout>ok</local-command-stdout>'), ...secret]).includes('SECRET'), false, 'a local command output does not end a private turn');
+  ok(leak([prompt('normal'), queued('<private> q'), ...secret]).includes('SECRET'), false, 'a queued private prompt opens a private turn');
+  ok(todosOf([prompt('<private>'), queued('plain one'), write(['open', 'pending'])]).map((t) => t.subject), ['open'], 'a queued plain prompt ends a private turn');
+  ok(leak([prompt('<private>'), queued('plain', { origin: { kind: 'peer' } }), ...secret]).includes('SECRET'), false, "another session's queued message is no prompt");
+
+  // <private-session>: everything after it is hidden, whatever prompt follows.
+  ok(todosOf([write(['before', 'pending']), prompt('<private-session>'), prompt('plain'), write(['after', 'pending'])]), [{ id: '1', subject: 'before', status: 'pending' }], 'after <private-session> no todo call is read');
+  ok(helpersRunning([prompt('<private-session> x'), prompt('plain'), agent('After')]), [], 'after <private-session> no Agent call is read');
+  ok(helpersRunning([prompt('＜private-session＞'), prompt('plain'), agent('After')]), [], 'a fullwidth <private-session> counts');
+  ok(helpersRunning([prompt('plain'), queued('<private-session>'), prompt('plain'), agent('After')]), [], 'a queued <private-session> counts');
 }
 console.log(`todos.test.mjs (privacy): ${n} checks passed`);
 
