@@ -197,9 +197,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   T.mark('gate');
   // The keep list: the summary's instructions, on stdout. A conversation that is private, or a read that fails, prints nothing: the
   // compaction runs as in 1.8.8, and the failure is named on stderr.
-  let list = '';
-  if (on && payload.trigger === 'auto') { try { list = keepList(payload); } catch (e) { process.stderr.write(`keep list failed: ${redact(String(e.message))}\n`); } }
-  T.mark('keep');
+  let list = '', failed = false;
+  if (on && payload.trigger === 'auto') { try { list = keepList(payload); } catch (e) { failed = true; process.stderr.write(`keep list failed: ${redact(String(e.message))}\n`); } }
+  T.mark(failed ? 'keep-failed' : 'keep');   // a failed keep list is named in .timing as a phase of its own
   if (list) process.stdout.write(`${list}\n`);
   // Always said, so the hooks debug log shows what the gate did for each
   // compaction; it exits 0 every time, so nothing here reaches the user.

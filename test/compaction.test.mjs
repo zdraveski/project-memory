@@ -1,11 +1,12 @@
 // Self-check for compaction.mjs (H2b): the keep list that steers a compaction's summary, and the handoff write for a cut turn.
 // Seams: keepList(payload, { io, now }), beforeCompact(payload, { io }), and the PreCompact hook script through its stdin.
 // Run: node compaction.test.mjs
-import { mkdirSync, writeFileSync, readFileSync, cpSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, cpSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import assert from 'node:assert';
 import { tool, tempHome, storeFor } from './harness.mjs';
+import { local } from '../src/store.mjs';
 
 const GATE = tool('src/compact-gate.mjs');
 const { home, env } = tempHome('compaction-test-');
@@ -169,6 +170,49 @@ write(user('plan the work'),
   ok(open.includes('- NEXT: wire the checkout page') && open.includes('- review the diff'), `a handoff open line and a running helper are open tasks (got ${k})`);
 }
 
+// 11. Privacy cases (fix round 1 of H2b).
+{
+  const at = (min) => ({ timestamp: `2026-09-13T13:${min}:00Z` });
+  // A forgotten exchange (the store's journal/.forgotten, keyed by conversation and minute): its ask, task and command never show.
+  mkdirSync(join(dir, 'journal'), { recursive: true });
+  writeFileSync(join(dir, 'journal', '.forgotten'), `k1\tproj/s1\t${local('2026-09-13T13:01:00Z')}\n`);
+  write(user('FORGOTWORD plan the audit', at('01')), asst('a', 40_000, 'tool_use', [todos(['FORGOTTODO', 'pending']), sh('f', 'echo FORGOTCMD')], at('01')), back('f', 'ok', {}),
+    asst('d', 41_000, 'end_turn', [], at('01')),
+    user('second turn work', at('07')), asst('b', 42_000, 'tool_use', [sh('g', 'echo KEPTCMD')], at('07')), back('g', 'ok', {}), asst('e', 43_000, 'end_turn', [], at('07')));
+  const k = keep();
+  ok(!/FORGOT/.test(k) && k.includes('ASK: second turn work') && k.includes('echo KEPTCMD'), `a forgotten exchange stays out, the next one shows (got ${k})`);
+  writeFileSync(join(dir, 'journal', '.forgotten'), `k1\tproj/s1\t${local('2026-09-13T13:07:00Z')}\n`);
+  const k2 = keep();
+  ok(/ASK: \[private\]/.test(k2) && !/second turn|KEPTCMD/.test(k2), `a forgotten current ask shows as [private] (got ${k2})`);
+  rmSync(join(dir, 'journal', '.forgotten'));
+
+  // A <private> message queued while Claude works: nothing of that turn shows, before or after the message.
+  const queued = (p) => JSON.stringify({ type: 'attachment', timestamp: '2026-09-13T13:00:00Z', attachment: { type: 'queued_command', prompt: p } });
+  write(user('plain work first'), asst('a', 40_000, 'tool_use', [sh('q', 'echo QCMDBEFORE')]), back('q', 'ok', {}), queued('<private>QPRIVWORD the secret plan</private>'),
+    asst('b', 41_000, 'tool_use', [sh('r', 'echo QCMDAFTER')]), back('r', 'ok', {}), asst('c', 42_000, 'end_turn'));
+  const kq = keep();
+  ok(!/QPRIVWORD|QCMDBEFORE|QCMDAFTER/.test(kq), `a queued <private> message hides its turn (got ${kq})`);
+
+  // A tail that starts mid-turn (the turn's prompt is before the 512 KB read): a private turn stays out, a plain one shows.
+  const big = (id, c) => [asst('w', 50_000, 'tool_use', [sh(id, c)]), back(id, 'x'.repeat(700_000), {})];
+  write(user('<private>TAILPRIV the plan</private> go'), ...big('t1', 'echo TAILPRIVCMD'), asst('w', 51_000, 'tool_use', [sh('t2', 'echo TAILLATE')]), back('t2', 'ok', {}), asst('w', 52_000, 'tool_use'));
+  const kt = keep();
+  ok(!/TAILPRIV|TAILLATE/.test(kt), `a private turn the tail starts in stays out (got ${kt.slice(0, 300)})`);
+  write(user('plain tail work'), ...big('t1', 'echo TAILEARLY'), asst('w', 51_000, 'tool_use', [sh('t2', 'echo TAILLATE')]), back('t2', 'ok', {}), asst('w', 52_000, 'tool_use'));
+  const kp = keep();
+  ok(kp.includes('ASK: plain tail work') && kp.includes('echo TAILLATE') && kp.includes('echo TAILEARLY'), `a plain turn the tail starts in shows its commands (got ${kp.slice(0, 400)})`);
+
+  // The cap counts characters, whatever they are: emoji and CJK in every section, no half of a surrogate pair left by the cut.
+  const wide = (n, k) => `${k}${'\u{1F600}'.repeat(n)}`;
+  write(user('请修复发票舍入问题 '.repeat(60)),
+    asst('plan', 100_000, 'tool_use', [todos(...Array.from({ length: 14 }, (_, k) => [wide(100, k), k < 12 ? 'pending' : 'completed']))]), back('td', 'ok', {}),
+    ...Array.from({ length: 7 }, (_, i) => [asst('r', 110_000, 'tool_use', [sh(`c${i}`, `echo ${i} ${'あ'.repeat(320)}`)]), back(`c${i}`, 'ok', {})]).flat(),
+    asst('on', 130_000, 'tool_use'));
+  const kw = keep();
+  ok(kw.length <= 4000 && !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(kw), `multibyte text: at most 4,000 characters, no lone surrogate (got ${kw.length})`);
+  ok(kw.includes('OPEN TASKS:') && kw.startsWith(LEAD_TEXT), 'and the top sections stay');
+}
+
 // 8. The hook script: the keep list on stdout, exit 0; a keep list that throws prints nothing, exits 0 and is named on stderr.
 const hook = (p) => spawnSync(process.execPath, [GATE], { input: JSON.stringify(p), env, encoding: 'utf8', timeout: 30_000 });
 write(user(ASKED), asst('working', 150_000, 'tool_use', [sh('c', 'node test/a.test.mjs')]), back('c', 'ok'), asst('more', 151_000, 'tool_use'));
@@ -183,7 +227,9 @@ write(user(ASKED), asst('working', 150_000, 'tool_use', [sh('c', 'node test/a.te
   writeFileSync(f, readFileSync(f, 'utf8').replace('export function keepList(payload, ', "export function keepList() { throw new Error('boom'); }\nexport function keepListReal(payload, "));
   const bad = spawnSync(process.execPath, [join(copy, 'compact-gate.mjs')], { input: JSON.stringify({ cwd, transcript_path: transcript, trigger: 'auto', session_id: 's1' }), env, encoding: 'utf8', timeout: 30_000 });
   ok(bad.status === 0 && bad.stdout === '' && /keep list failed: boom/.test(bad.stderr), `a keep list that throws: exit 0, nothing printed, named on stderr (got ${bad.status}: ${bad.stdout} ${bad.stderr})`);
-  ok(bad.status === 0 && bad.stdout === '' && /keep list failed/.test(bad.stderr), `a keep list that throws: exit 0, nothing printed, named on stderr (got ${bad.status}: ${bad.stdout} ${bad.stderr})`);
+  // ... and is named in .timing: the run's phases hold keep-failed, not keep.
+  const timing = readFileSync(join(home, '.claude', 'projects', '.timing'), 'utf8').trim().split(/\r?\n/).map((l) => JSON.parse(l)).filter((l) => l.h === 'gate').at(-1);
+  ok(timing && 'keep-failed' in timing.p && !('keep' in timing.p), `a keep list that throws is named in .timing (got ${JSON.stringify(timing)})`);
   const gone = hook({ cwd, transcript_path: join(dir, 'gone.jsonl'), trigger: 'auto', session_id: 's1' });
   ok(gone.status === 0 && gone.stdout === '', 'no transcript: nothing printed');
   const quiet = (() => { write(user('<private-session>'), asst('ok', 150_000, 'tool_use')); return hook({ cwd, transcript_path: transcript, trigger: 'auto', session_id: 's2' }); })();

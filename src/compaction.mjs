@@ -217,6 +217,7 @@ const KEEP = 4000, OPEN = 10, OPEN_MAX = 150, DONE_N = 5, DONE_MAX = 100, CMDS =
 const TYPES = ['user', 'assistant', 'attachment'];
 // How far back, in megabytes, the start of the turn a tail cuts is looked for (open-work.mjs reads the same way): past it the turn is
 // unknown and the whole tail is read as private.
+// A turn whose prompt is more than 16 MB back stays ask-only: fail closed, nothing of its commands or tasks shown.
 const LOOK_BACK = 16;
 const HUSH = JSON.stringify({ type: 'user', message: { role: 'user', content: '<private-session> [the turn this read starts in began before it]' } });
 const hidden = (s) => PRIVATE.test(s) || PRIVATE_SESSION.test(s);
