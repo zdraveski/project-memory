@@ -1378,4 +1378,20 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(ms < 500, `plural label rows are read fast (${ms.toFixed(1)} ms)`);
 }
 
+// 1.8.8 R16: a Python triple-quoted value (`password = """X"""`, `'''X'''`) is cut.
+{
+  for (const s of ['password = """Hunt3r!x9q"""', "DB_PASSWORD = '''Hunt3r!x9q'''", "password = '''Hunt3r!x9q'''", 'password: r"""Hunt3r!x9q"""', 'API_KEY = """abc123DEF456ghi789"""', 'password = """Hunt3r!x9q"""\nuser = "bob"']) {
+    const o = redact(s);
+    ok(!/Hunt3r|abc123DEF/.test(o) && /\[redacted\]/.test(o) && holdsSecret(s), `a triple-quoted secret is cut: ${JSON.stringify(s)} -> ${JSON.stringify(o)}`);
+  }
+  ok(redact('password = """Hunt3r!x9q"""') === 'password = """[redacted]"""', 'the quotes are kept around the cut');
+  // neighbours: a placeholder, a reference, prose or a label that is no secret's stays; the single-quoted form is cut as before.
+  for (const s of ['password = """<your password>"""', 'password = """os.environ"""', 'docstring = """Hunt3r!x9q"""', 'password = """"""', 'name = """Hunt3r!x9q"""', 'password = """hashed"""', 'description = """the password is hashed"""']) {
+    ok(redact(s) === s && !holdsSecret(s), `a triple-quoted non-secret stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  ok(redact('password = "Hunt3r!x9q"') === 'password = "[redacted]"', 'the single-quoted control is cut');
+  const ms = fastest((_, i) => redact('password = """' + 'a b '.repeat(8000) + ' '.repeat(i)), { lim: 300 }), ms2 = fastest((_, i) => redact('password = """x""" '.repeat(5000) + ' '.repeat(i)), { lim: 300 });
+  ok(ms < 300 && ms2 < 300, `triple-quote lines are read fast (${ms.toFixed(1)}, ${ms2.toFixed(1)} ms)`);
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
