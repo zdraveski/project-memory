@@ -24,7 +24,7 @@ export const NOT_FAILURE = new RegExp([
 ].join('|'));
 
 const FAILED = ' → failed: ';
-const SETUP = new Set(['cd', 'sleep', 'export', 'set', 'pushd', 'echo', 'source', 'set-location', 'push-location', 'pop-location', 'sl']);
+const SETUP = new Set(['cd', 'sleep', 'true', 'false', ':', 'export', 'set', 'pushd', 'echo', 'source', 'set-location', 'push-location', 'pop-location', 'sl']);
 const WITH_SUB = new Set(['git', 'npm', 'pnpm', 'yarn', 'gh', 'docker', 'cargo', 'go', 'pip', 'kubectl', 'dotnet']);
 const INTERPRETERS = new Set(['node', 'python', 'bash', 'sh', 'pwsh', 'powershell', 'ruby', 'deno', 'bun']);
 // Options that take their value in the next word, before the subcommand (`pnpm --filter web build`); `--opt=value` is one word.

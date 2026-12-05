@@ -213,6 +213,9 @@ for (const c of ['del -Recurse x', 'ri -r x', 'rd -Recurse x', 'erase -r x', 'rm
   ok(familyOf(c, 'PowerShell').join() === 'destroy' && familyOf(`pwsh -c "${c}"`, 'Bash').join() === 'destroy', `N3: PowerShell, and pwsh -c under bash: ${c} is destroy`);
 }
 
+// N4: true, false and : are setup words, no target.
+for (const [c, want] of [['while true; do git push -f; done', 'git push'], ['until false; do npm test; done', 'npm test'], [': ; npm test', 'npm test']]) ok(targetOf(c) === want, `N4: targetOf(${c}) is ${want} (got ${targetOf(c)})`);
+
 // F22: PowerShell's aliases of Remove-Item with -Recurse are destroy.
 for (const c of ['rm -Recurse -Force build', 'Remove-Item -Recurse -Force build', 'del -Recurse -Force build', 'ri -Recurse build', 'rd -Recurse -Force build', 'rmdir -Recurse build', 'erase -Recurse build']) {
   ok(familyOf(c, 'PowerShell').includes('destroy'), `F22: ${c} is destroy`);
