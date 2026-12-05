@@ -57,7 +57,7 @@ everything you did.
 |---|---|
 | Each new conversation starts from zero. | **Picks up where you left off.** Claude starts already knowing where the last conversation stopped. |
 | Work from a few weeks ago is hard to find again. | **A journal you can ask.** Every exchange is kept on your computer. Ask in your own words, and Claude finds it and tells you when it happened. |
-| A note deleted or overwritten by mistake is gone. | **Old versions come back.** With Git installed, a snapshot of your notes is taken after each reply, and Claude restores one when you ask. |
+| A note deleted or overwritten by mistake is gone. | **Old versions come back.** With Git installed, a snapshot of your notes is taken after a reply that changed a note, and Claude restores one when you ask. |
 | A very long conversation is shortened to a summary, and the task in progress can get lost. | **Long tasks stay on track.** Claude saves its notes first, and afterwards it's told what you asked and what it last said. |
 | Habits that hold everywhere go in a CLAUDE.md in your home folder, kept by hand. | **Lessons shared across projects.** What applies everywhere goes in a notebook every project reads. |
 | Two windows open on one project can clash. | **Two windows are safe to use.** Each store has a lock. A hook waits up to 2 seconds for it, skips that part if it is still busy, and catches up after the next reply. |
@@ -346,7 +346,7 @@ blocks your work.
 
 | When | What it does |
 |---|---|
-| Claude finishes a reply (or stops on an error) | Saves the exchange to the journal and the handoff, tidies `MEMORY.md`, takes a snapshot of your notes. |
+| Claude finishes a reply (or stops on an error) | Saves the exchange to the journal and the handoff, tidies `MEMORY.md`, takes a snapshot of your notes when a note changed. |
 | A helper agent finishes | Saves its report and the files it changed as its own journal entry. |
 | A conversation starts, is cleared or is compacted | Prints the startup briefing. After a compaction it also names the files the conversation changed and earlier exchanges like the request in progress. |
 | You send a message | Names an earlier exchange your message points to, and another session working here. |
@@ -355,7 +355,7 @@ blocks your work.
 | Claude is about to edit a file | Shows the lessons for that file (off until you switch it on, see [Learns from mistakes](#learns-from-mistakes)). |
 | Claude is about to run a `git` command, a push, a merge, a publish, a deploy or a delete | Shows the lessons for that kind of command, and logs which checked lesson a `git` command matched. Stops a command only for a rule you allowed to. |
 | A command fails | With the stuck streak on, says once after the second failure in a row to read the whole error. |
-| Before a compaction | Saves first. On a smaller compaction window (not the 1M default) it may ask Claude Code to wait for the turn to end. |
+| Before a compaction | Saves first. When the compaction window is set below a 1M model's window (`/autocompact`), it may ask Claude Code to wait for the turn to end. |
 
 **It stays light.** The save after a reply takes about a quarter of a second
 of the plugin's own time, and the briefing about three tenths. Most of the time

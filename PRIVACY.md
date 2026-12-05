@@ -26,14 +26,14 @@ This page says what it reads, what it saves, and how to remove it.
 - Fourteen settings from the environment, by name: `PROJECT_MEMORY_BRIEFING`
   (set to `0`, the startup briefing is not shown), `PROJECT_MEMORY_TIMING`
   (set to `0`, the hook times are not recorded), `PROJECT_MEMORY_RECALL`
-  (set to `1`, pointers to earlier exchanges are on; set to `0`, the recall hooks do nothing), and ten that Claude Code
+  (set to `1`, pointers to earlier exchanges are on; set to `0`, the recall hooks do nothing), and eleven that Claude Code
   reads too: `CLAUDE_PROJECT_DIR` (the project folder), `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_PROJECT_DIR_NAME` and
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY` (where the notes are, and whether they're
   on), and `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, `CLAUDE_CODE_DISABLE_1M_CONTEXT`,
   `CLAUDE_CODE_AUTO_COMPACT_WINDOW` and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`
-  (how big a conversation can get). `DISABLE_COMPACT` (on or off), `DISABLE_AUTO_COMPACT` (on or off: when either is on, no reminder before a compaction is given) and
-  `ANTHROPIC_MODEL` (tested against a pattern, never saved) are read only to
-  decide whether `CLAUDE_CODE_MAX_CONTEXT_TOKENS` counts. The home folder (`HOME` or `USERPROFILE`)
+  (how big a conversation can get). `DISABLE_COMPACT` and `DISABLE_AUTO_COMPACT` (each on or off: when either is on, no reminder before a compaction is given)
+  and `ANTHROPIC_MODEL` (tested against a pattern, never saved). `DISABLE_COMPACT` and
+  `ANTHROPIC_MODEL` also decide whether `CLAUDE_CODE_MAX_CONTEXT_TOKENS` counts; `ANTHROPIC_MODEL` also names the model, for its window. The home folder (`HOME` or `USERPROFILE`)
   is read to find `~/.claude`. Nothing else in the environment, apart from
   `PROJECT_MEMORY_LESSONS`, `PROJECT_MEMORY_ENFORCE` and `PROJECT_MEMORY_BARRIER` (the switches described below), `PROJECT_MEMORY_TIDY` (a switch the tests set to `inline` so the tidy step runs inside the hook), `PROJECT_MEMORY_TIDY_ID` (set by the plugin for its own background tidy process) and `PROJECT_MEMORY_LESSON_MS` (a number that raises the time limit of the lesson before an edit).
 - Claude Code's lists of installed plugins and marketplaces, and the plugin's
