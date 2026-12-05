@@ -104,3 +104,40 @@ export function helpersRunning(records) {
   } catch { /* a reader that failed midway: what it gave so far */ }
   return [...open.values()].map((h) => ({ id: h.id, description: h.description, status: 'running' }));
 }
+
+// ---- The handoff's own open lines ----
+// handoff.md is a list of "## " sections (appended notes land last, so the last section is the newest). Rules:
+//   * a section whose heading has Open, NEXT or START HERE (whole word, any case): its bullet lines ("- ...") count;
+//   * any line that, after a bullet mark, bold marks and an "HH:MM:" stamp, starts with Open, NEXT or START HERE, or holds
+//     "Left:", counts; when it ends with ":", the bullets right under it count too;
+//   * sections newest (last) first, lines in file order inside one; each line loses its bullet mark, is cut to 160, and a
+//     repeat is dropped; at most 10.
+const HEAD = /\b(Open|NEXT|START HERE)\b/i;
+const LEAD = /^(Open|NEXT|START HERE)\b/i;
+const LINE_MAX = 160, LINES_MAX = 10;
+
+export function handoffOpenLines(text) {
+  if (typeof text !== 'string') return [];
+  const sections = [];
+  for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    if (/^##\s/.test(line)) sections.push({ head: line, lines: [] });
+    else if (sections.length) sections.at(-1).lines.push(line);
+    else sections.push({ head: '', lines: [line] });
+  }
+  const out = [], seen = new Set();
+  for (const s of sections.reverse()) {
+    const hot = HEAD.test(s.head);
+    let under = false;
+    for (const raw of s.lines) {
+      const line = raw.trim();
+      const bullet = /^[-*]\s+/.test(line);
+      const body = line.replace(/^[-*]\s+/, '').replace(/^\*\*|\*\*/g, '').replace(/^\d{1,2}:\d{2}:?\s+/, '');
+      const match = LEAD.test(body) || /\bLeft:/i.test(body);
+      if (!match && !(bullet && (hot || under))) { if (!bullet) under = false; continue; }
+      if (match) under = body.endsWith(':') || /\):\s*$/.test(body);
+      const t = line.replace(/^[-*]\s+/, '').slice(0, LINE_MAX);
+      if (t && !seen.has(t)) { seen.add(t); out.push(t); }
+    }
+  }
+  return out.slice(0, LINES_MAX);
+}

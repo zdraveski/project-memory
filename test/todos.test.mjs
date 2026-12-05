@@ -77,3 +77,26 @@ const notice = (agentId, toolUseId, status) => ({ type: 'queue-operation', opera
   ok(helpersRunning(JSON.parse(readFileSync(new URL('./fixtures/helpers-records.json', import.meta.url), 'utf8'))), [], 'the pinned fixture: A closed by notice, B by its foreground result');
 }
 console.log(`todos.test.mjs (helpers): ${n} checks passed`);
+
+// ---- handoffOpenLines(text): the handoff's own open lines ----
+import { handoffOpenLines } from '../src/todos.mjs';
+{
+  const h = readFileSync(new URL('./fixtures/handoff-open.md', import.meta.url), 'utf8');
+  ok(handoffOpenLines(h), [
+    'Open, with agent ids (outputs in a folder, never read them):',
+    '- aaa111 reviewer round 2',
+    '- bbb222 secrets',
+    '- 04:22: more merged. Left: the flaky one, then the changelog PR.',
+    '- first line under a matching heading',
+    '- second line under it',
+  ].map((s) => s.replace(/^- /, '')), 'newest (last) section first; heading sections, Open and Left: lines');
+  ok(handoffOpenLines(h.replace(/\n/g, '\r\n')), handoffOpenLines(h), 'CRLF reads the same');
+  ok(handoffOpenLines('\uFEFF## NEXT\n- a'), ['a'], 'a BOM is cut');
+  ok(handoffOpenLines('- next: lower case matches\n- OLD NEXT: no\n- Opening remarks: no'), ['next: lower case matches'], 'case-insensitive, whole word, at the start');
+  ok(handoffOpenLines('## NEXT\n' + '- ' + 'x'.repeat(300))[0].length, 160, 'a line is cut to 160');
+  ok(handoffOpenLines('## NEXT\n' + Array.from({ length: 30 }, (_, i) => `- l${i}`).join('\n')).length, 10, 'at most 10');
+  ok(handoffOpenLines(''), [], 'empty text');
+  ok(handoffOpenLines(null), [], 'not text');
+  ok(handoffOpenLines('## Done\n- nothing open'), [], 'no match gives []');
+}
+console.log(`todos.test.mjs (handoff): ${n} checks passed`);
