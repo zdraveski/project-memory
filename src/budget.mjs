@@ -102,13 +102,15 @@ export function allow(payload, candidates, { io, now = Date.now() } = {}) {
   for (const { c } of sorted) {
     // Builder choice: `outside: true` is the other-session note: passed through, not counted, not logged (ADR 0008, "Exempt").
     if (c.outside) { kept.push(c); continue; }
-    const hex = hex12(c.key), len = String(c.text ?? '').length, edit = c.kind === 'edit' || c.kind === 'cmd';
-    const why = payload?.silent ? 'silent' : edit && once.has(hex) ? 'edit-once' : recent.has(hex) ? 'repeat' : n >= HINTS || chars + len > HINT_CHARS ? 'turn-cap' : '';
+    // Fix round 1: an edit or cmd candidate may carry `onceKey` (the file or command family): the once-per-session rule and the session line use it;
+    // the 14-day repeat and the ledger use `key` (the lesson id, ADR 0008). Without `onceKey` both use `key`, as before.
+    const hex = hex12(c.key), len = String(c.text ?? '').length, edit = c.kind === 'edit' || c.kind === 'cmd', oh = c.onceKey === undefined ? hex : hex12(c.onceKey);
+    const why = payload?.silent ? 'silent' : edit && once.has(oh) ? 'edit-once' : recent.has(hex) ? 'repeat' : n >= HINTS || chars + len > HINT_CHARS ? 'turn-cap' : '';
     ledgerOut.push(`${t} ${c.kind} ${hex} ${len} ${why || 'shown'}\n`);
     if (why) continue;
     kept.push(c); n++; chars += len; recent.add(hex);
-    if (edit) once.add(hex);
-    sessionOut.push(hintLine(c.kind, len, hex, by, t));
+    if (edit) once.add(oh);
+    sessionOut.push(hintLine(c.kind, len, edit ? oh : hex, by, t));
   }
   // The session lines first: they are the turn's cap, which must hold even when the ledger will not write.
   if (sessionOut.length) tryIo(() => io.appendSession(sessionOut.join('')), 0);
@@ -137,25 +139,16 @@ export const fsIo = (sessionFile, ledgerFile, read = (f) => readFileSync(f, 'utf
 
 // H4b (ADR 0008). The one call every hook makes, just before it writes `additionalContext`: allowHints(input, store, candidates,
 // { silent, now }) -> the candidates kept, by rank, the note (`outside: true`) among them. The session file is the conversation's,
-// the ledger `<store>/.hints`. Never throws. Builder choice: when allow itself fails, the hook still speaks: the old output, capped at
-// 3 hints and 800 characters by rank (first fit, as allow), the note kept, and the failure named once on stderr via `warn`, so a
-// bug here is seen and not silent, while a hook still never blocks or throws. The fallback writes no ledger or session line.
-const capped = (candidates) => {
-  let n = 0, chars = 0;
-  return [...candidates].map((c, i) => ({ c, i })).sort((a, b) => a.c.rank - b.c.rank || a.i - b.i).map(({ c }) => c).filter((c) => {
-    if (c.outside) return true;
-    const len = String(c.text ?? '').length;
-    if (n >= HINTS || chars + len > HINT_CHARS) return false;
-    n++; chars += len; return true;
-  });
-};
+// the ledger `<store>/.hints`. Never throws.
+// ADR 0008, failure modes: when allow itself fails, only the note (outside) is kept, the failure is named once on stderr via `warn`, and the
+// hook still never blocks or throws. The fallback writes no ledger or session line.
 export function allowHints(input, store, candidates, { silent = false, now = Date.now(), allowFn = allow, warn = (m) => process.stderr.write(`${m}\n`) } = {}) {
   const list = Array.isArray(candidates) ? candidates : [];
   try {
     const s = tag(input?.session_id), io = fsIo(/^[\w-]+$/.test(s) ? join(sessionsOf(store), s) : join(sessionsOf(store), '_none'), join(store, '.hints'));
     return allowFn({ agent_id: input?.agent_id, silent }, list, { io, now });
   } catch (e) {
-    try { warn(`project-memory: the hint allowance failed (${String(e?.message ?? e).slice(0, 120)}); showing the output of 1.8.8, capped at 3 hints and 800 characters`); } catch {}
-    return silent ? list.filter((c) => c.outside) : capped(list);
+    try { warn(`project-memory: the hint allowance failed (${String(e?.message ?? e).slice(0, 120)}); no hint is shown`); } catch {}
+    return list.filter((c) => c.outside);
   }
 }

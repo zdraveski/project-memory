@@ -196,6 +196,23 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
     const led = readFileSync(join(q.store, '.hints'), 'utf8');
     ok(/ edit [0-9a-f]{12} \d+ shown\n$/.test(led) && !led.includes('a.mjs') && !led.includes('Never edit'), 'the ledger line has no path and no text'); }
   r = run(q.edit('src/b.mjs'), EDIT); ok(r.status === 0 && r.stdout === '', 'a payload for another path prints nothing');
+  // Fix round 1 (3): the 14-day repeat is the lesson's, not the file's. A new session editing the same file gets a lesson it was not shown, and
+  // not the one shown within 14 days.
+  { const q2 = lessonProject({ 'edit-a.md': ['Never edit a.mjs by hand.', A] }); run(q2.edit(), EDIT);
+    const r2 = run(q2.edit('src/a.mjs', { session_id: 'zzzz9999-bbbb' }), EDIT); ok(r2.status === 0 && r2.stdout === '', 'a new session, the same lesson within 14 days: not shown again');
+    writeFileSync(join(q2.store, 'edit-c.md'), lessonNote('edit-c.md', 'Also mind a.mjs.', A)); const t = new Date(Date.now() - 12 * 864e5 - 36e5); utimesSync(join(q2.store, 'edit-c.md'), t, t);
+    const r3 = run(q2.edit('src/a.mjs', { session_id: 'yyyy8888-cccc' }), EDIT); ok(said(r3).includes('edit-c.md'), `a new session, the same file: a block with a new lesson comes (got ${r3.stdout})`);
+    // Builder choice: the repeat key of a block is its lessons' ids together, so the same set is not shown twice in 14 days.
+    const r4 = run(q2.edit('src/a.mjs', { session_id: 'xxxx7777-dddd' }), EDIT); ok(r4.status === 0 && r4.stdout === '', 'a third session, the same set of lessons: not shown again');
+    ok(!/a\.mjs/.test(readFileSync(join(q2.store, '.hints'), 'utf8')), 'the ledger names no path'); }
+  // Fix round 1 (1): a lesson the turn-cap drops is not marked shown: no lesson line, no use of the 6 a context, and it comes in the next turn.
+  { const q3 = lessonProject({ 'edit-a.md': ['Never edit a.mjs by hand, because it is generated. '.repeat(5).trim(), A] }); mkdirSync(sessionsOf(q3.store), { recursive: true });
+    writeFileSync(join(sessionsOf(q3.store), 'abcd1234'), sessionLine('asked', 'edit it') + sessionLine('hint', 'pointer 450 aaaaaaaaaaaa') + sessionLine('hint', 'nudge 250 bbbbbbbbbbbb'));
+    const capd = run(q3.edit(), EDIT); ok(capd.status === 0 && capd.stdout === '' && capd.stderr === '', `a lesson over the turn's 800 characters is dropped (got ${capd.stdout})`);
+    ok(q3.session().filter((x) => x.startsWith('lesson ')).length === 0 && q3.hints().length === 2, 'and is not marked as shown (no lesson line, no hint line)');
+    ok(/ edit [0-9a-f]{12} \d+ turn-cap\n/.test(readFileSync(join(q3.store, '.hints'), 'utf8')), 'the drop is in the ledger');
+    writeFileSync(join(sessionsOf(q3.store), 'abcd1234'), `${q3.all().join('\n')}\n${sessionLine('asked', 'next turn')}`);
+    ok(said(run(q3.edit(), EDIT)).includes('edit-a.md'), 'in the next turn the lesson is shown'); }
   // The tools and path forms: Write, a relative path, MultiEdit, a notebook.
   for (const [what, load] of [['Write', { tool_name: 'Write', tool_input: { file_path: 'src/a.mjs', content: 'x' } }], ['a relative path', { tool_input: { file_path: 'src/a.mjs' } }], ['MultiEdit', { tool_name: 'MultiEdit' }],
     ['NotebookEdit', { tool_name: 'NotebookEdit', tool_input: { notebook_path: 'src/a.mjs' } }]]) {
@@ -230,10 +247,11 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
     for (const d of [gd, join(wt, 'src'), store]) mkdirSync(d, { recursive: true });
     writeFileSync(join(gd, 'commondir'), '../..\n'); writeFileSync(join(gd, 'gitdir'), `${join(wt, '.git')}\n`); writeFileSync(join(wt, '.git'), `gitdir: ${gd}\n`);
     writeFileSync(join(store, 'edit-a.md'), lessonNote('edit-a.md', 'Never edit a.mjs by hand.', A));
+    // Fix round 1: the 14-day repeat is keyed on the lesson, so the second session edits a file with a lesson of its own (b.mjs).
+    writeFileSync(join(store, 'edit-b.md'), lessonNote('edit-b.md', 'Never edit b.mjs by hand.', 'applies_to: [src/b.mjs]\n'));
     const edit = (cwd, file, s) => ({ session_id: s, cwd, hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: join(cwd, file) } });
     r = run(edit(wt, 'src/a.mjs', 'wtree001'), EDIT); ok(r.status === 0 && said(r).startsWith(HEAD(1, 'src/a.mjs')) && said(r).includes('edit-a.md'), `in a worktree the path is relative to the worktree (got ${r.stdout}${r.stderr})`);
-    rmSync(join(store, '.hints'), { force: true }); // H4b: a hint shown in this store is not shown again for 14 days: a new ledger for the next session
-    r = run(edit(join(wt, 'src'), 'a.mjs', 'wtree002'), EDIT); ok(r.status === 0 && said(r).startsWith(HEAD(1, 'src/a.mjs')), `from a folder of the worktree too (got ${r.stdout}${r.stderr})`);
+    r = run(edit(join(wt, 'src'), 'b.mjs', 'wtree002'), EDIT); ok(r.status === 0 && said(r).startsWith(HEAD(1, 'src/b.mjs')), `from a folder of the worktree too (got ${r.stdout}${r.stderr})`);
     quiet(run({ ...edit(wt, 'src/a.mjs', 'wtree003'), tool_input: { file_path: join(main, 'src', 'a.mjs') } }, EDIT), 'a file of the main repository, edited from its worktree'); }
   // A cwd that is no string, or blank, is no place: nothing, and no throw (a hook calls this).
   { const was = process.env.PROJECT_MEMORY_LESSONS; process.env.PROJECT_MEMORY_LESSONS = 'edit';
@@ -551,7 +569,7 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   q = withLesson(bp({ rule: PUSH('instead: open a pull request with gh pr create\n') })); r = run(q.payload('git push origin main'), LW);
   let o = JSON.parse(r.stdout).hookSpecificOutput; ok(r.stdout.trim().split('\n').length === 1 && r.status === 0 && o.permissionDecision === 'deny' && Object.keys(o).join() === 'hookEventName,permissionDecision,permissionDecisionReason', `one object, a deny (got ${r.stdout})`);
   ok(o.permissionDecisionReason === `project-memory: blocked by the rule in stage.md. Instead: open a pull request with gh pr create\nIf the user asked for exactly this command, say so and ask them to run it or to unblock the rule.\n${BLOCK_LESSON}`, `the lesson text stays with the deny, after it (got ${o.permissionDecisionReason})`);
-  ok(q.session().filter((x) => !x.startsWith('hint ')).length === 2 && q.session()[1].endsWith('push-lesson.md cmd:push'), 'the lesson counts as shown');
+  ok(q.session().filter((x) => !x.startsWith('hint ')).length === 2 && q.session().filter((x) => !x.startsWith('hint '))[1].endsWith('push-lesson.md cmd:push'), 'the lesson counts as shown');
   q = withLesson(bp({ rule: PUSH('instead: open a pull request with gh pr create\n'), allow: false })); r = run(q.payload('git push origin main'), LW); o = JSON.parse(r.stdout).hookSpecificOutput;
   ok(r.stdout.trim().split('\n').length === 1 && !('permissionDecision' in o) && o.additionalContext === `project-memory: the rule in stage.md matches this command. Instead: open a pull request with gh pr create\n${BLOCK_LESSON}`, `a said rule and a lesson are one additionalContext (got ${r.stdout})`);
   q = withLesson(bp({ rule: PUSH('') })); r = run(q.payload('git push origin main'), LW); ok(r.stdout.trim().split('\n').length === 1 && said(r) === BLOCK_LESSON && lines(q.store)[0].did === 'watched', 'a rule with no instead leaves the lesson as it was');

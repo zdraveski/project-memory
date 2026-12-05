@@ -309,7 +309,7 @@ export function whyPath({ lesson: { name, l }, how }, rel) {
 // loaded CI machine sets it, as the load alone can pass 150 ms there). Only a number above 150 counts: it never lowers the budget.
 const RAISED_MS = Number(process.env.PROJECT_MEMORY_LESSON_MS);
 export const EDIT_SHOW = 2, EDIT_CAP = 6, EDIT_MS = RAISED_MS > 150 ? RAISED_MS : 150;
-export function onEdit(input, { dry = false, now = Date.now(), deadline = performance.now() + EDIT_MS } = {}) {
+export function onEdit(input, { dry = false, now = Date.now(), deadline = performance.now() + EDIT_MS, defer = false } = {}) {
   const none = { say: '', shown: [] };
   if (!lessonsOn('edit')) return none;
   const given = input?.tool_input?.file_path ?? input?.tool_input?.notebook_path, s = tag(input?.session_id);
@@ -322,14 +322,14 @@ export function onEdit(input, { dry = false, now = Date.now(), deadline = perfor
   if (!all.length || performance.now() > deadline) return none;
   const hits = matchPath(all, rel);
   if (!hits.length) return none;
-  return speak(input, store, s, hits, { dry, now, kind: 'edit', what: () => rel, on: () => `edit:${rel}` });
+  return speak(input, store, s, hits, { dry, now, defer, kind: 'edit', what: () => rel, on: () => `edit:${rel}` });
 }
 
 // The tail of onEdit and onCommand: the lessons of `cands` not yet told in this context (per writer), EDIT_SHOW at most and EDIT_CAP a
 // context, as the block and as `lesson` session lines. `what(shown)` is what the block is about, `on(x)` a line's `on`; `pre(at)`, before
 // the write, returns false to stay silent. Returns { say, shown }.
 // shortcut: parallel hooks may both show the same lesson, no lock; fine for a nudge.
-function speak(input, store, s, cands, { dry, now, kind, what, on, pre }) {
+function speak(input, store, s, cands, { dry, now, kind, what, on, pre, defer = false }) {
   const none = { say: '', shown: [] }, at = join(sessionsOf(store), s), lines = dry ? [] : readSession(at);
   if (!lines || lines.findLast((l) => l.kind === 'asked' || l.kind === 'quiet')?.kind === 'quiet') return none;
   const by = typeof input.agent_id === 'string' ? input.agent_id.replace(/[^\w-]/g, '').slice(0, 64) : '';
@@ -337,19 +337,23 @@ function speak(input, store, s, cands, { dry, now, kind, what, on, pre }) {
   const seen = new Set(told.map((l) => parseLesson(l.rest)?.name)), room = Math.min(EDIT_SHOW, EDIT_CAP - told.length);
   // H4b: `rank` is the place in `order` (1 is first): the candidate's rank for allow (ADR 0008, "a lower rank number wins").
   const ordered = order(cands.filter((x) => !seen.has(x.lesson.name)), readCounters(store), now).map((x, i) => ({ ...x, rank: i + 1 })), want = ordered.slice(0, Math.max(0, room));
-  const key = want.length ? what(want) : '';
+  const key = want.length ? what(want) : ''; // the edit-once key: the file or the command family
   // H4b: once per file (edit) or command family (cmd) per session, a compaction not resetting it: the hint lines of the whole file say so.
   // Builder choice: checked here, before the lesson lines are written, so a lesson that will not be shown is not counted as shown (L13 judges
   // the lesson lines); allow's own edit-once check, which also covers a second hook in the same turn, stays the last word.
   if (key && hintState(lines).once.has(hex12(key))) return none;
   const { text: say, n } = blockFor(want, key, kind, ordered.length - want.length, now), shown = want.slice(0, n);
   if (!say) return none;
+  // Fix round 1: with `defer` (the hooks') the `lesson` lines are written by commit(), which the hook calls only when allow kept the block, so a
+  // lesson the turn-cap dropped is not marked as shown and does not use up EDIT_CAP. The repeat key is the lessons shown (ADR 0008: the lesson id).
+  const text = shown.map((x) => sessionLine('lesson', lessonLine(x.lesson.name, on(x)), by, new Date(now).toISOString())).join('');
+  const commit = () => appendFileSync(at, text, { mode: 0o600 });
   if (!dry) try {
     mkdirSync(dirname(at), { recursive: true, mode: 0o700 });
     if (pre?.(at) === false) return none;
-    appendFileSync(at, shown.map((x) => sessionLine('lesson', lessonLine(x.lesson.name, on(x)), by, new Date(now).toISOString())).join(''), { mode: 0o600 });
+    if (!defer) commit();
   } catch { return none; }
-  return { say, shown, key, rank: shown[0]?.rank ?? 1, store };
+  return { say, shown, key: shown.map((x) => x.lesson.name).sort().join(' '), onceKey: key, rank: shown[0]?.rank ?? 1, store, commit: dry || !defer ? undefined : commit };
 }
 
 // H2. The lessons Claude sees before a risky command: `families` is familyOf(command). As onEdit, but a lesson is matched to each family
@@ -357,7 +361,7 @@ function speak(input, store, s, cands, { dry, now, kind, what, on, pre }) {
 // `lesson <note> cmd:<family>`. A filter in hooks.json can start the hook twice for one call (probe P5c): the first to create
 // `<session file>.pre-<tool_use_id>` speaks, the other stays silent. { say, shown }, each shown item { lesson, how, family }.
 export const whyFamily = ({ lesson: { name }, how, family }) => (how === 3 ? `${name} lists ${family} in applies_when` : `${name} names ${family} in its name or description`);
-export function onCommand(input, families, { dry = false, now = Date.now(), deadline = performance.now() + EDIT_MS } = {}) {
+export function onCommand(input, families, { dry = false, now = Date.now(), deadline = performance.now() + EDIT_MS, defer = false } = {}) {
   const none = { say: '', shown: [] }, s = tag(input?.session_id);
   if (!lessonsOn('command') || !Array.isArray(families) || !/^[\w-]+$/.test(s)) return none;
   const { why, store } = gate(input, s, 1);
@@ -368,7 +372,7 @@ export function onCommand(input, families, { dry = false, now = Date.now(), dead
   for (const family of families) for (const h of matchFamily(all, family)) if (!first.has(h.lesson.name)) first.set(h.lesson.name, { ...h, family });
   if (!first.size) return none;
   const id = String(input.tool_use_id ?? '').replace(/[^\w-]/g, '').slice(0, 64);
-  return speak(input, store, s, [...first.values()], { dry, now, kind: 'cmd', what: (shown) => families.find((f) => shown.some((x) => x.family === f)), on: (x) => `cmd:${x.family}`,
+  return speak(input, store, s, [...first.values()], { dry, now, defer, kind: 'cmd', what: (shown) => families.find((f) => shown.some((x) => x.family === f)), on: (x) => `cmd:${x.family}`,
     pre: (at) => { if (id) try { writeFileSync(`${at}.pre-${id}`, '', { flag: 'wx', mode: 0o600 }); } catch (e) { if (e.code === 'EEXIST') return false; } } });
 }
 

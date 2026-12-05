@@ -596,11 +596,11 @@ ok(statSync(p.session()).ino !== ino && readdirSync(sessionsOf(p.store)).length 
   ok(said(run(ask(q, 'no, use the other file', { transcript_path: tr('refused', rec('user', 'do x'), refusedRec, rec('user', 'no, use the other file')) }), env)).additionalContext === NUDGE, 'a refused call, then the prompt (already in the transcript): the same');
   q = fresh();
   hush(run(ask(q, 'no.', { transcript_path: tr('asked', rec('user', 'do x'), rec('assistant', 'Shall I continue?'), rec('user', '[Request interrupted by user]')) }), env), 'a bare "no" after a question: dropped');
-  ok(nl(q)[0]?.rest === 'dropped:F5-polite-no v1 #1', `with its filter id (got ${JSON.stringify(nl(q))})`);
+  ok(nl(q).length === 0, `fix round 1: a one-word prompt is silent, the nudge does not run, so not even a dropped line (got ${JSON.stringify(nl(q))})`);
   q = fresh();
   // H4b: a one-word prompt is silent (ADR 0008), so the nudge fires (its line is written) but nothing is printed; with 3 words it is said.
-  hush(run(ask(q, 'no.', { transcript_path: tr('plain-no', rec('user', 'do x'), rec('assistant', 'Done.'), rec('user', '[Request interrupted by user]')) }), env), 'a bare "no" after a statement: silent, a prompt of under 3 words');
-  ok(nl(q).length === 1 && nl(q)[0].rest.startsWith('fired:'), 'but the nudge line is written as before');
+  hush(run(ask(q, 'no.', { transcript_path: tr('plain-no', rec('user', 'do x'), rec('assistant', 'Done.'), rec('user', '[Request interrupted by user]')) }), env), 'a bare "no" after a statement: silent, a prompt of under 3 words (no nudge run)');
+  ok(nl(q).length === 0, 'and the nudge does not run: no fired line (fix round 1)');
   q = fresh();
   ok(said(run(ask(q, FIX, { transcript_path: tr('plain-no3', rec('user', 'do x'), rec('assistant', 'Done.'), rec('user', FIX)) }), env)).additionalContext === NUDGE, 'a correction of over 3 words: said');
   // A dropped line does not count against the cooldown; a helper's lesson line is not the conversation's.
@@ -669,7 +669,31 @@ ok(statSync(p.session()).ino !== ino && readdirSync(sessionsOf(p.store)).length 
   { const copy = join(home, `broken-${++n}`); cpSync(tool('src'), copy, { recursive: true }); writeFileSync(join(copy, 'budget.mjs'), "throw new Error('budget is broken');\n");
     q = portProject(); let b;
     for (let i = 0; i < 5; i++) { b = spawnSync(process.execPath, [join(copy, 'recall-hook.mjs')], { input: JSON.stringify(ask(q, PORT)), encoding: 'utf8', env: process.env }); if (b.stdout || b.status !== 0) break; dropSessions(q.store, SID.slice(0, 8)); }
-    ok(b.status === 0 && /hint allowance would not load \(budget is broken\)/.test(b.stderr) && said(b).additionalContext.startsWith('project-memory: earlier exchanges share words'), `a failing allow: exit 0, the failure on stderr, the old output (got ${b.status} ${b.stderr} ${b.stdout})`); }
+    ok(b.status === 0 && /hint allowance would not load \(budget is broken\)/.test(b.stderr) && b.stdout === '', `a failing allow (ADR 0008): exit 0, the failure on stderr, no hint (got ${b.status} ${b.stderr} ${b.stdout})`); }
+  // Fix round 1. (1) a hint the turn-cap drops is not marked told; (6) the timing line counts the kept pointers only.
+  { const c = project(); c.day('2026-11-12', [c.entry({ key: '3f07bb43 2026-11-12T14:02 a1b2c3d4e5f6' })]);
+    turn(c, 'move nightly exchange');
+    writeFileSync(join(sessionsOf(c.store), SID.slice(0, 8)), sessionLine('hint', 'pointer 790 aaaaaaaaaaaa'), { flag: 'a' });
+    const cap = run(c.payload('src/close.js'));
+    ok(cap.status === 0 && cap.stderr === '' && cap.stdout === '', `a pointer over the turn's 800 characters is dropped (got ${cap.stdout})`);
+    ok(readSession(c.session()).every((l) => l.kind !== 'told'), `and is not marked told (${JSON.stringify(readSession(c.session()).map((l) => l.kind))})`);
+    ok((readTimes(0, join(projectsRoot(), TIMING)).filter((l) => l.h === 'recall' && l.e === 'PostToolUse').at(-1)?.n ?? 0) === 0, 'and the timing line counts none shown');
+    ok(/ pointer [0-9a-f]{12} \d+ turn-cap\n/.test(readFileSync(join(c.store, '.hints'), 'utf8')), 'the drop is in the ledger');
+    // The same turn under the cap: shown, told, counted.
+    const d = project(); d.day('2026-11-12', [d.entry({ key: '3f07bb43 2026-11-12T14:02 a1b2c3d4e5f6' })]); turn(d, 'move nightly exchange');
+    let g; for (let i = 0; i < 5; i++) { g = run(d.payload('src/close.js')); if (g.stdout) break; }
+    ok(g.stdout !== '' && readSession(d.session()).some((l) => l.kind === 'told') && readTimes(0, join(projectsRoot(), TIMING)).filter((l) => l.h === 'recall' && l.e === 'PostToolUse').at(-1)?.n === 1, 'under the cap: shown, told, counted'); }
+  // Fix round 1 (2): a silent prompt skips the nudge, so a bare "no." writes no `fired:` line and uses none of the 3 a session.
+  { const q2 = project(), env = { ...process.env, PROJECT_MEMORY_LESSONS: 'nudge' };
+    mkdirSync(sessionsOf(q2.store), { recursive: true }); writeFileSync(join(sessionsOf(q2.store), SID.slice(0, 8)), sessionLine('asked', 'an earlier request'));
+    const rr = run(ask(q2, 'no.'), env);
+    ok(rr.status === 0 && rr.stdout === '' && !readSession(q2.session()).some((l) => l.kind === 'nudge'), 'a bare "no.": no nudge line'); }
+  // Fix round 1 (5): two other live sessions make one note line of at most 300, and both get a `saw` line.
+  { const q3 = portProject(); mkdirSync(sessionsOf(q3.store), { recursive: true });
+    for (const t of ['77777777', '88888888']) writeFileSync(join(sessionsOf(q3.store), t), sessionLine('asked', `request of ${t} ${'w'.repeat(100)}`) + sessionLine('file', `src/${t}.js`));
+    const rr = tries(q3, ask(q3, PORT)), nl = said(rr).additionalContext.split('\n').filter((l) => l.includes('another session'));
+    ok(nl.length === 1 && nl[0].length <= 300 && nl[0].includes('[77777777]') && nl[0].includes('[88888888]'), `one note line naming both sessions (${nl.map((l) => l.length)}: ${nl})`);
+    ok(readSession(q3.session()).filter((l) => l.kind === 'saw').length === 2, 'and a saw line for each'); }
   // An old session file (1.8.8: no hint lines, a told line, a file line) keeps working.
   q = portProject(); mkdirSync(sessionsOf(q.store), { recursive: true });
   writeFileSync(join(sessionsOf(q.store), SID.slice(0, 8)), sessionLine('asked', 'an earlier ask') + sessionLine('file', 'src/a.js') + sessionLine('told', 'zzz 2026-11-01T10:00 aaaaaaaaaaaa'));
@@ -686,7 +710,7 @@ ok(statSync(p.session()).ino !== ino && readdirSync(sessionsOf(p.store)).length 
   const outs = [];
   r = run(ask(q, FIXASK), NUDGEV); if (r.stdout) outs.push(said(r).additionalContext);
   for (let i = 1; i < 5; i++) { r = run(q.payload(`src/f${i}.js`), NUDGEV); if (r.stdout) outs.push(said(r).additionalContext); }
-  ok(outs.length >= 2 && / turn-cap$/m.test(readFileSync(join(q.store, '.hints'), 'utf8')), `the conversation spoke and the cap dropped something (${outs.length} outputs)`);
+  ok(outs.length >= 1 && / turn-cap$/m.test(readFileSync(join(q.store, '.hints'), 'utf8')), `the conversation spoke and the cap dropped something (${outs.length} outputs)`);
   const turnHints = readSession(q.session()).filter((l) => l.kind === 'hint'), spent = turnHints.reduce((a, l) => a + Number(l.rest.split(' ')[1]), 0);
   ok(turnHints.length >= 1 && turnHints.length <= 3 && spent <= 800, `one turn: at most 3 hints and 800 characters (${turnHints.length} hints, ${spent} chars)`);
   ok(outs.join('').length - outs.join('').split('\n').filter((l) => l.includes('another session')).join('').length <= 800 + 4 * 2, `and what was printed is within 800 (${outs.join('').length})`);

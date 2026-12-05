@@ -9,18 +9,21 @@
 import * as T from './timing.mjs';
 import { resolve, dirname, basename } from 'node:path';
 // H4b (ADR 0008): the lesson block (kind edit or cmd) goes through allow once, just before additionalContext is written: allowHints, in
-// budget.mjs. The barrier's warning and the rule's `instead` lines are not hints and are not counted. Builder choice, as in recall-hook.mjs: a
-// budget.mjs that will not load or an allow that throws leaves the old block, capped at 3 hints and 800 characters (a block is one hint),
-// with the failure named on stderr. Returns the text to print, '' for none.
+// budget.mjs. The barrier's warning and the rule's `instead` lines are not hints and are not counted. `key` (the lessons shown) is the 14-day
+// repeat key, `onceKey` (the file or command family) the once-per-session key. Only a block allow kept is marked shown (`r.commit()` writes its
+// `lesson` lines). When allow fails or budget.mjs will not load, stderr names it and nothing is shown (ADR 0008, failure modes).
+// Returns the text to print, '' for none.
 const allowed = async (input, store, kind, r) => {
   if (!r?.say) return '';
-  const cand = { kind, key: r.key, text: r.say, rank: r.rank ?? 1 };
-  if (!store || !r.key) return r.say.length <= 800 ? r.say : ''; // no way to key it: the old output, capped
+  if (!store || !r.key) return ''; // no way to key it: not shown
   try {
-    return (await import('./budget.mjs')).allowHints(input, store, [cand]).map((c) => c.text).join('\n\n');
+    const kept = (await import('./budget.mjs')).allowHints(input, store, [{ kind, key: r.key, onceKey: r.onceKey, text: r.say, rank: r.rank ?? 1 }]);
+    if (!kept.length) return '';
+    try { r.commit?.(); } catch {}
+    return kept.map((c) => c.text).join('\n\n');
   } catch (e) {
-    process.stderr.write(`project-memory: the hint allowance would not load (${String(e?.message ?? e).slice(0, 120)}); showing the output of 1.8.8, capped at 3 hints and 800 characters\n`);
-    return r.say.length <= 800 ? r.say : '';
+    process.stderr.write(`project-memory: the hint allowance would not load (${String(e?.message ?? e).slice(0, 120)}); no hint is shown\n`);
+    return '';
   }
 };
 T.begin('enforce');
@@ -125,7 +128,7 @@ try {
     try { // a lessons.mjs that is missing or throws loses the lessons, not the barrier's warning
       const { onEdit, EDIT_MS } = await import('./lessons.mjs');
       T.mark('load');
-      const r = onEdit(input, { deadline: t0 + EDIT_MS });
+      const r = onEdit(input, { deadline: t0 + EDIT_MS, defer: true });
       T.mark('look');
       say = await allowed(input, r.store, 'edit', r);
       T.shown(say ? r.shown.length : 0);
@@ -159,7 +162,7 @@ try {
     if (families.length) {
       T.name('lesson');
       const { onCommand, EDIT_MS } = await import('./lessons.mjs');
-      const r = onCommand(input, families, { deadline: t0 + EDIT_MS });
+      const r = onCommand(input, families, { deadline: t0 + EDIT_MS, defer: true });
       T.mark('look');
       lesson = await allowed(input, r.store, 'cmd', r);
       T.shown(lesson ? r.shown.length : 0);

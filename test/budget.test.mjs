@@ -253,7 +253,7 @@ const shownOf = (r) => r.map((c) => c.key);
 }
 
 // H4b: allowHints, the hooks' one call. Real files in a temp store through fsIo; a throwing allow falls back to the old output
-// capped at 3 hints / 800 characters, with the failure named on stderr; the note (outside) is kept either way.
+// with the failure named on stderr, only the note (outside) is kept.
 {
   // The session file lives under projectsRoot(): tempHome points HOME at a temp folder first, so nothing here touches the real store.
   const { readFileSync: rf, existsSync: ex, rmSync, mkdirSync } = await import('node:fs'), { join } = await import('node:path');
@@ -268,10 +268,26 @@ const shownOf = (r) => r.map((c) => c.key);
   ok(ex(join(store, '.hints')) && !rf(join(store, '.hints'), 'utf8').includes('xxx'), 'the ledger is in the store as .hints, with no text');
   const warned = [];
   const boom = budget.allowHints(input, store, [note, c('a', 500, 1), c('b', 400, 2), c('c', 10, 3), c('d', 10, 4), c('e', 10, 5)], { now: NOW, allowFn: () => { throw new Error('ledger gone'); }, warn: (m) => warned.push(m) });
-  ok(boom.map((x) => x.key).join() === 'n,a,c,d', `allow throws: the note and the old output capped at 3 hints / 800 characters (${boom.map((x) => x.key)})`);
+  // Fix round 1 (ADR 0008, failure modes): when allow throws, only the note is kept; no hint is shown.
+  ok(boom.map((x) => x.key).join() === 'n', `allow throws: only the note is kept (${boom.map((x) => x.key)})`);
   ok(warned.length === 1 && warned[0].includes('ledger gone') && warned[0].startsWith('project-memory:'), `and the failure is named once (${warned})`);
   ok(budget.allowHints(input, store, [], { now: NOW, allowFn: () => { throw new Error('x'); }, warn: () => {} }).length === 0, 'throwing with no candidates: nothing');
   rmSync(home, { recursive: true, force: true });
+}
+
+// Fix round 1: an edit candidate has two keys. `key` (the lesson id) is the 14-day repeat key; `onceKey` (the file) is the edit-once key.
+{
+  const e = (key, onceKey, rank = 1) => ({ kind: 'edit', key, onceKey, text: 'x'.repeat(50), rank });
+  const io = fake();
+  ok(allow({}, [e('lesson-a', 'src/a.mjs')], { io, now: NOW }).length === 1, 'first edit: shown');
+  const io2 = fake({ session: [L('hint', NOW - 5, `edit 50 ${hex('src/a.mjs')}`)] });
+  ok(allow({}, [e('lesson-b', 'src/a.mjs')], { io: io2, now: NOW }).length === 0 && / edit-once\n/.test(io2.ledgerOut.join('')), 'the same file in the session: edit-once, whatever the lesson');
+  const io3 = fake({ ledger: `${iso(NOW - 864e5)} edit ${hex('lesson-a')} 50 shown\n` });
+  ok(allow({}, [e('lesson-a', 'src/b.mjs')], { io: io3, now: NOW }).length === 0 && / repeat\n/.test(io3.ledgerOut.join('')), 'the same lesson in 14 days: repeat, on another file too');
+  const io4 = fake({ ledger: `${iso(NOW - 864e5)} edit ${hex('src/a.mjs')} 50 shown\n` });
+  ok(allow({}, [e('lesson-a', 'src/a.mjs')], { io: io4, now: NOW }).length === 1, 'another lesson on the same file, a new session: shown (the file is not the repeat key)');
+  const io5 = fake(); allow({}, [e('lesson-a', 'src/a.mjs')], { io: io5, now: NOW });
+  ok(io5.sessionOut[0].includes(hex('src/a.mjs')) && io5.ledgerOut[0].includes(hex('lesson-a')), 'the session line holds the file hash, the ledger line the lesson hash');
 }
 
 console.log(`budget.test.mjs: ${checks} checks passed`);
