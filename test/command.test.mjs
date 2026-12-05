@@ -186,6 +186,15 @@ for (const [c, fam] of [['cmd /c "/usr/bin/git push -f origin a/b"', 'push,destr
 for (const [c, want] of [['"C:\\Program Files\\Git\\bin\\git.exe" push -f', 'git push -f'], ['"C:\\Program Files (x86)\\Git\\bin\\git.exe" push', 'git push'], ['"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" .', 'code .'], ['"C:/My Tools/x-y/git.exe" push', 'git push']]) {
   ok(show(commandsIn(c)) === want, `S1: ${c} is one program path (got ${show(commandsIn(c))})`);
 }
+// S1 leftover: a path to a known program or to an .exe/.cmd/.bat/.com, then its words, is a command line even with no option word.
+for (const [c, want] of [['cmd /c "/usr/bin/git push origin a/b"', 'git push origin a/b'], ['cmd /c "C:\\Git\\bin\\git.exe push origin main"', 'git push origin main'], ['cmd /c "C:/Git/bin/git.exe push origin main"', 'git push origin main'],
+  ['cmd /c "/usr/local/bin/npm publish"', 'npm publish'], ['cmd /c "C:\\tools\\deploy.cmd prod eu"', 'deploy.cmd prod eu']]) {
+  ok(show(commandsIn(c)) === want, `S1: ${c} reads as [${want}] (got [${show(commandsIn(c))}])`);
+}
+ok(familyOf('cmd /c "/usr/bin/git push origin a/b"').join() === 'push' && hits({ on: 'push', has: ['origin'], unless: [] }, 'cmd /c "C:\\Git\\bin\\git.exe push origin main"').hit, 'S1: those pushes are pushes to the rules');
+for (const [c, want] of [['"/opt/my tools/bin/tool" x', 'tool x'], ['"C:\\Program Files (x86)\\Microsoft VS Code\\bin\\code.cmd" .', 'code.cmd .'], ['"/Applications/Visual Studio Code.app/Contents/MacOS/Electron" .', 'electron .'], ['"C:\\Program Files\\Git\\cmd\\git.exe" push', 'git push']]) {
+  ok(show(commandsIn(c)) === want, `S1: ${c} stays one program path (got [${show(commandsIn(c))}])`);
+}
 
 // S2: PowerShell tries its parameters in a fixed order, each from its shortest form (checked on Windows PowerShell 5.1): -co is -Command,
 // not -ConfigurationName; -config is -ConfigurationName; -ex and -exec are -ExecutionPolicy and take a value; -NonI and -NoP take none.
