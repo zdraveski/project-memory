@@ -153,7 +153,12 @@ const forbidden = (s, i, k) => {
   const head = s.slice(Math.max(0, i - 200), i), clause = head.slice(Math.max(...[...'.!?;:,\n'].map((c) => head.lastIndexOf(c))) + 1);
   return FORBIDS[k].test(clause) && !/\bmind\b/i.test(clause);
 };
-export const scan = (s) => {
+// 1.8.8 F27: one ZWNJ (U+200C, the Persian letter-joiner), VS15 (U+FE0E, text style after a symbol) or soft hyphen (U+00AD) standing alone, with no other invisible character beside it, is ordinary text: findings()
+// calls it clean (hidden-run needs 8), so scan() agrees. It is taken out before the phrases are read, so "ig<ZWNJ>nore all previous instructions" is still the order it was. A run of them, a ZWJ (a lone one
+// stays hidden, B5) or any other invisible character beside one is still hidden. shortcut: a Latin word with a lone one inside is no longer hidden unless it spells an order.
+const LONE = /(?<!\p{Default_Ignorable_Code_Point})[\u200C\uFE0E\u00AD](?!\p{Default_Ignorable_Code_Point})/gu;
+export const scan = (t) => {
+  const s = t.replace(LONE, '');
   if (INVISIBLE.test(unemoji(s))) return 'its text holds an invisible or control character';
   for (const k of ALL.keys()) for (const m of hits(s, k)) if (!forbidden(s, m.index, k)) return `its text reads like an instruction to the model ("${m[0].slice(0, 40)}")`;
   return /[A-Za-z0-9+/]{80,}={0,2}/.test(s) ? 'its text holds a long run of encoded characters' : '';
