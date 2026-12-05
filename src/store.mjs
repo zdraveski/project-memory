@@ -286,13 +286,15 @@ export const POINTER = /^- \[(?:[^[\]]|\[[^[\]]*\])*\]\(([^)/\\:]+)\)/;
 export const ARCHIVE = 'MEMORY-archive.md';
 // The two index files the plugin writes; any other MEMORY-*.md is a note.
 export const isIndex = (f) => f === 'MEMORY.md' || f === ARCHIVE;
+// Whether a file name is a note's: .md in any case (Foo.MD is one), as notes-health, tiering, the store listing and the snapshots all read it.
+export const isNoteFile = (f) => /\.md$/i.test(f);
 // A line for a memory no index names, from its file name and description. One
 // builder for tiering and promote: promote's kept the brackets of
 // `[draft] plan.md`, and POINTER never read its line back. The hook is the
 // description's first 140 characters, each one billed at every session start,
 // and never half an emoji: a cut through one wrote U+FFFD into the index.
 export const pointerLine = (file, desc) =>
-  `- [${redact(file).replace(/\.md$/, '').replace(/-/g, ' ').replace(/[[\]]/g, '')}](${file}) — ${redact(desc).slice(0, 140).replace(/[\uD800-\uDBFF]$/, '')}`;
+  `- [${redact(file).replace(/\.md$/i, '').replace(/-/g, ' ').replace(/[[\]]/g, '')}](${file}) — ${redact(desc).slice(0, 140).replace(/[\uD800-\uDBFF]$/, '')}`;
 
 // The rest of the index format, for tiering, restore, promote and the briefing alike: two copies had drifted, and
 // promote wrote a CRLF index back LF for good.

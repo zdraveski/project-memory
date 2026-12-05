@@ -78,7 +78,7 @@ export function structure(dir, { errorIds = null, shared = [], all = false } = {
   const known = new Set([...shared, ...OWN.filter((f) => has.has(f)).map((f) => f.replace(/\.md$/, ''))]), seen = [];
   for (const n of notes) {
     const t = text(join(dir, n.file)), { name, desc } = front(t);
-    known.add(n.file.replace(/\.md$/, '')); if (name) known.add(name);
+    known.add(n.file.replace(/\.md$/i, '')); if (name) known.add(name);
     seen.push({ file: n.file, links: linksOf(t), desc });
     if (!indexed.has(n.file)) add('N02', 'note', `${n.file} is in neither MEMORY.md nor ${ARCHIVE}: add a line for it, or let the next Stop do it`);
     if (frontEnd(t) === -1) add('N05', 'PROBLEM', `${n.file} has no front matter, or it is never closed: start the file with --- and end the header with ---`);

@@ -11,7 +11,7 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { isOff } from './privacy.mjs';
-import { raw, keyed, replaceIfUnchanged, appendCapped, projectsRoot, configDir, sharedStore, local, reason, isIndex } from './store.mjs';
+import { raw, keyed, replaceIfUnchanged, appendCapped, projectsRoot, configDir, sharedStore, local, reason, isIndex, isNoteFile } from './store.mjs';
 
 // What a Stop could not save, `<projects>/<this><project folder>`: memory-tier writes it, the briefing and status read it. One
 // name for the three: spelt in four places, a change to one would have left the warning silent (release review).
@@ -151,7 +151,7 @@ export function moved(dir) {
       if (s === slug || s.startsWith('_') || !s.toLowerCase().endsWith(tail)) continue;
       const at = join(root, s, 'memory');
       if (isOff(at)) continue;   // memory turned off there: its notes are not offered
-      let extra = []; try { extra = readdirSync(at).filter((f) => f.endsWith('.md') && !isIndex(f) && !mine.has(f.toLowerCase())); } catch {}
+      let extra = []; try { extra = readdirSync(at).filter((f) => isNoteFile(f) && !isIndex(f) && !mine.has(f.toLowerCase())); } catch {}
       if (extra.length) out.push({ at, notes: extra.sort() });
     }
   } catch {}

@@ -1407,6 +1407,19 @@ ok(r.status === 0, `--stop: a transcript path that is no string still exits 0 (g
   if (process.platform === 'win32') ok(!/\(kase\.md\)/.test(m8 + a8) && /\(Kase\.md\)/.test(m8), `a line written (Kase.md) is kase.md's: no second line for it (got ${m8} | ${a8})`);
 }
 
+// A note with an upper-case extension (Foo.MD) is a note: it gets an index line like a .md one; the index files still get none.
+{
+  const dU = tempDir('memtier-upper-');
+  const noteU = (file, name) => { writeFileSync(join(dU, file), '---\nname: ' + name + '\ndescription: "desc of ' + name + '"\nmetadata:\n  type: feedback\n---\n\nbody\n'); const t = new Date(Date.now() - 10 * 60000); utimesSync(join(dU, file), t, t); };
+  noteU('Foo.MD', 'foo'); noteU('plain.md', 'plain'); noteU('MEMORY-extra.MD', 'extra');
+  writeFileSync(join(dU, 'MEMORY.md'), '# Index\n\n- [Other](other.md) — o\n');
+  await tierExec(['--dir', dU]);
+  const mU = readFileSync(join(dU, 'MEMORY.md'), 'utf8'), aU = existsSync(join(dU, 'MEMORY-archive.md')) ? readFileSync(join(dU, 'MEMORY-archive.md'), 'utf8') : '';
+  ok(/\(Foo\.MD\)/.test(mU + aU), 'Foo.MD gets an index line (got ' + mU + ' | ' + aU + ')');
+  ok(/\(plain\.md\)/.test(mU + aU), 'a plain .md note gets its line as before');
+  ok(!/\(handoff\.md\)/.test(mU + aU), 'handoff.md still gets no line');
+}
+
 // Round 4. Claude Code loads the first 200 lines of MEMORY.md: 230 short lines
 // under 7 KB are cut to 200, the rest to the archive, marked to come back.
 {
