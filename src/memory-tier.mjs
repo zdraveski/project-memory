@@ -397,7 +397,7 @@ async function save(input, dry) {
   // over the same store at once) must not also skip the nudge -- that was
   // the one Stop the nudge exists for.
   try {
-    const { handoff, archiveHandoff } = await import(new URL('./handoff-log.mjs', import.meta.url));
+    const { handoff } = await import(new URL('./handoff-log.mjs', import.meta.url));
     // Proof of life for the startup line (handoff-log's stalled()), once the
     // handoff has loaded: Stop output reaches nobody, so a hook that stopped
     // running was silence.
@@ -428,8 +428,6 @@ async function save(input, dry) {
     if (payload && !dry) ensureIndex(storeOf(payload));
     // The temp copies a killed Stop left here (store.mjs).
     if (payload) try { sweepTemps(storeOf(payload)); } catch {}
-    // Over 16 KB, the closed old sections of handoff.md go to handoff-archive.md (never blocks: a failure costs the move only).
-    if (payload && !dry) try { archiveHandoff(storeOf(payload)); } catch {}
     // And beside the projects: the capped logs' cuts (.stop-ran, .timing).
     try { sweepTemps(projectsRoot(), [basename(stopRan()), T.FILE]); } catch {}
     // Session files older than 7 days, in every project (sessions.mjs).
@@ -634,6 +632,8 @@ export async function main(argv, input) {
   try {
     const code = tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap: dirAt === -1, say });
     if (m && tidyAt !== -1 && !dry) await m.buildMistakes(own, now);
+    // Over 16 KB, the closed old sections of handoff.md go to handoff-archive.md. In the background --tidy child (or the hook itself under PROJECT_MEMORY_TIDY=inline), never in the Stop the user waits for; a failure costs the move only.
+    if (mine && !handTo) try { (await import(new URL('./handoff-log.mjs', import.meta.url))).archiveHandoff(own); } catch {}
     return code;
   }
   finally {

@@ -1676,6 +1676,24 @@ ok(r.status === 0, `--stop: a transcript path that is no string still exits 0 (g
   ok(!existsSync(join(pd, 'memory', 'MEMORY.md')), '--stop --dry-run creates no index');
   await call(['--stop'], dryIn);
   ok(existsSync(join(pd, 'memory', 'MEMORY.md')), 'and the same Stop without --dry-run does');
+  // H1c: a Stop's tidy-up moves the closed old sections of a 20 KB handoff.md to handoff-archive.md; a dry run touches neither file.
+  const pe = join(root, 'proj-archive'), me = join(pe, 'memory'), CLOSED = '## Old import (2026-01-05)\n\n- shipped and checked on 2026-01-04\n\n';
+  mkdirSync(me, { recursive: true }); writeFileSync(join(pe, 's.jsonl'), '');
+  const big = '---\nname: handoff\ndescription: x\nmetadata:\n  node_type: memory\n  type: project\n  tier: hot\n---\n\n# Handoff\n\n## Filler\n\n' + 'plain filler line without dates\n'.repeat(700) + '\n' + CLOSED;
+  writeFileSync(join(me, 'handoff.md'), big);
+  const arcIn = JSON.stringify({ transcript_path: join(pe, 's.jsonl'), session_id: 'arc', hook_event_name: 'Stop' });
+  await call(['--stop', '--dry-run'], arcIn);
+  ok(readFileSync(join(me, 'handoff.md'), 'utf8') === big && !existsSync(join(me, 'handoff-archive.md')), 'a --dry-run Stop leaves handoff.md and the archive alone');
+  await call(['--stop'], arcIn);
+  ok(!readFileSync(join(me, 'handoff.md'), 'utf8').includes(CLOSED) && readFileSync(join(me, 'handoff-archive.md'), 'utf8').includes(CLOSED), 'a Stop moves the closed old section to handoff-archive.md');
+  // Not in the foreground Stop: with the tidy-up handed to a process of its own, the Stop moves nothing and the --tidy child does.
+  rmSync(join(me, 'handoff-archive.md')); writeFileSync(join(me, 'handoff.md'), big);
+  const fakeSpawn = () => () => ({ on() { return this; }, unref() {} });
+  delete process.env.PROJECT_MEMORY_TIDY;
+  try { await swap('node:child_process', 'spawn', fakeSpawn, () => call(['--stop'], arcIn)); } finally { process.env.PROJECT_MEMORY_TIDY = 'inline'; }
+  ok(readFileSync(join(me, 'handoff.md'), 'utf8').includes(CLOSED) && !existsSync(join(me, 'handoff-archive.md')), 'a Stop that hands the tidy-up on moves nothing itself');
+  await call(['--tidy', me]);
+  ok(!readFileSync(join(me, 'handoff.md'), 'utf8').includes(CLOSED) && readFileSync(join(me, 'handoff-archive.md'), 'utf8').includes(CLOSED), 'the --tidy child moves it');
 }
 
 // A journal day is committed once it is over, never while it is today's.
