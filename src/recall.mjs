@@ -49,8 +49,10 @@ function cutEn(t) {
   else if (cut && x.length > 4 && /[^aeiou][ye]$/.test(x)) { drop = x.at(-1); x = x.slice(0, -1); }
   return [x, cut, drop];
 }
+// A short -ing word whose cut leaves 2 letters is its base word: using is use, trying is try (string, bring, king stay as they are).
+const rebase = (w) => (/^[aeiou][^aeiouy]ing$/.test(w) ? `${w.slice(0, 2)}e` : /^[^aeiou]{2}ying$/.test(w) ? `${w.slice(0, 2)}y` : '');
 function stem(t) {
-  if (/^[a-z]+$/.test(t)) return cutEn(t)[0];
+  if (/^[a-z]+$/.test(t)) return rebase(t) || cutEn(t)[0];
   if (/^[Ѐ-ӿ]+$/.test(t)) for (const f of MK_SUF) if (t.endsWith(f) && t.length - f.length >= 3) return t.slice(0, -f.length);
   return t;
 }
@@ -79,6 +81,11 @@ const eing = (t) => (/^[a-z]+[^aeiouy]e$/.test(t) ? `|${t.slice(0, -1)}ings?` : 
 // A short English root (see stem()) is a whole word with its endings instead; `w` is the word as typed.
 export const starts = (t, w = t) => {
   const [r, f, d] = /^[a-z]+$/.test(w) ? cutEn(w) : [], B = `(?<!${NC}[\\p{L}\\p{N}])`;
+  const rb = /^[a-z]+$/.test(w) ? rebase(w) : '';
+  if (rb) {   // using: use, used, uses, using; trying: try, tries, tried, trying (not user, usage, trip)
+    const s = rb.slice(0, -1);
+    return new RegExp(`${B}(?:${rb.endsWith('e') ? `${rb}[sd]?|${s}ings?` : `${rb}(?:ings?)?|${s}(?:ies|ied)`})(?!${NC}[\\p{L}\\p{N}])`, 'gu');
+  }
   const ure = f === 'ure' || f === 'ures';   // a 4-letter root cut from -ure(s) is a root of its forms too: feature is not feather
   const nom = f === 'ment' || f === 'ments' || f === 'ation' || f === 'ations';   // and from -ment(s), -ation(s): statement is not status
   // An uncut consonant + y word also finds its plural and past: library, libraries; story, stories (not store); try, tries, tried.
