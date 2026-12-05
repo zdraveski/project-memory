@@ -1,12 +1,13 @@
 // The mistakes a journal holds, found by machine (1.7.0): a command that failed and, soon after, the same kind of command that
 // went through; the errors that come back in conversation after conversation; the files that change together; and a reply that says
 // "tests pass" over a last run that failed. All pure functions over the journal's entries, plus <store>/.mistakes.json, the cache
-// the hooks read (F4 of the plan). Statically it imports store, text and enforce only (ADR 0003); journal is loaded inside buildMistakes.
+// the hooks read (F4 of the plan). Statically it imports store, text, enforce and command only (ADR 0003); journal is loaded inside buildMistakes.
 import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
 import { keyed, local, withLock, replaceIfUnchanged, raw, foldCase, sharedStore, MISTAKES, MISTAKES_TRIED, mistakesOwed } from './store.mjs';
 import { clip } from './text.mjs';
-import { segments, tokens, notesOf } from './enforce.mjs';
+import { notesOf } from './enforce.mjs';
+import { commandsIn } from './command.mjs';
 
 // A failure is `<cmd> → failed: <last 300 characters>` (transcript.mjs). These texts are no failure and no success of the command: a
 // Bash timeout, a user's interrupt, a refused call. Measured on Claude Code 2.1.332 (reports/1.7.0-probes.md, P10 and P11); refused() in
@@ -24,7 +25,6 @@ export const NOT_FAILURE = new RegExp([
 
 const FAILED = ' → failed: ';
 const SETUP = new Set(['cd', 'sleep', 'export', 'set', 'pushd', 'echo', 'source']);
-const LEAD = new Set(['env', 'command', 'sudo', 'time', 'rtk', 'exec', 'nohup']);
 const WITH_SUB = new Set(['git', 'npm', 'pnpm', 'yarn', 'gh', 'docker', 'cargo', 'go', 'pip', 'kubectl', 'dotnet']);
 const INTERPRETERS = new Set(['node', 'python', 'bash', 'sh', 'pwsh', 'powershell', 'ruby', 'deno', 'bun']);
 // Options that take their value in the next word, before the subcommand (`pnpm --filter web build`); `--opt=value` is one word.
@@ -33,35 +33,16 @@ const SUB_VALUE = {
   gh: ['-R', '--repo'], docker: ['-H', '--host', '--context', '-c', '--config', '-l', '--log-level'], cargo: ['--manifest-path', '-C', '--config', '--target-dir'], go: ['-C'], pip: ['--python', '--proxy', '--cache-dir'],
   kubectl: ['-n', '--namespace', '--context', '--kubeconfig', '-s', '--server'],
 };
-// A wrapper that runs the command behind it: `uv run [opts] X`, `poetry run X`, `timeout [opts] N X`. The index of X in t, or -1.
-const UV_VALUE = ['--with', '--with-requirements', '--python', '-p', '--project', '--directory', '--package', '--env-file', '--group', '--extra'], TIMEOUT_VALUE = ['-s', '--signal', '-k', '--kill-after'];
-function wrapped(t, i) {
-  const prog = (t[i] ?? '').split(/[\\/]/).pop().replace(/\.exe$/i, '').toLowerCase();
-  let j = i + 1;
-  if ((prog === 'uv' || prog === 'poetry') && t[j] === 'run') { for (j++; t[j]?.startsWith('-'); j += prog === 'uv' && UV_VALUE.includes(t[j]) ? 2 : 1); }
-  else if (prog === 'timeout' && /^(?:-|\d)/.test(t[j] ?? '')) { for (; t[j]?.startsWith('-'); j += TIMEOUT_VALUE.includes(t[j]) ? 2 : 1); j++; } // the duration; only GNU's: an option or a number comes next (Windows' `timeout /t 5` is a pause)
-  else return -1;
-  return j < t.length ? j : -1;
-}
 const INLINE = new Set(['-c', '-e', '--eval']);
 // Inline code: the flag of any interpreter above, a shell's joined flags (`-lc`), and pwsh's `-Command`.
 const inline = (prog, w) => INLINE.has(w) || (/^(?:ba|z|da|k)?sh$/.test(prog) && /^-[a-z]*c$/.test(w)) || (/^(?:pwsh|powershell)$/.test(prog) && /^-(?:c|command|encodedcommand)$/i.test(w));
 
-// The command a line ran, as a key: its first segment that is no setup, with `VAR=` and lead words dropped. null: none, or inline code.
+// The command a line ran, as a key: its first command that is no setup, read by command.mjs (wrappers stripped). null: none, or inline code.
 export function targetOf(command) {
-  for (const seg of segments(command)) {
-    const t = tokens(seg);
-    let i = 0, w;
-    for (;;) {
-      if (/^[A-Za-z_]\w*=/.test(t[i] ?? '')) i++;
-      else if (LEAD.has(t[i])) { i++; while (t[i]?.startsWith('-')) i++; if (t[i - 1] === 'rtk' && ['bypass', 'proxy'].includes(t[i])) i++; }
-      else if ((w = wrapped(t, i)) !== -1) i = w; // the target is the command behind the wrapper
-      else break;
-    }
-    const prog = (t[i] ?? '').split(/[\\/]/).pop().replace(/\.exe$/i, '').replace(/^(python|pip)\d[\d.]*$/i, '$1').toLowerCase();
+  for (const { prog: p, words: rest, seg } of commandsIn(command)) {
+    const prog = p.replace(/^(python|pip)\d[\d.]*$/i, '$1');
     if (SETUP.has(prog)) continue;
     if (/<<-?\s*["']?\w/.test(seg) || !/^[a-z][\w.+-]*$/.test(prog)) return null;
-    const rest = t.slice(i + 1);
     if (INTERPRETERS.has(prog)) {
       const lead = rest.findIndex((w) => !w.startsWith('-'));
       if ((lead === -1 ? rest : rest.slice(0, lead)).some((w) => inline(prog, w))) return null;
