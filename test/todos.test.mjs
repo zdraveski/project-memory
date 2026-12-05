@@ -83,18 +83,18 @@ import { handoffOpenLines } from '../src/todos.mjs';
 {
   const h = readFileSync(new URL('./fixtures/handoff-open.md', import.meta.url), 'utf8');
   ok(handoffOpenLines(h), [
-    'step X BUILT, check green. NEXT: reviewer on X',
     'step Y BUILT, check green. NEXT: reviewer on Y',
-    'Open, with agent ids (outputs in a folder, never read them):',
-    '- aaa111 reviewer round 2',
-    '- bbb222 secrets',
-    '- first line under a matching heading',
-    '- second line under it',
-    '04:22: more merged. Left: the flaky one, then the changelog PR.',
-  ].map((s) => s.replace(/^- /, '')), 'newest stamp first (the top block), then 04:08, then the date-only section, then undated; stamped log bullets and plain prose skipped in a hot block that has NEXT lines');
+    'step X BUILT, check green. NEXT: reviewer on X',
+  ], 'only the newest hot section (the top block, ~10:10), bottom-up; stamped log bullets and plain prose skipped; older hot and other sections superseded');
+  ok(handoffOpenLines('## START HERE (2026-12-05 10:10)\n- NEXT: first\n- 10:20: log\n- NEXT: second\n- RUNNING: helper x\n- reviewer y running\n\n## START HERE 2026-12-05 04:08\nOpen:\n- stale one\n- NEXT: stale two\n'),
+    ['reviewer y running', 'RUNNING: helper x', 'NEXT: second', 'NEXT: first'], 'two START HERE blocks: only the newer one, newest bullet first; RUNNING: and "running" count');
+  ok(handoffOpenLines('## Other\n- Left: stale\n\n## NEXT\n- a'), ['a'], 'a hot section supersedes the other sections');
+  ok(handoffOpenLines('## NEXT\n- NEXT: one\nOpen:\n- x\n- y\n- NEXT: two'), ['NEXT: two', 'Open:', 'x', 'y', 'NEXT: one'], 'bottom-up by line; a label keeps its bullets under it, in order');
+  ok(handoffOpenLines('## A START HERE 2026-12-05\n- NEXT: top untimed\n\n## B START HERE 2026-12-05 04:08\n- NEXT: old timed'), ['NEXT: top untimed'], 'an untimed same-date heading above a timed one ranks above it');
+  ok(handoffOpenLines('## Log\n- x. old  NEXT: no\n- y. Old NEXT: no\n- Next time, avoid X\n- Next waves per plan\n- NEXT : spaced yes'), ['NEXT : spaced yes'], 'OLD NEXT in any case and spacing is out; Next as a word, not a label, is out');
   ok(handoffOpenLines('## A (2026-12-04)\n- NEXT: a1\n\n## B 2026-12-05 09:00\n- NEXT: b\n\n## C 2026-12-05 10:00\n- NEXT: c\n\n## D 2026-12-05\n- NEXT: d\n\n## E 2026-12-05 10:00\n- NEXT: e'),
-    ['NEXT: c', 'NEXT: e', 'NEXT: b', 'NEXT: d', 'NEXT: a1'], 'date, then HH:MM newest first, no-time after timed, ties keep file order');
-  ok(handoffOpenLines('## START HERE\n- plain one\n- 04:30: log line\n- plain two\n'), ['plain one', 'plain two'], 'a hot block with no NEXT/Open/Left line: all bullets, stamped log bullets skipped');
+    ['NEXT: c', 'NEXT: e', 'NEXT: b', 'NEXT: d', 'NEXT: a1'], 'no hot section: date, then HH:MM newest first, an untimed one below the timed ones above it, ties keep file order');
+  ok(handoffOpenLines('## START HERE\n- plain one\n- 04:30: log line\n- plain two\n'), ['plain two', 'plain one'], 'a hot block with no NEXT/Open/Left line: all bullets, stamped log bullets skipped');
   ok(handoffOpenLines('## START HERE\n- plain one\n- NEXT: go\n- plain two\n'), ['NEXT: go'], 'a hot block with an explicit NEXT line counts only it');
   ok(handoffOpenLines('## START HERE\n- 04:30: log line. Left: the flaky one\n- plain\n'), ['04:30: log line. Left: the flaky one'], 'a stamped bullet with Left: counts, and then plain bullets do not');
   ok(handoffOpenLines('## Log\n  - H6b BUILT (abc), check green. NEXT: reviewer-high\n  - OLD NEXT: not this\n  - prose NEXT without colon'), ['H6b BUILT (abc), check green. NEXT: reviewer-high'], 'NEXT: mid-line in a bullet counts; OLD NEXT: does not');

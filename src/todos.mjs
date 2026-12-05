@@ -143,35 +143,79 @@ export function helpersRunning(records) {
 }
 
 // ---- The handoff's own open lines ----
-// handoff.md is a list of "## " sections; the real file adds a new START HERE block at the TOP and appends log bullets to an
-// old one, so the file order says nothing about age. Rules:
+// handoff.md is a list of "## " sections; the real file adds a new START HERE block at the TOP and appends log bullets to the
+// bottom of a block, so the file order of sections says little about age. Rules:
 //   * sections are ranked by the date and time in the heading (YYYY-MM-DD, with an "HH:MM" next to it, before or after, "~" ok;
-//     a heading with several dates ranks by its latest): newest date first; the same date, newest time first, a heading with no
-//     time after the timed ones; an undated heading last; a tie keeps the file's top-down order;
-//   * a line that, after a bullet mark, bold marks and an "HH:MM:" stamp, starts with Open, NEXT or START HERE, or holds "Left:",
-//     or a "- " bullet that holds a "NEXT:" label mid-line (not "OLD NEXT:"), counts; when it ends with ":", the bullets right
-//     under it count too;
-//   * a section whose heading has Open, NEXT or START HERE (whole word, any case) and that has no such line: all its bullets
-//     count, except bullets that start with an HH:MM stamp (the log). With such lines, only they and the bullets under them count;
-//   * lines in file order inside one section; each loses its bullet mark, is cut to 160, and a repeat is dropped; at most 10.
+//     a heading with several dates ranks by its latest): newest date first; the same date, newest time first; a heading with no
+//     time ranks just below the oldest same-date timed heading above it in the file (blocks are added at the top), or above
+//     every timed one of its date when none is above it; an undated heading last; a tie keeps the file's top-down order;
+//   * a hot section has START HERE, NEXT or Open in its heading (whole word, any case). Only the highest-ranked hot section
+//     counts: every other section is superseded by it. With no hot section, every section counts, in rank order;
+//   * a line that, after a bullet mark, bold marks and an "HH:MM:" stamp, starts with Open, a "NEXT:" label, START HERE or
+//     RUNNING, or holds "Left:" or the word "running" (any case), or a "- " bullet that holds a "NEXT:" label mid-line (not
+//     "OLD NEXT:", any case and spacing), counts; when it ends with ":", the bullets right under it count too;
+//   * a hot section with no such line: all its bullets count, except bullets that start with an HH:MM stamp (the log). With such
+//     lines, only they and the bullets under them count;
+//   * inside a section, bottom-up (new bullets are appended): the newest line first, a label keeping its bullets under it in
+//     order; each loses its bullet mark, is cut to 160, and a repeat is dropped; at most 10.
 const HEAD = /\b(Open|NEXT|START HERE)\b/i;
-const LEAD = /^(Open|NEXT|START HERE)\b/i;
-const MIDNEXT = /(?<!\bOLD )\bNEXT:/;
+const LEAD = /^(Open\b|NEXT\s*:|START HERE\b|RUNNING\b)/i;
+const RUNNING = /\brunning\b/i;
+const MIDNEXT = /(?<!\b[Oo][Ll][Dd]\s+)\bNEXT:/;
 const STAMP = /^\d{1,2}:\d{2}:?\s+/;
 const LINE_MAX = 160, LINES_MAX = 10;
 
-// The heading's newest stamp as a number (date * 10000 + minutes + 1; no time = date * 10000), or -1 with no date.
+// The heading's newest stamp: { date (YYYYMMDD), time (minutes + 1, or 0 with none) }, date -1 with no date.
 const stampOf = (head) => {
-  let best = -1;
+  let best = { date: -1, time: 0 };
   for (const m of head.matchAll(/(\d{4})-(\d{2})-(\d{2})/g)) {
     const date = Number(m[1] + m[2] + m[3]);
     const after = /^[\s,~]*(\d{1,2}):(\d{2})\b/.exec(head.slice(m.index + m[0].length));
     const before = /\b(\d{1,2}):(\d{2})\s*[\s,~]*$/.exec(head.slice(0, m.index));
     const tm = after ?? before;
-    const v = date * 10000 + (tm ? Math.min(Number(tm[1]) * 60 + Number(tm[2]), 1439) + 1 : 0);
-    if (v > best) best = v;
+    const time = tm ? Math.min(Number(tm[1]) * 60 + Number(tm[2]), 1439) + 1 : 0;
+    if (date > best.date || (date === best.date && time > best.time)) best = { date, time };
   }
   return best;
+};
+
+// Sections in rank order: an untimed heading takes the time of the oldest timed heading of its date above it (ranking after
+// it by file order), or 1441 (above any time) with none above.
+const rank = (sections) => {
+  const oldest = new Map();   // date -> the oldest time seen so far, top-down
+  const keyed = sections.map((s, k) => {
+    const { date, time } = stampOf(s.head);
+    let t = time;
+    if (date !== -1) {
+      if (time) oldest.set(date, Math.min(oldest.get(date) ?? time, time));
+      else t = oldest.get(date) ?? 1441;
+    }
+    return { s, k, at: date === -1 ? -1 : date * 10000 + t };
+  });
+  return keyed.sort((x, y) => y.at - x.at || x.k - y.k).map((x) => x.s);
+};
+
+// One section's open lines, newest first: groups (a counted line and the bullets under it) bottom-up.
+const linesOf = (s) => {
+  const rows = s.lines.map((raw) => {
+    const line = raw.trim();
+    const bullet = /^[-*]\s+/.test(line);
+    const bare = line.replace(/^[-*]\s+/, '').replace(/^\*\*|\*\*/g, '');
+    const body = bare.replace(STAMP, '');
+    const match = LEAD.test(body) || /\bLeft:/i.test(body) || RUNNING.test(body) || (bullet && MIDNEXT.test(body));
+    return { line, bullet, body, match, stamped: STAMP.test(bare) };
+  });
+  const all = HEAD.test(s.head) && !rows.some((r) => r.match);   // a hot block with no explicit line: its plain bullets
+  const groups = [];
+  let under = false;
+  for (const r of rows) {
+    if (!r.match && !(r.bullet && (under || (all && !r.stamped)))) { if (!r.bullet) under = false; continue; }
+    const t = r.line.replace(/^[-*]\s+/, '').slice(0, LINE_MAX);
+    if (r.match || !under) groups.push([]);
+    if (r.match) under = r.body.endsWith(':') || /\):\s*$/.test(r.body);
+    if (t) groups.at(-1).push(t);
+  }
+  return groups.reverse().flat();
 };
 
 export function handoffOpenLines(text) {
@@ -182,24 +226,11 @@ export function handoffOpenLines(text) {
     else if (sections.length) sections.at(-1).lines.push(line);
     else sections.push({ head: '', lines: [line] });
   }
-  const ranked = sections.map((s, k) => ({ s, k, at: stampOf(s.head) })).sort((x, y) => y.at - x.at || x.k - y.k);
+  const ranked = rank(sections);
+  const hot = ranked.find((s) => HEAD.test(s.head));
   const out = [], seen = new Set();
-  for (const { s } of ranked) {
-    const rows = s.lines.map((raw) => {
-      const line = raw.trim();
-      const bullet = /^[-*]\s+/.test(line);
-      const body = line.replace(/^[-*]\s+/, '').replace(/^\*\*|\*\*/g, '').replace(STAMP, '');
-      const match = LEAD.test(body) || /\bLeft:/i.test(body) || (bullet && MIDNEXT.test(body));
-      return { line, bullet, body, match, stamped: STAMP.test(line.replace(/^[-*]\s+/, '').replace(/^\*\*|\*\*/g, '')) };
-    });
-    const all = HEAD.test(s.head) && !rows.some((r) => r.match);   // a hot block with no explicit line: its plain bullets
-    let under = false;
-    for (const r of rows) {
-      if (!r.match && !(r.bullet && (under || (all && !r.stamped)))) { if (!r.bullet) under = false; continue; }
-      if (r.match) under = r.body.endsWith(':') || /\):\s*$/.test(r.body);
-      const t = r.line.replace(/^[-*]\s+/, '').slice(0, LINE_MAX);
-      if (t && !seen.has(t)) { seen.add(t); out.push(t); }
-    }
+  for (const s of hot ? [hot] : ranked) {
+    for (const t of linesOf(s)) if (!seen.has(t)) { seen.add(t); out.push(t); }
   }
   return out.slice(0, LINES_MAX);
 }
