@@ -493,9 +493,18 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
     const out = await start(p, 'startup', { open });
     const at = out.indexOf(lines[0]);
     ok(at >= 0 && lines.every((l) => out.includes(l)) && out.indexOf('Memory store needs attention') < at && at < out.indexOf('Last session here ended'), `the Open block leads, after the safety lines, whole (got ${out})`);
-    ok(asked[0].store === p.dir && asked[0].cwd === p.cwd.replaceAll('\\', '/') && asked[0].skip.length === 1 && asked[0].skip[0] === tag('aaaaaaaa-1'), 'openWork is asked for this store and cwd, never for the starting session');
+    ok(asked[0].store === p.dir && asked[0].cwd === p.cwd.replaceAll('\\', '/') && asked[0].skip.includes(tag('aaaaaaaa-1')),'openWork is asked for this store and cwd, never for the starting session');
     ok(out.length <= 3500 && out.split('\n').some((l) => l.startsWith('Memory store needs attention') && l.endsWith('over budget: 9000B > 7000B')), `the 5,168-character fixture with an Open block prints within 3,500 with it whole (got ${out.length})`);
     ok((await start(p, 'clear', { open })).includes(lines[0]), 'a clear has the Open block too');
+    // After a clear the cleared conversation is skipped (G13), as is a session still working: openWork gets the same skip set as the last-session line.
+    {
+      const c = project(); handoff(c, entries(3, 'cccccccc'));
+      writeFileSync(join(dirname(c.dir), 'cccccccc-9999.jsonl'), JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), message: { role: 'user', content: 'a request' } }) + '\n');
+      mkdirSync(sessionsOf(c.dir), { recursive: true });
+      writeFileSync(join(sessionsOf(c.dir), 'cccccccc'), sessionLine('end', 'clear'));
+      const got = []; await start(c, 'clear', { open: (a) => { got.push(a); return { lines: [], missing: [] }; } });
+      ok(got[0].skip.includes('cccccccc') && got[0].skip.includes(tag('aaaaaaaa-1')), `after a clear, the cleared conversation is skipped (got ${JSON.stringify(got[0]?.skip)})`);
+    }
     const n = asked.length;
     ok(await start(p, 'resume', { open }) === '' && asked.length === n, 'resume prints nothing and reads no open work');
     ok(!(await start(p, 'startup', { open, now: Date.now() })).includes(lines[0]) && asked.length === n, 'a rebuilt briefing (now) reads none');
