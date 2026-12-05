@@ -269,9 +269,12 @@ in the same project (1.6.0 headline 4). Shown without the opt-in;
 
 **Enforce rule**: an `enforce:` block in a note's front matter that names a git
 command (`on`, `has`, `unless`). `src/enforce.mjs` reads and matches it, and
-the PreToolUse hook (`src/enforce-hook.mjs`) logs which note matched. It
-watches only: it blocks nothing and prints nothing (a trial).
-_Avoid_: enforced, blocked (it does neither).
+the PreToolUse hook (`src/enforce-hook.mjs`) logs which note matched. With an
+`instead:` line it also tells Claude that line. It stops the command only once
+the user allowed it with `enforce block`, and even then not when the user's
+latest request names the command, in a private turn, after 3 blocked calls in a
+turn, or when the rule changed since it was allowed.
+_Avoid_: enforced (it watches unless allowed to block).
 
 **Command line**: the whole text one Bash or PowerShell call ran, as Claude
 sent it. It may hold several commands.
