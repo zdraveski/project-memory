@@ -691,7 +691,7 @@ At the start of a conversation, and after `/clear`, Claude is told:
   the last request recorded for each, said as such: what it works on now may
   be newer; and where the last conversation stopped, however long ago, followed by that conversation's own exchanges
   from the handoff, oldest first, the newest five as headlines (the request, the first 100
-  characters of the answer and its last sentence, 160 in all, and the files), as many as fit (see below). That is the last
+  characters of the answer and its last sentence, 160 in all; the request and the files are held to 160 too), as many as fit (see below). That is the last
   conversation that finished and did real work (it changed a file or had three exchanges),
   not a quick check-in after it, and never one that is working now. After `/clear` it is the
   conversation before the one just cleared, said to be earlier: the cleared one is not named,
@@ -756,8 +756,10 @@ passes on whole, at a start and after a compaction alike. It is built as ranked 
 (warnings, open work, work in flight, the last exchanges, rulings, the journal's pointer, the shared index, the rest),
 each with a share that the blocks above it pass down when empty, and packed once by `src/budget.mjs`.
 The exchanges are packed newest first, so the oldest are left out first; each is a headline (the request,
-the first 100 characters of the answer and its last sentence, up to 160 in all), and a line says how many were left out
-and where they are. The shared index sits inside the 3,500 and its head names the full path of its MEMORY.md; when
+the first 100 characters of the answer and its last sentence, up to 160 in all; the request and the files are held to 160 too), and a line says how many were left out
+and where they are. Warnings come first and have a share of their own, up to 800 characters: the journal-write failures
+become one counted line (how many replies, the latest, its error), the snapshot and privacy warnings print before it, and
+if the rest still do not fit a line says how many more warnings were left out. The shared index sits inside the 3,500 and its head names the full path of its MEMORY.md; when
 the limit bites, its tail goes first. A block that cannot be built is left out, and the last line, "Left out to fit", names it and every block cut whole.
 Each line is cut to 1,000 characters. A `<` that starts a
 tag is written `&lt;`, so text from an earlier conversation can't pose as part

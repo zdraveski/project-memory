@@ -143,6 +143,13 @@ for (const limit of [0, 1, 20, 100, 105, 150, 400]) {
   ok(r.dropped.join() === 'b' && r.text === 'kept\nLeft out to fit: b; the memory skill finds them.', `a failed block is named (got ${JSON.stringify(r)})`);
   ok(pack([{ id: 'a', rank: 1, share: 100, lines: [] }], 400).dropped.length === 0, 'an empty block that did not fail is not named');
 }
+{
+  // H14b fix: the caller counts what was kept from pack's result, one entry per line, never by matching text.
+  const same = ['x same text here', 'x same text here', 'x same text here', 'x same text here'];
+  const r = pack([{ id: 'a', rank: 1, share: 40, lines: same }, { id: 'b', rank: 2, share: 40, lines: ['b1', 'b2'] }], 160);
+  ok(r.counts.a + r.counts.b === r.lines.length && r.counts.a < 4 && r.counts.a >= 1, `counts says how many lines of each block were kept (got ${JSON.stringify(r)})`);
+  ok(r.lines.join('\n') === r.text.split('\n').slice(0, r.lines.length).join('\n'), 'and lines are the kept lines in print order');
+}
 ok(Object.keys(budget).join() === 'pack', `only pack exported, got ${Object.keys(budget)}`);
 
 console.log(`budget.test.mjs: ${checks} checks passed`);

@@ -792,6 +792,9 @@ rmSync(join(root, '.stop-ran'), { force: true });
   const away = join(home, 'no-repo'), here = process.cwd(), ceiling = process.env.GIT_CEILING_DIRECTORIES;
   mkdirSync(away, { recursive: true }); process.chdir(away); process.env.GIT_CEILING_DIRECTORIES = home;
   let r, after, hook;
+  // The shared index comes before the extras (dead ends) in the 3,500: an empty one leaves them room.
+  const sharedMd = join(root, '_shared', 'memory', 'MEMORY.md'), sharedWas = existsSync(sharedMd) ? readFileSync(sharedMd) : null;
+  mkdirSync(dirname(sharedMd), { recursive: true }); writeFileSync(sharedMd, '');
   const before = tree();
   try {
     r = await run(['preview', '--session', 'prevsess1']);
@@ -803,8 +806,9 @@ rmSync(join(root, '.stop-ran'), { force: true });
     if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES; else process.env.GIT_CEILING_DIRECTORIES = ceiling;
   }
   if (was === undefined) delete process.env.PROJECT_MEMORY_LESSONS; else process.env.PROJECT_MEMORY_LESSONS = was;
+  if (sharedWas === null) rmSync(sharedMd, { force: true }); else writeFileSync(sharedMd, sharedWas);
   ok(!hook.includes('Git here now'), `no git line from a folder that is no repository (got ${hook})`);
-  const m = /^Startup briefing: ([\d,]+) of 3,500 characters; (\d+) older exchanges? left out to fit\.\n/.exec(r.stdout);
+  const m = /^Startup briefing: ([\d,]+) of 3,500 characters; (\d+) older exchanges? left out to fit\.\n(?:Blocks left out: [^\n]*\n)?/.exec(r.stdout);
   ok(r.status === 0 && m && r.stdout.slice(m[0].length) === hook, `preview prints the hook's briefing, byte for byte (got ${r.stdout.slice(0, 300)} / ${r.stderr})`);
   ok(m[1] === hook.length.toLocaleString('en-US') && hook.includes('Dead ends in this project'), 'with its size, and the new lines in it');
   ok(Number(m[2]) <= 5 && (hook.match(/\*\*asked\*\*/g) ?? []).length === 5 - Number(m[2]), 'and how many older exchanges were left out');

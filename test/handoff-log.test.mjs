@@ -323,8 +323,8 @@ mkdirSync(join(dirL, 'journal'), { recursive: true });
 writeFileSync(join(dirL, 'journal', '.failed'), [{ at: '2026-10-02T08:00:00Z', error: 'day file is not UTF-8 text' }, { at: '2026-10-02T08:00:00Z', error: 'backfill: EBUSY' }].map((x) => JSON.stringify(x)).join('\n\n') + '\n' + JSON.stringify({ at: '2026-10-02T08:30:00Z', error: 'day file is read-only' }) + '\n');
 const warn = await startup();
 ok(/Memory store needs attention[^\n]*over budget/.test(warn) && /snapshots have failed 3 times in a row, last ok \d{4}-\d\d-\d\d \d\d:\d\d:/.test(warn), `and warns when the store or the snapshots are failing, in local time (got ${warn})`);
-ok(/the journal could not be written after the reply at \d{4}-\d\d-\d\d \d\d:\d\d: day file is not UTF-8 text/.test(warn) && !/EBUSY/.test(warn), `and when the journal is, not for a backfill retried later (got ${warn})`);
-ok(/after the reply at \d{4}-\d\d-\d\d \d\d:\d\d: day file is read-only/.test(warn), 'a blank line in that list does not hide the failures after it');
+ok(/the journal could not be written after 2 replies, the latest at \d{4}-\d\d-\d\d \d\d:\d\d: day file is read-only/.test(warn) && !/EBUSY/.test(warn), `and when the journal is, not for a backfill retried later (got ${warn})`);
+ok(/the latest at \d{4}-\d\d-\d\d \d\d:\d\d: day file is read-only/.test(warn), 'a blank line in that list does not hide the failures after it');
 rmSync(join(dirL, 'journal', '.failed'));
 // A journal folder that took no record of its own failure: kept beside the projects, and said the same (audit H-F4).
 const asideL = join(home, '.claude', 'projects', `.journal-failed-${basename(dirname(dirL))}`);
@@ -1950,8 +1950,8 @@ ok(defuse('< /system-reminder>').startsWith('&lt;') && defuse('\uFF1C/system-rem
 writeFileSync(join(dir3, '.health'), Array.from({ length: 40 }, (_, i) => `problem ${i}: ${'z'.repeat(400)}`).join('\n'));
 const big = await briefIn({ cwd: cwd3, session_id: 'zzzzzzzz', source: 'startup' });
 rmSync(join(dir3, '.health'));
-ok(big.length <= 3500 && /Memory store needs attention[^\n]*…\n/.test(big) && /^- \[Pin 0\]/m.test(big),
-  `the startup briefing fits, a long health line shortened, the shared lessons kept (got ${big.length})`);
+ok(big.length <= 3500 && /Memory store needs attention[^\n]*\n\d+ more warnings? left out to fit this briefing/.test(big) && /^- \[Pin 0\]/m.test(big),
+  `the startup briefing fits, the warnings past the safety share are counted, the shared lessons kept (got ${big.length})`);
 // Held to the limit from the end, and a long line is shortened, not cut with what follows.
 const { fit } = await import('../src/text.mjs');
 const huge = Array.from({ length: 30 }, (_, i) => `line ${i} ${'y'.repeat(500)}`).join('\n');
@@ -3065,7 +3065,9 @@ require('node:module').syncBuiltinESMExports();
       // The newest exchange alone past the reserve (ask, answer and files each at their cap): none is printed, not that one.
       writeFileSync(join(dP4, 'handoff.md'), docOf(entry('2026-10-01 10:00', 'ssssssss', `ask-0 ${mk(600)}`, `did-0 ${mk(1000)}\n  **changed:** ${mk(1000)}`)));
       const huge = print_(cw4, 'pppppppp-1', 'startup', at4);
-      ok(huge.length <= 3500 && /^- \*\*asked\*\*[^\n]*ask-0 /m.test(huge) && !huge.includes(mk(400)), 'an exchange too big for its room, even alone, is printed as its headline, no more');
+      const hl = (re) => huge.split('\n').find((l) => re.test(l))?.replace(re, '') ?? '';
+      const [hAsk, hDid, hChg] = [hl(/^- \*\*asked\*\* \S+ \S+ \[\w+\]: /), hl(/^ {2}\*\*did:\*\* /), hl(/^ {2}\*\*changed:\*\* /)];
+      ok(huge.length <= 3500 && hAsk.startsWith('ask-0 ') && hAsk.length <= 160 && hDid.startsWith('did-0 ') && hDid.length <= 160 && hChg.length > 100 && hChg.length <= 160, `an exchange too big for its room, even alone, is printed as its headline: ask, answer and files each at most 160 (${hAsk.length}, ${hDid.length}, ${hChg.length})`);
       writeFileSync(shared, '');
       const few = startup(3, 50);
       ok(/Last session here ended 2026-10-01 10:02 on: ask-2 here[^\n]*\nIts last exchanges, oldest first:\n- \*\*asked\*\* 2026-10-01 10:00 \[ssssssss\]: ask-0 here\n {2}\*\*did:\*\* did-0 /.test(few)
@@ -3084,7 +3086,7 @@ require('node:module').syncBuiltinESMExports();
       ok(e1.length <= 3500 && e2.length <= 3500 && e1.includes('ask-4 here') && e2.includes('ask-4 here'), `however long the newest exchange's file list, the startup briefing stays within 3,500 (${e1.length}, ${e2.length})`);
       writeFileSync(join(dP4, 'handoff.md'), docOf(entry('2026-10-01 10:00', 'ssssssss', `long-ask ${mk(700)}`, 'done')));
       const asked = print_(cw4, 'pppppppp-1', 'startup', at4).match(/^- \*\*asked\*\* \S+ \S+ \[ssssssss\]: (long-ask .*)$/m)?.[1] ?? '';
-      ok(asked.length <= 500 && asked.length > 450 && /… \(\+\d+ chars\)$/.test(asked), `an exchange keeps up to 500 characters of its request, to a word's end (got ${asked.length})`);
+      ok(asked.length <= 160 && asked.length > 140 && asked.endsWith('…'), `a startup headline keeps up to 160 characters of its request (the 500 stay in handoff.md) (got ${asked.length})`);
 
       // Never an exchange forget took out, nor a conversation marked private,
       // though handoff.md still holds it (a sweep that failed, tried again at

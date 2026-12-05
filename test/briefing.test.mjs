@@ -227,8 +227,8 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   ok(/Dead ends/.test(full) && /Recurring errors/.test(full), 'the new lines are in');
   ok(full.length <= 3500 && plain.length <= 3500, `within BRIEF (got ${full.length} and ${plain.length})`);
   const asked = (t) => (t.match(/\*\*asked\*\*/g) ?? []).length;
-  ok(info.left >= 1 && asked(full) === 5 - info.left && asked(plain) === 5 - base.left, `it says how many older exchanges it left out (${info.left}, ${base.left})`);
-  ok(shown(plain) > shown(full) && shown(full) >= 1, `the older exchanges go first, for the new lines (${shown(plain)} then ${shown(full)})`);
+  ok(asked(full) === 5 - info.left && asked(plain) === 5 - base.left, `what is left out is counted, none at all when headlines fit (${info.left}, ${base.left})`);
+  ok(shown(plain) >= shown(full) && shown(full) >= 1, `the exchanges rank above the new lines: they never cost an exchange more than the plain briefing shows (${shown(plain)} then ${shown(full)})`);
 }
 
 // 6. H14b (was B16, and B16 at any path length): the shared index counts inside BRIEF at rank 7. When the safety lines and the exchanges
@@ -441,6 +441,8 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
     const p = project(); lessons(12); handoff(p, entries(8));
     const info = {}, out = await start(p, 'startup', { info });
     ok(shownOf(out) >= 5 && out.length <= 3500, `an empty Open block hands its share to the exchanges (shown ${shownOf(out)}, len ${out.length})`);
+    const sect = out.slice(out.indexOf('Its last exchanges'), out.indexOf('Earlier work in this project since'));
+    ok(sect.length > 900, `the five headlines are more than the exchanges' own 900 (${sect.length}), so only the open block's share handed down holds them`);
     ok(shownOf(out) === 5 && info.left === 0, `all five headlines show (900 alone holds two), none left out (shown ${shownOf(out)}, left ${info.left})`);
   }
 
@@ -482,6 +484,16 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
     ok(out.trimEnd().endsWith('Left out to fit: shared; the memory skill finds them.') && info.dropped.join() === 'shared', `and the block that threw is named in the Left-out line (got ${JSON.stringify(out.slice(-120))})`);
   }
 
+  // Fix round 1: a headline holds the ask, the answer and the files to 160 characters each, and squeezes the answer's white space first.
+  {
+    const p = project();
+    handoff(p, [`- **asked** ${stamp(1)} [bbbbbbbb]: ${'ask word '.repeat(60)}\n  **did:** ${'Spaced   out\t\ttext  here. '.repeat(20)}Last   sentence   here.\n  **changed:** ${'src/some-file.mjs, '.repeat(30)}`]);
+    const out = await start(p), ls = out.split('\n');
+    const field = (k) => (ls.find((l) => l.includes(k)) ?? '').replace(/^.*?(\*\*asked\*\* \S+ \S+ \[\w+\]: |\*\*did:\*\* |\*\*changed:\*\* )/, '');
+    ok(field('**asked**').length <= 160 && field('**did:**').length <= 160 && field('**changed:**').length <= 160 && field('**changed:**').length > 100, `ask, answer and files are each held to 160 (got ${field('**asked**').length}, ${field('**did:**').length}, ${field('**changed:**').length})`);
+    ok(field('**did:**').endsWith('Last sentence here.') && !/ {2}|\t/.test(field('**did:**')), `the answer's white space is squeezed before it is cut (got ${JSON.stringify(field('**did:**'))})`);
+  }
+
   // The exchange headline (G28): the ask, the answer's first 100 characters, its last sentence, inside HEAD = 160.
   {
     const p = project(); handoff(p, entries(2));
@@ -499,6 +511,71 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
     handoff(p, [...entries(10, 'cccccccc'), ...entries(10, 'dddddddd'), ...entries(10, 'bbbbbbbb')]);
     const out = await start(p);
     ok(out.length <= 3500 && /Last session here ended/.test(out), `a 1.8.8 store prints a briefing within 3,500 (got ${out.length})`);
+  }
+
+  // Fix round 1, must 1: exchanges of one session in one minute start alike. They are counted from what `pack` kept, never matched by their
+  // text: all five show or are counted as left out, newest kept, printed oldest first, at a start and after a compaction.
+  {
+    const same = stamp(3);
+    const mk = (s) => Array.from({ length: 5 }, (_, i) => `- **asked** ${same} [${s}]: ask-${i} ${'q'.repeat(420)}\n  **did:** answer-${i} ${'a '.repeat(60)}\n  **changed:** ${'src/some-long-folder/file.mjs, '.repeat(12)}`);
+    for (const [source, s] of [['startup', 'bbbbbbbb'], ['compact', 'aaaaaaaa']]) {
+      const p = project(); lessons(12); handoff(p, mk(s));
+      const info = {}, out = await start(p, source, { info });
+      const rows = out.split('\n'), at = (i) => rows.findIndex((l) => l.startsWith('- **asked**') && l.includes(`: ask-${i} `));
+      const idx = [0, 1, 2, 3, 4].map(at).filter((x) => x >= 0), shown = idx.length;
+      ok(out.length <= 3500 && shown >= 1 && shown < 5, `${source}: the same-minute exchanges do not all fit (shown ${shown}, len ${out.length})`);
+      ok(info.left === 5 - shown, `${source}: left counts the ones not printed (left ${info.left}, shown ${shown})`);
+      ok(out.includes(`${5 - shown} earlier exchange${5 - shown === 1 ? '' : 's'} left out`), `${source}: and the briefing says so (got ${JSON.stringify(out.slice(0, 500))})`);
+      ok([0, 1, 2, 3, 4].slice(5 - shown).every((i) => at(i) >= 0) && idx.every((x, k) => !k || x > idx[k - 1]), `${source}: the newest are kept, printed oldest first (positions ${idx})`);
+    }
+  }
+
+  // Must 2: a pile of journal-failed lines is one counted line, the snapshot warning is not lost behind it, and a safety block that is cut
+  // says how many warnings it left out.
+  {
+    const p = project(); lessons(12); handoff(p, entries(3));
+    mkdirSync(join(p.dir, 'journal'), { recursive: true });
+    writeFileSync(join(p.dir, 'journal', '.failed'), Array.from({ length: 20 }, (_, i) => JSON.stringify({ at: Date.now() - i * 60000, error: `EPERM: operation not permitted, open journal day file number ${i}` })).join('\n') + '\n');
+    const hf = join(dirname(dirname(p.dir)), '.snapshot-health');
+    const had = existsSync(hf) ? readFileSync(hf, 'utf8') : null;
+    writeFileSync(hf, JSON.stringify({ failures: 3, lastOk: '2026-09-30T10:00:00Z', error: 'git add timed out after 30 s' }));
+    let out, info = {};
+    try { out = await start(p, 'startup', { info }); } finally { if (had === null) rmSync(hf, { force: true }); else writeFileSync(hf, had); }
+    const journalLines = out.split('\n').filter((l) => l.includes('the journal could not be written'));
+    ok(journalLines.length === 1 && /20 repl/.test(journalLines[0]) && /EPERM/.test(journalLines[0]), `the 20 journal failures are one counted line (got ${JSON.stringify(journalLines)})`);
+    ok(out.includes('Memory snapshots have failed 3 times') && out.indexOf('Memory snapshots have failed') < out.indexOf('the journal could not be written'), 'the snapshot warning comes first and is kept');
+    ok(out.length <= 3500 && shownOf(out) >= 1, `and the briefing holds 3,500 with exchanges (len ${out.length})`);
+    // Many different warnings: what the safety block cannot hold is counted, in a line that itself fits.
+    writeFileSync(join(p.dir, '.health'), Array.from({ length: 12 }, (_, i) => `problem ${i}: ${'z'.repeat(150)}`).join('\n'));
+    const crowded = await start(p, 'startup', { info });
+    const said = crowded.split('\n').find((l) => /^\d+ more warnings? left out/.test(l));
+    const first = crowded.indexOf('Memory store needs attention'), cut = said ? crowded.indexOf(said) + said.length : 0;
+    ok(said && cut - first <= 800 && crowded.length <= 3500, `a cut safety block says how many warnings it left out, inside its share (got ${JSON.stringify(said)}, ${cut - first})`);
+    rmSync(join(p.dir, '.health'), { force: true });
+  }
+
+  // The compaction's in-flight note over its 1,400 share (the cut turn's ask, last words and files) still leaves the briefing within 3,500 with its exchanges.
+  {
+    const p = project(); lessons(12); handoff(p, entries(3, 'aaaaaaaa'));
+    const tr = join(home, 'inflight1.jsonl');
+    const files = Array.from({ length: 30 }, (_, i) => ({ type: 'tool_use', id: `t${i}`, name: 'Edit', input: { file_path: `C:/proj/src/some/deep/folder/file-number-${i}.mjs` } }));
+    writeFileSync(tr, [JSON.stringify({ type: 'user', timestamp: '2026-09-11T07:00:00Z', message: { role: 'user', content: 'open the door '.repeat(60) } }),
+      JSON.stringify({ type: 'assistant', timestamp: '2026-09-11T07:01:00Z', message: { content: [{ type: 'text', text: 'Opening the door now. '.repeat(30) }, ...files], stop_reason: 'tool_use', usage: { input_tokens: 3, cache_read_input_tokens: 700000, cache_creation_input_tokens: 0, output_tokens: 9 } } })].join('\n') + '\n');
+    const info = {}, out = await briefing({ cwd: p.cwd, session_id: 'aaaaaaaa-1', source: 'compact', transcript_path: tr }, { info });
+    ok(out.startsWith('The last exchanges before this compaction') && out.includes('- **cut mid-turn**') && out.length <= 3500, `a long in-flight note is printed first, within 3,500 (len ${out.length}: ${JSON.stringify(out.slice(0, 200))})`);
+    ok(shownOf(out) >= 1 && /Earlier work in this project since|memory skill/.test(out), `and the exchanges and the pointers still print (shown ${shownOf(out)})`);
+  }
+
+  // The shared index: its head names the full path, and when the limit bites its tail goes, lines in order, no gap.
+  {
+    const p = project(); handoff(p, entries(5)); journal(p);
+    lessons(12);
+    const idxLines = readFileSync(join(sharedStore(), 'MEMORY.md'), 'utf8').split('\n').filter(Boolean);
+    const out = await start(p);
+    const ls = out.split('\n'), head = ls.findIndex((l) => l.startsWith('Shared memory, every project'));
+    ok(head >= 0 && ls[head].startsWith(`Shared memory, every project (index, in full: ${join(sharedStore(), 'MEMORY.md')}): each line below names a file there`), 'the shared head names the index by its full path');
+    const printed = ls.slice(head + 1).filter((l) => l.startsWith('- [Lesson'));
+    ok(printed.length >= 1 && printed.length < idxLines.length && printed.every((l, i) => l === idxLines[i]), `the tail goes first: ${printed.length} of ${idxLines.length} lines, in order from the first (len ${out.length})`);
   }
 
   // A resumed conversation has its history: nothing.

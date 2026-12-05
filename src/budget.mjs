@@ -5,6 +5,8 @@
 // first and, inside a block, the oldest (last) line first. The block with id 'safety' is cut last and never
 // below one line (a lone overlong safety line is clipped). Room that lower blocks leave unused goes back to cut lines,
 // highest rank first. 100 characters are always held back for the Left-out line, which names every block cut.
+// Returns { text, dropped, lines, counts }: `lines` are the kept lines in print order and `counts[id]` how many of each block were kept,
+// so a caller counts what was printed from the result, never by matching text.
 const LEFT_OUT = 100;
 const MIN_CLIP = 20;
 
@@ -69,5 +71,5 @@ export const pack = (blocks, limit) => {
   if (dropped.length) out.push(leftOut(dropped));
   let text = out.join('\n');
   if (text.length > limit) text = text.slice(0, Math.max(0, limit));
-  return { text, dropped };
+  return { text, dropped, lines: out, counts: Object.fromEntries(sorted.map((b) => [b.id, kept.get(b).length])) };
 };

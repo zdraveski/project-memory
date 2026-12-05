@@ -104,8 +104,9 @@ const RANK = { safety: 1, open: 2, inflight: 3, exchanges: 4, rulings: 5, journa
 // At startup each exchange is a headline (G28): its request, the first 100 characters of its answer and the answer's last sentence, the whole
 // inside HEAD = 160 characters, and its files; the newest five. The whole answer stays in handoff.md and the journal.
 const HEAD = 160, NEWEST = 5, FIRST = 100, LAST = 60;
+const squeeze = (t) => t.replace(/\s+/g, ' ').trim();
 const gist = (did) => {
-  const d = did.trim();
+  const d = squeeze(did);
   if (d.length <= HEAD) return d;
   const cut = d.slice(0, FIRST), head = `${(/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut).trimEnd()}…`;
   const last = d.split(/(?<=[.!?])\s+/).at(-1);
@@ -113,44 +114,73 @@ const gist = (did) => {
   if (d.length - last.length <= FIRST) return clip(d, HEAD);
   return `${head} ${clip(last, Math.min(LAST, HEAD - head.length - 1))}`;
 };
-const headline = (t) => render({ ...t, did: gist(t.did) });
+// The ask and the files are held to HEAD too. An ask that quotes [private] is left whole for render to hide it with its answer (clipped first, the mark could be lost).
+const headline = (t) => render({ ...t, ask: t.ask.includes('[private]') ? t.ask : clip(squeeze(t.ask), HEAD), did: gist(t.did), changed: t.changed ? clip(squeeze(t.changed), HEAD) : t.changed });
 // One block of the briefing: its builder may be async; one that throws is empty and named in the Left-out line (`failed`).
 // The safety block's share grows to its lines, up to SAFETY_MAX (two long warnings are never cut for the shared index below them); `pack` still holds the limit.
 const SAFETY_MAX = 800;
-const block = async (id, share, build) => {
-  try { const lines = (await build()).filter((l) => l).map((l) => (id === 'safety' ? fit(l, 1000) : l)); return { id, rank: RANK[id], share: id === 'safety' ? Math.max(share, Math.min(SAFETY_MAX, lines.reduce((n, l) => n + l.length + 1, 0))) : share, lines }; } catch { return { id, rank: RANK[id], share, lines: [], failed: true }; }
+// A pile of "the journal could not be written" lines (one per failed reply) is one line: how many, the latest and its error.
+const JOURNAL_FAILED = /^(Memory store needs attention \(.*?\)): the journal could not be written after the reply at (\d{4}-\d\d-\d\d \d\d:\d\d): (.*)$/;
+const collapse = (lines) => {
+  const hits = lines.map((l) => JOURNAL_FAILED.exec(l)).filter(Boolean);
+  if (hits.length < 2) return lines;
+  const latest = hits.reduce((a, b) => (b[2] > a[2] ? b : a));
+  const one = `${latest[1]}: the journal could not be written after ${hits.length} replies, the latest at ${latest[2]}: ${latest[3]}`;
+  return [...lines.filter((l) => !JOURNAL_FAILED.test(l)), one];
 };
-// How many of `ex` (newest first) the packed text printed: it cuts from the end, so the newest are kept.
-const kept = (r, ex) => ex.filter((e) => r.text.includes(e.split('\n')[0].slice(0, 40))).length;
-// The exchanges are packed newest first (the oldest is cut first) and printed oldest first, as they always were.
-const oldestFirst = (text, ex) => {
-  const seen = ex.slice(0, kept({ text }, ex)), run = seen.join('\n');
-  return seen.length > 1 && text.includes(run) ? text.replace(run, () => seen.reverse().join('\n')) : text;
+// Warnings the safety share cannot hold are counted, in a line that fits inside it.
+const warningsLeft = (n) => `${n} more warning${n === 1 ? '' : 's'} left out to fit this briefing: memory skill, doctor`;
+const holdWarnings = (lines) => {
+  const cost = (ls) => ls.reduce((n, l) => n + l.length + 1, 0);
+  if (cost(lines) <= SAFETY_MAX) return lines;
+  const room = SAFETY_MAX - warningsLeft(lines.length).length - 1, kept = [];
+  for (const l of lines) { if (cost(kept) + l.length + 1 > room) break; kept.push(l); }
+  if (!kept.length) kept.push(clip(lines[0], room - 1));
+  return [...kept, warningsLeft(lines.length - kept.length)];
+};
+const block = async (id, share, build) => {
+  try { const lines = id === 'safety' ? holdWarnings(collapse((await build()).filter((l) => l).map((l) => fit(l, 1000)))) : (await build()).filter((l) => l); return { id, rank: RANK[id], share: id === 'safety' ? Math.max(share, Math.min(SAFETY_MAX, lines.reduce((n, l) => n + l.length + 1, 0))) : share, lines }; } catch { return { id, rank: RANK[id], share, lines: [], failed: true }; }
+};
+// The exchanges are packed newest first (the oldest is cut first) and printed oldest first, as they always were. `pack` says how many lines
+// of each block it kept (a block's lines are cut from the end), so the kept exchanges are counted, never matched by their text: two
+// exchanges of one session in one minute start alike. `p` is the lines of the block before its exchanges (the last line, the count line).
+const arrange = (r, p, heading) => {
+  const lines = [...r.lines];
+  let at = 0; for (const [id, n] of Object.entries(r.counts)) if (RANK[id] < RANK.exchanges) at += n;
+  const nEx = Math.max(0, (r.counts.exchanges ?? 0) - p), run = lines.slice(at + p, at + p + nEx);
+  if (run.length > 1) {
+    const headed = run[0].startsWith(`${heading}\n`);
+    if (headed) run[0] = run[0].slice(heading.length + 1);
+    run.reverse();
+    if (headed) run[0] = `${heading}\n${run[0]}`;
+    lines.splice(at + p, nEx, ...run);
+  }
+  return { text: lines.join('\n'), kept: nEx };
 };
 // `pack` under BRIEF, then `fit` as the hard cap. fit defuses "<" as "&lt;", which grows a line, so a result still over BRIEF packs again under
 // what it overshot by (a few lines at most).
-const packed = (blocks, ex) => {
-
-  let limit = BRIEF - 1, r, out;
+const packed = (blocks, ex, heading) => {
+  const p = blocks.find((x) => x.id === 'exchanges').lines.length - ex.length;
+  let limit = BRIEF - 1, r, out, kept;
   for (let i = 0; i < 12 && limit > 0; i++) {
-    r = pack(blocks, limit); out = fit(`${oldestFirst(r.text, ex)}\n`, 1000);
+    r = pack(blocks, limit); const a = arrange(r, p, heading); kept = a.kept; out = fit(`${a.text.slice(0, limit)}\n`, 1000);
     if (out.length <= BRIEF) break;
     limit -= out.length - BRIEF;
   }
   // Packing may not settle (each cut changes which "<" are printed): the last resort cuts the defused text at a line's end.
   if (out.length > BRIEF) out = `${out.slice(0, BRIEF).replace(/[^\n]*$/, '')}`;
-  return { ...r, out };
+  return { ...r, out, keptEx: kept };
 };
 // Packs with a line saying how many exchanges are left out, which takes room itself: the count only grows, so this ends.
-const withLeft = (ex, make) => {
+const withLeft = (ex, heading, make) => {
   let n = 0, r;
   for (let i = 0; i <= ex.length; i++) {
-    r = packed(make(n), ex);
-    const left = ex.length - kept(r, ex);
+    r = packed(make(n), ex, heading);
+    const left = ex.length - r.keptEx;
     if (left <= n) break;
     n = left;
   }
-  return { ...r, left: ex.length - kept(r, ex) };
+  return { ...r, left: ex.length - r.keptEx };
 };
 // The journal's pointer, at every start and after a compaction too (the model that lost its context loses this line with it).
 // It carries the two rules too, so no journal means no rules. A journal that cannot be read costs the line, never the briefing.
@@ -316,7 +346,7 @@ async function print(input, { dry = false, run, info, now: at, journal: byDay } 
     T.mark('shared');
     // G29: what was left out is said, with where it is. The headline of the first exchange carries the list's heading.
     const exchanges = (n) => ({ id: 'exchanges', rank: RANK.exchanges, share: STARTUP.exchanges, lines: [...(lastLine ? [lastLine] : []), ...(n ? [`${n} earlier exchange${n === 1 ? '' : 's'} left out to fit this briefing: ${pointer}`] : []), ...ex.map((e, i) => (i ? e : `Its last exchanges, oldest first:\n${e}`))] });
-    const r = withLeft(ex, (n) => [...blocks, exchanges(n), ...rest]);
+    const r = withLeft(ex, 'Its last exchanges, oldest first:', (n) => [...blocks, exchanges(n), ...rest]);
     // Counted told only when its line printed: one packed out waits for the next start.
     const shown = (ls) => ls.length > 0 && ls.every((l) => r.text.includes(l));
     if (!dry && ((retired.names.length && shown(retired.lines)) || (again.ids.length && shown(again.lines)))) updateCounters(dir, (c) => { if (shown(retired.lines)) for (const n of retired.names) if (c.notes[n]) c.notes[n].told = true; if (shown(again.lines)) for (const id of again.ids) (c.errors[id] ??= { listed: 0 }).listed = (c.errors[id].listed || 0) + 1; });
@@ -353,7 +383,7 @@ async function print(input, { dry = false, run, info, now: at, journal: byDay } 
     const ls = [...(n ? [`${n} earlier exchange${n === 1 ? '' : 's'} left out to fit this briefing: memory skill, search ${me ? `--conversation ${me}` : 'the journal'}`] : []), ...mine];
     return { id: 'exchanges', rank: RANK.exchanges, share: COMPACT.exchanges, lines: note || !ls.length ? ls : [`${heading}\n${ls[0]}`, ...ls.slice(1)] };
   };
-  const r = withLeft(mine, (n) => [...pre, exchanges(n), ...after]);
+  const r = withLeft(mine, heading, (n) => [...pre, exchanges(n), ...after]);
   // The pointers' fixed last line keeps its <key> as written (fit defuses every tag-like "<"), as the change hook's does.
   const out = r.out.replaceAll('show "&lt;key>"', 'show "<key>"');
   if (info) { info.left = r.left; info.dropped = r.dropped; }
