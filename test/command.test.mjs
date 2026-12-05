@@ -205,6 +205,11 @@ for (const c of ['"/home/me/git repos/app/deploy.sh" prod', '"C:\\Users\\me\\git
   ok(familyOf(c).join() === 'deploy' && commandsIn(c).length === 1, `S1: ${c} is one script path, a deploy (got [${show(commandsIn(c))}] ${familyOf(c)})`);
 }
 ok(familyOf('cmd /c "/bin/rm -rf /tmp/x.sh"').join() === 'destroy', 'S1: a command line whose last word is a script path is still a command line');
+// S1, round 2: the wrappers are on KNOWN too, so a path to one, then its words, is a command line.
+for (const w of ['nohup', 'nice', 'xargs', 'stdbuf', 'exec', 'time', 'command', 'rtk']) {
+  const c = `cmd /c "/usr/bin/${w} git push origin a/b"`;
+  ok(familyOf(c).join() === 'push', `S1: ${c} is a push (got [${show(commandsIn(c))}])`);
+}
 
 // S1 leftover: a path to a known program or to an .exe/.cmd/.bat/.com, then its words, is a command line even with no option word.
 for (const [c, want] of [['cmd /c "/usr/bin/git push origin a/b"', 'git push origin a/b'], ['cmd /c "C:\\Git\\bin\\git.exe push origin main"', 'git push origin main'], ['cmd /c "C:/Git/bin/git.exe push origin main"', 'git push origin main'],

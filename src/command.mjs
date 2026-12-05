@@ -80,7 +80,7 @@ const SHELL = /^(?:(?:ba|z|da)?sh|pwsh|powershell)$/;
 // program on KNOWN, ending in no such name (`/opt/git tools/bin/x`), is read as that program and its words; a command line whose last
 // word is a script path and that has no option word (`/usr/bin/git push origin x/deploy.sh`) is read as that script.
 const KNOWN = new Set(['git', 'gh', 'docker', 'kubectl', 'terraform', 'npm', 'npx', 'pnpm', 'yarn', 'cargo', 'twine', 'rm', 'node', 'python', 'python3', 'uv', 'poetry',
-  'env', 'sudo', 'timeout', 'bash', 'sh', 'zsh', 'dash', 'pwsh', 'powershell', 'cmd']);
+  'env', 'sudo', 'timeout', 'nohup', 'nice', 'xargs', 'stdbuf', 'exec', 'time', 'command', 'rtk', 'bash', 'sh', 'zsh', 'dash', 'pwsh', 'powershell', 'cmd']);
 const PATH_SHAPE = /^(?:[A-Za-z]:|[\\/]|\.{1,2}[\\/]|~)[^]*[\\/][^\s\\/]+$/;
 const isPathWord = (w) => {
   if (!PATH_SHAPE.test(w) || !w.split(/[\\/]/).slice(0, -1).every((p) => !/\s/.test(p)
