@@ -2221,10 +2221,10 @@ require('node:module').syncBuiltinESMExports();
     const g = await gitHome(), target = join('C--p', 'memory');
     let armed = false, n = 0, fired = false;
     await asHome(g.h, () => swap('node:child_process', 'execFileSync', (exec) => (f, a, ...r) => { if (f === 'git' && Array.isArray(a) && a.includes('add')) armed = true; return exec(f, a, ...r); },
-      () => swap('node:fs', 'realpathSync', (real) => Object.assign((p, ...a) => {
+      () => swap('node:fs', 'realpathSync', (real) => { const inject = (f) => (p, ...a) => {
         if (armed && String(p).endsWith(target) && ++n >= 2) { fired = true; throw Object.assign(new Error('ENOENT: no such file or directory, realpath'), { code: 'ENOENT' }); }
-        return real(p, ...a);
-      }, { native: real.native }), () => call([]))));
+        return f(p, ...a);
+      }; return Object.assign(inject(real), { native: inject(real.native) }); }, () => call([]))));   // the store and snapshot read paths through .native (8.3 names)
     const sh9 = JSON.parse(readFileSync(join(g.r, '.snapshot-health'), 'utf8'));
     // The first call after the add is allStores()'s own (a throw there drops the store before the filter); the filter's later calls are the ones that must fail.
     ok(fired, 'the realpath failure was injected');

@@ -325,6 +325,8 @@ function take(gitWait, batch) {
       // `diff --name-only`, not `status`: tracked files only, no scan of untracked ones (80-300 ms), and a path `add -A` can never add (nul.md) never shows.
       let later = 0;   // not `rest`: that one is the first snapshot's parts, and this is any history's
       if (!rest) { try { later = owed(); } catch {} }
+      // A busy session's write may have come after this add, and `diff` cannot see a new untracked note: after a busy record, look for those too (bounded: the next success has no busySince).
+      if (!rest && !later) { try { if (readHealth().health?.busySince) later = git('ls-files', '-o', '--exclude-standard', '-z').split('\0').filter(Boolean).length; } catch {} }
       return said({ rest, later, made: fresh ? 'initialised' : 'committed' });
     }, 2 * gitWait);   // a git may take gitWait, and the lock is touched only before each: stale after twice that
     return done ?? said({ busy: true });
@@ -368,7 +370,7 @@ function record(r) {
     : 'failed' in r
     ? { lastOk: h.lastOk || null, failures: (h.failures || 0) + 1, error: r.failed, pending: true }
     : 'off' in r ? { lastOk: h.lastOk || null, failures: 0, off: r.off }
-    : { lastOk: new Date().toISOString(), failures: 0, ...(r.rest && { partial: r.rest }), ...((r.rest || r.later || h.busySince) && { pending: true }) };   // busySince: another session's write may have missed this one's add, once more
+    : { lastOk: new Date().toISOString(), failures: 0, ...(r.rest && { partial: r.rest }), ...((r.rest || r.later) && { pending: true }) };
   if (r.missed.length) next.missed = r.missed;
   if (r.held.length) next.held = r.held;
   // Through a temp file: one torn by a parallel Stop parsed as {}, and the owed snapshot and failure count were lost (audit D-5).
