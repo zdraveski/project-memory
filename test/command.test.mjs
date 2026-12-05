@@ -277,6 +277,13 @@ const HERE = "git commit -m @'\nDon't force push: the hook refuses\ngit push --f
   const prompt = JSON.stringify({ type: 'user', timestamp: '2026-12-05T10:00:00Z', uuid: 'u1', message: { role: 'user', content: 'push it' } }) + '\n';
   const got = turns(prompt + carriedOver({ ran: ['git push', HERE, 'git status'], tools: ['Bash', 'PowerShell'], changed: [], said: 'done' })).at(-1);
   ok(got?.tools?.join() === 'Bash,PowerShell,Bash', `F12: a carried-over turn keeps its tools, Bash where none was kept (got ${got?.tools})`);
+  // A command of context-mode's ctx_execute or ctx_batch is carried as a Bash command: ranOf reads only `command` of a shell tool.
+  const CTX = 'mcp__plugin_context-mode_context-mode__ctx_execute';
+  const first = turns(prompt + JSON.stringify({ type: 'assistant', timestamp: '2026-12-05T10:00:01Z', message: { role: 'assistant', content: [
+    { type: 'tool_use', id: 't1', name: CTX, input: { language: 'shell', code: 'git push -f origin main' } }, { type: 'tool_use', id: 't2', name: 'PowerShell', input: { command: 'del -r x' } }] } }) + '\n');
+  const open = first.open, again = turns(prompt + carriedOver(open)).open;
+  ok(open?.ran?.join('|') === 'git push -f origin main|del -r x' && again?.ran?.join('|') === 'git push -f origin main|del -r x' && again.tools.join() === 'Bash,PowerShell',
+    `F12: a ctx_execute command carried over is still ran, as Bash (got ${JSON.stringify(again?.ran)} ${again?.tools})`);
 }
 
 console.log(`command: ${checks} checks passed`);
