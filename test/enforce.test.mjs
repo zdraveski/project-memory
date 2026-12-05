@@ -444,7 +444,7 @@ for (const [c, f] of [['bash deploy.sh -c "prod eu"', 'deploy'], ['pwsh -File de
   ok(hits(ADDR, 'bash -c "git add -A"').hit && hits(ADDR, 'pwsh -Command "git add -A"').hit, '1.7.2 F4: hits reads the command after -c and -Command');
   ok(!hits(ADDR, 'bash build.sh "git add -A"').on, '1.7.2 F4: hits does not read a spaced argument of a script as a command'); }
 // notesOf and the v4 cache
-ok(CACHE_V === 8, 'the cache version is 8');
+ok(CACHE_V === 9, 'the cache version is 9: 1.8.8 reads front matter differently (F21, F23, R26, R27, R30), so a 1.8.7 cache is read again');
 // 1.8.0 release fix: step 7 narrowed the role-tag phrase, so a v5 cache (1.7.3) that hides a `sellers/<user>.json` lesson is rebuilt and the lesson shows.
 { const q = proj(), cf = join(q.st, CACHE), f = join(q.st, 'seller-files.md');
   writeFileSync(f, '---\nname: seller files\ndescription: each seller is saved to sellers/<user>.json\napplies_to: src/sellers.js\ninstead: write sellers/<user>.json through save()\n---\nBody.\n');

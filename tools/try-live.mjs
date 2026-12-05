@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Live function test of the INSTALLED project-memory plugin inside real Claude Code, with scripted `claude -p` sessions.
 // Usage: node tools/try-live.mjs [--base <folder for the throwaway project>] [--keep] [--model <id>]
-// Uses the real Claude Code login/config and the plugin as installed (never --plugin-dir). Touches only the throwaway
-// project folder and its own ~/.claude/projects/<slug> folder, which it deletes at the end (unless --keep).
+// Uses the real Claude Code login/config and the plugin as installed (never --plugin-dir). Writes the throwaway project
+// folder and its own ~/.claude/projects/<slug> folder, which it deletes at the end (unless --keep). Two things stay, as
+// in any real session: the real Stop hooks commit that folder's notes to the snapshot repo ~/.claude/projects/.git
+// (check 6c restores from it), so `history` and `restore` can still show them, and Claude Code keeps its session records.
 // At most 12 `claude -p` sessions; this script uses 5.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -169,4 +171,5 @@ _Written after every turn by \`handoff-log.mjs\`, so an interrupted session stil
     console.log(`deleted ${STORE}`);
   }
   console.log(`throwaway project folder (delete yourself): ${LONG}`);
+  console.log("kept, as in any real session: its notes in the snapshot history ~/.claude/projects/.git, and Claude Code's session records");
 }
