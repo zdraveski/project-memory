@@ -314,6 +314,32 @@ const mk = (name) => { const d = join(home, name); mkdirSync(join(d, 'journal'),
     eq(rulingsOf(T(...exchange(`Which?\n\n1. ${opt}\n2. 🔁 **Re-run** the check`, '1'))).length, 1, `"1" to "${opt}": a card`);
   }
 }
+// 10. Round 3: the one-off verbs judge option text and picks only. A typed reply that names what to change is a ruling; one with no object,
+// or a pronoun alone, or after a yes, is a go-ahead.
+{
+  for (const [q, a] of [['What should we do about the cap?', 'change the cap to 40'], ['Which flag stays?', 'delete the old flag, keep the new one'],
+    ['How much should this round touch?', 'update only the docs'], ['Where should the notes live?', 'put them in docs/notes'],
+    ['Should the reader cache?', 'keep caching'], ['Which order, A or B?', 'B first: then A']]) {
+    eq(rulingsOf(T(...exchange(q, a))).map((c) => c.answer), [a], `typed "${a}": a card`);
+  }
+  eq(rulingsOf(T(...exchange('Should the old flag stay?', 'delete it'))), [], '"delete it": a go-ahead');
+  eq(rulingsOf(T(...exchange('Is the page out of date?', 'yes, update it'))), [], '"yes, update it": a go-ahead');
+  eq(rulingsOf(T(user('go'), ...pickLines('p7', 'Should I run push-gate.js mark myself for S9? (The check refused it before; I try once.)', 'Yes, you mark them'), asst('x'))), [], 'a pick "Yes, you mark them", the question not last: no card');
+  for (const opt of ['🎨 **Next critique item:** the job-with-sites card', '📝 **Add #6, the ETA line,** first, then push.']) {
+    eq(rulingsOf(T(...exchange(`Your move:\n1. ${opt}\n2. ⏸️ **Stop here**`, '1'))), [], `"1" to "${opt}": no card`);
+  }
+  eq(rulingsOf(T(...exchange('Your move:\n1. ✅ **Keep the first, drop the second**\n2. ⏸️ **Stop here**', '1'))).length, 1, '"Keep the first, drop the second": a card');
+}
+// 11. The option list is the one under "Your move" (or a like lead-in), else the last before the final question; never a findings list after it.
+{
+  const pad = 'The background to this choice, at some length so the options fall before the clipped tail. '.repeat(4);
+  const msg = `${pad}\n\n**Your move:**\n1. 🐘 Use Postgres for the store\n2. 🚀 Start the migration\n\nFindings:\n1. F1, the slow index on the archive table that the nightly job rebuilds\n2. F2, the cache that never expires and the log that keeps growing on the shared disk\n3. F3, the retry loop that hides the first error and retries forever when the network is down for a while\n4. F4, the long tail of small warnings in the build log that nobody reads any more`;
+  eq(rulingsOf(T(...exchange(msg, '2'))), [], '"2" names "Start the migration" in the Your move list: no card');
+  const [c] = rulingsOf(T(...exchange(msg, '1')));
+  ok(c && c.question.startsWith('1. 🐘 Use Postgres'), `the card shows the option the check read (got ${c?.question.slice(0, 40)})`);
+  const q2 = 'Two ways:\n1. 🐘 Use Postgres\n2. 🚀 Start the migration\nWhich one?\n\nNotes:\n1. none\n2. none';
+  eq(rulingsOf(T(...exchange(q2, '2'))), [], 'no lead-in: the last list before the final question');
+}
 // 9. A capture whose write lost to 3 conflicts does not move the since mark: the next Stop reads the same turns again.
 {
   const d = mk('store-conflict'), path = join(d, 's1.jsonl');

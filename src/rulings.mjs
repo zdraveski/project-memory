@@ -21,17 +21,36 @@ const DECISIVE = lead([
   'yes', 'yep', 'yeah', 'yup', 'no(?!\\s+(?:idea|clue))', 'nope', 'nah', 'sure', 'correct', 'exactly', 'both', 'all', 'none', 'neither', 'only',
   '(?:the\\s+)?(?:first|second|third|last)(?:\\s+(?:one|option))?', '(?:option|number|choice)\\s*[\\p{L}\\d]+',
   'go\\s+with', 'going\\s+with', 'stick\\s+with', 'keep', 'use', 'drop', 'pick', 'choose', 'take', 'skip', 'leave', 'remove', 'delete',
+  'change', 'update', 'put', 'set', 'rename', 'switch', 'move', 'raise', 'lower',
   "don['’]?t", 'do\\s+not', 'never\\s*mind',
   'да', 'не(?=\\s*[,.!;]|\\s*$|\\s+(?:го|ја|ги|сакам|користи|тргни|остави))', 'секако', 'сите', 'двете', 'ниту', 'првото', 'второто', 'третото', 'првиот', 'вториот', 'последното', 'задржи', 'користи', 'остави', 'тргни', 'избери', 'земи', 'само', 'немој',
   'da', 'ne(?=\\s*[,.!;]|\\s*$|\\s+(?:go|ja|gi|sakam|koristi|trgni|ostavi))', 'site', 'dvete', 'prvoto', 'vtoroto', 'prviot', 'vtoriot', 'zadrzi', 'koristi', 'ostavi', 'trgni', 'izberi', 'samo', 'nemoj',
 ].join('|'));
 // "B", "2", "A, please", "option 3": an option token alone, or one followed by punctuation or a joining word. A lower-case letter counts
 // alone only: "a better idea" is no pick.
-const OPTION = /^[\s(]*(?:(?:option|number|choice)\s+|#)?(?:([1-9]\d?)|([A-E])|([a-e]))(?:[).,!:;]+|\s+(?:and|or|please|pls|then|but|because|since|for)(?![\p{L}\p{N}])|\s*$)/u;
+const OPTION = /^[\s(]*(?:(?:option|number|choice)\s+|#)?(?:([1-9]\d?)|([A-E])|([a-e]))(?:[).,!:;]+|\s+(?:and|or|please|pls|then|but|because|since|for|first|last)(?![\p{L}\p{N}])|\s*$)/u;
 // A reply that only says go on: "yes, run it", "да, продолжи". It decides nothing about later turns.
 const GO_ONLY = /^[\s"'(]*(?:(?:yes|yep|yeah|ok|okay|sure|please|да|ајде)[,.!\s]*)*(?:continue|go\s+on|go\s+ahead|proceed|carry\s+on|keep\s+going|lets?\s+go|let['’]s\s+go|run\s+it|do\s+it|just\s+do\s+it|start|ship\s+it|ајде|продолжи|давај|оди|ajde|dawaj)[\s.!]*$/iu;
 // An option list in the last lines of the assistant's message: two or more numbered, lettered or "option X" lines.
 const OPTION_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?(?:\(?\d{1,2}[.)]|\(?[A-Da-d][.)]|option\s+\w+[:.)])\s*\S/i;
+// The line of option `label` in the message's option list: the list under "Your move" (or a like lead-in), else the last list that starts
+// before the final question, else the last list. A list starts at a "1." or "A." line; a findings list after the options is not it.
+const LABEL = /^\s*(?:[-*]\s+)?(?:\*\*)?\(?(?:option\s+)?(\d{1,2}|[A-Ea-e])[.):]\s*(.*)/i;
+const LEAD_IN = /your\s+move|next\s+step|options?\s*:|pick\s+one|choose|what\s+next|reply\s+with|твој\s+потег/i;
+const optionLine = (message, label) => {
+  const lines = String(message).split('\n'), lists = [];
+  lines.forEach((l, i) => {
+    const m = OPTION_LINE.test(l) && LABEL.exec(l);
+    if (!m) return;
+    if (!lists.length || /^(?:1|a)$/i.test(m[1])) lists.push({ start: i, items: [] });
+    lists.at(-1).items.push({ label: m[1], line: l, text: m[2] });
+  });
+  if (!lists.length) return undefined;
+  const led = lists.filter((x) => lines.slice(Math.max(0, x.start - 3), x.start).some((l) => LEAD_IN.test(l)));
+  const ask = lines.findLastIndex((l) => /[?？]\s*[*_`"'”’)\]]*\s*$/.test(l));
+  const list = led.at(-1) ?? lists.filter((x) => x.start < ask).at(-1) ?? lists.at(-1);
+  return list.items.find((x) => x.label.toLowerCase() === String(label).toLowerCase());
+};
 
 // Does the assistant's message end with a question, or with numbered options?
 const askedIn = (m) => {
@@ -59,7 +78,7 @@ const tailOf = (m, answer = '') => {
   const cut = s.slice(-QUESTION_MAX), at = cut.search(/\s/), tail = (at > 0 && at < 80 ? cut.slice(at) : cut).trim();
   const label = chosen(answer);
   if (!label) return tail;
-  const line = s.split('\n').findLast((l) => new RegExp(`^\\s*(?:[-*]\\s+)?(?:\\*\\*)?\\(?(?:option\\s+)?${label}[.):]`, 'i').test(l));
+  const line = optionLine(s, label)?.line;
   return line && !tail.includes(line.trim()) ? `${line.trim().slice(0, 200)}\n…\n${tail}` : tail;
 };
 // KIRE 2026-12-05, "drop go-aheads": no card when the option picked, or the yes, only says to act now. An option that opens with one of
@@ -68,13 +87,21 @@ const tailOf = (m, answer = '') => {
 // so the prefix skips pictographs, variation selectors, joiners, spaces and markdown markers before the verb.
 // The one-off tasks too (round 2, from the real transcripts): re-run, save, log, let it run, have me, plan, approve, check, review, trim, say
 // "deploy", done for now, or nothing.
-const VERBS = 'run|ship|mark|merge|push|park|continue|go(?!\\s+with)|proceed|start|retry|stop|wait|resume|deploy|install|uninstall|commit|release|publish|apply|build|fix|write|send|open|close|restart|re-?run|re-?try|launch|kick\\s+off|fire\\s+off'
-  + '|save|log|let|have\\s+me|plan|approve|confirm|check|review|re-?review|look|test|try|trim|tidy|prune|list|restore|revert|undo|squash|copy|paste|draft|sketch|audit|explore|critique|compare|tell|hold|done|nothing|say\\s+(?=["“\'`])|say\\s+yes'
-  + '|update|upgrade|put|tag|compact|snapshot|change|delete|shorten|grab|type|reply|ask|decide|order|retro|later|meanwhile|optional|i|i[\'’]ll|i\\s+will|first|set\\s+(?:the\\s+)?order|keep\\s+(?!(?:every|any|some|no)thing)\\p{L}+ing'
-  + '|merged|deployed|shipped|pushed|released|published|committed'
+const CORE = 'run|ship|mark|merge|push|park|continue|go(?!\\s+with)|proceed|start|retry|stop|wait|resume|deploy|install|uninstall|commit|release|publish|apply|build|fix|write|send|open|close|restart|re-?run|re-?try|launch|kick\\s+off|fire\\s+off'
   + '|стартувај|пушти|продолжи|чекај|запри|паркирај|продолжуваме|startuj|pushti|prodolzi|cekaj|zapri|parkiraj';
+// One-off tasks that a typed reply also uses to name a ruling ("change the cap to 40", "keep caching", "B first"): they mark a go-ahead in
+// option text and picks; in a typed reply only after a yes, or with no object or a pronoun alone ("delete it", "update them").
+const ONE_OFF = 'save|log|let|have\\s+me|plan|approve|confirm|check|review|re-?review|look|test|try|trim|tidy|prune|list|restore|revert|undo|squash|copy|paste|draft|sketch|audit|explore|critique|compare|tell|hold|done|nothing|say\\s+(?=["“\'`])|say\\s+yes'
+  + '|update|upgrade|put|tag|compact|snapshot|change|delete|shorten|grab|type|reply|ask|decide|order|retro|later|meanwhile|optional|i|i[\'’]ll|i\\s+will|first|set\\s+(?:the\\s+)?order|keep\\s+(?!(?:every|any|some|no)thing)\\p{L}+ing'
+  + '|merged|deployed|shipped|pushed|released|published|committed';
+const VERBS = `${CORE}|${ONE_OFF}`;
 const SKIP = '[\\s*_`"\'(\\p{Extended_Pictographic}\\u{FE0E}\\u{FE0F}\\u{200D}\\u{20E3}\\p{Emoji_Modifier}]*';
-const GO_VERB = new RegExp(`^${SKIP}(?:or\\s+)?(?:(?:${VERBS})|(?:yes|ok|okay|да|ајде),?\\s+(?:run|ship|mark|merge|push|park|go|proceed|start|launch))(?![\\p{L}\\p{N}])`, 'iu');
+const goVerb = (verbs) => new RegExp(`^${SKIP}(?:or\\s+)?(?:(?:${verbs})|(?:yes|ok|okay|да|ајде),?\\s+(?:run|ship|mark|merge|push|park|go|proceed|start|launch))(?![\\p{L}\\p{N}])`, 'iu');
+// GO_VERB judges option text, picks and what follows a yes. A typed reply is a go-ahead with a core verb, or with a one-off verb and nothing
+// after it but a pronoun ("delete it"): "change the cap to 40" names a ruling.
+const GO_VERB = goVerb(VERBS), GO_CORE = goVerb(CORE);
+const BARE = new RegExp(`^${SKIP}(?!keep\\s)(?:${ONE_OFF})(?:\\s+(?:it|them|this|that|these|those|one))?[\\s.!]*$`, 'iu');
+const goTyped = (a) => GO_CORE.test(a) || BARE.test(a);
 // A permission question about acting now: "may I / shall I / can I / should I / want me to / OK to" followed by a go verb ("Shall I mark
 // them?", "Can I run push-gate.js mark ...?"). "Should I touch the other files too?" names no go verb: its yes is a scope decision.
 const PERMISSION = new RegExp(`(?:(?:may|shall|can|could|should)\\s+i|want\\s+me\\s+to|(?:ok|okay)\\s+to|(?:ok|okay|approve)\\s+the|смеам\\s+ли\\s+да|сакаш\\s+ли\\s+да)\\s+(?:(?:go\\s+ahead\\s+and|now|just|also)\\s+)?(?:${VERBS})(?![\\p{L}\\p{N}])[^?]{0,120}[?？]\\s*[*_\`"'”’)\\]]*$`, 'iu');
@@ -84,27 +111,30 @@ const OPEN_WH = /(?:^|[.!?\n]\s*)(?:what|why|how|when|where|who)(?![\p{L}\p{N}])
 // A yes or a no does not count here: "no disappointments till now" answers "What happened?" and decides nothing.
 const WH_LEAD = lead([
   'go\\s+with', 'going\\s+with', 'stick\\s+with', 'keep', 'use', 'drop', 'pick', 'choose', 'take', 'skip', 'leave', 'remove', 'delete', 'only',
-  'all', 'none', 'both', 'neither', 'never', "don['’]?t", 'do\\s+not', 'call\\s+it', 'name\\s+it', 'make\\s+it', 'set\\s+it\\s+to', '\\d[\\d.,]*',
+  'all', 'none', 'both', 'neither', 'never', "don['’]?t", 'do\\s+not', 'call\\s+it', 'name\\s+it', 'make\\s+it', 'set', 'change', 'update', 'put',
+  'rename', 'switch', 'move', 'raise', 'lower', '\\d[\\d.,]*',
   'користи', 'задржи', 'остави', 'тргни', 'избери', 'земи', 'само', 'немој', 'сите', 'двете', 'ниту',
   'koristi', 'zadrzi', 'ostavi', 'trgni', 'izberi', 'samo', 'nemoj', 'site', 'dvete',
 ].join('|'));
 // An option whose label says when, not what ("**Leaks first:**", "**Customizer next:**", "**Snapshot now**"), or that only says it looks
 // right ("**Pages look right:** I go on to Task 12"): an order of work or a sign-off, not a ruling. The label ends at ":", "**" or ".".
-const WHEN_HEAD = new RegExp(`^${SKIP}[^:*.\\n]{0,60}?(?:(?:first|next|now|later|for\\s+now|today)|looks?\\s+(?:right|good|fine|ok))\\s*(?:[:.!]|\\*\\*|$)`, 'iu');
+// Also a label that opens with "Next" ("**Next critique item:**"), or one followed by "first" ("**Add #6, the ETA line,** first, then push").
+const WHEN_HEAD = new RegExp(`^${SKIP}(?:[^:*.\\n]{0,60}?(?:(?:first|next|now|later|for\\s+now|today)|looks?\\s+(?:right|good|fine|ok))\\s*(?:[:.!]|\\*\\*|$)`
+  + `|next(?![\\p{L}\\p{N}])|[^*\\n]{1,80}\\*\\*\\s*(?:first|now|next)(?![\\p{L}\\p{N}]))`, 'iu');
 // `pick`: an AskUserQuestion pick, whose options are the choice: the open wh-question rule and the numbered-option lookup do not apply.
 const goAhead = (message, answer, { pick = false } = {}) => {
-  if (GO_VERB.test(answer)) return true;
+  if (pick ? GO_VERB.test(answer) : goTyped(answer)) return true;
   // A yes followed by a go ("yes, continue the night theme"), a yes to "...now?", an answer to an open wh-question: no decision.
-  if (YES.test(answer) && GO_VERB.test(answer.replace(YES, '').replace(/^[,.!\s]+/, ''))) return true;
+  // "Yes, you mark them": a you or we before the verb changes nothing.
+  if (YES.test(answer) && GO_VERB.test(answer.replace(YES, '').replace(/^[,.!\s]+(?:(?:you|we)\s+)?/i, ''))) return true;
   if (YES.test(answer) && /\bnow\s*[?？][*_`"'”’)\]\s]*$/i.test(message.trim()) && answer.split(/\s+/).length <= 5) return true;
   if (!pick && OPEN_WH.test(message.trim()) && !/\bor\b|[а-я]+ или /iu.test(message) && message.split('\n').filter((l) => OPTION_LINE.test(l)).length < 2
     && !WH_LEAD.test(strip(answer))) return true;
   if (YES.test(answer) && PERMISSION.test(message.trim()) && answer.split(/\s+/).length <= 5) return true;
   const label = pick ? '' : chosen(answer);
   if (!label) return false;
-  const at = new RegExp(`^\\s*(?:[-*]\\s+)?(?:\\*\\*)?\\(?(?:option\\s+)?${label}[.):]\\s*(.*)`, 'iu');
-  // The last line with that label: the option list closes the message, an earlier numbered list (findings, a status) is not it.
-  const text = message.split('\n').map((l) => at.exec(l)?.[1]).findLast((m) => m !== undefined);
+  // The option list's line (optionLine): the same one tailOf shows in the card.
+  const text = optionLine(message, label)?.text;
   return !!text && (GO_VERB.test(text) || WHEN_HEAD.test(text));
 };
 const ANSWER = (a) => { const s = redact(String(a)).trim(); return s && s.length <= ANSWER_MAX ? s : ''; };

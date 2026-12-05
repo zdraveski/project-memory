@@ -8,12 +8,12 @@ import { pathToFileURL } from 'node:url';
 import { tempHome, fastest, ROOT } from './harness.mjs';
 
 const { home, env } = tempHome('rulings-timed-');
-// The cold import, the fastest of 3 fresh processes: one sample swung 25-37 ms on a busy machine. Each process first loads the modules a
-// Stop has loaded by then (the handoff and journal use them); rulings.mjs and correction.mjs are what the capture adds.
+// The cold import, the fastest of 5 fresh processes, and the capture, the fastest of 7 runs: one sample of each swung by 10 ms on a busy
+// machine. Each process first loads the modules a Stop has loaded by then (the handoff and journal use them); rulings.mjs and correction.mjs are what the capture adds.
 const src = (f) => pathToFileURL(join(ROOT, 'src', f)).href;
 const probe = `${['transcript.mjs', 'store.mjs', 'privacy.mjs', 'secrets.mjs'].map((f) => `await import(${JSON.stringify(src(f))});`).join(' ')}
 const t0 = performance.now(); await import(${JSON.stringify(src('rulings.mjs'))}); console.log(performance.now() - t0);`;
-const cold = Math.min(...[0, 1, 2].map(() => Number(execFileSync(process.execPath, ['--input-type=module', '-e', probe], { env, encoding: 'utf8' }).trim())));
+const cold = Math.min(...[0, 1, 2, 3, 4].map(() => Number(execFileSync(process.execPath, ['--input-type=module', '-e', probe], { env, encoding: 'utf8' }).trim())));
 const { turns } = await import('../src/transcript.mjs');
 const { captureRulings, writeRulings, readRulings } = await import('../src/rulings.mjs');
 let checks = 0;
@@ -34,7 +34,7 @@ const make = (i) => {
   return { store, list };
 };
 const got = [];
-const ms = fastest(({ store, list }) => got.push(captureRulings(store, path, list, { quiet: false })), { lim: 50 - cold, setup: make });
+const ms = fastest(({ store, list }) => got.push(captureRulings(store, path, list, { quiet: false })), { runs: 7, setup: make });
 ok(got.every((g) => g === 1), `each timed run wrote its card (got ${got})`);
 ok(cold + ms <= 50, `the capture adds at most 50 ms to the Stop save, its cold import included (${cold.toFixed(1)} ms), on 200 cards and 50 KB replies (fastest of ${got.length} runs: ${ms.toFixed(1)} ms)`);
 ok(readRulings(make(99).store).length === 200, 'the fixture holds 200 cards');
