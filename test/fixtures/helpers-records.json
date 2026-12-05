@@ -1,0 +1,14 @@
+[
+  { "type": "assistant", "message": { "role": "assistant", "content": [
+    { "type": "tool_use", "id": "toolu_FIXA", "name": "Agent", "input": { "description": "Review step one", "model": "opus", "effort": "high", "prompt": "SCRUBBED PROMPT TEXT" }, "caller": { "type": "direct" } },
+    { "type": "tool_use", "id": "toolu_FIXB", "name": "Agent", "input": { "description": "Scan the docs", "model": "sonnet", "effort": "medium", "prompt": "SCRUBBED PROMPT TEXT", "run_in_background": true }, "caller": { "type": "direct" } }
+  ] } },
+  { "type": "user", "message": { "role": "user", "content": [
+    { "tool_use_id": "toolu_FIXA", "type": "tool_result", "content": [{ "type": "text", "text": "Async agent launched successfully. (SCRUBBED)\nagentId: aaaa1111 (internal ID - SCRUBBED)\nThe agent is working in the background. SCRUBBED" }] }
+  ] }, "toolUseResult": { "isAsync": true, "status": "async_launched", "agentId": "aaaa1111", "description": "Review step one", "prompt": "SCRUBBED PROMPT TEXT", "outputFile": "SCRUBBED" } },
+  { "type": "user", "message": { "role": "user", "content": [
+    { "tool_use_id": "toolu_FIXB", "type": "tool_result", "content": [{ "type": "text", "text": "SCRUBBED foreground result" }] }
+  ] } },
+  { "type": "queue-operation", "operation": "enqueue", "timestamp": "2026-01-01T00:00:00.000Z", "sessionId": "SCRUBBED",
+    "content": "<task-notification>\n<task-id>aaaa1111</task-id>\n<tool-use-id>toolu_FIXA</tool-use-id>\n<output-file>SCRUBBED</output-file>\n<status>completed</status>\n<summary>SCRUBBED</summary>\n</task-notification>" }
+]

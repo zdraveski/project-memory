@@ -251,4 +251,13 @@ const rmFile = (p) => rmSync(p, { recursive: true, force: true });
   ok(w.length < 1000 && w.endsWith('MEMORY.md.') && /and \d+ more/.test(w), `a long moved warning keeps its advice under 1000 (${w.length})`);
 }
 
+// H12b: the moved warning names `memory adopt` and keeps the by-hand way.
+{
+  const d = join(root, 'C--mv-adopt-selftest-ibis', 'memory'), o = join(root, 'D--mv-adopt2-selftest-ibis', 'memory');
+  mkdirSync(d, { recursive: true }); mkdirSync(o, { recursive: true });
+  writeFileSync(join(o, 'left-note.md'), 'x');
+  const w = R.movedText(d, R.moved(d)[0]);
+  ok(w.includes('memory adopt') && w.includes(o) && w.endsWith('MEMORY.md.'), `the moved warning names memory adopt and the old folder (got ${w})`);
+}
+
 console.log(`run-records.test.mjs: ${checks} checks passed`);

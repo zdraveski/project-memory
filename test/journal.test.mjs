@@ -2597,9 +2597,26 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
   ok(keys(w({}, (e) => e.key !== 'k3')) === 'k1', 'and without what its caller refuses');
   ok(keys(w({ bytes: 1 })) === 'k3', 'the newest day is read whole, and the bytes cap stops at the next');
   ok(keys(w({ days: 1 })) === 'k3', 'the days cap stops at the window');
+  ok(w({ bytes: 1 }).cut === true && !w().cut && !w({ days: 1 }).cut, 'only the bytes cap marks the read cut; the days cap and a whole read do not');
   ok(w({ deadline: performance.now() - 1 }) === null, 'past the deadline the walk gives up');
   ok(recent(shut, { days: 30, bytes: 1e6, deadline: performance.now() + 1e4, now }, () => true) === null, 'a forget list that will not read gives up');
   ok(keys(recent(mute, { days: 30, bytes: 1e6, deadline: performance.now() + 1e4, now }, () => true)) === '', 'a private list that will not read shows nothing');
+
+  // 1.9.0 H6c: `upTo` (the measure look-up and the rebuilt briefing, as of a past time) passes over the days after now's local day
+  // without counting their bytes; without it a newer day filled the cap and the walk never reached the past (M3 window bug).
+  const t19 = new Date(2026, 10, 19, 12, 0).getTime();
+  ok(keys(w({ now: t19 })) === 'k3 k1' && keys(w({ now: t19, bytes: 1 })) === 'k3', `without upTo the days after now are read and fill the cap (got ${keys(w({ now: t19, bytes: 1 }))})`);
+  ok(keys(w({ now: t19, upTo: true })) === 'k1' && keys(w({ now: t19, upTo: true, bytes: 1 })) === 'k1' && !w({ now: t19, upTo: true, bytes: 1 }).cut, 'with upTo the days after now are skipped and cost no bytes');
+  // `byDay`: each day read, newest first, with its characters and the entries kept; cutWindow() cuts the same window from it later, as
+  // recent() with upTo would have read it then, so the look-up reads the journal once, not once per case.
+  const { cutWindow } = await import('../src/journal.mjs');
+  const byDay = [];
+  const whole = w({ byDay });
+  ok(keys(whole) === 'k3 k1' && byDay.map((x) => `${x.day}:${x.entries.map((e) => e.key).join(',')}`).join(' ') === '2026-11-20:k3 2026-11-19:k1' && byDay.every((x) => x.bytes > 0), `byDay holds each day read (got ${JSON.stringify(byDay.map((x) => [x.day, x.bytes]))})`);
+  for (const o of [{ now }, { now: t19 }, { now, bytes: 1 }, { now: t19, bytes: 1 }, { now, days: 1 }, { now: new Date(2026, 10, 18, 12).getTime() }]) {
+    const a = w({ ...o, upTo: true }), b = cutWindow(byDay, { days: 30, bytes: 1e6, ...o });
+    ok(keys(a) === keys(b) && !!a.cut === !!b.cut && a.oldest === b.oldest, `cutWindow cuts what recent() with upTo reads (${JSON.stringify(o)}: ${keys(a)}/${a.oldest}/${!!a.cut} vs ${keys(b)}/${b.oldest}/${!!b.cut})`);
+  }
 }
 
 // 1.8.4 B12: a path and a command are exact text: only a line break is flattened, and a length cut still ends them.

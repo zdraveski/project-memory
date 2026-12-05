@@ -35,6 +35,8 @@ const USAGE = `node memory.mjs <command> [--store <dir> | --shared] [--session <
                                           exit 1 on a PROBLEM, with --strict on any finding but "not checked"
   history <memory> [--all] [--limit N]    the snapshots that changed it, the newest 30
   restore <memory> [--rev <commit>] [--force]   back from the snapshots, with its index line
+  adopt <store folder> [--yes]            copy another store's memory into this one (same repository, moved folder); nothing overwritten,
+                                          dry run without --yes
   promote <memory> [--force]              move it to the shared store, for every project; refused when
                                           it holds a secret, hidden characters or a clear order, unless --force
   enforce status                          each rule note: hits in the last 30 days from the live log
@@ -54,6 +56,11 @@ const USAGE = `node memory.mjs <command> [--store <dir> | --shared] [--session <
                                           only, --show adds each firing's request, on this PC; --all every
                                           project, --except leaves out the project of <folder>; read-only
                                           but for a numbers-only line in this store's .replay-history
+  measure [--all] [--days N] [--baseline]
+                                          how often you re-explain (typed prompts per 100) and how long each hook takes, over the last
+                                          30 days (--days 1 to 365), with a "not checked:" line for each number it cannot compute;
+                                          --all every project but never the shared store; --baseline marks this run as the one later
+                                          runs are shown beside; read-only but for a numbers-only line in this store's .measure-history
   preview [--prompt "<text>"]             the startup briefing the next conversation here would get, with its size; read-only;
                                           --prompt adds what the correction nudge would say to that prompt
   preview --file <path>                   the lessons Claude would see before an edit of that file, and why each matched; read-only
@@ -62,15 +69,15 @@ The store is this session's own (outside a session: the cwd's project, or the ne
 folder above it with one) unless --store or --shared says otherwise. --session names
 the conversation asking (the skill passes it): its store is this session's, and doctor
 reads its transcript. After --, every word is a term, one that starts with -- too.`;
-import { readFileSync, readdirSync, existsSync, statSync, mkdirSync, rmSync, unlinkSync, realpathSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, statSync, mkdirSync, rmSync, unlinkSync, realpathSync, writeFileSync, linkSync } from 'node:fs';
 import { join, relative, basename, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { storeOf, sharedStore, isShared, projectsRoot, opener, withLock, replaceIfUnchanged, utf8Only, budgetOf, POINTER, ARCHIVE, isIndex, isNoteFile, frontEnd, pointerLine, eolOf, wraps, unmark, overflowWaiting, staleLock, raw, reason, front, allStores, pathKey, same, configDir, autoMemory, local, startCwd, offSince, transcriptKey, writePage, dropPage, dropMistakes, MISTAKES, claimPage, appendCapped } from './store.mjs';
+import { listOf, storeOf, sharedStore, isShared, projectsRoot, opener, withLock, replaceIfUnchanged, utf8Only, budgetOf, POINTER, ARCHIVE, isIndex, isNoteFile, frontEnd, pointerLine, eolOf, wraps, unmark, overflowWaiting, staleLock, raw, reason, front, allStores, pathKey, same, configDir, autoMemory, local, startCwd, offSince, transcriptKey, writePage, dropPage, dropMistakes, MISTAKES, claimPage, appendCapped } from './store.mjs';
 import { readText, readJson, plugins, healthOf, lostHandoff, unsaved, stopRan, stopRuns, deployed, deployedCommit, edited, DEPLOYED, moved, movedText } from './run-records.mjs';
-import { busy, BUSY, packOrphans, gitWhy, git, gitBytes, real, tracked, ever, unsnapped, missing, gitInstalled, verdict, isOurs, versionsOf, changedLately, dropDays, daysHolding, scanHistory, scrubHistory, keptCopies, keepReplaced, leftoverPurges } from './snapshot.mjs';
-import { gate, PRIVATE, PRIVATE_SESSION, isOff, switchOff, switchOn, hushed, isHushed, forgotten, FORGOTTEN } from './privacy.mjs';
+import { snapshot, busy, BUSY, packOrphans, gitWhy, git, gitBytes, real, tracked, ever, unsnapped, missing, gitInstalled, verdict, isOurs, versionsOf, changedLately, dropDays, daysHolding, scanHistory, scrubHistory, keptCopies, keepReplaced, leftoverPurges } from './snapshot.mjs';
+import { gate, PRIVATE, PRIVATE_SESSION, isOff, switchOff, switchOn, hushed, isHushed, QUIET, forgotten, FORGOTTEN } from './privacy.mjs';
 import { pageHtml, addDays } from './page.mjs';
 import { ruleOf, hits, commandsOf, tally, familyOf, lessonOf, ruleHash, blockList, BLOCK as ENFORCE_BLOCK } from './enforce.mjs';
 import { health as notesHealth, audit as auditNotes, linksOf, workRoot } from './notes-health.mjs';
@@ -80,8 +87,8 @@ import { clip } from './text.mjs';
 import { sectionOf, parse, stalled, GRACE, tag, unsay, handWritten } from './handoff-log.mjs';
 import { redact, holdsSecret } from './secrets.mjs';
 import { findings as noteFindings } from './note-checks.mjs';
-import { BLOCK, transcripts, lastTurn, chunk as chunkOf } from './transcript.mjs';
-import { tame, STOP, words, count, has, termRe, isHelper, changedFile, inConversation, changers, whoChanged, about } from './recall.mjs';
+import { BLOCK, transcripts, lastTurn, chunk as chunkOf, own as ownWords } from './transcript.mjs';
+import { tame, STOP, words, count, has, termRe, isHelper, changedFile, inConversation, changers, whoChanged, about, byWords, PROMPT_BYTES, RECENT_DAYS as WORDS_DAYS } from './recall.mjs';
 import { dropSessions, others, ACTIVE, readSession, sessionsOf } from './sessions.mjs';
 import { nudgeWith } from './lessons.mjs';
 // Static: lessons.mjs above imports mistakes.mjs already, so a broken one stops this file either way.
@@ -95,9 +102,9 @@ import { barrierMode } from './switches.mjs';
 // a copy without it) costs search the journal, said in its output, never doctor
 // or restore. Imported statically, deploy.mjs would not start without it
 // (handoff-log's deploy gate test, 2026-10-28).
-let entries, visible, forget, holds, summary, unwritten, takeBack, chunk, recentOf;
+let entries, visible, forget, holds, summary, unwritten, takeBack, chunk, recentOf, cutWindowOf;
 // replay's reader lives in transcript.mjs now; it is still held back while journal.mjs will not load (replay says so, and so does lessons replay).
-try { ({ entries, visible, forget, holds, summary, unwritten, takeBack, recent: recentOf } = await import('./journal.mjs')); chunk = chunkOf; }
+try { ({ entries, visible, forget, holds, summary, unwritten, takeBack, recent: recentOf, cutWindow: cutWindowOf } = await import('./journal.mjs')); chunk = chunkOf; }
 catch (e) {
   const why = reason(e);
   entries = (dirs, { failed = [] } = {}) => { failed.push({ path: 'journal.mjs', code: why }); return []; };
@@ -111,9 +118,13 @@ catch (e) {
 }
 // replay.mjs (the lessons commands) loads apart too, with the lessons, mistakes and correction files it reads: a copy of this CLI without
 // one still runs everything else, and `lessons` says which file is missing.
-let replayRun, lessonsList, noReplay;
-try { ({ replayRun, lessonsList } = await import('./replay.mjs')); }
+let replayRun, lessonsList, blindSetOf, noReplay;
+try { ({ replayRun, lessonsList, blindSet: blindSetOf } = await import('./replay.mjs')); }
 catch (e) { noReplay = reason(e); }
+// measure.mjs (`measure`) loads apart too: a copy of this CLI without it still runs everything else, and `measure` says why it cannot.
+let measureRun, measureFormat, measureLine, measureBaseline, measureStart, noMeasure;
+try { ({ measure: measureRun, format: measureFormat, historyLine: measureLine, baselineOf: measureBaseline, windowStart: measureStart } = await import('./measure.mjs')); }
+catch (e) { noMeasure = reason(e); }
 // lessons.mjs loads apart for `preview --file` and `--command`, as replay.mjs does for `lessons`.
 let onEdit, onCommand, whyPath, whyFamily, lessonsOn, relPath, noEdit;
 try { ({ onEdit, onCommand, whyPath, whyFamily, lessonsOn, relPath } = await import('./lessons.mjs')); }
@@ -375,7 +386,7 @@ export function status(dir, sharedNames = [], showAll = false, repo) {
   const n = (w) => ms.filter((m) => m.where === w).length;
   // Not handoff.md and journal.md, the plugin's own, which tiering points to at its next run: a store with no index yet
   // counted them as notes with no pointer (audit C-10).
-  const loose = ms.filter((m) => m.where === 'unindexed' && m.file !== 'handoff.md' && m.file !== 'journal.md').length;
+  const loose = ms.filter((m) => m.where === 'unindexed' && !['handoff.md', 'handoff-archive.md', 'journal.md'].includes(m.file)).length;
   const waiting = overflowWaiting(dir);
   lines.push(`  index ${Buffer.byteLength(main ?? '')} / ${budgetOf(dir)} B · ${n('hot')} hot · ${n('archived')} archived` +
     (loose ? ` · ${loose} with no pointer yet` : '') +
@@ -516,8 +527,8 @@ function previewAt(here, path, prompt, command, env, forced) {
   const payload = { hook_event_name: 'SessionStart', source: 'startup', session_id: session || 'preview', cwd: process.cwd(), ...(transcript ? { transcript_path: transcript } : {}) };
   const r = spawnSync(process.execPath, [PREVIEW, '--print', '--dry'], { input: JSON.stringify(payload), encoding: 'utf8', timeout: 30_000, windowsHide: true, env: { ...process.env, ...env } });
   if (r.error || r.status !== 0) return { ok: false, lines: [`the startup briefing could not be run: ${r.error ? reason(r.error) : `exit ${r.status}`}`] };
-  const left = Number(/^left (\d+)$/m.exec(r.stderr)?.[1] ?? 0);
-  const out = [`Startup briefing: ${r.stdout.length.toLocaleString('en-US')} of 3,500 characters; ${left} older exchange${left === 1 ? '' : 's'} left out to fit.`, ...(r.stdout ? r.stdout.replace(/\n$/, '').split('\n') : [])];
+  const left = Number(/^left (\d+)$/m.exec(r.stderr)?.[1] ?? 0), dropped = /^dropped (.+)$/m.exec(r.stderr)?.[1];
+  const out = [`Startup briefing: ${r.stdout.length.toLocaleString('en-US')} of 3,500 characters; ${left} older exchange${left === 1 ? '' : 's'} left out to fit.`, ...(dropped ? [`Blocks left out: ${dropped.split(',').join(', ')}`] : []), ...(r.stdout ? r.stdout.replace(/\n$/, '').split('\n') : [])];
   if (prompt === undefined) return { ok: true, lines: out };
   // The prompt hook's own gates, in its order: memory or the project off, an incognito conversation, then a private prompt.
   const none = (why) => ({ ok: true, lines: [...out, `With the prompt: nothing would be added (${why}).`] }), g = gate(payload, session ? tag(session) : 'preview', 1), typed = norm(prompt);
@@ -709,6 +720,131 @@ export function restore(dir, file, { rev, force = false } = {}) {
   if (r === null) return no(`${dir} is busy (another hook holds it); try again`);
   return { ok: r.startsWith('restored'), lines: [r] };
 }
+
+// adopt: another store's memory copied into this one (a project that moved, a fresh clone). Never loses or overwrites a file: a note
+// both stores hold differently stays as each has it, listed as a conflict; the other store is only read. Copied: notes, both indexes,
+// handoff.md, the journal days, the forgotten list, off periods, rulings (they are notes) and the mistakes file. Not run records, session
+// files or the old store's marker. With `merge` false a store that already holds notes, a handoff or journal days is refused; `dry`
+// writes nothing. Both stores are locked (in path order, so two adopts the other way round cannot wait on each other) and a snapshot is
+// taken first. `busy`: a lock stayed held past its wait, nothing was copied; `why`: refused.
+const dayParts = (text) => {
+  const ps = text.split(/^(?=<!-- j:.+ t:)/m), head = /^<!-- j:/.test(ps[0]) ? '' : ps.shift();
+  return { head, blocks: ps.map((b) => ({ key: /^<!-- j:(.+) t:/.exec(b)[1], text: b })) };
+};
+const daysIn = (d) => { try { return readdirSync(join(d, 'journal')).filter((f) => /^\d{4}-\d\d-\d\d\.md$/.test(f)).sort(); } catch { return []; } };
+const noteFiles = (d) => { try { return readdirSync(d, { withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith('.') && isNoteFile(e.name) && !isIndex(e.name) && e.name !== 'handoff.md').map((e) => e.name).sort(); } catch { return []; } };
+export function adopt(from, to, { merge = false, dry = false, io = {} } = {}) {
+  const res = { copied: [], skipped: [], conflicts: [], why: null, busy: false, snapshot: null };
+  const refuse = (why) => ((res.why = why), res);
+  let st = null; try { st = statSync(from); } catch {}
+  if (!st?.isDirectory()) return refuse(`${from} is not a folder`);
+  if (isShared(to) || isShared(from)) return refuse('the shared store is not adopted from or into');
+  const key = (p) => { try { return pathKey(realpathSync(p)); } catch { return pathKey(resolve(p)); } };
+  if (key(from) === key(to)) return refuse('that is the same store');
+  if (!existsSync(join(from, 'MEMORY.md')) && !existsSync(join(from, 'journal'))) return refuse(`${from} is not a memory store (no MEMORY.md and no journal folder)`);
+  // Conversations marked private in either store stay out of the journal copied; the source's list is joined into the target's.
+  let priv; try { priv = new Set([...listOf(raw(join(from, QUIET))), ...listOf(raw(join(to, QUIET)))]); } catch (e) { return refuse(`the private-conversation list could not be read (${reason(e)}); nothing copied`); }
+  if (!merge && (noteFiles(to).length || daysIn(to).length || existsSync(join(to, 'handoff.md')))) return refuse(`${to} already holds memory; adopt only merges into it when asked to`);
+  const work = (write) => {
+    const have = new Map(); try { for (const n of readdirSync(to)) have.set(n.toLowerCase(), n); } catch {}
+    // A new file, never over one: the flag fails where it exists.
+    const put = (name, bytes) => {
+      if (!write) return true;
+      const p = join(to, name);
+      mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
+      // Written whole to a temp file, then linked into place: a crash leaves no cut-off note, and an existing name still fails.
+      // The temp is `<name>.tmp<pid>` beside it, the name sweepTemps removes once its process is gone; the walkers skip it.
+      // A disk with no hard links (exFAT, FAT32: EPERM, ENOTSUP) gets an exclusive write instead.
+      const tmp = `${p}.tmp${process.pid}`;
+      try {
+        writeFileSync(tmp, bytes, { mode: 0o600 });
+        try { linkSync(tmp, p); } catch (e) { if (e.code !== 'EPERM' && e.code !== 'ENOTSUP') throw e; writeFileSync(p, bytes, { flag: 'wx', mode: 0o600 }); }
+        return true;
+      } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+      finally { try { unlinkSync(tmp); } catch {} }
+    };
+    const once = (name) => {   // a whole file: copied when the target has none, listed when it has another
+      let sb; try { sb = readFileSync(join(from, name)); } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+      const tn = have.get(name.toLowerCase());
+      if (tn === undefined) { (put(name, sb) ? res.copied : res.conflicts).push(name); return true; }
+      (readFileSync(join(to, tn)).equals(sb) ? res.skipped : res.conflicts).push(name);
+      return false;
+    };
+    const union = (name, keyOf) => {   // lines the target lacks, added to the end
+      const sb = (() => { try { return readFileSync(join(from, name)); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } })();
+      if (!sb) return;
+      const before = raw(join(to, name));
+      if (before === null) { (put(name, sb) ? res.copied : res.conflicts).push(name); return; }
+      const mine = new Set(listOf(before).map(keyOf)), add = listOf(sb.toString('utf8')).filter((l) => !mine.has(keyOf(l)));
+      if (!add.length) { res.skipped.push(name); return; }
+      if (write && replaceIfUnchanged(join(to, name), before, before + (!before || before.endsWith('\n') ? '' : '\n') + add.join('\n') + '\n') === 'conflict') res.conflicts.push(name);
+      else res.copied.push(name);
+    };
+    const copiedNotes = new Set();
+    for (const f of noteFiles(from)) if (once(f)) copiedNotes.add(f.toLowerCase());
+    once('handoff.md'); once(MISTAKES);
+    union(FORGOTTEN, (l) => l.split('\t')[0]);
+    union('.off-periods', (l) => l);
+    union(QUIET, (l) => l);
+    // The journal: a day the target lacks is copied as it is; a day both have gets the entries it lacks, by key. An exchange the target
+    // (or the source) has forgotten stays out.
+    const gone = new Set([...forgotten(raw(join(to, FORGOTTEN))), ...forgotten(raw(join(from, FORGOTTEN)))].map(([k]) => k));
+    const theirs = new Set();
+    for (const d of daysIn(to)) for (const m of (raw(join(to, 'journal', d)) ?? '').matchAll(/^<!-- j:(.+) t:/gm)) theirs.add(m[1]);
+    for (const d of daysIn(from)) {
+      const name = join('journal', d), sText = readFileSync(join(from, name), 'utf8'), { head, blocks } = dayParts(sText);
+      const sess = (b) => /^## \S+ · conversation (\S+)/m.exec(b.text)?.[1];
+      const fresh = blocks.filter((b) => !gone.has(b.key) && !theirs.has(b.key) && !priv.has(sess(b))), tn = have.get('journal') && raw(join(to, name));
+      // Nothing to add: every entry is there, forgotten or private, or the day is its heading alone.
+      if (!fresh.length && (blocks.length || !head.replace(/^# Journal \d{4}-\d\d-\d\d\s*/, '').trim() || (tn ?? null) !== null)) { res.skipped.push(name); continue; }
+      for (const b of fresh) theirs.add(b.key);
+      if (tn === null || tn === undefined) {
+        (put(name, fresh.length === blocks.length ? Buffer.from(sText) : head + fresh.map((b) => b.text).join('')) ? res.copied : res.conflicts).push(name);
+      } else {
+        const nl = tn.includes('\r\n') ? '\r\n' : '\n';
+        if (write && replaceIfUnchanged(join(to, name), tn, tn.replace(/\s*$/, '') + nl + nl + fresh.map((b) => b.text.trimEnd().replace(/\r?\n/g, nl)).join(nl + nl) + nl) === 'conflict') res.conflicts.push(name);
+        else res.copied.push(name);
+      }
+    }
+    // The indexes: a target with none gets the source's; one with lines gets the lines of the notes just copied.
+    const there = new Set(); for (const ix of [join(to, 'MEMORY.md'), join(to, ARCHIVE)]) for (const l of listOf(raw(ix))) { const m = POINTER.exec(l); if (m) there.add(m[1].toLowerCase()); }
+    for (const name of ['MEMORY.md', ARCHIVE]) {
+      let sb; try { sb = readFileSync(join(from, name)); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+      const before = raw(join(to, name));
+      if (before === null) { (put(name, sb) ? res.copied : res.conflicts).push(name); continue; }
+      const add = listOf(sb.toString('utf8')).filter((l) => { const m = POINTER.exec(l); return m && copiedNotes.has(m[1].toLowerCase()) && !there.has(m[1].toLowerCase()); });
+      if (!add.length) { res.skipped.push(name); continue; }
+      for (const l of add) there.add(POINTER.exec(l)[1].toLowerCase());
+      if (write && replaceIfUnchanged(join(to, name), before, before + (!before || before.endsWith('\n') ? '' : '\n') + add.join('\n') + '\n') === 'conflict') res.conflicts.push(name);
+      else res.copied.push(name);
+    }
+    return true;
+  };
+  if (dry) { work(false); return res; }
+  const snap = io.snapshot === undefined ? snapshot : io.snapshot;
+  if (snap) try { res.snapshot = snap(); } catch (e) { res.snapshot = `snapshot failed: ${reason(e)}`; }
+  mkdirSync(to, { recursive: true, mode: 0o700 });
+  const [a, b] = key(from) < key(to) ? [from, to] : [to, from];
+  const r = withLock(a, () => withLock(b, () => work(true)));
+  if (r === null) { Object.assign(res, { busy: true, copied: [], skipped: [], conflicts: [] }); }
+  return res;
+}
+const adoptCommand = (here, args, rest) => {
+  const given = args.join(' ').replace(/^~(?=[\\/]|$)/, homedir());
+  let from = resolve(given);
+  // The project folder as well as its memory folder.
+  try { if (!existsSync(join(from, 'MEMORY.md')) && !existsSync(join(from, 'journal')) && statSync(join(from, 'memory')).isDirectory()) from = join(from, 'memory'); } catch {}
+  const dry = !rest.includes('--yes'), r = adopt(from, here, { merge: true, dry });
+  if (r.why) return no(r.why);
+  if (r.busy) return no(`the store is busy (another session holds its lock for more than 2 s); nothing was copied; try again in a moment`);
+  const list = (xs) => xs.slice(0, 20).join(', ') + (xs.length > 20 ? ` and ${xs.length - 20} more` : '');
+  return { ok: true, lines: [
+    ...(r.snapshot && /^(busy|off|snapshot failed)/.test(r.snapshot) ? [`no snapshot was taken first (${r.snapshot}); nothing is overwritten either way`] : []),
+    r.copied.length ? `${dry ? 'would copy' : 'copied'} ${r.copied.length} file${r.copied.length === 1 ? '' : 's'} from ${from} into ${here}: ${list(r.copied)}` : `nothing to copy from ${from} into ${here}${r.skipped.length ? ` (${r.skipped.length} already there)` : ''}`,
+    ...(r.conflicts.length ? [`differs, both kept (${here} is unchanged for these; the other stays in ${from}): ${list(r.conflicts)}`] : []),
+    ...(dry && (r.copied.length || r.conflicts.length) ? ['nothing changed yet; add --yes to copy'] : []),
+  ] };
+};
 
 // Copy, index, and only then remove: a failure part-way leaves the memory in
 // both stores, never in neither.
@@ -1105,6 +1241,69 @@ function lessonsCommand(here, args, rest, opt, every, failed) {
   return { ok: true, lines };
 }
 
+// `measure`: measure.mjs works the numbers out from the journal, the transcripts and the .timing file this hands it; this prints them and
+// appends one numbers-only line to this store's .measure-history (capped at 64 KB). --all: every project's store, never the shared one.
+const MEASURE_HISTORY = '.measure-history', MEASURE_DAYS = 30;
+async function measureCommand(here, rest, opt, every, failed) {
+  if (noMeasure) return { ok: false, lines: [`measure needs measure.mjs, which did not load: ${noMeasure}`] };
+  if (!recentOf) return { ok: false, lines: ['measure needs journal.mjs, which did not load'] };
+  if (isShared(here)) return { ok: false, lines: ['measure never reads the shared store: run it in a project, or with --all'] };
+  const days = opt('--days') === undefined ? MEASURE_DAYS : Number(opt('--days')), now = Date.now(), file = join(here, MEASURE_HISTORY);
+  const stores = rest.includes('--all') ? every().filter((d) => !isShared(d) && !isOff(d)) : [here];
+  const since = measureStart(now, days);   // the window M1 and M6 count in, so a transcript of the evening before is out
+  const journals = new Map();   // each store's entries as read, for the look-up's blind cut
+  // Each store's days, read once back far enough for the look-up's window (WORDS_DAYS) and the rebuilt briefing's at the window's first day, as
+  // recent()'s byDay. null (read per case instead) when that read failed or its cap cut it: a cut read cannot give an older case its window.
+  const wides = new Map(), wide = (d) => {
+    if (!wides.has(d)) {
+      const byDay = [], es = cutWindowOf ? recentOf(d, { days: days + 1 + WORDS_DAYS, bytes: 1024 * 1024 * 1024, deadline: performance.now() + 120_000, now, byDay }, () => true) : null;
+      wides.set(d, es && !es.cut ? byDay : null);
+    }
+    return wides.get(d);
+  };
+  const io = {
+    journal: (d) => { const es = recentOf(d, { days: days + 1, bytes: 64 * 1024 * 1024, deadline: performance.now() + 120_000, now }, () => true); if (es) journals.set(d, es); return es && { entries: es, oldest: es.oldest, cut: !!es.cut }; },
+    // Each transcript the window touched, by its session id; read as lines, which measure parses.
+    transcripts: (d) => { const out = []; for (const t of transcripts(d, null, null)) { if (t.m < since || isHushed(d, t.s, QUIET, 1)) continue; try { out.push({ name: t.s, lines: readFileSync(t.p, 'utf8').replace(/^﻿/, '').split(/\r?\n/) }); } catch (e) { failed.push({ path: t.p, code: e.code }); } } return out; },
+    timing: () => readTimes(0, join(projectsRoot(), TIMING)),   // all of it: measure cuts the window and says where the file starts
+    timingBytes: () => { try { return statSync(join(projectsRoot(), TIMING)).size; } catch { return 0; } },   // near the cap, rotation may have dropped the start
+    ledger: () => null,   // the hint ledger comes with 1.9.0's hints (section 5)
+    // M3 replay: the words matcher (the recall pointers) over this store's journal as it stood before the exchange: every exchange from its
+    // minute on is `told`, so it is left out; its own conversation's earlier exchanges stay (a pointer after a compaction may show them).
+    // The window is the prompt hook's (PROMPT_BYTES) as it stood at the exchange: the days after it are passed over, not counted against the
+    // cap. One wider read of the journal (wide), cut per case as that read would have been, so the journal is not read again for each case.
+    lookup: async (d, e) => {
+      if (!blindSetOf) return [];
+      const es = journals.get(d) ?? [], ms = Date.parse(e.at.replace(' ', 'T')), before = new Set(blindSetOf(es.map((x) => ({ name: x.key, created: x.at })), e).map((x) => x.name));
+      const pool = wide(d), o = { deadline: performance.now() + 60_000, since: new Date(ms).toISOString(), told: new Set(es.filter((x) => !before.has(x.key)).map((x) => x.key)), now: ms, max: PROMPT_BYTES };
+      return (await byWords(d, ownWords(e.asked), String(e.s), pool ? { ...o, entries: cutWindowOf(pool, { days: WORDS_DAYS, bytes: PROMPT_BYTES, now: ms }) } : { ...o, upTo: true })) ?? [];
+    },
+    // M4 and M5: the startup briefing as of a start, rebuilt from the journal (briefing.mjs, dry, with `now`), from the same wide read. Loaded when asked for: nothing else here needs it.
+    briefing: async (d, ms) => { const { briefing } = await import('./briefing.mjs'); return briefing({ source: 'startup', session_id: 'measure-rebuild', transcript_path: join(dirname(d), 'measure-rebuild.jsonl'), cwd: '' }, { dry: true, now: ms, ...(wide(d) ? { journal: wide(d) } : {}) }); },
+    // Item 2: the numbers for each built-but-off feature that has any, or why it has none.
+    features: async ({ numbers: n }) => {
+      const two = (x) => Math.round(x * 100) / 100, out = [];
+      out.push(n.m3ReplayCases ? { name: 'recall pointers (G51)', precision: n.m3ReplayHitAt3, baseline: n.m3BaselineHitAt3, perFive: two(n.m3ReplayFired / n.m3ReplayCases * 5), shown: n.m3ReplayShown, note: 'precision is the hit rate at 3; hints per 5 prompts counted over the replayed cases only, so it reads high' }
+        : { name: 'recall pointers (G51)', why: 'no replayed case in the window' });
+      out.push({ name: 'routing line (G52)', why: 'nothing records whether the model handed a question to the recall agent' });
+      let why = 'lessons replay could not run';
+      if (replayRun) try {
+        const { history: h } = replayRun(stores, { days, now, recent: recentOf }), off = ['edit', 'deadend', 'recurring', 'nudge', 'stuck', 'claim', 'cochange'];
+        why = `replay of ${h.exchanges} exchanges, ${off.map((k) => `${k} ${h.firings[k]} firings, ${h.hits[k]} probable hits`).join('; ')}; it has no newest-3 comparison or hints-per-prompt count to hold against the bar`;
+      } catch (e) { why = `lessons replay failed: ${reason(e)}`; }
+      out.push({ name: 'lesson triggers (G64)', why });
+      out.push({ name: 'mistakes cache (G79)', why: 'nothing records how often the mistakes cache was used' });
+      return out;
+    },
+  };
+  const result = await measureRun(stores, { days, now, io });
+  let before = ''; try { before = readFileSync(file, 'utf8'); } catch {}
+  const lines = measureFormat(result, { days, baseline: measureBaseline(before, { days, all: rest.includes('--all') }) });
+  const version = readJson(fileURLToPath(new URL('../.claude-plugin/plugin.json', import.meta.url)))?.version ?? '0';
+  try { appendCapped(file, measureLine(result, { v: version, now, days, all: rest.includes('--all'), baseline: rest.includes('--baseline') }) + '\n', 64 * 1024); } catch (e) { failed.push({ path: file, code: e.code, write: true }); }
+  return { ok: true, lines };
+}
+
 // Whether the note's rule is on `list` at its current hash and the note still has a valid instead (conditions 1 and 2 of the hook).
 const mayBlock = (here, file, list) => { const t = readText(join(here, file)) ?? '', r = ruleOf(t)?.rule; return !!r && !!lessonOf(t)?.lesson?.instead && list.get(file) === ruleHash(r); };
 // Each rule note with the hits the live log holds for it in the last 30 local days, and what the log cannot say.
@@ -1204,11 +1403,11 @@ function page(stores, days, want, failed) {
 // the unknown-option refusal and where a value ends all read this one list: an option valued in one list and a flag
 // in another was how audit 5 and C-7 came about. USAGE names each one (memory-cli checks it).
 export const OPTIONS = { '--store': true, '--rev': true, '--limit': true, '--session': true, '--since': true, '--until': true, '--conversation': true, '--key': true, '--file': true, '--command': true, '--days': true, '--project': true, '--except': true, '--prompt': true,
-  '--all': false, '--shared': false, '--yes': false, '--force': false, '--same': false, '--purge': false, '--apply': false, '--help': false, '--asked': false, '--words': false, '--show': false, '--strict': false };
+  '--all': false, '--shared': false, '--yes': false, '--force': false, '--same': false, '--purge': false, '--apply': false, '--help': false, '--asked': false, '--words': false, '--show': false, '--strict': false, '--baseline': false };
 const valued = new Set(Object.keys(OPTIONS).filter((o) => OPTIONS[o]));
 // Each command takes some options; --store, --shared and --session are for all. One it does not take was ignored:
 // `search x --rev R` listed every revision's hits (audit 5). A command not listed gets its own refusal in main().
-const TAKES = { search: ['--since', '--until', '--all', '--limit', '--file', '--asked', '--conversation', '--words'], show: ['--same', '--all'], forget: ['--key', '--same', '--since', '--until', '--conversation', '--yes', '--purge', '--all'], rescan: ['--apply', '--yes'], status: ['--all'], audit: ['--all', '--strict'], history: ['--all', '--limit'], restore: ['--rev', '--force'], promote: ['--force'], enforce: ['--all', '--yes'], incognito: [], off: [], on: [], doctor: [], preview: ['--file', '--prompt', '--command'], page: ['--days', '--project'], lessons: ['--days', '--all', '--show', '--except'] };
+const TAKES = { search: ['--since', '--until', '--all', '--limit', '--file', '--asked', '--conversation', '--words'], show: ['--same', '--all'], forget: ['--key', '--same', '--since', '--until', '--conversation', '--yes', '--purge', '--all'], rescan: ['--apply', '--yes'], status: ['--all'], audit: ['--all', '--strict'], history: ['--all', '--limit'], restore: ['--rev', '--force'], adopt: ['--yes'], promote: ['--force'], enforce: ['--all', '--yes'], incognito: [], off: [], on: [], doctor: [], preview: ['--file', '--prompt', '--command'], page: ['--days', '--project'], lessons: ['--days', '--all', '--show', '--except'], measure: ['--days', '--all', '--baseline'] };
 
 // The command line's words, read before any store is touched: { cmd, rest, args, opt } or the refusal to print.
 // rest is every word but the command, in order (--key repeats, and the first of an option wins in opt()); args
@@ -1245,6 +1444,8 @@ export function parseArgs(given) {
   if (cmd === 'page' && opt('--days') !== undefined && opt('--days') !== 'all' && !/^[1-9]\d*$/.test(opt('--days'))) return `--days takes a number of days or all, not ${clip(opt('--days'), 100)}`;
   // A year at most: the report walks every day of it.
   if (cmd === 'lessons' && opt('--days') !== undefined && !(/^[1-9]\d*$/.test(opt('--days')) && Number(opt('--days')) <= 366)) return `--days takes a number of days from 1 to 366, not ${clip(opt('--days'), 100)}`;
+  // A year at most, as lessons: the window bounds the journal read.
+  if (cmd === 'measure' && opt('--days') !== undefined && !(/^[1-9]\d*$/.test(opt('--days')) && Number(opt('--days')) <= 365)) return `--days takes a number of days from 1 to 365, not ${clip(opt('--days'), 100)}`;
   const args = [...rest.filter((a, i) => !a.startsWith('--') && !valued.has(rest[i - 1])), ...given.slice(cut + 1)];
   return { cmd, rest, args, opt };
 }
@@ -1400,6 +1601,7 @@ export function main(given) {
   } else if (cmd === 'forget') r = forgetting(here, args, rest, range, opt('--conversation'), failed);
   else if (cmd === 'enforce') r = args[0] === 'status' ? enforceStatus(here) : args[0] === 'block' || args[0] === 'unblock' ? blockCommand(here, args, rest.includes('--yes'), project, failed) : replay(here, args, rest.includes('--all'), project, failed);
   else if (cmd === 'lessons') r = lessonsCommand(here, args, rest, opt, every, failed);
+  else if (cmd === 'measure') r = measureCommand(here, rest, opt, every, failed);
   else if (cmd === 'rescan') r = rescan(every(), rest.includes('--apply'), rest.includes('--yes'));
   else if (cmd === 'incognito') r = incognito(opt('--session'));
   else if (cmd === 'off' || cmd === 'on') r = projectSwitch(here, cmd === 'off');
@@ -1409,6 +1611,7 @@ export function main(given) {
     r = { ok: true, lines: [...(am.off ? [`auto memory is off (${am.why}): nothing is saved or briefed`] : []), ...scope.flatMap((d) => status(d, sharedNames, rest.includes('--all'), d === here && !isShared(d) ? repoOf(d) : undefined)), verdict().say] };
   } else if (cmd === 'history' && file) r = history(scope, file, rest.includes('--all'), n > 0 ? n : undefined, failed);
   else if (cmd === 'restore' && file) r = restore(here, named(here, file), { rev: opt('--rev'), force: rest.includes('--force') });
+  else if (cmd === 'adopt' && args.length) r = adoptCommand(here, args, rest);
   else if (cmd === 'promote' && file) r = promote(here, onDisk(here, file), { force: rest.includes('--force') });
   else if (cmd === 'audit') r = auditCommand(scope, rest.includes('--strict'), store, every);
   else if (cmd === 'doctor') r = doctor(here);
@@ -1416,35 +1619,39 @@ export function main(given) {
   else if (cmd === 'page') r = page(every(), opt('--days') === undefined ? PAGE_DAYS : opt('--days') === 'all' ? 'all' : Math.min(Number(opt('--days')), PAGE_MAX), opt('--project'), failed);
   // The usage, after why: a misspelt command, or one with no word after it,
   // printed the usage alone.
-  else r = { ok: !cmd || cmd === 'help', lines: [...(cmd && cmd !== 'help' ? [/^(?:search|show|history|restore|promote)$/.test(cmd) ? `${cmd} needs a word after it` : `no command "${cmd}"`] : []), USAGE] };
-  // A day that could not be read or written: what it holds is missing from, or
-  // still in, the lines above. Before the last line of a search or a forget,
-  // which is its count, as the skill says. Once: a forget reads a day twice.
-  r.lines.splice(r.lines.at(-1) === AGAIN ? -2 : cmd === 'search' || cmd === 'forget' || cmd === 'page' ? -1 : r.lines.length, 0, ...new Set(failed.map((f) => `could not ${f.write ? 'write' : 'read'} ${f.path}: ${f.code}`)));
-  // The copies of journal text outside the journal, and the commands that remove them. The page goes where the journal is forgotten,
-  // or the project or conversation stops being kept. The session files (sessions.mjs) hold paths and keys of exchanges: forget and off
-  // drop the project's (forget only under --yes: a look changes nothing), rescan every project's; incognito drops its conversation's through the journal's takeBack.
-  // rescan only when it rewrites (--apply --yes): without --yes it changes nothing.
-  const rewrites = cmd === 'rescan' && rest.includes('--apply') && rest.includes('--yes');
-  const copies = cmd === 'incognito' ? ['page'] : cmd === 'forget' && rest.includes('--yes') || cmd === 'off' || rewrites ? ['page', 'sessions'] : [];
-  if (copies.includes('page')) {
-    const bad = dropPage();
-    if (bad instanceof Error) { r.lines.push(`could not delete the page: ${reason(bad)}; it still holds journal text`); r.ok = false; }
-  }
-  if (copies.includes('page')) {
-    const bad = dropMistakes(cmd === 'rescan' ? null : here);
-    if (bad instanceof Error) { r.lines.push(`could not delete the mistakes cache: ${reason(bad)}; it still holds journal text`); r.ok = false; }
-  }
-  if (copies.includes('sessions')) {
-    const bad = dropSessions(cmd === 'rescan' ? null : here);
-    if (bad instanceof Error) { r.lines.push(`could not delete the session files: ${reason(bad)}`); r.ok = false; }
-  }
-  // A --session no transcript has: the store came from the folder this runs in, and status reported it in silence (audit C-10).
-  if (opt('--session') !== undefined && cmd !== 'incognito' && !store && !rest.includes('--shared') && !rest.includes('--all') && !(session && transcriptOf(session))) r.lines.unshift(`no conversation ${clip(opt('--session'), 100)} on this machine, so this is the store of the folder this runs in: ${here}`);
-  // A note's file name or [[link]] can hold a secret the model wrote: read-only listings scrub what they print.
-  console.log(r.lines.map(redact).join('\n'));
-  // A forget that failed anywhere fails: exit 0 read as all gone.
-  return r.ok && !((cmd === 'forget' || cmd === 'page') && failed.length) ? 0 : 1;
+  else r = { ok: !cmd || cmd === 'help', lines: [...(cmd && cmd !== 'help' ? [/^(?:search|show|history|restore|promote|adopt)$/.test(cmd) ? `${cmd} needs a word after it` : `no command "${cmd}"`] : []), USAGE] };
+  // `measure` is the one command that waits (the briefing it rebuilds and the look-up it replays are asynchronous): main() then returns a promise.
+  const finish = (r) => {
+    // A day that could not be read or written: what it holds is missing from, or
+    // still in, the lines above. Before the last line of a search or a forget,
+    // which is its count, as the skill says. Once: a forget reads a day twice.
+    r.lines.splice(r.lines.at(-1) === AGAIN ? -2 : cmd === 'search' || cmd === 'forget' || cmd === 'page' ? -1 : r.lines.length, 0, ...new Set(failed.map((f) => `could not ${f.write ? 'write' : 'read'} ${f.path}: ${f.code}`)));
+    // The copies of journal text outside the journal, and the commands that remove them. The page goes where the journal is forgotten,
+    // or the project or conversation stops being kept. The session files (sessions.mjs) hold paths and keys of exchanges: forget and off
+    // drop the project's (forget only under --yes: a look changes nothing), rescan every project's; incognito drops its conversation's through the journal's takeBack.
+    // rescan only when it rewrites (--apply --yes): without --yes it changes nothing.
+    const rewrites = cmd === 'rescan' && rest.includes('--apply') && rest.includes('--yes');
+    const copies = cmd === 'incognito' ? ['page'] : cmd === 'forget' && rest.includes('--yes') || cmd === 'off' || rewrites ? ['page', 'sessions'] : [];
+    if (copies.includes('page')) {
+      const bad = dropPage();
+      if (bad instanceof Error) { r.lines.push(`could not delete the page: ${reason(bad)}; it still holds journal text`); r.ok = false; }
+    }
+    if (copies.includes('page')) {
+      const bad = dropMistakes(cmd === 'rescan' ? null : here);
+      if (bad instanceof Error) { r.lines.push(`could not delete the mistakes cache: ${reason(bad)}; it still holds journal text`); r.ok = false; }
+    }
+    if (copies.includes('sessions')) {
+      const bad = dropSessions(cmd === 'rescan' ? null : here);
+      if (bad instanceof Error) { r.lines.push(`could not delete the session files: ${reason(bad)}`); r.ok = false; }
+    }
+    // A --session no transcript has: the store came from the folder this runs in, and status reported it in silence (audit C-10).
+    if (opt('--session') !== undefined && cmd !== 'incognito' && !store && !rest.includes('--shared') && !rest.includes('--all') && !(session && transcriptOf(session))) r.lines.unshift(`no conversation ${clip(opt('--session'), 100)} on this machine, so this is the store of the folder this runs in: ${here}`);
+    // A note's file name or [[link]] can hold a secret the model wrote: read-only listings scrub what they print.
+    console.log(r.lines.map(redact).join('\n'));
+    // A forget that failed anywhere fails: exit 0 read as all gone.
+    return r.ok && !((cmd === 'forget' || cmd === 'page') && failed.length) ? 0 : 1;
+  };
+  return cmd === 'measure' ? r.then(finish) : finish(r);
 }
 
 // audit: each store's path, then its findings as doctor prints them; the last line the counts. Read-only, and it never says a secret: the findings carry
@@ -1588,4 +1795,4 @@ function forgetting(here, args, rest, range, conversation, failed) {
 // given, a run through a symlink (a dotfiles ~/.claude, macOS's /var) did nothing.
 // Not process.exit(): on macOS a pipe is written asynchronously, and exiting
 // cut a 3-entry search at 8 KB (CI, 2026-10-29).
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) Promise.resolve(main(process.argv.slice(2))).then((code) => { process.exitCode = code; });

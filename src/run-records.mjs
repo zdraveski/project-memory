@@ -163,7 +163,7 @@ export const movedText = (dir, { at, notes: n }) => {
   let k = 0, len = 0;
   while (k < Math.min(n.length, 5) && (k === 0 || len + n[k].length + 2 <= 300)) len += n[k++].length + 2;
   const names = n.slice(0, k).join(', ').slice(0, 300);
-  return `Notes may have been left behind when this project moved: ${at} holds ${n.length} note(s) this folder (${dir}) lacks: ${names}${n.length > k ? ` and ${n.length - k} more` : ''}. Nothing is merged for you; to merge by hand, copy the notes you want from there into this folder and add a line for each to this folder's MEMORY.md.`;
+  return `Notes may have been left behind when this project moved: ${at} holds ${n.length} note(s) this folder (${dir}) lacks: ${names}${n.length > k ? ` and ${n.length - k} more` : ''}. Nothing is merged for you; "memory adopt ${at}" shows what it would copy (add --yes to copy it; no file is overwritten); or to merge by hand, copy the notes you want from there into this folder and add a line for each to this folder's MEMORY.md.`;
 };
 // The startup line says it once: a marker in this folder holds the notes it named; a new note there is said again.
 export function movedOnce(dir) {

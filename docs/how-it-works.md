@@ -690,8 +690,8 @@ At the start of a conversation, and after `/clear`, Claude is told:
   transcript changed in the last 30 minutes and has a turn still open), and
   the last request recorded for each, said as such: what it works on now may
   be newer; and where the last conversation stopped, however long ago, followed by that conversation's own exchanges
-  from the handoff, oldest first, the newest five as headlines (the request, the first 160
-  characters of the answer and the files), as many as fit (see below). That is the last
+  from the handoff, oldest first, the newest five as headlines (the request, the first 100
+  characters of the answer and its last sentence, 160 in all; the request and the files are held to 160 too), as many as fit (see below). That is the last
   conversation that finished and did real work (it changed a file or had three exchanges),
   not a quick check-in after it, and never one that is working now. After `/clear` it is the
   conversation before the one just cleared, said to be earlier: the cleared one is not named,
@@ -751,12 +751,18 @@ the one it got when it started. When the briefing cannot load, it says so in
 one line instead of showing nothing. Set `PROJECT_MEMORY_BRIEFING=0` in the
 environment to turn the briefing off.
 
-The briefing stays under 9,500 characters, inside the 10,000 Claude Code
-passes on whole. After a compaction, the oldest exchanges are left out first,
-until it fits. At the start of a conversation, the last conversation's
-exchanges fill the briefing up to 3,500 characters, the oldest left out first; with a full shared index (3,000
-bytes) they get a reserve of about 1,000 characters of their own, so the newest are still shown. Each line is cut to 1,000 characters, then the end is cut, so
-the shared index goes first. A `<` that starts a
+The briefing stays under 3,500 characters, inside the 10,000 Claude Code
+passes on whole, at a start and after a compaction alike. It is built as ranked blocks
+(warnings, open work, work in flight, the last exchanges, rulings, the journal's pointer, the shared index, the rest),
+each with a share that the blocks above it pass down when empty, and packed once by `src/budget.mjs`.
+The exchanges are packed newest first, so the oldest are left out first; each is a headline (the request,
+the first 100 characters of the answer and its last sentence, up to 160 in all; the request and the files are held to 160 too), and a line says how many were left out
+and where they are. Warnings come first and have a share of their own, up to 1,500 characters, each cut to 300 with its start kept:
+a failing snapshot and a note held back for a secret print first, then the snapshots' privacy warning, then the rest, and
+the journal-write failures last, as one counted line (how many replies, each error code with its count, the latest and its error).
+Only when the briefing has no more room a line says how many more warnings were left out. The shared index sits inside the 3,500 and its head names the full path of its MEMORY.md; when
+the limit bites, its tail goes first. A block that cannot be built is left out, and the last line, "Left out to fit", names it and every block cut whole.
+Each line is cut to 1,000 characters. A `<` that starts a
 tag is written `&lt;`, so text from an earlier conversation can't pose as part
 of Claude Code's own message.
 
@@ -1495,11 +1501,12 @@ one line that says what was left behind.
 ### Room
 
 Each conversation starts with a short briefing for Claude. The last
-conversation's exchanges fill it up to 3,500 characters (at most 3,499 on 13
-real projects), and when the shared lessons already take that, the newest
-exchanges still get about 1,500 characters of their own. A long list of shared
-lessons or warnings can pass 3,500, but never 9,500. After a compaction it is larger: 8,481 characters at the median
-and 9,366 at most on 8 projects, never over 9,500. The journal is not loaded,
+conversation's exchanges fill it, and the whole briefing, at a start or after a
+compaction, is held to 3,500 characters. Each part has a share, in rank order
+(warnings first, then open work, the exchanges, the journal's pointer, the shared index, and
+the rest); a part that uses less hands its room down, and when the briefing is
+still too long the lowest part is cut first. What is left out is named in a last
+line, with where to find it. The journal is not loaded,
 only searched when needed. What the hooks do after each reply runs outside the
 conversation and uses none of its room. See also
 [The startup briefing](#the-startup-briefing).

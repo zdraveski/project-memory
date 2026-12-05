@@ -693,7 +693,7 @@ ok(runLines().length === 20 && !readFileSync(join(root, '.stop-ran'), 'utf8').en
 }
 // A handoff-log.mjs that cannot load writes no handoff: no proof of life either.
 const broken = tempDir('broken-');
-for (const f of ['memory-tier.mjs', 'store.mjs', 'secrets.mjs', 'timing.mjs', 'compact-gate.mjs', 'journal.mjs', 'sessions.mjs', 'text.mjs', 'privacy.mjs', 'transcript.mjs', 'snapshot.mjs', 'run-records.mjs']) copyFileSync(tool(`src/${f}`), join(broken, f));
+for (const f of ['memory-tier.mjs', 'store.mjs', 'secrets.mjs', 'timing.mjs', 'compact-gate.mjs', 'compaction.mjs', 'todos.mjs', 'journal.mjs', 'sessions.mjs', 'text.mjs', 'privacy.mjs', 'transcript.mjs', 'snapshot.mjs', 'run-records.mjs']) copyFileSync(tool(`src/${f}`), join(broken, f));
 writeFileSync(join(broken, 'handoff-log.mjs'), 'this is not javascript (');
 const ranBroken = statSync(join(root, '.stop-ran')).mtimeMs;
 spawnSync(process.execPath, [join(broken, 'memory-tier.mjs'), '--stop'], { env, input: JSON.stringify({ transcript_path: join(root, 'proj-one', 'session.jsonl'), session_id: 'tst' }) });
@@ -1676,7 +1676,170 @@ ok(r.status === 0, `--stop: a transcript path that is no string still exits 0 (g
   ok(!existsSync(join(pd, 'memory', 'MEMORY.md')), '--stop --dry-run creates no index');
   await call(['--stop'], dryIn);
   ok(existsSync(join(pd, 'memory', 'MEMORY.md')), 'and the same Stop without --dry-run does');
+  // H1c: a Stop's tidy-up moves the closed old sections of a 20 KB handoff.md to handoff-archive.md; a dry run touches neither file.
+  const pe = join(root, 'proj-archive'), me = join(pe, 'memory'), CLOSED = '## Old import (2026-01-05)\n\n- shipped and checked on 2026-01-04\n\n';
+  mkdirSync(me, { recursive: true }); writeFileSync(join(pe, 's.jsonl'), '');
+  const big = '---\nname: handoff\ndescription: x\nmetadata:\n  node_type: memory\n  type: project\n  tier: hot\n---\n\n# Handoff\n\n## Filler\n\n' + 'plain filler line without dates\n'.repeat(700) + '\n' + CLOSED;
+  writeFileSync(join(me, 'handoff.md'), big);
+  const arcIn = JSON.stringify({ transcript_path: join(pe, 's.jsonl'), session_id: 'arc', hook_event_name: 'Stop' });
+  await call(['--stop', '--dry-run'], arcIn);
+  ok(readFileSync(join(me, 'handoff.md'), 'utf8') === big && !existsSync(join(me, 'handoff-archive.md')), 'a --dry-run Stop leaves handoff.md and the archive alone');
+  await call(['--stop'], arcIn);
+  ok(!readFileSync(join(me, 'handoff.md'), 'utf8').includes(CLOSED) && readFileSync(join(me, 'handoff-archive.md'), 'utf8').includes(CLOSED), 'a Stop moves the closed old section to handoff-archive.md');
+  // Not in the foreground Stop: with the tidy-up handed to a process of its own, the Stop moves nothing and the --tidy child does.
+  rmSync(join(me, 'handoff-archive.md')); writeFileSync(join(me, 'handoff.md'), big);
+  const fakeSpawn = () => () => ({ on() { return this; }, unref() {} });
+  delete process.env.PROJECT_MEMORY_TIDY;
+  try { await swap('node:child_process', 'spawn', fakeSpawn, () => call(['--stop'], arcIn)); } finally { process.env.PROJECT_MEMORY_TIDY = 'inline'; }
+  ok(readFileSync(join(me, 'handoff.md'), 'utf8').includes(CLOSED) && !existsSync(join(me, 'handoff-archive.md')), 'a Stop that hands the tidy-up on moves nothing itself');
+  await call(['--tidy', me]);
+  ok(!readFileSync(join(me, 'handoff.md'), 'utf8').includes(CLOSED) && readFileSync(join(me, 'handoff-archive.md'), 'utf8').includes(CLOSED), 'the --tidy child moves it');
 }
+
+// H1b: `.left` and `.ci`, the run records the Open block reads (open-work.mjs). recordLeft and refreshCi are the tidy-up's writers.
+const { recordLeft, refreshCi, headOf } = await import(pathToFileURL(TOOL).href);
+const eq = (a, b, msg) => { assert.deepStrictEqual(a, b, msg); checks++; };
+const A = 'a'.repeat(40), B = 'b'.repeat(40), NOW = Date.UTC(2026, 11, 4, 20, 0);
+
+// 17. recordLeft: HEAD sha, branch and time from .git files, no git process: a plain repo with CRLF files, a worktree whose .git is a file,
+// a detached HEAD, a packed ref, odd and large .git files. The path has two spaces and Cyrillic letters.
+{
+  const root = tempDir('ow-left-'), w = (p, t) => { mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, t); };
+  const read = (store) => JSON.parse(readFileSync(join(store, '.left'), 'utf8').trim());
+  const repo = join(root, 'Профиль  X', 'repo'), store = join(root, 'store');
+  mkdirSync(store); mkdirSync(join(repo, 'sub'), { recursive: true });
+  w(join(repo, '.git', 'HEAD'), 'ref: refs/heads/feat\r\n'); w(join(repo, '.git', 'refs', 'heads', 'feat'), `${A}\r\n`);
+  recordLeft(store, join(repo, 'sub'), { now: 1234 });
+  eq(read(store), { sha: A, branch: 'feat', at: 1234 }, 'CRLF .git files, from a subfolder');
+  eq(readdirSync(store), ['.left'], 'written by rename: no temporary file is left');
+  w(join(repo, '.git', 'HEAD'), 'ref: refs/heads/packed\n'); w(join(repo, '.git', 'packed-refs'), `# pack-refs\r\n${B} refs/heads/packed\r\n`);
+  recordLeft(store, repo, { now: 1 });
+  eq(read(store), { sha: B, branch: 'packed', at: 1 }, 'a packed ref');
+  // Over 1 MB a .git file reads as missing: a packed-refs that big is not read for a loose ref that is there, nor when it is not.
+  w(join(repo, '.git', 'packed-refs'), `${B} refs/heads/feat\n${'# pad\n'.repeat(200000)}`);
+  w(join(repo, '.git', 'HEAD'), 'ref: refs/heads/feat\n');
+  eq(headOf(repo), { sha: A, branch: 'feat' }, 'a loose ref wins over a packed-refs of 1.2 MB that names another sha');
+  w(join(repo, '.git', 'HEAD'), 'ref: refs/heads/gone\n'); w(join(repo, '.git', 'packed-refs'), `${B} refs/heads/gone\n${'# pad\n'.repeat(200000)}`);
+  eq(headOf(repo), null, 'a packed-refs over 1 MB is not read when the loose ref is missing');
+  w(join(repo, '.git', 'packed-refs'), `${B} refs/heads/gone\n`);
+  eq(headOf(repo), { sha: B, branch: 'gone' }, 'the same file under 1 MB is');
+  w(join(repo, '.git', 'HEAD'), `ref: refs/heads/feat\n${'x'.repeat(1 << 21)}`);
+  eq(headOf(repo), null, 'a HEAD over 1 MB reads as none');
+  w(join(repo, '.git', 'HEAD'), 'ref: refs/heads/../../x\n');
+  eq(headOf(repo), null, 'a branch with .. in it reads as none');
+  w(join(repo, '.git', 'HEAD'), `${A}\n`);
+  recordLeft(store, repo, { now: 2 });
+  eq(read(store), { sha: A, branch: '', at: 2 }, 'a detached HEAD has no branch');
+  // A worktree: .git is a file, HEAD is the worktree's own, the refs are the main repository's.
+  const main = join(root, 'main'), wt = join(root, 'Рабочая  копия'), gd = join(main, '.git', 'worktrees', 'w1');
+  w(join(main, '.git', 'refs', 'heads', 'wb'), `${B}\r\n`); w(join(gd, 'HEAD'), 'ref: refs/heads/wb\r\n'); w(join(gd, 'commondir'), '../..\r\n'); w(join(gd, 'gitdir'), `${join(wt, '.git')}\r\n`);
+  w(join(wt, '.git'), `gitdir: ${gd}\r\n`);
+  const store2 = join(root, 'store2'); mkdirSync(store2);
+  recordLeft(store2, wt, { now: 3 });
+  eq(read(store2), { sha: B, branch: 'wb', at: 3 }, 'a worktree whose .git is a file');
+  w(join(wt, '.git'), 'not a pointer\n');
+  eq(headOf(wt), null, 'a .git file that points nowhere reads as none');
+  // No repository: nothing is written, with the same store taking a record from a repository (so the store is not what stopped it).
+  const store3 = join(root, 'store3'); mkdirSync(store3);
+  const bare = join(root, 'plain folder'); mkdirSync(bare);
+  eq(headOf(bare), null, 'a folder in no repository has no HEAD');
+  recordLeft(store3, bare, { now: 4 });
+  ok(!existsSync(join(store3, '.left')), 'no repository: nothing written');
+  recordLeft(store3, repo, { now: 4 });
+  ok(existsSync(join(store3, '.left')), 'the same store takes a record from a repository');
+  recordLeft(join(root, 'no-such-store'), repo, { now: 5 });
+  ok(!existsSync(join(root, 'no-such-store')), 'a store that is not there is not made, and nothing throws');
+}
+
+// 18. refreshCi: nothing under 10 minutes or with no github.com remote; else one gh run list with a 3 s timeout; failures are told, never thrown.
+{
+  const root = tempDir('ow-ci-'), store = join(root, 'store'), repo = join(root, 'repo');
+  mkdirSync(store); mkdirSync(join(repo, '.git', 'refs', 'heads'), { recursive: true });
+  writeFileSync(join(repo, '.git', 'HEAD'), 'ref: refs/heads/main\n'); writeFileSync(join(repo, '.git', 'refs', 'heads', 'main'), `${A}\n`);
+  const calls = [], runs = JSON.stringify([{ conclusion: 'failure', name: 'test', url: 'https://github.com/o/r/actions/runs/9', headSha: B, updatedAt: '2026-12-04T19:50:00Z' }]);
+  const io = { run: (f, a, o) => { calls.push([f, a, o]); return runs; } };
+  refreshCi(store, repo, { io, now: NOW });
+  ok(calls.length === 0 && !existsSync(join(store, '.ci')), 'no remote: nothing runs, nothing is written');
+  writeFileSync(join(repo, '.git', 'config'), '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://gitlab.example.com/o/r.git\n');
+  refreshCi(store, repo, { io, now: NOW });
+  ok(calls.length === 0 && !existsSync(join(store, '.ci')), 'a remote not on github.com: nothing runs, no .ci, so no "Not checked" line either');
+  writeFileSync(join(repo, '.git', 'config'), '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://github.com/o/r.git\r\n');
+  const nine = JSON.stringify({ checked: NOW - 9 * 60000, branch: 'main', conclusion: 'success' }) + '\n';
+  writeFileSync(join(store, '.ci'), nine);
+  refreshCi(store, repo, { io, now: NOW });
+  ok(calls.length === 0 && readFileSync(join(store, '.ci'), 'utf8') === nine, 'the last check 9 minutes old: nothing runs, the record is as it was');
+  writeFileSync(join(store, '.ci'), JSON.stringify({ checked: NOW - 11 * 60000, branch: 'main', conclusion: 'success' }) + '\n');
+  refreshCi(store, repo, { io, now: NOW });
+  const [f, a, o] = calls[0] ?? [];
+  ok(calls.length === 1 && f === 'gh' && a.slice(0, 2).join(' ') === 'run list' && a.includes('--branch=main') && a.join(' ').includes('--limit 1 --json') && o.timeout === 3000 && o.windowsHide === true && o.cwd === repo, `one gh run list with a 3 s timeout (got ${JSON.stringify(calls)})`);
+  const rec = JSON.parse(readFileSync(join(store, '.ci'), 'utf8').trim());
+  eq(rec, { checked: NOW, branch: 'main', conclusion: 'failure', name: 'test', url: 'https://github.com/o/r/actions/runs/9', sha: B, at: Date.parse('2026-12-04T19:50:00Z') }, 'the record holds the conclusion, workflow, url, sha and time');
+  eq(readdirSync(store).sort(), ['.ci'], 'written by rename');
+  refreshCi(store, repo, { io: { run: () => { throw Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }); } }, now: NOW + 11 * 60000 });
+  eq(JSON.parse(readFileSync(join(store, '.ci'), 'utf8').trim()), { checked: NOW + 11 * 60000, branch: 'main', why: 'gh not found' }, 'gh absent is recorded, so it is not tried again for 10 minutes');
+  refreshCi(store, repo, { io: { run: () => { throw new Error('gh: not logged in'); } }, now: NOW + 30 * 60000 });
+  eq(JSON.parse(readFileSync(join(store, '.ci'), 'utf8').trim()).why, 'gh failed', 'any other failure is "gh failed"');
+  const n = calls.length;
+  refreshCi(store, repo, { io, now: NOW + 31 * 60000, force: true });
+  ok(calls.length === n + 1, 'forced (the Stop that started this process touched .ci): asked at once');
+}
+
+// H1b: a Stop records .left (and asks gh at most once in ten minutes, in the process that tidies); the child is handed the checkout.
+{
+  const rr = tempDir('memtier-left-'), repo = join(rr, 'Профиль  repo'), pe = join(root, 'proj-left'), me = join(pe, 'memory');
+  mkdirSync(join(repo, '.git', 'refs', 'heads'), { recursive: true }); mkdirSync(me, { recursive: true }); writeFileSync(join(pe, 's.jsonl'), '');
+  writeFileSync(join(repo, '.git', 'HEAD'), 'ref: refs/heads/main\n'); writeFileSync(join(repo, '.git', 'refs', 'heads', 'main'), A + '\n');
+  writeFileSync(join(repo, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/o/r.git\n');
+  const stopIn = (cwd, event = 'Stop') => JSON.stringify({ transcript_path: join(pe, 's.jsonl'), session_id: 'left', hook_event_name: event, ...(cwd && { cwd }) });
+  const gh = [], fakeGh = (real) => (f, a, o) => (f === 'gh' ? (gh.push(a), JSON.stringify([{ conclusion: 'failure', name: 'test', url: 'https://github.com/o/r/actions/runs/9', headSha: B, updatedAt: '2026-12-04T19:50:00Z' }])) : real(f, a, o));
+  const withGh = (fn) => swap('node:child_process', 'execFileSync', fakeGh, fn);
+  const none = () => !existsSync(join(me, '.left')) && !existsSync(join(me, '.ci'));
+  await withGh(() => call(['--stop'], stopIn(null)));
+  ok(none() && gh.length === 0, 'a Stop with no cwd records nothing and asks gh nothing');
+  await withGh(() => call(['--stop', '--dry-run'], stopIn(repo)));
+  ok(none() && gh.length === 0, 'a --dry-run Stop records nothing and asks gh nothing');
+  await withGh(() => call(['--stop'], stopIn(repo, 'PreCompact')));
+  ok(none() && gh.length === 0, 'a manual PreCompact records nothing and asks gh nothing, even tidying in its own process');
+  await withGh(() => call(['--stop'], stopIn(repo)));
+  eq(JSON.parse(readFileSync(join(me, '.left'), 'utf8')).sha, A, "a Stop writes .left from the payload's cwd");
+  eq(JSON.parse(readFileSync(join(me, '.ci'), 'utf8')).conclusion, 'failure', 'the tidy-up in the same process wrote .ci');
+  await withGh(() => call(['--stop'], stopIn(repo)));
+  ok(gh.length === 1 && gh[0].includes('run') && gh[0].includes('list'), `a second Stop within ten minutes does not ask gh again (calls: ${gh.length})`);
+  // With the tidy-up handed on: the Stop itself writes .left, records the CI attempt and spawns the child with the checkout.
+  rmSync(join(me, '.left')); rmSync(join(me, '.ci'));
+  const spawned = [], fakeSpawn = () => (...a) => { spawned.push(a); return { on() { return this; }, unref() {} }; };
+  const handing = async (cwd) => { delete process.env.PROJECT_MEMORY_TIDY; try { await swap('node:child_process', 'spawn', fakeSpawn, () => call(['--stop'], stopIn(cwd))); } finally { process.env.PROJECT_MEMORY_TIDY = 'inline'; } rmSync(join(me, '.tidy-running'), { force: true }); };
+  await handing(repo);
+  ok(existsSync(join(me, '.left')), 'the handing Stop writes .left itself');
+  ok(spawned.length === 1 && spawned[0][1][1] === '--tidy' && spawned[0][1][3] === '--cwd' && spawned[0][1][4] === repo && spawned[0][1][5] === '--ci', `the child is given the checkout and told the check is due (got ${JSON.stringify(spawned[0]?.[1])})`);
+  eq(Object.keys(JSON.parse(readFileSync(join(me, '.ci'), 'utf8'))), ['checked'], 'the Stop recorded the attempt in .ci before the spawn; the child has not run');
+  const before = gh.length;
+  await withGh(() => call(['--tidy', me, '--cwd', repo, '--ci']));
+  ok(gh.length === before + 1 && JSON.parse(readFileSync(join(me, '.ci'), 'utf8')).conclusion === 'failure', 'the --tidy child, told --ci, asks gh at once and writes .ci');
+  // A spawn that comes from the CI check alone: with the child done and the check 5 minutes old nothing is owed; at 11 minutes it is.
+  const was = spawned.length;
+  await handing(repo);
+  ok(spawned.length === was, `5 minutes after the attempt a Stop starts no child (spawned ${spawned.length - was} more)`);
+  const old = JSON.parse(readFileSync(join(me, '.ci'), 'utf8'));
+  writeFileSync(join(me, '.ci'), JSON.stringify({ ...old, checked: Date.now() - 11 * 60000 }) + '\n');
+  await handing(repo);
+  ok(spawned.length === was + 1 && spawned.at(-1)[1].includes('--ci'), `11 minutes after it, the due check alone starts a child (spawned ${spawned.length - was})`);
+  // A child already running: the Stop spawns nothing, so it must not mark the check as made (the next Stop would find it due still).
+  const dueText = JSON.stringify({ ...old, checked: Date.now() - 11 * 60000 }) + '\n';
+  writeFileSync(join(me, '.ci'), dueText); writeFileSync(join(me, '.tidy-running'), 'another-child');
+  const busy = spawned.length;
+  delete process.env.PROJECT_MEMORY_TIDY;
+  try { await swap('node:child_process', 'spawn', fakeSpawn, () => call(['--stop'], stopIn(repo))); } finally { process.env.PROJECT_MEMORY_TIDY = 'inline'; }
+  ok(spawned.length === busy && readFileSync(join(me, '.ci'), 'utf8') === dueText, 'a Stop that finds a child running leaves .ci as it was, the check still due');
+  rmSync(join(me, '.tidy-running'), { force: true });
+  // A store that cannot take `.ci` (here a folder where the file goes): no attempt can be recorded, so no child is started for it at any Stop.
+  rmSync(join(me, '.ci')); mkdirSync(join(me, '.ci'));
+  const blocked = spawned.length;
+  await handing(repo); await handing(repo);
+  ok(spawned.slice(blocked).every((s) => !s[1].includes('--ci')), 'a .ci that cannot be written starts no child for the CI check');
+  rmSync(join(me, '.ci'), { recursive: true });
+}
+
 
 // A journal day is committed once it is over, never while it is today's.
 {
@@ -1715,7 +1878,7 @@ ok(r.status === 0, `--stop: a transcript path that is no string still exits 0 (g
 {
   const was = [process.env.HOME, process.env.USERPROFILE];
   const hj = tempDir('memtier-nojournal-'), pj = join(hj, '.claude', 'projects', 'C--nj'), copy = tempDir('nojournal-'), tj = join(pj, 'nj.jsonl');
-  for (const f of ['memory-tier.mjs', 'store.mjs', 'secrets.mjs', 'timing.mjs', 'compact-gate.mjs', 'journal.mjs', 'handoff-log.mjs', 'text.mjs', 'privacy.mjs', 'transcript.mjs', 'snapshot.mjs', 'run-records.mjs']) copyFileSync(tool(`src/${f}`), join(copy, f));
+  for (const f of ['memory-tier.mjs', 'store.mjs', 'secrets.mjs', 'timing.mjs', 'compact-gate.mjs', 'compaction.mjs', 'todos.mjs', 'journal.mjs', 'handoff-log.mjs', 'text.mjs', 'privacy.mjs', 'transcript.mjs', 'snapshot.mjs', 'run-records.mjs']) copyFileSync(tool(`src/${f}`), join(copy, f));
   writeFileSync(join(copy, 'journal.mjs'), 'this is not javascript (');
   mkdirSync(pj, { recursive: true });
   writeFileSync(tj, [{ type: 'user', timestamp: '2026-10-28T09:00:00Z', message: { content: 'asked with no journal' } },
@@ -2774,4 +2937,86 @@ rmSync(home, { recursive: true, force: true });
   r = await call(['--tidy', mem]);
   ok(/duplicate pointers dropped: a\.md/.test(r.stdout), `no archive at the start: a pointer written in the gap is tidied by the next pass (got ${r.stdout.trim()})`);
 }
+// --- the project marker (H12a, ADR 0006): .project-id at the first Stop of 1.9.0 ---
+{
+  const place = join(tempDir('memtier-marker-'), 'DD  STORE', 'Проект');
+  const repoAt = (name, url) => {
+    const d = join(place, name);
+    mkdirSync(join(d, '.git'), { recursive: true });
+    writeFileSync(join(d, '.git', 'config'), url ? `[remote "origin"]\r\n\turl = ${url}\r\n` : '[core]\r\n');
+    return d;
+  };
+  // A Stop in `cwd`, its transcript in the projects folder `folder` (so the store is <folder>/memory).
+  let seq = 0;
+  // `first`: the cwd the transcript's first record names; `args`: more options of the run.
+  const stopIn = async (folder, cwd, { first = null, args = [] } = {}) => {
+    const mem = join(root, folder, 'memory'), tp = join(root, folder, `session${++seq}.jsonl`);   // a transcript of its own per Stop: startCwd keeps its answer per path
+    mkdirSync(mem, { recursive: true });
+    const at = new Date().toISOString(), rec = (type, uuid, content) => JSON.stringify({ type, uuid, sessionId: 'mark1234', cwd: first ?? cwd, timestamp: at, message: { role: type, content } });
+    writeFileSync(tp, `${rec('user', 'm-1', 'fix the parser')}\n${rec('assistant', 'm-2', [{ type: 'text', text: 'edited a.mjs' }])}\n`);
+    return { ...(await call(['--stop', ...args], JSON.stringify({ cwd, transcript_path: tp, session_id: 'mark1234', hook_event_name: 'Stop', last_assistant_message: 'edited a.mjs' }))), mem };
+  };
+  const files = (d) => readdirSync(d).sort();
+  const eq = (got, want, msg) => { assert.deepStrictEqual(got, want, msg); checks++; };
+  const sleepMs = (ms) => new Promise((go) => setTimeout(go, ms));
+  const r1 = repoAt('first', 'git@github.com:A/B.git'), plainRepo = repoAt('plain', null);
+  // A 1.8.8 store: a note and its index, no marker; and the same store of a repository with no remote, as the control.
+  const old = (f) => {
+    const m = join(root, f, 'memory');
+    mkdirSync(m, { recursive: true });
+    writeFileSync(join(m, 'a.md'), '---\nname: a\ndescription: "a"\nmetadata:\n  type: project\n---\nbody\n');
+    writeFileSync(join(m, 'MEMORY.md'), '# Memory Index\n\n- [a](a.md) — a\n');
+  };
+  old('mk-old'); old('mk-ctl');
+  const r = await stopIn('mk-old', r1);
+  const control = await stopIn('mk-ctl', plainRepo);
+  ok(r.status === 0 && existsSync(join(r.mem, '.project-id')), `the first Stop writes .project-id (got ${r.stderr})`);
+  eq(readFileSync(join(r.mem, '.project-id'), 'utf8'), `git:b703f2afd864\n${r1}\n`, 'the marker holds the id, then the repo root');
+  ok(!existsSync(join(control.mem, '.project-id')), 'a repository with no remote gets no marker');
+  eq(files(r.mem).filter((f) => f !== '.project-id'), files(control.mem), 'a 1.8.8 store gets its marker at its first Stop and nothing else changes');
+  eq(readFileSync(join(r.mem, 'MEMORY.md'), 'utf8'), readFileSync(join(control.mem, 'MEMORY.md'), 'utf8'), "its index is the same as the control's");
+  // A second Stop leaves the marker as it is.
+  const when = statSync(join(r.mem, '.project-id')).mtimeMs;
+  await sleepMs(30);
+  await stopIn('mk-old', r1);
+  ok(statSync(join(r.mem, '.project-id')).mtimeMs === when, 'a second Stop with the same remote writes nothing');
+  // A changed remote rewrites it.
+  writeFileSync(join(r1, '.git', 'config'), '[remote "origin"]\n\turl = https://example.com/x/y\n');
+  await stopIn('mk-old', r1);
+  const now = readFileSync(join(r.mem, '.project-id'), 'utf8');
+  ok(/^git:[0-9a-f]{12}\n/.test(now) && !now.startsWith('git:b703f2afd864') && now.endsWith(`${r1}\n`), `a changed remote rewrites the marker (got ${now})`);
+  ok(!files(r.mem).some((f) => /\.tmp\d*$/.test(f)), 'no temp file is left');
+  // The shared store never gets one.
+  const sh = await stopIn('_shared', r1);
+  ok(!existsSync(join(sh.mem, '.project-id')), 'the shared store never gets a marker');
+
+  // A leftover temp of a Stop that died: the store sweeper takes it (its name ends .tmp<pid>, store.mjs sweepTemps).
+  const dead = join(r.mem, '.project-id.tmp2147483');
+  writeFileSync(dead, 'git:000000000000\n');
+  await stopIn('mk-old', r1);
+  ok(!existsSync(dead), 'a leftover .project-id.tmp<deadpid> is swept by the next Stop');
+
+  // A changed repo root with the same remote rewrites the marker.
+  const r2 = repoAt('second', 'git@github.com:A/B.git');
+  await stopIn('mk-old', r2);
+  ok(readFileSync(join(r.mem, '.project-id'), 'utf8').endsWith(`${r2}\n`), 'a changed repo root rewrites the marker');
+
+  // The cwd the session started in (the transcript's) wins over the payload's.
+  await stopIn('mk-first', plainRepo, { first: r1 });
+  ok(readFileSync(join(root, 'mk-first', 'memory', '.project-id'), 'utf8').endsWith(`${r1}\n`), 'startCwd wins over payload.cwd');
+  ok(!existsSync(join(root, 'mk-ctl', 'memory', '.project-id')), 'control: the payload cwd alone (no remote) gives no marker');
+
+  // A dry run writes no marker (the control store takes one at its real Stop).
+  const dry = await stopIn('mk-dry', r1, { args: ['--dry-run'] });
+  ok(!existsSync(join(dry.mem, '.project-id')), 'a --dry-run Stop writes no marker');
+  const wet = await stopIn('mk-wet', r1);
+  ok(existsSync(join(wet.mem, '.project-id')), 'control: the same Stop without --dry-run does');
+
+  // A throw inside the marker code costs the marker only: the handoff is written as in the control store.
+  const boom = await swap('node:fs', 'writeFileSync', (real) => (p, ...a) => { if (String(p).includes('.project-id')) throw new Error('disk says no'); return real(p, ...a); }, () => stopIn('mk-boom', r1));
+  ok(boom.status === 0 && !existsSync(join(boom.mem, '.project-id')), 'a marker that cannot be written leaves none and the Stop ends 0');
+  ok(existsSync(join(wet.mem, 'handoff.md')), 'control: the Stop writes a handoff here');
+  ok(existsSync(join(boom.mem, 'handoff.md')), 'and the handoff is written all the same');
+}
+
 console.log(`memory-tier: ${checks} checks passed`);

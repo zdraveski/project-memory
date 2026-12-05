@@ -173,7 +173,7 @@ export const whoChanged = (snaps, es, deleted = []) => {
 // Headline 4, sessions that see each other: the hooks decide by the session file alone (sessions.mjs's others()).
 const hhmm = (iso) => local(iso).slice(11);
 // A full path as the user reads it: under `cwd`, relative to it.
-export const near = (f, cwd) => { const c = cleanPath(cwd || ''); return c && f.startsWith(`${c}/`) ? f.slice(c.length + 1) : f; };
+export const near = (f, cwd) => { const c = cleanPath(cwd || ''); return c && f[c.length] === '/' && foldCase(f.slice(0, c.length)) === c ? f.slice(c.length + 1) : f; };
 // What a session's file says it does: its newest request ('' when its newest prompt line is `quiet`), its title, the files it
 // changed, newest first. Only these three kinds are ever shown to another session.
 export function doing(lines) {
@@ -353,15 +353,17 @@ export async function onChange(input, { deadline = performance.now() + DEADLINE,
 // helper's entry, a [private] one, a forgotten key, an exchange in `skip` ("<tag> <at>") or `told` (keys), a conversation marked private,
 // or this conversation's unless older than `since`. [] when the text has under 2 words; null when the forget list will not read or past
 // `deadline`. `max`: the window's bytes (the prompt hook's is smaller, PROMPT_BYTES).
+// Opt-in, for `memory measure` (1.9.0 H6c), which asks as of a past `now`: `upTo` (recent()'s: the days after now are passed over, their bytes
+// uncounted), and `entries`, the window the caller already read (recent()'s entries, newest first), matched in place of a read of the store.
 export const WORDS_MAX = 50, RECENT_DAYS = 90, RECENT_BYTES = 4 * 1024 * 1024, RARE = 0.05, YOUNG = 40, SHOWN = 3;
-export async function byWords(store, text, session, { deadline = performance.now() + DEADLINE, since = '', skip = new Set(), told = new Set(), max = RECENT_BYTES, now = Date.now(), test = false } = {}) {
+export async function byWords(store, text, session, { deadline = performance.now() + DEADLINE, since = '', skip = new Set(), told = new Set(), max = RECENT_BYTES, now = Date.now(), test = false, upTo = false, entries } = {}) {
   const ws = words(text);
   ws.length = Math.min(ws.length, WORDS_MAX);   // a pasted page would otherwise run holds() on every word for every entry
   const cut = (w) => ws.as.get(w) !== w && ws.as.get(w);
   if (ws.length < (test ? 1 : 2)) return test ? () => false : [];
   const hayOf = (e) => [e.asked, e.answered, ...e.changed].join('\n').normalize('NFC').toLowerCase(), holds = (hay, w) => hay.includes(w.slice(0, -1)) && has(hay, w, cut(w));
-  const { recent } = await import('./journal.mjs');
-  const found = recent(store, { days: RECENT_DAYS, bytes: max, deadline, now }, (e) => !isHelper(e) && !told.has(e.key) && !skip.has(`${e.s} ${e.at}`) && !held(e, session, since));
+  const keep = (e) => !isHelper(e) && !told.has(e.key) && !skip.has(`${e.s} ${e.at}`) && !held(e, session, since);
+  const found = entries ? entries.filter(keep) : (await import('./journal.mjs')).recent(store, { days: RECENT_DAYS, bytes: max, deadline, now, ...(upTo ? { upTo } : {}) }, keep);
   if (!found) return null;
   const seen = [], df = ws.map(() => 0);
   for (const e of found) {

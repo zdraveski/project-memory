@@ -8,7 +8,7 @@ import { isHushed, QUIET } from './privacy.mjs';
 
 // One per conversation, outside the store, so no fingerprint, snapshot or status sees it. Append-only,
 // `<kind> <ISO time> [agent:<helper id>] <rest>` a line. Kinds: `file` (a path the conversation changed, as recall.mjs's
-// cleanPath has it), `told` (an entry key it was shown), `compact`, `asked`, `quiet`, `title`, `saw`, `end`, `late` (a path
+// cleanPath has it), `told` (an entry key it was shown), `hint` (1.9.0, ADR 0008: `<kind> <chars> <12 hex of the key's SHA-256>`, one a hint shown), `compact`, `asked`, `quiet`, `title`, `saw`, `end`, `late` (a path
 // whose pointer look-up gave up), `fail` (a failed Bash or PowerShell command: two hashes, 1.7.0 L2) `stuck` (its streak was named, once a context), `claim` (a reply's claim of green checks was told, once a turn: a hash of the failed command's name) and `apart` (a co-change was told, once a conversation: a hash of the two files).
 export const SESSIONS = '.sessions';
 export const sessionsOf = (store) => join(projectsRoot(), SESSIONS, basename(dirname(store)));
@@ -20,6 +20,17 @@ export function readSession(file) {
   return text.split('\n').flatMap((l) => { const m = LINE.exec(l); return m ? [{ kind: m[1], at: m[2], by: m[3] ?? '', rest: m[4] ?? '' }] : []; });
 }
 export const sessionLine = (kind, rest = '', by = '', at = new Date().toISOString()) => `${kind} ${at}${by ? ` agent:${by}` : ''}${rest ? ` ${rest}` : ''}\n`;
+// ADR 0008. The `hint` line of a shown hint, written after the turn's `asked` line (never trailing fields on `told`: 1.8.8's readers
+// compare `rest` whole). hintState: this turn's spend, the hints of every agent after the last `asked` line (`asked` is written with no
+// agent, and all hints between two typed prompts share one allowance), and `once`, the 12 hex of every `edit` or `cmd` hint in the
+// whole file, any agent, so a `compact` line does not reset it.
+export const hintLine = (kind, chars, hex, by = '', at = new Date().toISOString()) => sessionLine('hint', `${kind} ${chars} ${hex}`, by, at);
+export function hintState(lines) {
+  const all = lines ?? [], a = all.findLastIndex((l) => l.kind === 'asked');
+  const hints = all.map((l) => (l.kind === 'hint' ? l.rest.split(' ') : null));
+  const turn = hints.slice(a + 1).filter(Boolean), once = new Set(hints.filter((h) => h && (h[0] === 'edit' || h[0] === 'cmd')).map((h) => h[2]));
+  return { n: turn.length, chars: turn.reduce((n, h) => n + (Number(h[1]) || 0), 0), once };
+}
 // Every deletion goes through here: one conversation's file (`s`), a project's (`store`), or every project's (neither). forget,
 // off and rescan take a project's or all, incognito and a private-session mark (journal.takeBack) one. Never throws: true, or the Error.
 export function dropSessions(store, s) {

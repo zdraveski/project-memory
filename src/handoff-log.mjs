@@ -190,7 +190,7 @@ const byAt = (x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0);
 // And one more when none of those did real work (a file changed, or SUBSTANTIAL exchanges): the newest session that did, so that quick
 // check-ins do not push out the last real session the briefing names (G17). With a real one among them, the briefing names that one.
 export const SUBSTANTIAL = 3;
-function keep(all, me) {
+export function keep(all, me) {
   const by = new Map();
   for (const t of [...all].sort(byAt)) { if (!by.has(t.s)) by.set(t.s, []); by.get(t.s).push(t); }
   const ranked = [...by.values()].sort((x, y) => (y[0].s === me) - (x[0].s === me) || byAt(y[y.length - 1], x[x.length - 1]));
@@ -453,6 +453,52 @@ function put(dir, fresh, drop, me, whole, note = null) {
 // import found marked private, as its own Stop's would have, or the exchanges
 // forget took out. Call under withLock(dir).
 export const unsay = (dir, gone) => put(dir, [], gone);
+
+// The handoff archive (1.9.0 H1c). Only a handoff.md over 16 KB is looked at. A `##` section a person wrote (never the one holding
+// the automatic block) moves, word for word, to handoff-archive.md when every date it names is 14+ days old, it names at least one,
+// and it holds no unchecked box and no open word. Each section is judged alone, by the dates in its own text: where it sits in the
+// file decides nothing (new blocks go at the top, older ones below). Nothing is deleted: the archive and the snapshots hold it.
+const ARCHIVE_FILE = 'handoff-archive.md', BIG = 16 * 1024, OLD = 14 * 86400000;
+const ARCHIVE_FRONT = '---\nname: handoff-archive\ndescription: "Sections moved out of handoff.md, word for word"\nmetadata:\n  node_type: memory\n  type: project\n  tier: archived\n---\n\n';
+const OPEN = /\b(?:todo|next|open|pending|blocked|waiting|in progress)\b|\[ \]/i;
+const closedAndOld = (text, now) => {
+  if (OPEN.test(text)) return false;
+  const days = [...text.matchAll(/(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g)].flatMap(([, y, m, d]) => {
+    const t = new Date(+y, +m - 1, +d);
+    return t.getMonth() === m - 1 && t.getDate() === +d ? [t.getTime()] : [];   // 2026-02-31 is no date
+  });
+  return days.length > 0 && days.every((t) => now - t >= OLD);
+};
+// Returns how many sections moved, null when the store stayed busy, 'changed' when another write landed first (nothing moved).
+export function archiveHandoff(store, { now = Date.now() } = {}) {
+  const file = join(store, 'handoff.md'), dest = join(store, ARCHIVE_FILE);
+  // Small, the usual case: no lock taken (a Stop with nothing to do must not try the store's lock); looked at again under it.
+  try { if (statSync(file).size <= BIG) return 0; } catch { return 0; }
+  return withLock(store, () => {
+    const before = raw(file);
+    if (before === null || Buffer.byteLength(before) <= BIG) return 0;
+    const bom = before.startsWith('﻿') ? '﻿' : '', doc = before.slice(bom.length);
+    const at = [...doc.matchAll(/^## /gm)].map((m) => m.index);
+    const chunks = at.map((s, i) => doc.slice(s, at[i + 1] ?? doc.length));
+    const gone = chunks.filter((c) => !c.includes(START) && !c.includes(END) && closedAndOld(c, now));
+    if (!gone.length) return 0;
+    const next = bom + doc.slice(0, at[0]) + chunks.filter((c) => !gone.includes(c)).join('');
+    const was = raw(dest), line = `moved from handoff.md on ${local(now).slice(0, 10)}\n\n`;
+    const held = was === null || was === '' ? ARCHIVE_FRONT : was.endsWith('\n') ? was : `${was}\n`;
+    // A section a crash left in both files is in the archive already: not filed twice.
+    // Whole sections only, in the form they are filed: a last section with no newline is no prefix match of a longer one.
+    const fresh = gone.filter((c) => !`\n${was ?? ''}`.includes(`\n${c.endsWith('\n') ? c : `${c}\n`}`));
+    const added = `${held}${line}${fresh.map((c) => (c.endsWith('\n') ? c : `${c}\n`)).join('')}`;
+    // The archive first: a crash between the two writes leaves a section in both files, never in neither.
+    if (fresh.length && replaceIfUnchanged(dest, was, added) === 'conflict') return 'changed';
+    if (replaceIfUnchanged(file, before, next) === 'conflict') {
+      // Put the archive back, so a retry does not file the section twice.
+      try { if (fresh.length) { if (was === null) rmSync(dest, { force: true }); else replaceIfUnchanged(dest, added, was); } } catch {}
+      return 'changed';
+    }
+    return gone.length;
+  });
+}
 
 
 

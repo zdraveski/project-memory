@@ -730,6 +730,9 @@ rmSync(join(root, '.stop-ran'), { force: true });
     [['search', 'x', '--show'], 'search does not take --show; help lists the options'], [['lessons', 'replay', '--days', '31', '--show', '--all'], 'ok']]) ok(parsed(...w) === want, `${w.join(' ')}: ${parsed(...w)}`);
   for (const w of [['lessons', 'extra'], ['lessons', '--show'], ['lessons', '--days', '3'], ['lessons', 'replay', 'now']]) { r = await run([...w, '--store', L]); ok(r.status === 1 && /^lessons lists the lessons/.test(r.stdout), `${w.join(' ')} is refused with the usage line (got ${r.stdout})`); }
 
+  // 1.9.0 H6a: measure takes --days (1 to 365), --all and --baseline, and no other option.
+  for (const [w, want] of [[['measure', '--days', '366'], '--days takes a number of days from 1 to 365, not 366'], [['measure', '--show'], 'measure does not take --show; help lists the options'], [['measure', '--all', '--baseline', '--days', '365'], 'ok'], [['search', 'x', '--baseline'], 'search does not take --baseline; help lists the options']]) ok(parsed(...w) === want, `${w.join(' ')}: ${parsed(...w)}`);
+
   const before = snap(L).filter((x) => !x.startsWith('.replay-history'));
   r = await run(['lessons', 'replay', '--days', '7', '--store', L]);
   ok(r.status === 0 && /^Replayed 2 exchanges over 7 days \(6 days had no journal\)\. 1 lesson existed at some point; 1 could fire\. 1 dated by file time\.$/m.test(r.stdout), `the report's first line (got ${r.stdout})`);
@@ -789,6 +792,9 @@ rmSync(join(root, '.stop-ran'), { force: true });
   const away = join(home, 'no-repo'), here = process.cwd(), ceiling = process.env.GIT_CEILING_DIRECTORIES;
   mkdirSync(away, { recursive: true }); process.chdir(away); process.env.GIT_CEILING_DIRECTORIES = home;
   let r, after, hook;
+  // The shared index comes before the extras (dead ends) in the 3,500: an empty one leaves them room.
+  const sharedMd = join(root, '_shared', 'memory', 'MEMORY.md'), sharedWas = existsSync(sharedMd) ? readFileSync(sharedMd) : null;
+  mkdirSync(dirname(sharedMd), { recursive: true }); writeFileSync(sharedMd, '');
   const before = tree();
   try {
     r = await run(['preview', '--session', 'prevsess1']);
@@ -800,14 +806,46 @@ rmSync(join(root, '.stop-ran'), { force: true });
     if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES; else process.env.GIT_CEILING_DIRECTORIES = ceiling;
   }
   if (was === undefined) delete process.env.PROJECT_MEMORY_LESSONS; else process.env.PROJECT_MEMORY_LESSONS = was;
+  if (sharedWas === null) rmSync(sharedMd, { force: true }); else writeFileSync(sharedMd, sharedWas);
   ok(!hook.includes('Git here now'), `no git line from a folder that is no repository (got ${hook})`);
-  const m = /^Startup briefing: ([\d,]+) of 3,500 characters; (\d+) older exchanges? left out to fit\.\n/.exec(r.stdout);
+  const m = /^Startup briefing: ([\d,]+) of 3,500 characters; (\d+) older exchanges? left out to fit\.\n(?:Blocks left out: [^\n]*\n)?/.exec(r.stdout);
   ok(r.status === 0 && m && r.stdout.slice(m[0].length) === hook, `preview prints the hook's briefing, byte for byte (got ${r.stdout.slice(0, 300)} / ${r.stderr})`);
   ok(m[1] === hook.length.toLocaleString('en-US') && hook.includes('Dead ends in this project'), 'with its size, and the new lines in it');
   ok(Number(m[2]) <= 5 && (hook.match(/\*\*asked\*\*/g) ?? []).length === 5 - Number(m[2]), 'and how many older exchanges were left out');
   ok(before === after, 'a preview changes nothing: no file made (`.moved-said` included), no size or time changed');
   ok(hook.includes('Notes may have been left behind') && r.stdout.includes('Notes may have been left behind'), 'the notice of left-behind notes is in the preview and still due at the real startup');
   ok(parseArgs(['preview', '--days', '3']) === 'preview does not take --days; help lists the options' && typeof parseArgs(['preview', '--file', 'x']) === 'object' && (await run(['help'])).stdout.includes('preview --file <path>'), 'preview takes --file only, and help names it');
+}
+
+// H14b: preview reads the packed text's size and its dropped blocks: a briefing whose extras (no share of their own) packed out says so.
+{
+  const proj = join(root, 'C--prev-drop'), mem = join(proj, 'memory'), t = join(proj, 'prevsess3.jsonl'), at = (m) => new Date(Date.now() - 2 * 864e5 + m * 6e4).toLocaleString('sv-SE').slice(0, 16);
+  mkdirSync(mem, { recursive: true });
+  writeFileSync(t, JSON.stringify({ type: 'user', cwd: 'C:\\prev-drop', timestamp: new Date().toISOString(), message: { content: [{ type: 'text', text: 'hello' }] } }) + '\n');
+  writeFileSync(join(mem, 'MEMORY.md'), '# Index\n');
+  // Five exchanges with long file lists use every share, so the dead ends (the extras block, no share) are left out whole.
+  writeFileSync(join(mem, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${[1, 2, 3, 4, 5].map((i) => `- **asked** ${at(i)} [ffffffff]: ask ${i} ${'q'.repeat(100)}\n  **did:** answer ${i} ${'a'.repeat(400)}\n  **changed:** ${'src/some-file.mjs, '.repeat(20)}`).join('\n')}\n<!-- auto:end -->\n`);
+  mkdirSync(join(mem, 'journal'), { recursive: true }); writeFileSync(join(mem, 'journal', '2026-11-01.md'), `# Journal 2026-11-01\n\n${(await import('../src/journal.mjs')).render({ key: 'k1', at: '2026-11-01 10:00', s: 'oldoldold', t: 'proj/oldoldold-full', branch: '', asked: 'old ask', answered: 'old answer', changed: [], ran: [] })}\n`);   // its pointer lines fill the journal share
+  for (let i = 1; i <= 3; i++) writeFileSync(join(mem, `dead-${i}.md`), `---\nname: dead-${i}\ndescription: "a dead end"\nmetadata:\n  type: feedback\ninstead: use the helper that exists now ${i}\n---\n\nbody\n`);
+  const was = process.env.PROJECT_MEMORY_LESSONS; process.env.PROJECT_MEMORY_LESSONS = 'deadend';
+  // A full shared index (12 lines of 240 characters) for these runs, the shared store as it was after. Whether the dead ends (the extras: no
+  // share of their own) are left whole or packed out depends on the length of the temp path, so the first line grows 12 characters a run
+  // until they are packed out.
+  const shMd = join(root, '_shared', 'memory', 'MEMORY.md'), sharedWas = readFileSync(shMd, 'utf8');
+  const away = join(home, 'no-repo-2'), here = process.cwd();
+  mkdirSync(away, { recursive: true }); process.chdir(away);
+  let r, named, size;
+  try {
+    for (let pad = 0; pad < 240 && !named; pad += 12) {
+      writeFileSync(shMd, Array.from({ length: 12 }, (_, i) => `- [Lesson ${i}](lesson-${i}.md) — a lesson that holds in every project, number ${i}, ${'worded at some length '.repeat(9)}`.slice(0, i ? 240 : 240 - pad)).join('\n') + '\n');
+      r = await run(['preview', '--session', 'prevsess3']);
+      size = /^Startup briefing: ([\d,]+) of 3,500 characters; \d+ older exchanges? left out to fit\.\n/.exec(r.stdout);
+      named = size && /^Blocks left out: (.+)\n/.exec(r.stdout.slice(size[0].length));
+    }
+  } finally { process.chdir(here); writeFileSync(shMd, sharedWas); if (was === undefined) delete process.env.PROJECT_MEMORY_LESSONS; else process.env.PROJECT_MEMORY_LESSONS = was; }
+  ok(r.status === 0 && named && named[1] === 'extras', `preview names the blocks that packed out (got ${r.stdout.slice(0, 300)} / ${r.stderr})`);
+  const text = r.stdout.slice(size[0].length + named[0].length);
+  ok(Number(size[1].replace(',', '')) === text.length && text.length <= 3500 && !text.includes('Dead ends') && text.trimEnd().endsWith('Left out to fit: extras; the memory skill finds them.'), `its size is the packed text's, and the text says the same (${size[1]} vs ${text.length})`);
 }
 
 // 1.7.0 step 8, `memory preview --file <path>`: the lessons Claude would see before an edit of that file, the hook's block byte for byte, then
@@ -1057,6 +1095,218 @@ rmSync(join(root, '.stop-ran'), { force: true });
   const count = (r.stdout.match(/^PROBLEM A01 /gm) ?? []).length;
   ok(count === k && planted.every((s) => !r.stdout.includes(s)), `28: exactly ${k} A01 lines and no planted secret printed (got ${count}; replay with k=${k}, secrets ${planted.join(' ')})`);
   rmSync(shared, { recursive: true, force: true }); renameSync(sharedAside, shared);
+}
+
+// 1.9.0 H6c: `memory measure` wires the real look-up, briefing and feature numbers in: on a store with a journal and a transcript it prints M3
+// replay, M4 and M5 and a reason of its own for each feature it has no numbers for, not "no look-up in this run".
+{
+  const { render } = await import('../src/journal.mjs');
+  const proj = join(root, 'C--measure-wired'), d = join(proj, 'memory');
+  mkdirSync(join(d, 'journal'), { recursive: true });
+  const stamp = (back, hm) => { const t = new Date(Date.now() - back * 864e5); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')} ${hm}`; };
+  const X = (key, at, asked) => ({ key, at, s: `s-${key}`, t: `proj/s-${key}-full`, branch: '', asked, answered: 'done', changed: ['src/login.mjs'], ran: [] });
+  const es = [X('c1', stamp(4, '09:00'), 'tune the login redirect handler bug'), X('c2', stamp(3, '09:00'), 'tune login redirect handler please'), X('c3', stamp(1, '09:00'), 'tune login redirect handler later')];
+  for (const day of new Set(es.map((e) => e.at.slice(0, 10)))) writeFileSync(join(d, 'journal', `${day}.md`), `# Journal ${day}\n\n${es.filter((e) => e.at.startsWith(day)).map(render).join('\n\n')}\n`);
+  // One conversation that began 2 days ago, its first typed prompt naming what the earlier session ended on.
+  const first = new Date(`${stamp(2, '08:00').replace(' ', 'T')}:00`).toISOString();
+  writeFileSync(join(proj, 'wired001.jsonl'), `${JSON.stringify({ type: 'user', timestamp: first, message: { role: 'user', content: 'why does the login redirect handler loop' } })}\n`);
+  const r = await run(['measure', '--days', '10', '--store', d]);
+  ok(r.status === 0, `measure runs on a store with a journal and a transcript (got ${r.status} ${r.stdout})`);
+  ok(/^M3 replay: \d+ cases, hit rate at 3 [\d.]+ \(newest-3 baseline [\d.]+\)/m.test(r.stdout) && !/no look-up in this run/.test(r.stdout), `M3 replay prints its numbers (got ${r.stdout})`);
+  ok(/^M4 briefing coverage: 1 of 1 starts, 100\.0%/m.test(r.stdout) && /^M5 startup size: median \d+ characters/m.test(r.stdout) && !/no briefing rebuild in this run/.test(r.stdout), `M4 and M5 print theirs (got ${r.stdout})`);
+  ok(/^not checked: item 2 verdict: routing line \(G52\) \(nothing records /m.test(r.stdout) && !/item 2 verdict: [^\n]*no hint ledger/.test(r.stdout), `a feature with no numbers gives its own reason (got ${r.stdout})`);
+  ok(/^not checked: item 2 verdict: lesson triggers \(G64\) \(replay of \d+ exchanges, edit /m.test(r.stdout), `G64 comes from lessons replay (got ${r.stdout})`);
+}
+
+// 1.9.0 H6c fix round 2 (M3 window bug): the look-up reads the journal as it stood at the case, in the prompt hook's 2 MB window. Newer days
+// of 5 MB filled the window from today, so an early case saw no earlier exchange; it must find the one it shares words and a file with.
+{
+  const { render } = await import('../src/journal.mjs');
+  const proj = join(root, 'C--measure-window'), d = join(proj, 'memory');
+  mkdirSync(join(d, 'journal'), { recursive: true });
+  const stamp = (back, hm) => { const t = new Date(Date.now() - back * 864e5); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')} ${hm}`; };
+  const X = (key, at, asked, over = {}) => ({ key, at, s: `s-${key}`, t: `proj/s-${key}-full`, branch: '', asked, answered: 'done', changed: ['src/pay.mjs'], ran: [], ...over });
+  const es = [X('w1', stamp(7, '09:00'), 'rotate the signing keys for the payment gateway'), X('w2', stamp(6, '09:00'), 'rotate signing keys payment gateway again'),
+    ...[1, 2].flatMap((b) => Array.from({ length: 5 }, (_, i) => X(`f${b}${i}`, stamp(b, `10:0${i}`), `filler ${i}`, { answered: 'z'.repeat(500 * 1024), changed: [] })))];
+  for (const day of new Set(es.map((e) => e.at.slice(0, 10)))) writeFileSync(join(d, 'journal', `${day}.md`), `# Journal ${day}\n\n${es.filter((e) => e.at.startsWith(day)).map(render).join('\n\n')}\n`);
+  const r = await run(['measure', '--days', '10', '--store', d]);
+  ok(r.status === 0 && /^M3 replay: 1 cases, hit rate at 3 1 /m.test(r.stdout), `the early case finds its earlier exchange past 5 MB of newer days (got ${r.stdout})`);
+}
+
+// H12b: adopt. A store's memory copied into another, never losing or overwriting a file.
+{
+  const sha = (p) => readFileSync(p);
+  const same = (a, b) => sha(a).equals(sha(b));
+  const entry = (key, hm, asked) => `<!-- j:${key} t:proj/s-${key}-full d:2026-11-01 -->\n## ${hm} · conversation s-${key}\n**Asked:** ${asked}\n**Answered:** done`;
+  const dayText = (d, ...es) => `# Journal ${d}\n\n${es.join('\n\n')}\n`;
+  const fixture = (slug) => {
+    const d = join(root, slug, 'memory');
+    mkdirSync(join(d, 'journal'), { recursive: true });
+    memory(d, 'alpha-note', 'alpha', 'alpha body');
+    memory(d, 'beta-note', 'beta', 'beta body');
+    writeFileSync(join(d, 'MEMORY.md'), '# Index\n\n- [Alpha](alpha-note.md) — alpha\n- [Beta](beta-note.md) — beta\n');
+    writeFileSync(join(d, 'handoff.md'), '# Handoff\n\nnext: ship it\n');
+    writeFileSync(join(d, 'journal', '2026-11-01.md'), dayText('2026-11-01', entry('k1', '09:00', 'first question about zulu'), entry('k2', '10:00', 'second question')));
+    writeFileSync(join(d, 'journal', '2026-11-02.md'), dayText('2026-11-02', entry('k3', '09:00', 'third question')));
+    writeFileSync(join(d, 'journal', '.forgotten'), 'kforg\tproj/s-kforg-full\t2026-11-01 08:00\n');
+    writeFileSync(join(d, '.off-periods'), '1000 2000\n');
+    writeFileSync(join(d, '.mistakes.json'), '{"a":1}\n');
+    // What is not copied: run records, session files, the old marker.
+    writeFileSync(join(d, '.health'), '{"x":1}\n'); writeFileSync(join(d, '.stop-runs'), '1\n'); mkdirSync(join(d, 'sessions'), { recursive: true }); writeFileSync(join(d, 'sessions', 's1.json'), '{}');
+    writeFileSync(join(d, '.project-id'), 'git:aaaaaaaaaaaa\n/old/root\n');
+    return d;
+  };
+  const tree = (d) => { const out = []; const walk = (p) => { for (const e of readdirSync(p, { withFileTypes: true })) { const f = join(p, e.name); e.isDirectory() ? walk(f) : out.push(f.slice(d.length) + ':' + sha(f).toString('hex')); } }; walk(d); return out.sort().join('\n'); };
+
+  // Into an empty store: byte-equal, source unchanged.
+  const src = fixture('C--adopt-src'), dst = join(root, 'C--adopt-dst', 'memory');
+  const before = tree(src);
+  let r = await run(['adopt', src, '--store', dst]);
+  ok(r.status === 0 && /would copy/i.test(r.stdout) && /--yes/.test(r.stdout) && !existsSync(dst), `without --yes nothing is written (got ${r.stdout})`);
+  r = await run(['adopt', src, '--yes', '--store', dst]);
+  ok(r.status === 0, `adopt --yes works (got ${r.stdout} ${r.stderr})`);
+  for (const f of ['alpha-note.md', 'beta-note.md', 'MEMORY.md', 'handoff.md', join('journal', '2026-11-01.md'), join('journal', '2026-11-02.md'), join('journal', '.forgotten'), '.off-periods', '.mistakes.json'])
+    ok(existsSync(join(dst, f)) && same(join(src, f), join(dst, f)), `${f} is byte-equal to the source`);
+  ok(tree(src) === before, 'the source is unchanged');
+  ok(!['.health', '.stop-runs', '.project-id', 'sessions', '.lock'].some((f) => existsSync(join(dst, f))), 'run records, session files, the old marker and the lock are not copied');
+
+  // Again: nothing to do, nothing lost.
+  r = await run(['adopt', src, '--yes', '--store', dst]);
+  ok(r.status === 0 && /nothing to copy/i.test(r.stdout), `a second adopt finds nothing to do (got ${r.stdout})`);
+
+  // Into a non-empty store.
+  const dst2 = join(root, 'C--adopt-dst2', 'memory');
+  mkdirSync(join(dst2, 'journal'), { recursive: true });
+  memory(dst2, 'alpha-note', 'alpha', 'DIFFERENT alpha body');
+  memory(dst2, 'gamma-note', 'gamma', 'gamma body');
+  writeFileSync(join(dst2, 'MEMORY.md'), '# Index\n\n- [Alpha](alpha-note.md) — alpha\n- [Gamma](gamma-note.md) — gamma\n');
+  writeFileSync(join(dst2, 'handoff.md'), '# Handoff\n\nmine\n');
+  writeFileSync(join(dst2, 'journal', '2026-11-01.md'), dayText('2026-11-01', entry('k2', '10:00', 'second question'), entry('k9', '11:00', 'only here')));
+  writeFileSync(join(dst2, 'journal', '.forgotten'), 'kother\tproj/s-kother-full\t2026-11-01 07:00\n');
+  writeFileSync(join(dst2, '.off-periods'), '3000 4000\n');
+  const alphaBefore = sha(join(dst2, 'alpha-note.md')), handBefore = sha(join(dst2, 'handoff.md'));
+  r = await run(['adopt', src, '--store', dst2]);
+  ok(r.status === 0 && !existsSync(join(dst2, 'beta-note.md')), 'dry into a non-empty store changes nothing');
+  r = await run(['adopt', src, '--yes', '--store', dst2]);
+  ok(r.status === 0 && /alpha-note\.md/.test(r.stdout) && /handoff\.md/.test(r.stdout), `the differing notes are listed (got ${r.stdout})`);
+  ok(sha(join(dst2, 'alpha-note.md')).equals(alphaBefore) && sha(join(dst2, 'handoff.md')).equals(handBefore), 'a differing note and handoff are kept, not overwritten');
+  ok(existsSync(join(dst2, 'beta-note.md')) && same(join(src, 'beta-note.md'), join(dst2, 'beta-note.md')), 'the missing note is copied');
+  const idx = readFileSync(join(dst2, 'MEMORY.md'), 'utf8');
+  ok(/\(beta-note\.md\)/.test(idx) && /\(gamma-note\.md\)/.test(idx) && idx.match(/\(alpha-note\.md\)/g).length === 1, 'the index gains the copied note once');
+  const d1 = readFileSync(join(dst2, 'journal', '2026-11-01.md'), 'utf8');
+  const keys = (t) => [...t.matchAll(/<!-- j:(\S+) t:/g)].map((m) => m[1]);
+  ok(keys(d1).sort().join() === 'k1,k2,k9', `the day is joined by key with no duplicate (got ${keys(d1)})`);
+  ok(existsSync(join(dst2, 'journal', '2026-11-02.md')), 'a day only the source has is copied');
+  const fg = readFileSync(join(dst2, 'journal', '.forgotten'), 'utf8');
+  ok(/kforg/.test(fg) && /kother/.test(fg), 'forgotten lists are unioned');
+  ok(readFileSync(join(dst2, '.off-periods'), 'utf8').split('\n').filter(Boolean).sort().join('|') === '1000 2000|3000 4000', 'off periods are unioned');
+
+  // A forgotten exchange: kept out of the target.
+  const src3 = fixture('C--adopt-src3');
+  writeFileSync(join(src3, 'journal', '2026-11-01.md'), dayText('2026-11-01', entry('k1', '09:00', 'first question about zulu'), entry('kforg', '08:00', 'secret quebec question')));
+  const dst3 = join(root, 'C--adopt-dst3', 'memory');
+  await run(['adopt', src3, '--yes', '--store', dst3]);
+  r = await run(['search', 'quebec', '--store', dst3]);
+  ok(!/secret quebec/.test(r.stdout), `a forgotten exchange of the source is not found in the target (got ${r.stdout})`);
+  r = await run(['search', 'zulu', '--store', dst3]);
+  ok(/first question about zulu/.test(r.stdout), 'its neighbour is');
+
+  // Two spaces and Cyrillic.
+  const src4 = fixture('C--Иван  Петров-проект'), dst4 = join(root, 'C--Мария  Иванова-проект', 'memory');
+  r = await run(['adopt', src4, '--yes', '--store', dst4]);
+  ok(r.status === 0 && existsSync(join(dst4, 'alpha-note.md')) && same(join(src4, 'handoff.md'), join(dst4, 'handoff.md')), `a two-space, Cyrillic profile path copies (got ${r.stdout})`);
+
+  // The project folder given in place of its memory folder.
+  const dst5 = join(root, 'C--adopt-dst5', 'memory');
+  r = await run(['adopt', join(root, 'C--adopt-src'), '--yes', '--store', dst5]);
+  ok(r.status === 0 && existsSync(join(dst5, 'beta-note.md')), 'the project folder works as the source');
+
+  // A busy lock: nothing copied, said.
+  const dst6 = join(root, 'C--adopt-dst6', 'memory');
+  mkdirSync(join(dst6, '.lock'), { recursive: true }); writeFileSync(join(dst6, '.lock', 'owner'), String(process.pid));
+  const t0 = Date.now();
+  r = await run(['adopt', src, '--yes', '--store', dst6]);
+  ok(r.status === 1 && /busy/i.test(r.stdout) && !existsSync(join(dst6, 'alpha-note.md')), `a busy lock past 2 s: nothing copied, said (got ${r.stdout})`);
+  ok(Date.now() - t0 >= 1900, 'it waited the lock out');
+  rmSync(join(dst6, '.lock'), { recursive: true, force: true });
+
+  // Refusals.
+  r = await run(['adopt', join(root, 'C--nothing-here', 'memory'), '--yes', '--store', dst6]);
+  ok(r.status === 1 && /not a folder/i.test(r.stdout), `a missing source is refused (got ${r.stdout})`);
+  r = await run(['adopt', src, '--yes', '--store', src]);
+  ok(r.status === 1 && /same/i.test(r.stdout), `a store into itself is refused (got ${r.stdout})`);
+  r = await run(['adopt', '--yes', '--store', dst6]);
+  ok(r.status === 1 && /needs a/i.test(r.stdout), `adopt needs a source (got ${r.stdout})`);
+  r = await run(['adopt', src, '--yes', '--shared']);
+  ok(r.status === 1 && /shared/i.test(r.stdout), `the shared store is never adopted into (got ${r.stdout})`);
+
+  // The library call: the shape, and no merge into a non-empty store without the option.
+  const lib = await import(pathToFileURL(CLI).href);
+  const o = lib.adopt(src, dst2, { merge: false });
+  ok(o.why && !o.copied.length, 'adopt without merge refuses a non-empty store');
+  const dryO = lib.adopt(src3, join(root, 'C--adopt-dst7', 'memory'), { dry: true });
+  ok(dryO.copied.includes('alpha-note.md') && Array.isArray(dryO.skipped) && Array.isArray(dryO.conflicts) && !existsSync(join(root, 'C--adopt-dst7')), 'the library dry run lists and writes nothing');
+
+  // Fix round 1.
+  const once = lib.adopt(src3, join(root, 'C--adopt-dst8', 'memory'), { io: { snapshot: null } });
+  ok(!once.conflicts.length && !once.why && once.copied.length === new Set(once.copied).size && once.copied.filter((f) => f === 'handoff.md').length === 1, `a clean copy lists handoff.md once and no conflict (got ${JSON.stringify(once)})`);
+  const dryTwice = lib.adopt(src3, join(root, 'C--adopt-dst9', 'memory'), { dry: true });
+  ok(dryTwice.copied.length === new Set(dryTwice.copied).size && !dryTwice.conflicts.length, 'a dry run lists each file once');
+  // Private conversations stay out; the list is joined.
+  const src9 = fixture('C--adopt-src9');
+  writeFileSync(join(src9, 'journal', '2026-11-01.md'), dayText('2026-11-01', entry('k1', '09:00', 'public chat'), entry('kp', '08:00', 'hidden papaya chat')));
+  writeFileSync(join(src9, '.private-sessions'), 's-kp\n');
+  const dst9 = join(root, 'C--adopt-dst10', 'memory');
+  await run(['adopt', src9, '--yes', '--store', dst9]);
+  ok(!/papaya/.test(readFileSync(join(dst9, 'journal', '2026-11-01.md'), 'utf8')) && /public chat/.test(readFileSync(join(dst9, 'journal', '2026-11-01.md'), 'utf8')), 'a private conversation is left out of the copied journal');
+  ok(/s-kp/.test(readFileSync(join(dst9, '.private-sessions'), 'utf8')), 'the private list is joined into the target');
+  // A leftover temp file is not a note, in the source or the target.
+  const src10 = fixture('C--adopt-src10');
+  writeFileSync(join(src10, '.adopt-1-x.tmp'), 'cut'); writeFileSync(join(src10, 'half.md.tmp'), 'cut');
+  const dst10 = join(root, 'C--adopt-dst11', 'memory');
+  mkdirSync(dst10, { recursive: true }); writeFileSync(join(dst10, '.adopt-2-y.tmp'), 'cut');
+  const o10 = lib.adopt(src10, dst10, { io: { snapshot: null } });
+  ok(!o10.why && o10.copied.includes('alpha-note.md') && !existsSync(join(dst10, 'half.md.tmp')) && !existsSync(join(dst10, '.adopt-1-x.tmp')), 'leftover temp files are never copied or counted as notes');
+  ok(!readdirSync(dst10).some((f) => /^\.adopt-\d+-[a-z0-9]+\.tmp$/.test(f) && f !== '.adopt-2-y.tmp'), 'the copy leaves no temp file of its own');
+  // Fix round 2: adopt's temp files are named as sweepTemps knows them (`<name>.tmp<pid>`, beside the file), so a copy killed
+  // mid-write leaves nothing that outlives the next sweep, forget or incognito.
+  const { sweepTemps } = await import(pathToFileURL(join(dirname(CLI), 'store.mjs')).href);
+  const temps = [], realWrite = fs.writeFileSync;
+  fs.writeFileSync = function (p, ...a) { if (/\.tmp/.test(String(p))) temps.push(String(p)); return realWrite.call(this, p, ...a); };
+  syncBuiltinESMExports();
+  try { lib.adopt(src9, join(root, 'C--adopt-dst14', 'memory'), { io: { snapshot: null } }); } finally { fs.writeFileSync = realWrite; syncBuiltinESMExports(); }
+  const dst14 = join(root, 'C--adopt-dst14', 'memory');
+  ok(temps.length > 0 && temps.every((t) => t.endsWith(`.tmp${process.pid}`) && existsSync(t.slice(0, -`.tmp${process.pid}`.length))), `each temp is <file>.tmp<pid> beside its file (got ${temps.join(', ')})`);
+  const dead = spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' }).stdout.trim();
+  for (const t of temps) writeFileSync(t.slice(0, -String(process.pid).length) + dead, 'a whole copy');
+  const left = () => [...readdirSync(dst14), ...readdirSync(join(dst14, 'journal')).map((f) => `journal/${f}`)].filter((f) => /\.tmp\d+$/.test(f));
+  ok(left().length === temps.length, `the dead copy's temps are there: ${left().join(', ')}`);
+  const o14 = lib.adopt(dst14, join(root, 'C--adopt-dst15', 'memory'), { io: { snapshot: null } });
+  ok(![...o14.copied, ...o14.skipped, ...o14.conflicts].some((f) => /\.tmp\d+$/.test(f)) && !readdirSync(join(root, 'C--adopt-dst15', 'memory')).some((f) => /\.tmp\d+$/.test(f)), `adopt never copies or counts a leftover temp (got ${JSON.stringify(o14)})`);
+  sweepTemps(dst14);
+  ok(left().length === 0, `sweepTemps removes a dead adopt's temps (left ${left().join(', ')})`);
+  // A disk with no hard links (exFAT, FAT32): linkSync fails EPERM, so the file is written exclusively instead.
+  const realLink = fs.linkSync;
+  fs.linkSync = () => { throw Object.assign(new Error('EPERM: operation not permitted, link'), { code: 'EPERM' }); };
+  syncBuiltinESMExports();
+  let o16; try { o16 = lib.adopt(src3, join(root, 'C--adopt-dst16', 'memory'), { io: { snapshot: null } }); } finally { fs.linkSync = realLink; syncBuiltinESMExports(); }
+  const dst16 = join(root, 'C--adopt-dst16', 'memory');
+  ok(!o16.why && o16.copied.includes('alpha-note.md') && readFileSync(join(dst16, 'alpha-note.md')).equals(readFileSync(join(src3, 'alpha-note.md'))) && !readdirSync(dst16).some((f) => /\.tmp\d+$/.test(f)), `no hard links: copied whole, no temp left (got ${JSON.stringify(o16)})`);
+  // A plain repo folder is not a store.
+  const repo = join(root, 'C--plain-repo'); mkdirSync(repo, { recursive: true }); writeFileSync(join(repo, 'README.md'), 'hi');
+  r = await run(['adopt', repo, '--yes', '--store', join(root, 'C--adopt-dst12', 'memory')]);
+  ok(r.status === 1 && /not a memory store/.test(r.stdout) && !existsSync(join(root, 'C--adopt-dst12')), `a plain repo folder is refused (got ${r.stdout})`);
+  // A source day with only its heading adds nothing and leaves the target's day alone.
+  const src11 = fixture('C--adopt-src11');
+  writeFileSync(join(src11, 'journal', '2026-11-05.md'), '# Journal 2026-11-05\n');
+  const dst11 = join(root, 'C--adopt-dst13', 'memory'); mkdirSync(join(dst11, 'journal'), { recursive: true });
+  const emptyDay = '# Journal 2026-11-05\n\n<!-- j:z1 t:p/s-z1-full d:2026-11-05 -->\n## 09:00 · conversation s-z1\n**Asked:** q\n**Answered:** a\n';
+  writeFileSync(join(dst11, 'journal', '2026-11-05.md'), emptyDay);
+  const o11 = lib.adopt(src11, dst11, { merge: true, io: { snapshot: null } });
+  ok(readFileSync(join(dst11, 'journal', '2026-11-05.md'), 'utf8') === emptyDay && !o11.copied.includes(join('journal', '2026-11-05.md')), 'a heading-only source day leaves the target day alone and is not counted');
+  // merge:false: a handoff alone counts as memory.
+  const dst12 = join(root, 'C--adopt-dst14', 'memory'); mkdirSync(dst12, { recursive: true }); writeFileSync(join(dst12, 'handoff.md'), 'mine');
+  ok(lib.adopt(src11, dst12, { io: { snapshot: null } }).why, 'adopt without merge refuses a store holding only a handoff');
 }
 
 console.log(`memory-cli: ${checks} checks passed`);

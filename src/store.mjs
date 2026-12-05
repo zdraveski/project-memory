@@ -245,13 +245,16 @@ export function startCwd(t) {
 // can have, a session in a subfolder saved nothing, and the record of that
 // failure, named after it, failed too (audit H-F11).
 const repoFolder = (repo, t) => join(slugOf(repo).length > CC_NAME ? dirname(t) : join(projectsRoot(), slugOf(repo)), 'memory');
-export function storeOf(payload = {}) {
-  // As Claude Code takes it: a plain name of up to 64 letters, digits, - and
-  // _, used as it is; any other is ignored. Slugged, `my_proj` named a folder
-  // Claude Code never made, and nothing was saved.
+// The folder name CLAUDE_CODE_PROJECT_DIR_NAME gives the store, as Claude Code takes it (CLAUDE_CONFIG_DIR also set): a plain name of up
+// to 64 letters, digits, - and _, used as it is; any other is ignored. Slugged, `my_proj` named a folder Claude Code never made, and
+// nothing was saved. Not `_shared`: that is every project's store, not one project's. null: none. The project id is none where this is set.
+export function namedStore() {
   const named = process.env.CLAUDE_CONFIG_DIR && process.env.CLAUDE_CODE_PROJECT_DIR_NAME;
-  // Not `_shared`: that is every project's store, not one project's.
-  if (named && /^[A-Za-z0-9_-]{1,64}$/.test(named) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|_shared)$/i.test(named)) return join(projectsRoot(), named, 'memory');
+  return named && /^[A-Za-z0-9_-]{1,64}$/.test(named) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|_shared)$/i.test(named) ? named : null;
+}
+export function storeOf(payload = {}) {
+  const named = namedStore();
+  if (named) return join(projectsRoot(), named, 'memory');
   const t = typeof payload.transcript_path === 'string' && resolve(payload.transcript_path);
   if (t && inProjects(t)) {
     // No cwd recorded yet (a session just started, or just cleared): the

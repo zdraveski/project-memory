@@ -377,23 +377,46 @@ export const visible = (dirs, o = {}) => dirs.flatMap((dir) => {
 // newest day is always read). Never a private turn, a forgotten key, one `keep` refuses, or a conversation marked private whose
 // sweep is still owed (asked last: one read of the list per conversation kept; unknown is private). null when the forget list
 // will not read or the walk passes `deadline` (performance.now()): the hook then says nothing.
-export function recent(dir, { days: n, bytes: max, deadline, now }, keep) {
+// Opt-in, for `memory measure` (1.9.0 H6c), which asks as of a past time: `upTo` passes over the days after now's local day without counting
+// their bytes (a newer day filled the cap and hid the past), and `byDay` gets each day read, newest first, as { day, bytes, entries kept }, for
+// cutWindow() to cut a window from later without a second read.
+export function recent(dir, { days: n, bytes: max, deadline, now, upTo = false, byDay }, keep) {
   const { listed, shut } = forgottenIn(dir);
   if (shut) return null;
-  const gone = new Set(listed.map(([k]) => k)), from = new Date(now - n * 864e5).toISOString().slice(0, 10), out = [], hush = new Map();
+  const gone = new Set(listed.map(([k]) => k)), from = new Date(now - n * 864e5).toISOString().slice(0, 10), to = upTo ? local(now).slice(0, 10) : '', out = [], hush = new Map();
   let bytes = 0;
   for (const d of days(dir).reverse()) {
+    if (to && d > to) continue;
     if (d < from) break;
     if (performance.now() > deadline) return null;
     let text;
     try { text = readFileSync(dayFile(dir, d), 'utf8'); } catch { continue; }
-    if (bytes && bytes + text.length > max) break;
+    if (bytes && bytes + text.length > max) { out.cut = true; break; }   // the cap, not the window, ended the walk: `memory measure` divides by the days read
     bytes += text.length;
+    out.oldest = d;   // the oldest day read: `memory measure` says so when the cap stopped the walk short of the window
+    const mine = [];
     for (const e of parseDay(text).entries.reverse()) {
       if (gone.has(e.key) || e.asked === '[private]' || e.answered === '[private]' || !keep(e)) continue;
       if (!hush.has(e.s)) hush.set(e.s, isHushed(dir, e.s, QUIET, 1));
-      if (!hush.get(e.s)) out.push(e);
+      if (!hush.get(e.s)) { out.push(e); mine.push(e); }
     }
+    byDay?.push({ day: d, bytes: text.length, entries: mine });
+  }
+  return out;
+}
+
+// The window recent() with `upTo` would read as of `now`, cut from the days one wider read gave its `byDay` (newest first), with the same
+// days and bytes rules: the newest day in it always, the cap stopping at the next. Its entries are the ones that read kept.
+export function cutWindow(byDay, { days: n, bytes: max, now }) {
+  const from = new Date(now - n * 864e5).toISOString().slice(0, 10), to = local(now).slice(0, 10), out = [];
+  let bytes = 0;
+  for (const { day: d, bytes: b, entries } of byDay) {
+    if (d > to) continue;
+    if (d < from) break;
+    if (bytes && bytes + b > max) { out.cut = true; break; }
+    bytes += b;
+    out.oldest = d;
+    out.push(...entries);
   }
   return out;
 }

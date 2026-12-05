@@ -12,7 +12,7 @@ import { readCounters, topOf, isRetired } from './lessons.mjs';
 import { isHelper, cleanPath } from './recall.mjs';
 
 // The plugin's own files in a store: not notes, and no note's rules apply to them. Matched by foldCase, as the write barrier does: case-blind on Windows and macOS, exact on Linux, where Journal.md is an ordinary note.
-const OWN = ['handoff.md', 'journal.md'], RESERVED = ['MEMORY.md', ARCHIVE, ...OWN];
+const OWN = ['handoff.md', 'handoff-archive.md', 'journal.md'], RESERVED = ['MEMORY.md', ARCHIVE, ...OWN];
 // A folder named like a note reads as empty on Windows and throws elsewhere: it is no file, and holds no text, on every platform.
 const isFile = (p) => { try { return statSync(p).isFile(); } catch { return false; } };
 const text = (p) => { try { return isFile(p) ? readFileSync(p, 'utf8').replace(/^﻿/, '') : ''; } catch { return ''; } };

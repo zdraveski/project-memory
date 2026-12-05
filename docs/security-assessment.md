@@ -46,7 +46,7 @@ no network code.
   `agent_transcript_path`; for the git-rule watcher `tool_input.command` and
   `tool_use_id`; for the recall hook `tool_name`, `tool_input.file_path` or
   `notebook_path`, `prompt`, `reason` and `agent_id`; for the stuck-streak line `tool_name`, `tool_input.command`, `error` and
-  `is_interrupt`. Output: the briefing as text (SessionStart, up to 9,500
+  `is_interrupt`. Output: the briefing as text (SessionStart, up to 3,500
   characters), a reminder as `additionalContext` JSON (Stop), the recall hook's notes as
   `additionalContext` JSON (PostToolUse, UserPromptSubmit), and the gate's
   request to wait (PreCompact, exit status 2). Any other failure exits 0.
@@ -306,8 +306,8 @@ run, or instructions placed in a later briefing.
   read without failing; the fuzzer sends all of them. Text saved in
   `handoff.md` is cut to fixed sizes; a journal reply over 50,000 keeps its first 20,000 and its end,
   and a request its first 50,000, a command at 20,000 and
-  a turn's commands at 50,000. The briefing is held to 9,500 characters, and the last
-  conversation's exchanges at startup to a briefing of 3,500 (at most five, each a headline with 160 characters of its answer, and a reserve of 1,000 for them when the shared lessons fill it).
+  a turn's commands at 50,000. The briefing is held to 3,500 characters, at a start and after a compaction
+  (the last conversation's exchanges at most five, each a headline: its answer, its request and its files each held to 160 characters; a hook's own output stays under the 9,500 of `SAY`).
 
 What remains: text saved from one conversation is shown to Claude in a
 later one, as with Claude Code's own memory. The briefing holds only the
