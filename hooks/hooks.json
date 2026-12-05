@@ -51,7 +51,17 @@
         { "type": "command", "if": "PowerShell(*ri *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
         { "type": "command", "if": "PowerShell(*erase *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
         { "type": "command", "if": "PowerShell(*rd *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
-        { "type": "command", "if": "PowerShell(*rmdir *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 }
+        { "type": "command", "if": "PowerShell(*rmdir *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "Bash(*pwsh*del *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "Bash(*pwsh*ri *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "Bash(*pwsh*erase *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "Bash(*pwsh*rd *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "Bash(*pwsh*rmdir *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "Bash(*ower*hell*del *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "Bash(*ower*hell*ri *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "Bash(*ower*hell*erase *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "Bash(*ower*hell*rd *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "Bash(*ower*hell*rmdir *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 }
       ] },
       { "matcher": "Edit|Write|NotebookEdit|MultiEdit", "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 }] }
     ],

@@ -408,8 +408,10 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
     '*twine.exe *', '*gh.exe *', '*docker.exe *', '*rm.exe *', '*kubectl.exe *']; // no terraform filter: `*rm *` matches every terraform command ("terraform " ends in "rm "), so one would start the hook twice; `*rm.exe *` does the same for terraform.exe (1.7.2 P2 added the other .exe twins)
   // S3: Remove-Item's PowerShell aliases, in PowerShell only (they are no commands in bash): without a filter the F22 fix never ran live.
   const PS_ALIASES = ['*del *', '*ri *', '*erase *', '*rd *', '*rmdir *'];
-  const want = ['Bash(*Deploy*)', 'Bash(*Remove-Item *)', 'PowerShell(*Remove-Item *)', ...PS_ALIASES.map((f) => `PowerShell(${f})`), ...FILTERS.flatMap((f) => [`Bash(${f})`, `PowerShell(${f})`])].sort().join('\n');
-  ok(pre[0].hooks.length === 38 && pre[0].hooks.map((h) => h.if).sort().join('\n') === want, `the Bash|PowerShell group holds 38 entries: ${FILTERS.length} filters in both shells, Deploy, Remove-Item, ${PS_ALIASES.length} PowerShell aliases (got ${pre[0].hooks.length})`);
+  // Under Bash a PowerShell line holds them (`powershell -c "del -Recurse x"`): a Bash filter is case-sensitive, so `*ower*hell*` is both powershell and PowerShell.
+  const BASH_PS = ['pwsh', 'ower*hell'].flatMap((sh) => ['del', 'ri', 'erase', 'rd', 'rmdir'].map((a) => `Bash(*${sh}*${a} *)`));
+  const want = ['Bash(*Deploy*)', 'Bash(*Remove-Item *)', 'PowerShell(*Remove-Item *)', ...PS_ALIASES.map((f) => `PowerShell(${f})`), ...BASH_PS, ...FILTERS.flatMap((f) => [`Bash(${f})`, `PowerShell(${f})`])].sort().join('\n');
+  ok(pre[0].hooks.length === 48 && pre[0].hooks.map((h) => h.if).sort().join('\n') === want, `the Bash|PowerShell group holds 48 entries: ${FILTERS.length} filters in both shells, Deploy, Remove-Item, ${PS_ALIASES.length} PowerShell aliases, ${BASH_PS.length} for them in a PowerShell line under Bash (got ${pre[0].hooks.length})`);
   ok(pre[0].hooks.every((h) => h.type === 'command' && h.command === 'node' && h.timeout === 5 && !('onFailure' in h) && !('statusMessage' in h) && h.args.join() === '${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs'), 'every entry is the same command as the git ones');
 }
 
@@ -437,6 +439,10 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   for (const c of PS) ok(familyOf(c, 'PowerShell').length > 0, `PowerShell: ${c} is a positive of familyOf`);
   for (const c of BOTH) for (const shell of ['Bash', 'PowerShell']) ok(started(c, shell), `${shell}: \`${c}\` matches an \`if\` filter`);
   for (const c of PS) ok(started(c, 'PowerShell'), `PowerShell: \`${c}\` matches an \`if\` filter`);
+  // S3 under Bash: a powershell or pwsh line that holds one of the aliases with -Recurse is destroy, and starts the hook.
+  const BASH_PS_CMDS = ['del', 'ri', 'rd', 'erase', 'rmdir'].flatMap((a) => [`powershell -NoProfile -c "${a} -Recurse C:/x"`, `pwsh -c "${a} -r x"`, `PowerShell -Command "cd x; ${a} -Recurse y"`]);
+  for (const c of BASH_PS_CMDS) ok(familyOf(c, 'Bash').includes('destroy') && started(c, 'Bash'), `Bash: \`${c}\` is destroy and matches an \`if\` filter`);
+  for (const c of ['del -Recurse x', 'model run x']) ok(!started(c, 'Bash'), `Bash: \`${c}\` alone starts no hook`);
   for (const c of ['ls', 'cat notes.md', 'echo hello', 'node build.js']) ok(!started(c, 'Bash') && !started(c, 'PowerShell'), `\`${c}\` starts no hook`);
 }
 
