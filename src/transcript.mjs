@@ -104,8 +104,12 @@ export function typedMark(path, seg = 8 * 1024 * 1024) {
 // read back a megabyte at a time, up to 256 MB. null: none there. `ms`: the last one opened at or before that time, passing
 // later ones (a helper's start turn: the last prompt before the tail can be a later turn, and judged by it a private one's report
 // was saved, 1.8.8 F1).
+// With `ms`, the records from that prompt to the tail come too (its user and queued ones, a tool's result under 64 KB): a queued
+// <private> after the prompt froze its turn, and judged by the prompt's line alone a helper's report was saved (1.8.8 F1 review).
+// Past 8 MB of them, null: a turn not read whole is unknown.
 export function promptBefore(path, bytes, ms = Infinity) {
-  const fd = openSync(path, 'r');
+  const fd = openSync(path, 'r'), keep = Number.isFinite(ms), kept = [];
+  let held = 0;
   try {
     // From the end of the line the tail cut through, found 64 KB at a time (the end of the file when it has no more).
     const peek = Buffer.alloc(65536), size = fstatSync(fd).size;
@@ -123,10 +127,14 @@ export function promptBefore(path, bytes, ms = Infinity) {
       const all = Buffer.concat([buf, carry]), cut = pos && all.indexOf(10) + 1;
       carry = all.subarray(0, cut);
       for (const l of all.subarray(cut).toString('utf8').split('\n').reverse()) {
-        // A tool's result, by its head: a screenshot's line is 300 KB to parse for nothing.
-        if (l.slice(0, 4096).includes('"tool_result"')) continue;
+        // A tool's result, by its head: a screenshot's line is 300 KB to parse for nothing. Kept when small (an answer to a question).
+        if (l.slice(0, 4096).includes('"tool_result"')) { if (keep && l.length < 65536 && (held += l.length) <= 8388608) kept.push(l); continue; }
+        // Only a user record can be a prompt, and only it or a queued message can freeze the turn: nothing else is parsed or kept.
+        const user = l.includes('"type":"user"');
+        if (!user) { if (keep && l.includes('"queued_command"') && (held += l.length) <= 8388608) kept.push(l); continue; }
         let r; try { r = JSON.parse(l); } catch { continue; }
-        if (r?.type === 'user' && !(Date.parse(r.timestamp) > ms) && prompt(r, text(r).trim())) return l;
+        if (r?.type === 'user' && !(Date.parse(r.timestamp) > ms) && prompt(r, text(r).trim())) return held > 8388608 ? null : [l, ...kept.reverse()].join('\n');
+        if (keep && (held += l.length) <= 8388608) kept.push(l);
       }
     }
     return null;

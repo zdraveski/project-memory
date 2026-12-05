@@ -2324,6 +2324,20 @@ for (const [name, freeze, c] of [['a queued private message', (id, r) => JSON.st
     ok(run('f1smallplain', parent('sn', 'research tax brackets', false), 'plain small report Lynx') === true && saved(/Lynx/), 'an agent from a plain turn in a small parent is still saved');
     // No prompt at or before the start anywhere in the file (every turn opened after it, file past the tail): unknown, not saved.
     ok(run('f1none', parent('nn', 'research tax brackets', true, 15), 'no turn found Caracal') === false && !saved(/Caracal/), 'an agent whose start turn cannot be found past the tail is not saved');
+    // 1.8.8 F1 review: a plain start turn that a queued <private> froze before the agent started, all of it past the tail. The
+    // look back judged the prompt's line alone, and the report was saved; it judges every record from the prompt to the tail.
+    const queuedQ = (sec, p) => JSON.stringify({ type: 'attachment', uuid: `q${sec}`, timestamp: new Date(base + sec * 1000).toISOString(), attachment: { type: 'queued_command', prompt: p, commandMode: 'prompt' } });
+    const withQueued = (name, q) => {
+      const p = parent(name, 'research tax brackets', true), lines = readFileSync(p, 'utf8').split('\n');
+      lines.splice(1, 0, queuedQ(0, q));
+      writeFileSync(p, lines.join('\n'));
+      return p;
+    };
+    const fq = withQueued('fq', '<private>my salary is 91k</private> use it');
+    ok(statSync(fq).size > TAIL + 100000, 'the parent with the queued message is past the tail');
+    ok(run('f1queuedpriv', fq, 'For a 91k salary the bracket is 22% Ocelot') === false && !saved(/Ocelot/), 'an agent from a turn a queued <private> froze, all past the tail, is not saved');
+    // Neighbour: a plain queued message in the same place leaves the report saved.
+    ok(run('f1queuedplain', withQueued('fp', 'also note the 2026 changes'), 'plain queued report Serval') === true && saved(/Serval/), 'an agent from a turn with a plain queued message past the tail is still saved');
   }
   // 1.5.2: the edges of "the turn open when the agent started".
   {
