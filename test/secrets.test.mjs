@@ -3,7 +3,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { redact, holdsSecret, BARE } from '../src/secrets.mjs';
-import { fastest } from './harness.mjs';
+import { fastest, linearTime } from './harness.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -722,10 +722,8 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
       'api key: <your key>\n**Note:** keep it out of git', 'Set the token: <t>\n**Warning:** rotate it', 'password: <pw>\n**Important:** change it after login', 'token: <t>\n*Note:* rotate weekly', 'token: <your token>\nuser@example.com is the owner', 'password: <pw>\nStep2: run it', 'pass: <x>\nTest2: done', 'token: <t>\nHTTP/1.1 200 OK', 'secret: <name>\n(step2)', 'token: <t>\nv2.0.1-beta', 'token: <t>\nv1.0.0+build5', 'password: <pw>\n1.2.3+exp.sha.5114f85','token: <t>\n[link](http://x/1)', 'token: <t>\nuser@example.com']) ok(redact(t) === t && !holdsSecret(t), `prose next to the widened rules stays: ${JSON.stringify(t)}`);
     // Linear: each changed rule on a 200k-character hostile line, and 4x the length takes under 8x the time (median of 3, floor 5 ms).
     // A fresh string on every call (a unique tail): redact() caches results of 64+ characters, so the same text would be read once and then served from the cache.
-    let uniq = 0;
-    const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
     for (const unit of ['password: <p> ', 'secret' + ' '.repeat(20) + '= <x> ', '**Password:** <', '|password|<a> ', 'db_password:<' + 'a'.repeat(40) + '>', 'pin is **', 'pass ', '"password": "<', 'password: <p>\n', 'token: <t>\n\n  ', '__pin__ ', '_password_: <']) {
-      const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+      const { big, small } = linearTime(unit, (t) => { redact(t); holdsSecret(t + 'h'); });
       ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
     }
   }
@@ -777,11 +775,9 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
 
 // 1.8.2: the new rules stay linear on a 200k-character hostile line, and a 4x longer one takes under 8x the time (median of 3, floor 5 ms). A fresh string each call: redact() caches results of 64+ characters.
 {
-  let uniq = 0;
-  const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
   for (const unit of ['| password | <pw> ', '| password | <pw> |', '|password|<a>|', '| password | `<pw>` | ', '| password |' + ' <a> |'.repeat(7) + ' ', '| password | Hunt3r!x9 ', '| DB password_a_b_c ', '| a b c password | ',
     'pin <x> ', 'pin is <x> ', 'pin: <x> 4821 ', 'pin: <x> ' + '1'.repeat(9) + ' ', 'pin_a_b_c: <x> ', 'pin' + 'a'.repeat(31) + ' is <x> ', 'password_', 'password_a_b_c_d ', 'token-a-b-c is ', 'passwordDbProdRoot is ', 'passwordDb', 'api_key_a_b_c = <k> ', 'secret_a_b_c_d_e_f_g_h_i_j ', 'password_db is\n', 'password_db: <x>\n']) {
-    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    const { big, small } = linearTime(unit, (t) => { redact(t); holdsSecret(t + 'h'); });
     ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
   }
   // Many rows (a long table) read in time too: one line each, 20000 rows.
@@ -1053,10 +1049,8 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   for (const t of ['pass the test to CI', 'pass 3 args', 'bypass 9!', 'pass the test 2', 'pass 3 times', 'root pw reset', 'user bob pass through', 'user bob pass', 'tests pass 3 of 4', 'all tests pass 100%', 'the pass is 100%', 'my pass is v2.0.1', 'wifi pass is great',
     'the pass is 4821', 'user bob pass Hunter2', 'tests pass v1.2.3', 'build pass /tmp/x1!y', 'compass is Hunt3r!x9q', 'bypass is Hunt3r!x9q', 'pass-through is Hunt3r!x9q']) ok(redact(t) === t && !holdsSecret(t), `pass or pw neighbour stays: ${JSON.stringify(t)}`);
   // linear on a hostile line
-  let uniq = 0;
-  const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
   for (const unit of ['a pass ', 'a-b.c pass is ', 'x pw ', 'x pass Hunt3r', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ', 'pin number ', 'pincode: ', 'changing the password ', 'password was changed ', '123456789:A', '123456789:' + 'A'.repeat(34) + '-']) {
-    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    const { big, small } = linearTime(unit, (t) => { redact(t); holdsSecret(t + 'h'); });
     ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
   }
 }
@@ -1110,10 +1104,8 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   stays(['pw Hunter2', 'pw reset', 'pw 3 args', 'pwd /tmp/x1', 'the pwd command', 'root pwd reset', 'pw v1.2.3'], 'pwd/pw neighbour');
 
   // linear on hostile lines
-  let uniq = 0;
-  const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
   for (const unit of ['pincode changed to ', "password's been ", 'password has changed ', 'password for bob ', 'changed my password from a ', 'changed my password from a to ', 'a, pwd ', 'a pw ', 'pw ', 'wifi_pass is: ', 'pin no. ', 'pin # ', 'pin no: ', 'delivery pincode is ', 'bot', 'bot123456789:' + 'A1'.repeat(17), 'a pass is 1500', 'pass is O(', 'x pass @a/b@']) {
-    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    const { big, small } = linearTime(unit, (t) => { redact(t); holdsSecret(t + 'h'); });
     ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
   }
 }
@@ -1150,11 +1142,9 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   stays(['All checks pass v1.8.2!', 'e2e tests pass @types/node@22', 'make it pass foo@1.2!', 'tests pass lodash@4.17.21', 'all checks pass v1.8.2?'], 'a package or version after pass');
 
   // linear on hostile lines (each regex changed in round 2)
-  let uniq = 0;
-  const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
   for (const unit of ['changed my password from ', 'changed my password from the old ', 'changed my password from a b c d e f g h i j k l m n o p q r s t u v w x y z ', 'changed my password from ' + 'a'.repeat(300) + ' to ', 'set pw from x to ',
     'pin ', 'pin 1 ', 'pin #', 'PIN no.', 'pin no.1', 'pin #12', 'delivery pin code ', 'gpio pin number 1 ', 'pin_number=1 in a.h ', 'pin_number=1024 in ', 'pincode 482193 ', 'x pass Aa@1.2', 'x pass aa@1.2.', 'x pass @a/b@1']) {
-    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    const { big, small } = linearTime(unit, (t) => { redact(t); holdsSecret(t + 'h'); });
     ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
   }
 }
@@ -1198,11 +1188,9 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(!holdsSecret('use <private_key_path here') && !holdsSecret('see <privately> there'), 'a longer word after `<private` is no tag');
 
   // linear on hostile lines (each regex changed here)
-  let uniq = 0;
-  const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
   for (const unit of ['password (', 'password (a b c) ', 'password (' + 'a '.repeat(20) + ') ', 'passwords: ', 'passwords: a1b2c3d4, ', 'passwords: [a1b2c3d4, ', 'passwords: ' + 'a1b2c3d4,'.repeat(30) + ' ', 'passwords are ', 'passwords are a1b2c3d4 and ', 'passwords are a1b2c3d4, and ', 'passwords are a1b2c3d4 & ',
     'password is now ', 'password is now still ', 'password is now just ', "password's ", 'password now ', 'API key is now ', 'password is ' + 'now '.repeat(20), 'pass is now ', 'password is now <a b> ', '<private ', 'a <private x\n', '<private\n- ', '<\t private ', 'password was still ' + 'a'.repeat(300) + ' ']) {
-    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    const { big, small } = linearTime(unit, (t) => { redact(t); holdsSecret(t + 'h'); });
     ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit.slice(0, 40))} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
   }
 }
@@ -1223,10 +1211,8 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(redact('passwords: Hunt3r9q and rotation') === 'passwords: [redacted] and rotation', 'a word after `and` with no digit or symbol is kept');
   ok(redact('tokens:\n  - github\n  - gitlab') === 'tokens:\n  - github\n  - gitlab', 'a YAML list of plain names stays');
   ok(redact('secrets:\n  - name: db\n  - Hunt3r9q') === 'secrets:\n  - name: db\n  - [redacted]', 'a YAML list item with a key is kept, a plain value is cut');
-  let uniq = 0;
-  const timeOf = (h) => { const r = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); redact(`${h} zq${++uniq}`); holdsSecret(`${h} zq${++uniq}`); r.push(performance.now() - t0); } return Math.max(5, Math.min(...r)); };
   for (const unit of ['passwords: a1b2c3d4 and ', 'passwords: a1b2c3d4; ', 'passwords: a1b2c3d4 and a1b2c3d4, or ', 'passwords:\n- ', 'passwords:\n- a1b2c3d4\n', 'passwords:\n  - ', "password's now ", 'pin is now ', 'pw is now still ', 'Secrets are AES-256 ', 'tokens are base64-']) {
-    const big = timeOf(unit.repeat(Math.ceil(200000 / unit.length))), small = timeOf(unit.repeat(Math.ceil(50000 / unit.length)));
+    const { big, small } = linearTime(unit, (t) => { redact(t); holdsSecret(t + 'h'); });
     ok(big < 1000 && big < 8 * small, `a hostile line of ${JSON.stringify(unit)} is read in linear time (200k ${big.toFixed(0)} ms, 50k ${small.toFixed(0)} ms)`);
   }
 }

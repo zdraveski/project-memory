@@ -783,12 +783,24 @@ rmSync(join(root, '.stop-ran'), { force: true });
   writeFileSync(join(root, 'C--moved-prev-cli', 'memory', 'left-behind.md'), '---\nname: left-behind\n---\n\nbody\n');
   const was = process.env.PROJECT_MEMORY_LESSONS; process.env.PROJECT_MEMORY_LESSONS = 'deadend';
   const tree = () => readdirSync(root, { recursive: true }).sort().map((f) => { const x = statSync(join(root, f)); return `${f} ${x.isFile() ? x.size : 'dir'} ${x.mtimeMs}`; }).join('\n');
+  // Both runs from a folder that is no repository: the startup's git line reads the live tree, and from this repo the two runs could differ
+  // (windows-24 went red once): a test running beside this one changes the uncommitted files, or one status passes git's 1.5 s on a busy runner.
+  // briefing.test.mjs checks the git line; here it is no line in both.
+  const away = join(home, 'no-repo'), here = process.cwd(), ceiling = process.env.GIT_CEILING_DIRECTORIES;
+  mkdirSync(away, { recursive: true }); process.chdir(away); process.env.GIT_CEILING_DIRECTORIES = home;
+  let r, after, hook;
   const before = tree();
-  const r = await run(['preview', '--session', 'prevsess1']);
-  const after = tree();
-  const { briefing } = await import('../src/briefing.mjs');
-  const hook = await briefing({ hook_event_name: 'SessionStart', source: 'startup', session_id: 'prevsess1', cwd: process.cwd(), transcript_path: t });
+  try {
+    r = await run(['preview', '--session', 'prevsess1']);
+    after = tree();
+    const { briefing } = await import('../src/briefing.mjs');
+    hook = await briefing({ hook_event_name: 'SessionStart', source: 'startup', session_id: 'prevsess1', cwd: process.cwd(), transcript_path: t });
+  } finally {
+    process.chdir(here);
+    if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES; else process.env.GIT_CEILING_DIRECTORIES = ceiling;
+  }
   if (was === undefined) delete process.env.PROJECT_MEMORY_LESSONS; else process.env.PROJECT_MEMORY_LESSONS = was;
+  ok(!hook.includes('Git here now'), `no git line from a folder that is no repository (got ${hook})`);
   const m = /^Startup briefing: ([\d,]+) of 3,500 characters; (\d+) older exchanges? left out to fit\.\n/.exec(r.stdout);
   ok(r.status === 0 && m && r.stdout.slice(m[0].length) === hook, `preview prints the hook's briefing, byte for byte (got ${r.stdout.slice(0, 300)} / ${r.stderr})`);
   ok(m[1] === hook.length.toLocaleString('en-US') && hook.includes('Dead ends in this project'), 'with its size, and the new lines in it');
