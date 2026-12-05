@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { tempHome, tool, storeFor } from './harness.mjs';
 
 const { home, env } = tempHome('rulings Дом  x-');
-const { rulingsOf, readRulings, writeRulings, captureRulings, VERSION } = await import('../src/rulings.mjs');
+const { rulingsOf, readRulings, writeRulings, captureRulings, VERSION, addRuling, supersedeRuling, dropRuling, dropRulings, inPrompt, rulingLine, rulingLines, CAP } = await import('../src/rulings.mjs');
 const { turns } = await import('../src/transcript.mjs');
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -171,8 +171,11 @@ const rulingsAt = () => (existsSync(join(dir, 'rulings.md')) ? readRulings(dir) 
   stop({ session_id: 'sess-2' });
   eq(rulingsAt().length, 1, 'a <private> answer at the Stop: no card');
   writeFileSync(join(dir, '.private-sessions'), 'sess-3\n');
+  // Its own transcript file, as a conversation has: the private sweep takes back by the conversation the file names (H3b).
+  transcript = join(dir, 'sess-3.jsonl');
   log(user('x'), asst('Which one, A or B?'), user('C'), asst('ok'));
   stop({ session_id: 'sess-3' });
+  transcript = join(dir, 'transcript.jsonl');
   eq(rulingsAt().length, 1, 'a quiet conversation (.private-sessions): no card');
   const pick = (id, q, a) => [asst('', {}).replace(/"content":\[[^\]]*\]/, `"content":[${JSON.stringify({ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions: [{ question: q }] } })}]`), rec({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'answered' }] }, toolUseResult: { answers: { [q]: a } } })];
   log(user('pick a color'), ...pick('p1', 'Which color?', 'Blue'), asst('Blue it is.'));
@@ -361,6 +364,75 @@ const mk = (name) => { const d = join(home, name); mkdirSync(join(d, 'journal'),
   eq(captureRulings(d, path, all, { quiet: false, write: () => null }), 0, 'a write lost to conflicts adds none');
   eq(captureRulings(d, path, all, { quiet: false }), 1, 'and the next Stop still finds the card it lost');
   eq(readRulings(d).map((c) => c.answer), ['A', 'yes'], 'both cards, in order');
+}
+
+// 10 (H3b). The quote check, status changes, the cap, forget and the briefing's lines.
+{
+  ok(inPrompt('Go with  option B\nbecause it is faster', 'go with option B') === false && inPrompt('Go with  option B\nbecause it is faster', 'Go with option B because') === true, 'the quote is word for word: white space as one blank, case as typed');
+  ok(!inPrompt('[private]', 'x') && !inPrompt('use B Picked: option C', 'option C') && inPrompt('use B Picked: option C', 'use B'), 'a private entry and a picked label are no typed words');
+  const d = mk('store-h3b');
+  const at = '2026-12-05 11:50';
+  const a = addRuling(d, { key: 'e1', quote: 'B', question: 'Which one, A or B?', at });
+  ok(a.ok && /^R-\d{8}-[0-9a-f]{4}$/.test(a.id), 'addRuling writes a card');
+  const [c] = readRulings(d);
+  eq([c.source, c.status, c.answer, c.question, c.key], ['claude', 'active', 'B', 'Which one, A or B?', 'e1'], 'source claude, active, the words verbatim');
+  ok(!addRuling(d, { key: 'e1', quote: 'x'.repeat(301), question: 'q?' }).ok, 'an answer over 300 characters is refused');
+  const b = addRuling(d, { key: 'e2', quote: 'C', question: 'And now?', supersedes: a.id, at });
+  eq(readRulings(d).map((x) => [x.status, x.supersedes]), [['superseded', undefined], ['active', a.id]], 'supersedes: the old card superseded, the new one linked');
+  ok(dropRuling(d, b.id).ok && readRulings(d)[1].status === 'dropped', 'drop sets the status');
+  ok(supersedeRuling(d, b.id, a.id).ok && readRulings(d).find((x) => x.id === b.id).status === 'superseded', 'supersede sets the status');
+  // The hook never changes a status: a later capture of a new answer leaves every older card as it was.
+  const before = readRulings(d).map((x) => x.status);
+  const path = join(d, 's9.jsonl');
+  captureRulings(d, path, T(...exchange('Which one, A or B?', 'A')), { quiet: false });
+  eq(readRulings(d).slice(0, 2).map((x) => x.status), before, 'the hook supersedes nothing on its own');
+}
+{
+  // CRLF: a status change keeps the file's line ends and every other card.
+  const d = mk('store-crlf');
+  writeRulings(d, { add: [card({ key: 'c1' }), card({ key: 'c2', answer: 'A' })] });
+  const f = join(d, 'rulings.md');
+  writeFileSync(f, readFileSync(f, 'utf8').replace(/\r?\n/g, '\r\n'));
+  const [x, y] = readRulings(d);
+  ok(dropRuling(d, x.id).ok, 'drop on a CRLF file');
+  const t = readFileSync(f, 'utf8');
+  ok(/\r\n/.test(t) && !/[^\r]\n/.test(t), 'line ends stay CRLF');
+  eq(readRulings(d).map((z) => z.status), ['dropped', 'active'], 'the other card is untouched'); ok(y.id === readRulings(d)[1].id, 'its id too');
+}
+{
+  // The 201st active card moves the oldest to rulings-archive.md.
+  const d = mk('store-cap');
+  const add = Array.from({ length: CAP }, (_, i) => card({ key: 'k' + i, answer: 'ans' + i, at: '2026-12-05 10:00' }));
+  eq(writeRulings(d, { add }), CAP, '200 cards written');
+  ok(!existsSync(join(d, 'rulings-archive.md')), 'nothing archived at 200');
+  eq(writeRulings(d, { add: [card({ key: 'k200', answer: 'ans200' })] }), 1, 'the 201st is written');
+  const live = readRulings(d), arch = readRulings(d, { archive: true }).slice(live.length);
+  eq([live.length, live[0].answer, live.at(-1).answer, arch.map((x) => x.answer)], [CAP, 'ans1', 'ans200', ['ans0']], 'the oldest active card moved to the archive');
+  ok(/tier: archived/.test(readFileSync(join(d, 'rulings-archive.md'), 'utf8')) && arch[0].status === 'active', 'the archive is tier: archived and holds the card unchanged');
+  // Cards of other statuses do not count: with 5 dropped, 200 active stay.
+  const d2 = mk('store-cap2');
+  writeRulings(d2, { add: Array.from({ length: 205 }, (_, i) => card({ key: 'm' + i, answer: 'a' + i, status: i < 5 ? 'dropped' : 'active' })) });
+  eq([readRulings(d2).filter((x) => x.status === 'active').length, existsSync(join(d2, 'rulings-archive.md'))], [200, false], 'dropped cards are outside the 200');
+}
+{
+  // Forget: a card goes from rulings.md and from the archive.
+  const d = mk('store-forget');
+  writeRulings(d, { add: Array.from({ length: 201 }, (_, i) => card({ key: 'f' + i, answer: 'a' + i })) });
+  ok(readRulings(d, { archive: true }).length === 201 && readRulings(d).length === 200, 'fixture: one card in the archive');
+  eq(dropRulings(d, (x) => x.key === 'f0' || x.key === 'f5'), 2, 'two cards removed, one from each file');
+  const all = readRulings(d, { archive: true });
+  ok(all.length === 199 && !all.some((x) => x.key === 'f0' || x.key === 'f5') && !/a0\b/.test(readFileSync(join(d, 'rulings-archive.md'), 'utf8')), 'neither file holds their words');
+}
+{
+  // The briefing's lines: newest 3 active, "Ruled MM-DD: <answer> (to: <question, clipped>)", 400 characters for the three.
+  const d = mk('store-lines');
+  const long = 'Should the very long design decision about the storage layer be kept as it is today or changed for the next release? '.repeat(4);
+  writeRulings(d, { add: ['a', 'b', 'c', 'd', 'e'].map((k, i) => card({ key: k, answer: 'answer ' + k + ' ' + 'x'.repeat(i * 40), question: long, at: `2026-12-0${i + 1} 10:00`, status: k === 'd' ? 'dropped' : 'active' })) });
+  const ls = rulingLines(d);
+  ok(ls.length === 3 && ls[0].startsWith('Ruled 12-05: answer e ') && ls[1].startsWith('Ruled 12-03: answer c') && ls[2].startsWith('Ruled 12-02: answer b'), `newest 3 active, newest first, a dropped one skipped (got ${JSON.stringify(ls)})`);
+  ok(ls.every((l) => l.length <= 132 && /\(to: .+\)$/.test(l)) && ls.join('\n').length + 1 <= 400, 'each line within 132, the three within 400');
+  eq(rulingLine(card({ answer: 'B', question: 'Which one, A or B?', at: '2026-12-05 11:50' })), 'Ruled 12-05: B (to: Which one, A or B?)', 'the line as the spec words it');
+  eq(rulingLines(mk('store-none')), [], 'no rulings.md: no lines');
 }
 
 console.log(`rulings.test.mjs: ${checks} checks passed`);

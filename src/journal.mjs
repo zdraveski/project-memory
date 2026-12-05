@@ -13,6 +13,10 @@ import { keyed, replaceIfUnchanged, raw, listOf, local, storeOf, projectsRoot, s
 import { fault, failures, clear } from './run-records.mjs';
 import * as T from './timing.mjs';
 import { dropSessions, ACTIVE } from './sessions.mjs';
+// The rulings (rulings.mjs, 1.9.0 H3) hold the user's words with the key of the exchange they came from: what forget or a sweep takes out
+// of the journal goes from them too. Loaded in a try, as memory-tier loads it: a copy without rulings.mjs has no rulings to take back.
+let dropRulings = null;
+try { ({ dropRulings } = await import('./rulings.mjs')); } catch {}
 
 export const JOURNAL = 'journal';
 // An entry keeps its request, reply, files and commands whole: the detail is
@@ -452,7 +456,10 @@ function drop(dir, d, keep) {
 // went; throws, once the days it stopped short of are owed, an error marked `owed`.
 export function sweep(dir, s, ds = days(dir, true)) {
   let n = 0, bad = null;
-  const left = ds.filter((d) => { try { n += drop(dir, d, (e) => e.s !== s).length; return false; } catch (e) { bad = e; return true; } });
+  const gone = new Set();
+  const left = ds.filter((d) => { try { const out = drop(dir, d, (e) => e.s !== s); n += out.length; for (const e of out) gone.add(e.key); return false; } catch (e) { bad = e; return true; } });
+  // Its rulings go too: those of the entries taken out, and any card keyed by this conversation's tag (a turn with no uuid).
+  if (dropRulings) try { dropRulings(dir, (c) => gone.has(c.key) || c.key.startsWith(`${s} `), { locked: true }); } catch (e) { bad ??= e; }
   owe(dir, s, ds, left);
   if (bad) { dropPage(); dropMistakes(dir); throw Object.assign(bad, { owed: true }); } // days still holding the conversation: the page may too
   return n;
@@ -555,6 +562,8 @@ export function forget(dir, terms, { since, until, conversation, keys: only, mor
     // An unwritten turn's store may have no journal folder yet: a new project whose first Stop was busy.
     mkdirSync(join(dir, JOURNAL), { recursive: true, mode: 0o700 });
     listForgotten(dir, matched);
+    // The rulings of these exchanges, in rulings.md and its archive: gone with them (a failure is named, as a day's is).
+    if (dropRulings) try { dropRulings(dir, (c) => keys.has(c.key), { locked: true }); } catch (e) { failed.push({ path: join(dir, 'rulings.md'), code: e.code || e.message, write: true }); }
     // A day that won't be written (not UTF-8, read-only, held open) keeps its
     // entries and is named: thrown, the days after it went untried.
     const went = new Set([...new Set(matched.map((e) => e.day))].flatMap((d) => {

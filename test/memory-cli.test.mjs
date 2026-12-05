@@ -1309,4 +1309,58 @@ rmSync(join(root, '.stop-ran'), { force: true });
   ok(lib.adopt(src11, dst12, { io: { snapshot: null } }).why, 'adopt without merge refuses a store holding only a handoff');
 }
 
+// 1.9.0 H3b: memory ruling. add is refused unless the quote is word for word in a prompt typed in that exchange; supersede and drop change
+// a status; scan is a dry list without --yes.
+{
+  const { render } = await import('../src/journal.mjs'), { readRulings, listRulings } = await import('../src/rulings.mjs');
+  const rd = join(root, 'C--ruling-cli', 'memory');
+  mkdirSync(join(rd, 'journal'), { recursive: true });
+  const stamp = (hm) => { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')} ${hm}`; };
+  const X = (key, hm, asked, answered) => ({ key, at: stamp(hm), s: 'rulecli1', t: 'C--ruling-cli/rulecli1-full', branch: '', asked, answered, changed: [], ran: [] });
+  const es = [X('rk1', '09:00', 'set up the database', 'Which one, A or B? Or C?'), X('rk2', '09:01', 'Go with option B because it is faster', 'Done with B.'), X('rk3', '09:02', 'Actually use option C instead', 'Done with C.')];
+  writeFileSync(join(rd, 'journal', es[0].at.slice(0, 10) + '.md'), `# Journal ${es[0].at.slice(0, 10)}\n\n${es.map(render).join('\n\n')}\n`);
+  writeFileSync(join(rd, 'MEMORY.md'), '# Memory Index\n');
+  const rc = (...a) => run(['ruling', ...a, '--store', rd]);
+  let r = await rc('add', '--key', 'rk2', '--quote', 'Go with option A');
+  ok(r.status === 1 && /not word for word/.test(r.stdout) && !existsSync(join(rd, 'rulings.md')), `a quote that is not in the exchange is refused and writes nothing (got ${r.stdout})`);
+  r = await rc('add', '--key', 'rk9', '--quote', 'x');
+  ok(r.status === 1 && /no exchange/.test(r.stdout), 'a key no exchange has is refused');
+  r = await rc('add', '--key', 'rk2', '--quote', 'Go with option B');
+  const [c1] = readRulings(rd);
+  ok(r.status === 0 && c1?.source === 'claude' && c1.answer === 'Go with option B' && c1.key === 'rk2' && c1.question === 'Which one, A or B? Or C?' && c1.status === 'active', `an exact quote is written with source claude, the reply before it as the question (got ${r.stdout} / ${JSON.stringify(c1)})`);
+  r = await rc('add', '--key', 'rk2', '--quote', 'Go with option B');
+  ok(r.status === 0 && /already/.test(r.stdout) && readRulings(rd).length === 1, 'the same quote again is not a second card');
+  r = await rc('add', '--key', 'rk3', '--quote', 'use option C', '--question', 'Which one now?', '--supersedes', c1.id);
+  const two = readRulings(rd), c2 = two.find((c) => c.id !== c1.id);
+  ok(r.status === 0 && two.find((c) => c.id === c1.id).status === 'superseded' && c2.supersedes === c1.id && c2.question === 'Which one now?', 'add --supersedes marks the old card superseded and links the new one');
+  r = await rc('add', '--key', 'rk3', '--quote', 'use option C', '--supersedes', 'R-20200101-0000');
+  ok(r.status === 1 && /no ruling R-20200101-0000/.test(r.stdout), 'superseding a card that does not exist is refused');
+  r = await rc('list');
+  ok(r.status === 0 && r.stdout.includes(c1.id) && r.stdout.includes('superseded') && r.stdout.includes('Answer: use option C') && /2 rulings in .*1 active/.test(r.stdout), `list shows every card with its status (got ${r.stdout})`);
+  r = await rc('drop', c2.id);
+  ok(r.status === 0 && readRulings(rd).find((c) => c.id === c2.id).status === 'dropped', 'drop marks a card dropped');
+  r = await rc('supersede', c2.id, c1.id);
+  const sw = readRulings(rd);
+  ok(r.status === 0 && sw.find((c) => c.id === c2.id).status === 'superseded' && sw.find((c) => c.id === c1.id).supersedes === c2.id, 'supersede <old> <new> sets the old card to superseded');
+  ok((await rc('drop', 'R-nope')).status === 1 && (await rc('supersede', c1.id, c1.id)).status === 1 && (await rc('bogus')).status === 1, 'an unknown id, a card superseding itself and an unknown subcommand are refused');
+  ok(listRulings(rd).length === 2, 'two cards in all');
+  // scan: a transcript of the project, dry unless --yes.
+  const sd = join(root, 'C--ruling-scan', 'memory');
+  mkdirSync(join(sd, 'journal'), { recursive: true });
+  writeFileSync(join(sd, 'MEMORY.md'), '# Memory Index\n');
+  let u = 0;
+  const rec = (o) => JSON.stringify({ uuid: `su${++u}`, timestamp: new Date(Date.now() - 60000 + u * 1000).toISOString(), ...o });
+  const user = (text) => rec({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
+  const asst = (text) => rec({ type: 'assistant', message: { role: 'assistant', stop_reason: 'end_turn', model: 'm', content: [{ type: 'text', text }] } });
+  writeFileSync(join(root, 'C--ruling-scan', 'scan1234-aaaa.jsonl'), [user('set up the database'), asst('Which one, A or B?'), user('B'), asst('Done.')].join('\n') + '\n');
+  const sc = (...a) => run(['ruling', 'scan', ...a, '--store', sd]);
+  r = await sc('--days', '30');
+  ok(r.status === 0 && /1 ruling found/.test(r.stdout) && /Ruled \d\d-\d\d: B/.test(r.stdout) && !existsSync(join(sd, 'rulings.md')), `scan without --yes lists and writes nothing (got ${r.stdout})`);
+  r = await sc('--days', '30', '--yes');
+  ok(r.status === 0 && /wrote 1 of 1/.test(r.stdout) && readRulings(sd).length === 1, 'scan --yes writes the card');
+  r = await sc('--days', '30', '--yes');
+  ok(r.status === 0 && /wrote 0 of 0/.test(r.stdout) && readRulings(sd).length === 1, 'a second scan finds nothing new');
+  ok((await sc('--days', '0')).status === 1 && 'ruling' in { ruling: 1 } && OPTIONS['--quote'] === true, 'a --days of 0 is refused; --quote takes a value');
+}
+
 console.log(`memory-cli: ${checks} checks passed`);
