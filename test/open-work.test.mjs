@@ -325,4 +325,27 @@ const pad = () => bash('cat big', 'x'.repeat(700_000));
   ok(/SECRET-HELPER-Q/.test(onDisk('repeat-ctl', shape('plain ask')).join('\n')), 'into a plain turn, it shows');
 }
 
+// 23. The user's words in a tool result's line of 64 KB or more, before the tail: a rejected call's words that hold <private> with a
+// long paste, <private> typed beside a 70 KB result, a prompt typed beside one. Each freezes or opens the turn as walk() reads it,
+// and a turn a prompt beside a result opened is keyed by that prompt's minute. Controls: the same words without the tag show the work.
+{
+  const shut = (lines, what) => ok(lines.length === 1 && /^Last session \[q1\]/.test(lines[0]), `${what} gives only the Gap line (got ${JSON.stringify(lines)})`);
+  const shows = (lines, what) => ok(/SECRET-HELPER-Q/.test(lines.join('\n')) && /FAILQ/.test(lines.join('\n')), `${what} shows the work (got ${JSON.stringify(lines)})`);
+  const big = 'y'.repeat(70_000);
+  const rejected = (words) => {
+    const c = call('Bash', { command: 'rm x' });
+    return [c, { ...result(c.message.content[0].id, `The user doesn't want to proceed with this tool use. The tool use was rejected. the user said:\n${words}`, true), toolUseResult: 'User rejected tool use' }];
+  };
+  const beside = (words) => { const c = call('Bash', { command: 'cat f' }), r = result(c.message.content[0].id, big); r.message.content.push({ type: 'text', text: words }); return [c, r]; };
+  const turn = (recs) => [user('hello'), say('hi'), user('plain work'), ...recs, ...pad(), ...end()];
+  shut(onDisk('rejected', turn(rejected(`<private> no ${big}`))), 'a rejected call whose long words hold <private>');
+  shows(onDisk('rejected-ctl', turn(rejected(`no ${big}`))), 'the same rejection without the tag');
+  shut(onDisk('beside', turn(beside('<private> my plan'))), '<private> typed beside a 70 KB result');
+  shut(onDisk('beside-ask', turn(beside('new ask <private>'))), 'a private prompt typed beside a 70 KB result');
+  const recs = turn(beside('do Z')), z = recs[4];
+  shows(onDisk('beside-ctl', recs), 'a plain prompt beside it');
+  ok(onDisk('beside-forgot', recs, [minuteOf(z)]).length === 1, 'the turn a prompt beside a 70 KB result opened, forgotten, adds nothing');
+  shows(onDisk('beside-other', recs, [minuteOf(recs[2])]), 'the turn before it forgotten');
+}
+
 console.log(`open-work.test.mjs: ${n} checks passed`);

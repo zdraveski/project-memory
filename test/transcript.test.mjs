@@ -1118,7 +1118,8 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
 }
 
 // turnBefore: what walk() needs before a tail. From the prompt that opened the turn the cut falls in, with a queued <private> after it;
-// '' when the tail starts at a prompt of its own; null past `mb` megabytes or past 8 MB of records it must keep.
+// '' when the tail starts at a prompt of its own; null past `mb` megabytes or past 4 MB of records it must keep. A result's output is
+// cut from what it keeps: walk() reads only the user's words in it.
 {
   const { turnBefore } = await import('../src/transcript.mjs');
   const f = join(home, 'before.jsonl'), put = (recs) => { const l = recs.map((r) => JSON.stringify(r)); writeFileSync(f, l.join('\n') + '\n'); return l; };
@@ -1129,8 +1130,13 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(turnBefore(f, Buffer.byteLength([l[2], ...l.slice(3)].join('\n')) + 1) === '', 'nothing when the tail starts at a prompt of its own');
   const far = put([u('far ask'), a([use('t2', 'Bash', { command: 'ls' })], 'tool_use'), u([res('t2', 'y'.repeat(3 * 1048576))]), a('end')]);
   ok(turnBefore(f, Buffer.byteLength(far.at(-1)) + 1, 2) === null && turnBefore(f, Buffer.byteLength(far.at(-1)) + 1, 4) === far[0], 'null past `mb` megabytes, found within them');
-  const many = put([u('long ask'), ...Array.from({ length: 9 }, () => a('z'.repeat(1048576), 'tool_use')), a('end')]);
-  ok(turnBefore(f, Buffer.byteLength(many.at(-1)) + 1) === null, 'null past 8 MB of records to keep');
+  const many = put([u('long ask'), ...Array.from({ length: 5 }, () => a('z'.repeat(1048576), 'tool_use')), a('end')]);
+  ok(turnBefore(f, Buffer.byteLength(many.at(-1)) + 1) === null, 'null past 4 MB of records to keep');
+  const some = put([u('long ask'), ...Array.from({ length: 3 }, () => a('z'.repeat(1048576), 'tool_use')), a('end')]);
+  ok(turnBefore(f, Buffer.byteLength(some.at(-1)) + 1)?.startsWith(some[0]), '3 MB of them read');
+  const wide = put([u('ask'), a([use('t3', 'Bash', { command: 'cat f' })], 'tool_use'), u([res('t3', 'y'.repeat(200000)), { type: 'text', text: '<private> beside' }]), a('end')]);
+  const slim = turnBefore(f, Buffer.byteLength(wide.at(-1)) + 1);
+  ok(slim?.includes('<private> beside') && !slim.includes('yyyy') && slim.length < 2000, `words beside a 200 KB result kept, its output cut (got ${slim?.length} bytes)`);
 }
 
 // turnBefore, on random transcripts: read behind what it gives, every record of the tail is as private as the whole file reads it,
@@ -1147,6 +1153,7 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   const queue = (prompt, o = {}) => ({ type: 'attachment', ...base(), attachment: { type: 'queued_command', prompt, ...o } });
   const WORDS = ['do A', 'do B', 'do A', '<private> do C', '<command-name>/x</command-name>\n<command-args></command-args>'];
   const QWORDS = ['do A', 'do B', '<private> psst', 'do A'];
+  const nudge = () => ({ type: 'attachment', ...base(), attachment: { type: 'hook_additional_context', content: ['[project-memory: compaction gate] Context is at 80% of the window.'] } });
   const kinds = [
     () => [user(pick(WORDS))],
     () => [queue(pick(QWORDS), pick([{}, {}, {}, { origin: { kind: 'peer' } }, { isMeta: true }]))],
@@ -1155,11 +1162,17 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
     () => { const t = `t${++id}`, said = pick(['<private> blue', 'blue']); return [claude([use(t, 'AskUserQuestion', { questions: [{ question: 'Which?' }] })], 'tool_use'), user([res(t, `User has answered your questions: "Which?"="${said}"`)], rnd(2) ? { toolUseResult: { answers: { 'Which?': said } } } : {})]; },
     () => { const t = `t${++id}`; return [claude([use(t, 'Bash', { command: 'rm x' })], 'tool_use'), user([res(t, `The user doesn't want to proceed with this tool use. ${'the user said:'}\n${pick(['<private> no', 'no'])}`, true)], { toolUseResult: 'User rejected tool use' })]; },
     () => [user('<private> a note', { isMeta: true })],
-    () => [{ type: 'attachment', ...base(), attachment: { type: 'hook_additional_context', content: ['[project-memory: compaction gate] Context is at 80% of the window.'] } }],
+    () => [nudge()],
     () => [user('<task-notification>helper done</task-notification>')],
     () => [user('[Request interrupted by user]')],
     () => [user('<private> a helper said', { isSidechain: true })],
     () => { const t = `t${++id}`; return [claude([use(t, 'Bash', { command: 'ls' })], 'tool_use'), user([res(t, 'ok'), { type: 'text', text: pick(['<private> beside', 'beside']) }])]; },
+    // A line of 64 KB or more with the user's words in it: a rejected call's long paste, words typed beside a big result.
+    () => { const t = `t${++id}`; return [claude([use(t, 'Bash', { command: 'rm x' })], 'tool_use'), user([res(t, `The user doesn't want to proceed with this tool use. the user said:\n${pick(['<private> no ', 'no '])}${'p'.repeat(70000)}`, true)], { toolUseResult: 'User rejected tool use' })]; },
+    () => { const t = `t${++id}`; return [claude([use(t, 'Bash', { command: 'cat f' })], 'tool_use'), user([res(t, 'y'.repeat(70000)), { type: 'text', text: pick(['<private> beside', 'beside', 'do B', 'new ask <private>']) }])]; },
+    // A compaction summary, and a turn a nudge held that ended before a queued message (walk(): the message reopens it).
+    () => [user(pick(['This session is being continued from a previous conversation. It named <private> once.', 'This session is being continued from a previous conversation.']), { isCompactSummary: true })],
+    () => [nudge(), claude('saved', 'end_turn'), queue(pick(QWORDS))],
   ];
   const f = join(home, 'random.jsonl');
   let cases = 0, unknown = 0, tighter = 0;

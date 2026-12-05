@@ -144,34 +144,31 @@ export function promptBefore(path, bytes, ms = Infinity, mb = 256) {
 // What walk() must read before a tail of `bytes` (fewer than the file has) to be where it was when the tail starts, as text, oldest
 // first: from the prompt that opened a turn of its own at or before the cut, every record after it that can open, freeze or forget
 // a turn, or end one a nudge held. That is the user's records (a tool's result only with an answer, a rejected call's words or
-// words beside it in it), queued messages, Claude's with text, a question, a forget or a turn's end, and the nudge. Nothing else
-// changes whether a record is private or which minute keys it. '' when the tail's first record is such a prompt.
+// words beside it in it, its output cut), queued messages, Claude's with text, a question, a forget or a turn's end, and the
+// nudge. Nothing else changes whether a record is private or which minute keys it. '' when the tail's first record is such a prompt.
 // A prompt that repeats a queued message's words may be that message's turn (walk()), which took its freeze from the turn before:
 // such a prompt is not where the reading can start, and the look goes on to the one before it.
-// null: not found within `mb` megabytes, or past 8 MB of such records. Unknown, so the caller reads the tail as private.
+// null: not found within `mb` megabytes, or past 4 MB of such records (KEPT). Unknown, so the caller reads the tail as private.
 // Before that prompt, only a <private-session> could still count, and the conversation is marked by it (privacy.mjs QUIET).
 export function turnBefore(path, bytes, mb = 256) {
   const fd = openSync(path, 'r');
   try {
     const size = fstatSync(fd).size, end = lineAt(fd, size - bytes, size), at = { pos: end };
-    // Newest first. A result with no words of the user's is kept as { l } until the end: it may answer a question read later.
+    // Newest first: a line; a result record with the user's words in it as { r }, its output cut once the questions are known; a
+    // result with none as { l }, kept to the end: it may answer a question read later.
     const kept = [], asks = new Set();
     let held = 0, open = firstOpening(fd, end, size), from = open ? 0 : -1;   // from: where in `kept` the prompt to start at is
-    const keep = (l) => (kept.push(l), (held += l.length) <= 8388608);
+    const keep = (k, n = k.length) => (kept.push(k), (held += n) <= KEPT);
     const answers = (l) => [...l.matchAll(/"tool_use_id":"([^"]*)"/g)].some((m) => asks.has(m[1]));
-    const lines = (n) => kept.slice(0, n).filter((k) => typeof k === 'string' || (asks.size && answers(k.l))).map((k) => k.l ?? k).reverse().join('\n');
+    const lines = (n) => {
+      const s = kept.slice(0, n).map((k) => (typeof k === 'string' ? k : k.r ? cut(k.r, asks) : asks.size && answers(k.l) ? k.l : '')).filter(Boolean).reverse().join('\n');
+      return s.length > KEPT ? null : s;
+    };
     for (const l of linesBack(fd, end, mb, at)) {
       if (!l.startsWith('{')) continue;
-      let r = null;
-      if (l.slice(0, 4096).includes('"tool_result"')) {
-        // Words beside the result (a text block of the record's own) are typed, and can be a prompt (walk()): read as a user record.
-        // Under 64 KB: an answer, a rejected call's words, the user's words are short.
-        const small = l.length < 65536, said = small && (l.includes('"answers"') || l.includes('User rejected tool use'));
-        if (small && l.includes('"type":"text"')) r = parse(l);
-        if (!(Array.isArray(r?.message?.content) && r.message.content.some((b) => b?.type === 'text'))) r = null;
-        if (!said && !r) { kept.push({ l }); continue; }
-        if (!r) { if (!keep(l)) return null; continue; }
-      } else if (l.includes('"type":"user"') || l.includes('"queued_command"')) r = parse(l);
+      // A result with no text block and no rejection in its line has none of the user's words: not parsed (it can be megabytes).
+      if (l.slice(0, 4096).includes('"tool_result"') && !l.includes('"type":"text"') && !l.includes('User rejected tool use')) { kept.push({ l }); continue; }
+      const r = l.includes('"type":"user"') || l.includes('"queued_command"') ? parse(l) : null;
       if (!r || r.type === 'assistant') {
         if (l.includes('"type":"assistant"') ? /"type":"text"|AskUserQuestion|memory\.mjs|"end_turn"/.test(l) : l.includes('compaction gate')) {
           if (l.includes('AskUserQuestion')) { const c = (r ?? parse(l))?.message?.content; if (Array.isArray(c)) for (const b of c) if (b?.type === 'tool_use' && b.name === 'AskUserQuestion') asks.add(b.id); }
@@ -180,7 +177,13 @@ export function turnBefore(path, bytes, mb = 256) {
         continue;
       }
       if (r.isSidechain === true || !(r.type === 'user' || (r.type === 'attachment' && r.attachment?.type === 'queued_command'))) continue;
-      if (!keep(l)) return null;
+      const c = r.message?.content;
+      if (Array.isArray(c) && c.some((b) => b?.type === 'tool_result')) {
+        // Words beside the results (a text block of the record's own) are typed, and can be a prompt (walk()); a rejected call's
+        // words are typed too. Any size: a long paste is the user's as much as a short one.
+        if (r.toolUseResult !== REJECTED && !c.some((b) => b?.type === 'text')) { kept.push({ l }); continue; }
+        if (!keep({ r }, cut(r, NONE).length)) return null;
+      } else if (!keep(l)) return null;
       const w = opening(r);
       if (!w) continue;
       // An earlier ask in other words: the prompt opened a turn of its own. In the same words: a typed one decides nothing, and
@@ -191,6 +194,17 @@ export function turnBefore(path, bytes, mb = 256) {
     return at.pos > 0 ? null : lines(from === -1 ? kept.length : from);
   } finally { closeSync(fd); }
 }
+// The most turnBefore() keeps: past it, the turn is unknown (7 MB of kept text took 87-128 ms to read).
+const KEPT = 4194304, NONE = new Set(), REJECTED = 'User rejected tool use';
+// A result record as walk() reads it (heard, refused): the user's words beside the results, a rejected call's words from "the user
+// said:" on, an answer to a question in `asks` whole with its picks, a failure's first words; none of the output, which can be megabytes.
+const cut = (r, asks) => JSON.stringify({ ...r,
+  toolUseResult: r.toolUseResult === REJECTED ? REJECTED : r.toolUseResult?.answers ? { answers: r.toolUseResult.answers } : undefined,
+  message: { ...r.message, content: r.message.content.map((b) => {
+    if (b?.type !== 'tool_result' || asks.has(b.tool_use_id)) return b;
+    const s = resultText(b), i = r.toolUseResult === REJECTED ? s.indexOf(SAID) : -1;
+    return { ...b, content: i !== -1 ? s.slice(i) : b.is_error === true ? s.slice(0, 300) : '' };
+  }) } });
 // A line as records() reads it, a record a crash cut glued on included; null when none parses.
 const parse = (l) => { try { return JSON.parse(l); } catch { return rejoined(l); } };
 // Where the text before a tail that starts at `pos` ends, at a line's start: past the line the tail cut through (the tail holds a
@@ -490,7 +504,7 @@ const questions = (r) => (Array.isArray(r.message?.content) ? r.message.content.
 // '' for none. walk() and turnBefore() find a turn's start by these alone, so the two cannot part.
 const queuedWords = (r) => (r.type === 'attachment' && r.attachment?.type === 'queued_command' && !r.attachment.isMeta && r.attachment.origin?.kind !== 'peer'
   ? queuedText(r).trim() || (Array.isArray(r.attachment.prompt) && r.attachment.prompt.some((b) => b?.type === 'image') ? '[image]' : '') : '');
-export const opening = (r, t = text(r).trim(), q = queuedWords(r)) => (r.type === 'user' ? prompt(r, t) : q && !PRIVATE.test(norm(q)) && asked(r, q) ? own(q) : '');
+const opening = (r, t = text(r).trim(), q = queuedWords(r)) => (r.type === 'user' ? prompt(r, t) : q && !PRIVATE.test(norm(q)) && asked(r, q) ? own(q) : '');
 
 // The most of a turn's text kept while reading: the journal cuts it to its own cap from the start, so the end must be there.
 export const SAID_KEEP = 100000;
