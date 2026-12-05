@@ -8,7 +8,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { join, dirname, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert';
-import { ROOT, tool, tempHome, tempDir, storeFor, fastClock, fastest, vary } from './harness.mjs';
+import { ROOT, tool, tempHome, tempDir, storeFor, fastClock, fastest, vary, linearTime } from './harness.mjs';
 
 // A Stop is run as the hook runs it, memory-tier.mjs --stop (its tidy-up inline: harness.mjs); LOG is the module, for its exports.
 const LOG = tool('src/handoff-log.mjs'), BRIEFING = tool('src/briefing.mjs'), TIER = tool('src/memory-tier.mjs'), STOP = [TIER, '--stop'];
@@ -2204,12 +2204,14 @@ envKept.push('set PATH=C:\\tools', 'set KEY_ALGORITHM=RS256 && run', 'cd app && 
   '"secrets": {"name": "production"}', '"api_key": {"type": "apiKey", "in": "header"}', '"tokens": {"input": "12345678", "output": 5678}');
 const envCut = envKept.filter((s) => red(s) !== s);
 ok(!envCut.length, `a path, a reference, a count, an ordinary name and an Azure key's name are kept (cut: ${envCut.map(red).join(' | ')})`);
-{
-  const [good, how] = linear((m) => {
-    red('secret:'.repeat(3_000 * m)); red('secret: ' + 'a: '.repeat(3_000 * m)); red('secrets:\n' + '  a: b  c: d e:'.repeat(500 * m)); red('secrets:\n' + '  a:\n'.repeat(3_000 * m));
-    red('"secret":{'.repeat(3_000 * m)); red('- name: "'.repeat(3_000 * m)); red('&& A_KEY='.repeat(3_000 * m));
-  }, 1000);
-  ok(good, `a parent key repeated, or a block of 30,000 children, is read in linear time (${how})`);
+// Each shape on its own, by linearTime (harness.mjs): 7,500 and 30,000 parts, the sizes in turn, a fresh text each run. linear() timed
+// its small size on a second call of the same texts, which redact() answers from its cache: its limit was the 1 s floor alone, and
+// all seven at full size under load went past it (TZ=America/New_York in check.mjs, 1101 ms vs "1.2 ms at a tenth").
+for (const [shape, make] of [['secret:', (k) => 'secret:'.repeat(7_500 * k)], ['secret: a: ', (k) => 'secret: ' + 'a: '.repeat(7_500 * k)],
+  ['secrets: a: b  c: d e:', (k) => 'secrets:\n' + '  a: b  c: d e:'.repeat(1_250 * k)], ['secrets: a:', (k) => 'secrets:\n' + '  a:\n'.repeat(7_500 * k)],
+  ['"secret":{', (k) => '"secret":{'.repeat(7_500 * k)], ['- name: "', (k) => '- name: "'.repeat(7_500 * k)], ['&& A_KEY=', (k) => '&& A_KEY='.repeat(7_500 * k)]]) {
+  const { big, small } = linearTime(make, red);
+  ok(big < 1000 && big < 8 * small, `a parent key repeated, or a block of 30,000 children, is read in linear time: ${shape} (30,000 parts ${big.toFixed(0)} ms, 7,500 ${small.toFixed(0)} ms)`);
 }
 
 // Two real turns in one minute, one ask inside the other, the first past the
@@ -3029,8 +3031,17 @@ require('node:module').syncBuiltinESMExports();
       const crowded = startup(10, 899);
       ok(/^- \*\*asked\*\* 2026-10-01 10:09 \[ssssssss\]: ask-9 here/m.test(crowded) && !crowded.includes('ask-0 here') && crowded.split('\n').filter((l) => l.startsWith('- [Pad')).length === 30
         && /Last session here ended 2026-10-01 10:09 on: ask-9 here/.test(crowded), `with the shared index full, the newest exchange is still printed, and every shared lesson stays (${crowded.length} characters)`);
+      // The exchanges' own lines (the list's head and each exchange) against their reserve, not the whole briefing: the room is what the
+      // rest of the startup says plus the reserve, so the whole grows with any other line by design. The test HOME's own snapshots run in
+      // the background (a Stop's tidy-up), and on a loaded machine one that fails puts a health line in (check.mjs, TZ=UTC: 5373 > 5000).
+      const reserve = (t) => { const ls = t.split('\n'), i = ls.indexOf('Its last exchanges, oldest first:'); if (i === -1) return 0; let j = i + 1; while (j < ls.length && /^(?:- \*\*asked\*\*| {2}\*\*)/.test(ls[j])) j++; return ls.slice(i, j).join('\n').length + 1; };
       const heads = crowded.split('\n').filter((l) => /^- \*\*asked\*\*/.test(l)).length;
-      ok(crowded.length <= 4000 + 1000 && heads >= 2 && heads <= 5, `and the exchanges, as headlines, take no more than their reserve (${heads}, ${crowded.length} characters)`);
+      ok(reserve(crowded) <= 1000 && heads >= 2 && heads <= 5, `and the exchanges, as headlines, take no more than their reserve (${heads}, ${reserve(crowded)} of ${crowded.length} characters)`);
+      // A failed snapshot's health line (as a background tidy-up can leave it) makes the briefing longer, never the exchanges' share.
+      const hf = join(root_, '.snapshot-health'), keep = existsSync(hf) ? readFileSync(hf, 'utf8') : null;
+      writeFileSync(hf, JSON.stringify({ failures: 3, lastOk: '2026-09-30T10:00:00Z', error: `git add timed out after 30 s: ${mk(500)}` }));
+      let sick; try { sick = startup(10, 899); } finally { if (keep === null) rmSync(hf, { force: true }); else writeFileSync(hf, keep); }
+      ok(reserve(sick) <= 1000 && sick.split('\n').filter((l) => /^- \*\*asked\*\*/.test(l)).length === heads, `with a health line too, the exchanges keep to their reserve (${reserve(sick)} of ${sick.length} characters)`);
       // The newest exchange alone past the reserve (ask, answer and files each at their cap): none is printed, not that one.
       writeFileSync(join(dP4, 'handoff.md'), docOf(entry('2026-10-01 10:00', 'ssssssss', `ask-0 ${mk(600)}`, `did-0 ${mk(1000)}\n  **changed:** ${mk(1000)}`)));
       const huge = print_(cw4, 'pppppppp-1', 'startup', at4);
