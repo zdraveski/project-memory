@@ -8,7 +8,7 @@ import { tempHome, tempDir, storeFor } from './harness.mjs';
 
 const { home } = tempHome('brief-');
 const { briefing } = await import('../src/briefing.mjs');
-const { storeOf, local, sharedStore } = await import('../src/store.mjs');
+const { storeOf, local, sharedStore, tag } =await import('../src/store.mjs');
 const { sessionsOf, sessionLine } = await import('../src/sessions.mjs');
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -482,6 +482,30 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
     try { out = await start(p, 'startup', { info }); } finally { Buffer.byteLength = real; }
     ok(shownOf(out) === 2 && /Last session here ended/.test(out), `the rest prints (got ${JSON.stringify(out)})`);
     ok(out.trimEnd().endsWith('Left out to fit: shared; the memory skill finds them.') && info.dropped.join() === 'shared', `and the block that threw is named in the Left-out line (got ${JSON.stringify(out.slice(-120))})`);
+  }
+
+  // H1d: the Open block is openWork's lines, rank 2 with 1,000 characters; passed in as `open` here, as `run` stands for git.
+  {
+    const lines = ['Last session [cccccccc] ended 3 days ago, mid-task', 'Next: write the open block test', 'Open tasks:', '- write the open block test', '- ship the step', 'Unanswered: Which one, A or B?', 'Open failures:', '- git push failed: rejected'];
+    const asked = []; const open = (a) => { asked.push(a); return { lines, missing: [] }; };
+    const p = project(); lessons(12); journal(p); handoff(p, entries(5));
+    writeFileSync(join(p.dir, '.health'), 'over budget: 9000B > 7000B\n');
+    const out = await start(p, 'startup', { open });
+    const at = out.indexOf(lines[0]);
+    ok(at >= 0 && lines.every((l) => out.includes(l)) && out.indexOf('Memory store needs attention') < at && at < out.indexOf('Last session here ended'), `the Open block leads, after the safety lines, whole (got ${out})`);
+    ok(asked[0].store === p.dir && asked[0].cwd === p.cwd.replaceAll('\\', '/') && asked[0].skip.length === 1 && asked[0].skip[0] === tag('aaaaaaaa-1'), 'openWork is asked for this store and cwd, never for the starting session');
+    ok(out.length <= 3500 && out.split('\n').some((l) => l.startsWith('Memory store needs attention') && l.endsWith('over budget: 9000B > 7000B')), `the 5,168-character fixture with an Open block prints within 3,500 with it whole (got ${out.length})`);
+    ok((await start(p, 'clear', { open })).includes(lines[0]), 'a clear has the Open block too');
+    const n = asked.length;
+    ok(await start(p, 'resume', { open }) === '' && asked.length === n, 'resume prints nothing and reads no open work');
+    ok(!(await start(p, 'startup', { open, now: Date.now() })).includes(lines[0]) && asked.length === n, 'a rebuilt briefing (now) reads none');
+    // openWork throwing: the block is named, the rest prints.
+    const info = {}, thrown = await start(p, 'startup', { open: () => { throw new Error('boom'); }, info });
+    ok(info.dropped.includes('open') && /Left out to fit: [^\n]*open/.test(thrown) && /Last session here ended/.test(thrown) && thrown.length <= 3500, `openWork throwing is named in the Left-out line (got ${JSON.stringify(thrown.slice(-160))})`);
+    // Nothing open: no block, and its share goes to the exchanges.
+    const q = project(); lessons(12); handoff(q, entries(8));
+    const none = await start(q, 'startup', { open: () => ({ lines: [], missing: [] }), info: {} });
+    ok(shownOf(none) === 5 && !/Left out to fit: [^\n]*open/.test(none), 'an empty Open block is no line and hands its share down');
   }
 
   // Fix round 1: a headline holds the ask, the answer and the files to 160 characters each, and squeezes the answer's white space first.

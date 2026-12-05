@@ -23,6 +23,7 @@ import { recover } from './compact-gate.mjs';
 import { lessonsOn, lessonsOff, readCounters, deadEnds, retiredLines, updateCounters } from './lessons.mjs';
 import { recurringLines } from './mistakes.mjs';
 import { pack } from './budget.mjs';
+import { openWork } from './open-work.mjs';
 
 // A session is substantial (handoff-log.mjs's SUBSTANTIAL), and so may be "the last session", when it changed a file or had that many exchanges (G17).
 
@@ -273,7 +274,7 @@ function asOf(dir, at, me, journal) {
   try { es = journal ? cutWindow(journal, o).filter(keepIt) : recent(dir, { ...o, deadline: performance.now() + 30_000, upTo: true }, keepIt); } catch {}
   return keep((es ?? []).map((e) => ({ at: e.at, s: e.s, ask: e.asked, did: plain(e.answered), changed: e.changed.slice(-8).join(', ') })), me);
 }
-async function print(input, { dry = false, run, info, now: at, journal: byDay } = {}) {
+async function print(input, { dry = false, run, info, now: at, journal: byDay, open = openWork } = {}) {
   const clock = () => at ?? Date.now();
   const dir = storeOf(input);
   const file = join(dir, 'handoff.md');
@@ -355,7 +356,8 @@ async function print(input, { dry = false, run, info, now: at, journal: byDay } 
     const pointer = last?.s ? `memory skill, search --conversation ${last.s}` : 'memory skill, search the journal';
     const blocks = [
       await block('safety', STARTUP.safety, () => [...(clear ? [] : others), ...(past ? [] : health(dir)), ...(!past && doc ? stalled(live[0]) : [])]),
-      await block('open', STARTUP.open, () => []),
+      // The Open block (H1d): where the last session stopped, from openWork. Not in a rebuild (`now` set): it reads the present. One that throws is named.
+      await block('open', STARTUP.open, () => (past ? [] : open({ store: dir, cwd, skip: [me] }).lines)),
       await block('inflight', STARTUP.inflight, () => []),
     ];
     const rest = [
