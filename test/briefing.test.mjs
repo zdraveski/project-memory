@@ -351,12 +351,14 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
   const p = project();
   env('0');
   mkdirSync(sessionsOf(p.dir), { recursive: true });
-  const now = new Date().toISOString(), evil = `${p.cwd.replaceAll('\\', '/')}/src/a\u001b]0;owned\u0007\u202eb.js`;
+  // The folder spelt as near() folds it (lower case on Windows and macOS, as given on Linux), so every OS prints the path relative.
+  const { cleanPath } = await import('../src/recall.mjs');
+  const now = new Date().toISOString(), evil = `${cleanPath(p.cwd)}/src/a\u001b]0;owned\u0007\u202eb.js`;
   writeFileSync(join(dirname(p.dir), 'ffffffff-1.jsonl'), JSON.stringify({ type: 'user', timestamp: now, message: { role: 'user', content: 'work on it' } }) + '\n');
   writeFileSync(join(sessionsOf(p.dir), 'ffffffff'), sessionLine('asked', 'work on it', '', now) + sessionLine('title', 'the\u001b[2J title', '', now) + sessionLine('file', evil, '', now));
   const out = await start(p, 'startup');
   const line = out.split('\n').find((l) => l.includes('[ffffffff]')) ?? '';
-  ok(line.includes('files it changed: ') && line.includes('/src/a') &&!/[\u001b\u0007\u202e]/.test(line), `a working session's file prints without ESC, BEL or bidi (got ${JSON.stringify(line)})`);
+  ok(line.includes('files it changed: src/a') && !/[\u001b\u0007\u202e]/.test(line), `a working session's file prints without ESC, BEL or bidi (got ${JSON.stringify(line)})`);
   env(undefined);
 }
 
