@@ -56,3 +56,51 @@ export function todosOf(records) {
   }
   return list;
 }
+
+// ---- Helpers still running ----
+// An Agent tool_use whose hand-back never came. Shapes (real transcripts):
+//   assistant  tool_use { name:'Agent', id, input:{ description, prompt, run_in_background? } }
+//   user       tool_result { tool_use_id }: a background launch has toolUseResult { isAsync:true, status:'async_launched',
+//              agentId } and text "Async agent launched ... agentId: <id>"; any other result (foreground, or is_error) ends it.
+//   notice     "<task-notification><task-id>A</task-id><tool-use-id>T</tool-use-id><status>completed|killed|failed</status>"
+//              in a queue-operation record's `content`, an attachment's `attachment.prompt`, or a user message's text.
+//   TaskStop   tool_use input { task_id: <agent id> }.
+// Only the id, the Agent input's `description` (80 characters) and the word "running" leave: never the prompt.
+// A SubagentHandback is the helper's own record (a sidechain, not in the parent's list), so it names nothing here.
+const DESC_MAX = 80;
+const noticeText = (r) => {
+  if (typeof r?.content === 'string') return r.content;
+  if (typeof r?.attachment?.prompt === 'string') return r.attachment.prompt;
+  const c = r?.message?.content;
+  if (typeof c === 'string') return c;
+  return Array.isArray(c) ? c.map((b) => (typeof b?.text === 'string' ? b.text : '')).join('\n') : '';
+};
+
+export function helpersRunning(records) {
+  const open = new Map();   // tool_use id -> { id, description }
+  const byAgent = new Map();   // agent id -> tool_use id
+  const close = (key) => { if (open.has(key)) open.delete(key); else if (byAgent.has(key)) open.delete(byAgent.get(key)); };
+  try {
+    for (const r of records ?? []) {
+      const c = Array.isArray(r?.message?.content) ? r.message.content : [];
+      for (const b of c) {
+        if (r.type === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string') {
+          if (b.name === 'Agent' && typeof b.input?.description === 'string') open.set(b.id, { id: b.id, description: b.input.description.slice(0, DESC_MAX) });
+          else if (b.name === 'TaskStop' && b.input && typeof b.input === 'object') { const k = str(b.input.task_id ?? b.input.id); if (k) close(k); }
+        } else if (r.type === 'user' && b?.type === 'tool_result' && open.has(b.tool_use_id)) {
+          const t = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map((x) => x?.text ?? '').join(' ') : '';
+          const async = r.toolUseResult?.isAsync === true || /^Async agent launched/.test(t);
+          if (b.is_error === true || !async) { open.delete(b.tool_use_id); continue; }
+          const aid = str(r.toolUseResult?.agentId) ?? /agentId: (\w+)/.exec(t)?.[1];
+          if (aid) { open.get(b.tool_use_id).id = aid; byAgent.set(aid, b.tool_use_id); }
+        }
+      }
+      const t = noticeText(r);
+      if (t.includes('<task-notification>')) {
+        const status = /<status>([^<]*)<\/status>/.exec(t)?.[1];
+        if (status && status !== 'running') for (const re of [/<task-id>([^<]*)</, /<tool-use-id>([^<]*)</]) { const k = re.exec(t)?.[1]; if (k) close(k); }
+      }
+    }
+  } catch { /* a reader that failed midway: what it gave so far */ }
+  return [...open.values()].map((h) => ({ id: h.id, description: h.description, status: 'running' }));
+}

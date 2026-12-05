@@ -49,3 +49,31 @@ ok(todosOf(JSON.parse(readFileSync(new URL('./fixtures/todos-records.json', impo
 ok(todosOf((function* () { yield write(['a', 'pending']); })()), [{ id: '1', subject: 'a', status: 'pending' }], 'an iterator of records');
 
 console.log(`todos.test.mjs: ${n} checks passed`);
+
+// ---- helpersRunning(records): Agent calls with no hand-back yet ----
+import { helpersRunning } from '../src/todos.mjs';
+const agent = (description, extra = {}) => call('Agent', { description, prompt: 'SECRET PROMPT', ...extra });
+const launched = (agentId, desc = 'd') => ({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${seq}`, content: [{ type: 'text', text: `Async agent launched successfully.\nagentId: ${agentId} (internal ID)\nThe agent is working` }] }] }, toolUseResult: { isAsync: true, status: 'async_launched', agentId, description: desc, prompt: 'SECRET PROMPT' } });
+const notice = (agentId, toolUseId, status) => ({ type: 'queue-operation', operation: 'enqueue', content: `<task-notification>\n<task-id>${agentId}</task-id>\n<tool-use-id>${toolUseId}</tool-use-id>\n<status>${status}</status>\n<summary>x</summary>\n</task-notification>` });
+
+{
+  const a = agent('Review one'), l = launched('a1');
+  ok(helpersRunning([a, l]), [{ id: 'a1', description: 'Review one', status: 'running' }], 'a launched helper with no hand-back is running');
+  ok(helpersRunning([a]), [{ id: a.message.content[0].id, description: 'Review one', status: 'running' }], 'no result yet: the tool_use id stands in');
+  ok(helpersRunning([a, l, notice('a1', a.message.content[0].id, 'completed')]), [], 'a completed task-notification closes it');
+  ok(helpersRunning([a, l, notice('a1', a.message.content[0].id, 'killed')]), [], 'a killed one is closed too');
+  ok(helpersRunning([a, l, { type: 'attachment', attachment: { type: 'queued_command', prompt: notice('a1', 'x', 'completed').content } }]), [], 'a queued_command attachment closes it');
+  ok(helpersRunning([a, l, call('TaskStop', { task_id: 'a1' })]), [], 'a TaskStop naming the agent id closes it');
+  const f = agent('Foreground');
+  const fr = { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${seq}`, content: 'done' }] } };
+  ok(helpersRunning([f, fr]), [], 'a foreground result closes it');
+  const e = agent('Denied');
+  ok(helpersRunning([e, { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `toolu_${seq}`, is_error: true, content: 'denied' }] } }]), [], 'an errored launch is not running');
+  const l2 = agent('x'.repeat(200));
+  ok(helpersRunning([l2])[0].description.length, 80, 'a description is cut to 80');
+  ok(Object.keys(helpersRunning([a, l])[0]).sort(), ['description', 'id', 'status'], 'only id, description, status leave');
+  ok(helpersRunning([agent('A'), agent('B'), launched('b1')]).map((h) => h.description), ['A', 'B'], 'order kept');
+  ok(helpersRunning([call('Agent', null), call('Agent', { prompt: 'p' }), call('TaskStop', 5), null, 'junk']), [], 'malformed calls are skipped, not thrown');
+  ok(helpersRunning(JSON.parse(readFileSync(new URL('./fixtures/helpers-records.json', import.meta.url), 'utf8'))), [], 'the pinned fixture: A closed by notice, B by its foreground result');
+}
+console.log(`todos.test.mjs (helpers): ${n} checks passed`);
