@@ -447,8 +447,8 @@ async function save(input, dry) {
     // once so memory is written first (compact-gate.mjs). Printed alone --
     // a Stop hook's output is JSON on stdout, and the tiering lines below would
     // break it; tiering waits for the next turn, which redoes it anyway.
-    // Not a PreCompact's: its stdout becomes the compaction's instructions, and the mark would be spent unseen.
-    let notice = null; try { notice = payload && payload.hook_event_name !== 'PreCompact' && reloadNotice(payload); } catch {}
+    // Not a PreCompact's: its stdout becomes the compaction's instructions, and the mark would be spent unseen. Nor a StopFailure's: Claude Code ignores its output.
+    let notice = null; try { notice = payload && !['PreCompact', 'StopFailure'].includes(payload.hook_event_name) && reloadNotice(payload); } catch {}
     const nudge = payload && (await import(new URL('./compact-gate.mjs', import.meta.url))).nudge(payload);
     T.mark('notice');
     // The lessons of the turn judged (L13, L4); a failure here costs only that. Its words, if any, are the Stop's feedback when nothing else is.

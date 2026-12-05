@@ -2720,6 +2720,11 @@ ${b}
     const pre = run('PreCompact');
     ok(pre.status === 0 && pre.stdout === '', `PreCompact prints nothing, not the reload notice (got ${pre.stdout.trim()})`);
     ok(run('Stop').stdout.includes('reload-plugins'), 'and the Stop after it still says it');
+    // A StopFailure's output is ignored by Claude Code: the mark spent there would leave the user never told.
+    const fail = (id, e) => spawnSync(process.execPath, [TOOL, '--stop'], { env, encoding: 'utf8', input: JSON.stringify({ hook_event_name: e, cwd: 'C:/nowhere', transcript_path: join(root, 'proj-two', 'session.jsonl'), session_id: id }) });
+    const sf = fail('reload12', 'StopFailure');
+    ok(sf.status === 0 && !sf.stdout.includes('reload-plugins'), `StopFailure prints no reload notice (got ${sf.stdout.trim()})`);
+    ok(fail('reload12', 'Stop').stdout.includes('reload-plugins'), 'and the Stop after a StopFailure still says it');
   }
   // A mark that cannot be written is no notice at all: said at every Stop otherwise.
   installed('99.0.4'); rmSync(join(root, '.nudge'), { recursive: true, force: true }); writeFileSync(join(root, '.nudge'), 'a file where the folder goes');
