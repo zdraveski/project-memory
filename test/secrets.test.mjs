@@ -1297,4 +1297,19 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(ms < 300, `a hostile qualifier line is read fast (${ms.toFixed(1)} ms)`);
 }
 
+// 1.8.8 F8: the later items of a list under a plural label are judged each on its own, whether or not the first was cut (B2 needed `[redacted]` right after the label).
+{
+  for (const s of ['passwords: old, Hunt3r!x9q', 'passwords: abc1, Hunt3r!x9q', 'passwords: n/a, Hunt3r!x9q', 'passwords: [abc, Hunt3r!x9q]', 'tokens: none, Hunt3r!x9q', 'secrets = foo, Hunt3r!x9q and Summer24!', 'passwords: Winter2024x, Hunt3r!x9q']) {
+    const o = redact(s);
+    ok(!/Hunt3r|Summer24/.test(o) && holdsSecret(s), `a later list item is cut: ${JSON.stringify(s)} -> ${JSON.stringify(o)}`);
+  }
+  ok(redact('passwords: old, Hunt3r!x9q') === 'passwords: old, [redacted]', 'an item that is no value stays, the next is cut');
+  // neighbours: lists of plain words and counts stay; F6 inputs stay.
+  for (const s of ['tokens: input, output', 'tokens: 4096, 8192', 'secrets: foo, bar and baz', 'tokens: n/a, none', 'tokens: [abc, def]', 'tokens are 4096 and 8192', 'Input tokens were 15000 and output 3000.']) {
+    ok(redact(s) === s && !holdsSecret(s), `a list of plain items stays: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
+  }
+  const ms = fastest((_, i) => redact('passwords: a, '.repeat(300) + 'x' + ' '.repeat(i)), { lim: 300 }), ms2 = fastest((_, i) => redact('tokens: ' + 'ab1,'.repeat(300) + ' '.repeat(i)), { lim: 300 });
+  ok(ms < 300 && ms2 < 300, `a long list is read fast (${ms.toFixed(1)}, ${ms2.toFixed(1)} ms)`);
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
