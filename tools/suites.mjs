@@ -54,13 +54,14 @@ export const sourceSuites = {
   'src/page.mjs': 'test/page.test.mjs',
   'src/text.mjs': ['test/text.test.mjs', 'test/handoff-log.test.mjs'],
   'src/privacy.mjs': ['test/privacy.test.mjs', 'test/store.test.mjs', 'test/handoff-log.test.mjs'],
-  'src/transcript.mjs': ['test/transcript.test.mjs', 'test/handoff-log.test.mjs', 'test/compact-gate.test.mjs', 'test/journal.test.mjs', 'test/enforce.test.mjs'],
+  'src/transcript.mjs': ['test/transcript.test.mjs', 'test/todos.test.mjs', 'test/open-work.test.mjs', 'test/handoff-log.test.mjs', 'test/compact-gate.test.mjs', 'test/journal.test.mjs', 'test/enforce.test.mjs'],
   'src/snapshot.mjs': ['test/snapshot.test.mjs', 'test/memory-tier.test.mjs', 'test/store.test.mjs', 'test/enforce-hook.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-cli.test.mjs', 'test/memory-switch.test.mjs', 'test/handoff-log.test.mjs'],
   'src/correction.mjs': 'test/correction.test.mjs',
   'src/notes-health.mjs': ['test/notes-health.test.mjs', 'test/memory-doctor.test.mjs'],
   'src/replay.mjs': 'test/replay.test.mjs',
   'src/measure.mjs': 'test/measure.test.mjs',
-  'src/todos.mjs': 'test/todos.test.mjs',
+  'src/todos.mjs': ['test/todos.test.mjs', 'test/open-work.test.mjs', 'test/open-work-timed.test.mjs'],
+  'src/open-work.mjs': ['test/open-work.test.mjs', 'test/open-work-timed.test.mjs'],
   'src/run-records.mjs': ['test/run-records.test.mjs', 'test/handoff-log.test.mjs', 'test/journal.test.mjs', 'test/memory-tier.test.mjs', 'test/memory-cli.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-switch.test.mjs'],
 };
 

@@ -1,0 +1,150 @@
+// openWork({ store, cwd, now, io }): the Open block's first five lines (Gap, Next, Open tasks, Unanswered, Open failures) for the
+// session the last start should pick up, with `missing` naming what could not be read. Seam: openWork with io fakes (the handoff
+// entries, the transcript list and reads, the privacy list). Run: node open-work.test.mjs
+import assert from 'node:assert';
+import { openWork } from '../src/open-work.mjs';
+
+let n = 0;
+const ok = (cond, msg) => { assert(cond, msg); n++; };
+const eq = (a, b, msg) => { assert.deepStrictEqual(a, b, msg); n++; };
+
+// ---- fixture records (shapes as Claude Code writes them) ----
+let seq = 0;
+const ts = () => new Date(Date.UTC(2026, 11, 1, 10, ++seq)).toISOString();
+const user = (text) => ({ type: 'user', uuid: `u${seq}`, timestamp: ts(), message: { role: 'user', content: text } });
+const say = (text, stop = 'end_turn') => ({ type: 'assistant', uuid: `a${seq}`, timestamp: ts(), message: { role: 'assistant', stop_reason: stop, usage: { output_tokens: 1 }, content: [{ type: 'text', text }] } });
+const call = (name, input, id = `t${++seq}`) => ({ type: 'assistant', uuid: `c${seq}`, timestamp: ts(), message: { role: 'assistant', stop_reason: 'tool_use', usage: { output_tokens: 1 }, content: [{ type: 'tool_use', id, name, input }] } });
+const result = (id, content, is_error) => ({ type: 'user', uuid: `r${seq}`, timestamp: ts(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, ...(is_error && { is_error: true }) }] } });
+const todo = (...items) => call('TodoWrite', { todos: items.map(([content, status]) => ({ content, status, activeForm: content })) });
+const bash = (command, out, err = false) => { const c = call('Bash', { command }, `b${++seq}`); return [c, result(c.message.content[0].id, out, err)]; };
+const text = (recs) => recs.flat().map((r) => JSON.stringify(r)).join('\n') + '\n';
+
+const NOW = Date.UTC(2026, 11, 4, 20, 0);   // three days and a few hours after the fixtures
+// A handoff entry as parse() returns it; `at` is local time, TZ=UTC here.
+process.env.TZ = 'UTC';
+const entry = (s, at, changed = '') => ({ at, s, ask: 'ask', did: 'did', changed });
+// The io of one store: sessions { tag: records }, entries listed oldest first.
+const world = (sessions, entries, extra = {}) => ({
+  entries: () => entries,
+  transcripts: () => Object.keys(sessions).map((s, k) => ({ s, p: `/t/${s}.jsonl`, m: NOW - k * 1000 })),
+  read: (p) => { const s = /\/t\/(\w+)\.jsonl/.exec(p)[1]; if (sessions[s] === null) throw new Error('ENOENT'); return text(sessions[s]); },
+  handoff: () => '',
+  quiet: () => false,
+  ...extra,
+});
+const run = (io, o = {}) => openWork({ store: '/store', cwd: '/proj', now: NOW, io, ...o });
+const solid = (s) => [entry(s, '2026-12-01 10:00'), entry(s, '2026-12-01 10:05'), entry(s, '2026-12-01 10:10', 'a.js')];
+
+// 1. Open tasks: TodoWrite then TaskUpdate (one completed, one deleted) leaves the remaining two, in order.
+{
+  const recs = [user('go'), todo(['a', 'pending'], ['b', 'pending'], ['c', 'pending'], ['d', 'pending']), call('TaskUpdate', { taskId: '2', status: 'completed' }), call('TaskUpdate', { taskId: '3', status: 'deleted' }), say('done')];
+  const { lines } = run(world({ s1: recs }, solid('s1')));
+  const at = lines.findIndex((l) => /^Open tasks/.test(l));
+  ok(at !== -1 && lines[at + 1] === '- a' && lines[at + 2] === '- d' && !lines.some((l) => /^- [bc]$/.test(l)), `Open tasks show the remaining two, in order (got ${JSON.stringify(lines)})`);
+}
+
+// 2. Unanswered: the last assistant message ends in a question and no prompt follows; with a prompt after, none.
+{
+  const asked = [user('plan it'), say('Two ways to go. Which one, A or B?')];
+  const w = world({ s1: asked }, solid('s1'));
+  ok(run(w).lines.includes('Unanswered: Two ways to go. Which one, A or B?'), `a last message ending "Which one, A or B?" gives Unanswered (got ${JSON.stringify(run(w).lines)})`);
+  ok(!run(world({ s1: [...asked, user('A please'), say('Done.')] }, solid('s1'))).lines.some((l) => /^Unanswered/.test(l)), 'with a prompt after, no Unanswered');
+  const opts = [user('plan'), say('Pick one:\n1. fast\n2. safe\n3. cheap')];
+  ok(run(world({ s1: opts }, solid('s1'))).lines.some((l) => /^Unanswered: .*1\. fast.*2\. safe/.test(l)), 'numbered options with no answer give Unanswered');
+  ok(!run(world({ s1: [user('hi'), say('All done.')] }, solid('s1'))).lines.some((l) => /^Unanswered/.test(l)), 'a plain last message is no question');
+}
+
+// 3. Open failures: a failed npm test then a passing npm test is none; a failed git push with no later push is one; a grep with no match is none.
+{
+  const fixed = [user('go'), ...bash('npm test', 'Exit code 1\nnot ok 3', true), ...bash('npm test', 'ok', false), say('green')];
+  ok(!run(world({ s1: fixed }, solid('s1'))).lines.some((l) => /^Open failures/.test(l)), 'a failed npm test then a passing one is no open failure');
+  const push = [user('go'), ...bash('git push origin main', 'Exit code 1\nfatal: unable to access remote', true), say('push failed')];
+  const lines = run(world({ s1: push }, solid('s1'))).lines;
+  const at = lines.findIndex((l) => /^Open failures/.test(l));
+  ok(at !== -1 && /^- git push origin main/.test(lines[at + 1]) && /fatal/.test(lines[at + 1]), `a failed git push with no later push is one (got ${JSON.stringify(lines)})`);
+  const grep = [user('go'), ...bash('grep -r nothing src', 'Exit code 1', true), say('none found')];
+  ok(!run(world({ s1: grep }, solid('s1'))).lines.some((l) => /^Open failures/.test(l)), 'a grep with no match is not a failure');
+  const many = [user('go'), ...['npm run a', 'npm run b', 'npm run c', 'npm run d'].flatMap((c) => bash(c, 'Exit code 2\nboom', true)), say('x')];
+  const ml = run(world({ s1: many }, solid('s1'))).lines, mi = ml.findIndex((l) => /^Open failures/.test(l));
+  ok(ml.slice(mi + 1).filter((l) => /^- npm run/.test(l)).length === 3, 'at most 3 open failures');
+}
+
+// 4. Gap: mid-task after a cut, a StopFailure, a limit message or in-progress todos; "after finishing" otherwise.
+{
+  const gap = (recs) => run(world({ s1: recs }, solid('s1'))).lines.find((l) => /^Last session/.test(l));
+  const done = [user('go'), say('All done.')];
+  const finishing = gap(done);
+  ok(finishing === 'Last session [s1] ended 3 days ago after finishing', `finished gives "after finishing" (got ${finishing})`);
+  ok(gap([user('go'), call('Bash', { command: 'ls' })]) === 'Last session [s1] ended 3 days ago, mid-task', 'a cut (a tool call with no result) is mid-task');
+  ok(/mid-task$/.test(gap([user('go'), { type: 'assistant', uuid: 'e', timestamp: ts(), isApiErrorMessage: true, message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 529 overloaded' }] } }])), 'a StopFailure is mid-task');
+  ok(/mid-task$/.test(gap([user('go'), say("You've hit your limit - resets 3pm")])), 'a limit message is mid-task');
+  ok(/mid-task$/.test(gap([user('go'), todo(['a', 'in_progress']), say('stopping here')])), 'in-progress todos are mid-task');
+  ok(gap([user('go'), todo(['a', 'pending']), say('ok')]) === finishing, 'only pending todos: after finishing');
+}
+
+// 5. Next: the in-progress task, else the first pending, else absent.
+{
+  const next = (recs) => run(world({ s1: recs }, solid('s1'))).lines.find((l) => /^Next:/.test(l));
+  eq(next([user('go'), todo(['a', 'pending'], ['b', 'in_progress'], ['c', 'pending']), say('x')]), 'Next: b', 'Next is the in-progress task');
+  eq(next([user('go'), todo(['a', 'completed'], ['b', 'pending'], ['c', 'pending']), say('x')]), 'Next: b', 'else the first pending');
+  eq(next([user('go'), todo(['a', 'completed']), say('x')]), undefined, 'else absent');
+}
+
+// 6. Open tasks show 5 and "and N more"; each at most 120 characters.
+{
+  const recs = [user('go'), todo(...Array.from({ length: 7 }, (_, k) => [`task ${k + 1} ${'w'.repeat(200)}`, 'pending'])), say('x')];
+  const lines = run(world({ s1: recs }, solid('s1'))).lines, at = lines.findIndex((l) => /^Open tasks/.test(l));
+  ok(/^- task 5 /.test(lines[at + 5]) && lines[at + 6] === '- and 2 more' && lines.slice(at + 1, at + 6).every((l) => l.length <= 122), `five tasks and "and 2 more" (got ${JSON.stringify(lines.slice(at))})`);
+}
+
+// 7. Which session: the newest with 3 exchanges or a file change over a newer trivial one; else the newest.
+{
+  const quick = [user('hi'), say('hello')];
+  const entries = [...solid('old'), entry('new', '2026-12-02 09:00')];
+  ok(run(world({ new: quick, old: [user('x'), say('Q?')] }, entries)).lines.some((l) => /^Last session \[old\]/.test(l)), 'the substantial session is picked over a newer trivial one');
+  ok(run(world({ new: quick, old: quick }, [entry('old', '2026-12-01 09:00'), entry('new', '2026-12-02 09:00')])).lines.some((l) => /^Last session \[new\]/.test(l)), 'with none substantial, the newest');
+  ok(run(world({ new: quick, old: quick }, [entry('old', '2026-12-01 09:00', 'a.js'), entry('new', '2026-12-02 09:00')])).lines.some((l) => /^Last session \[old\]/.test(l)), 'a file change makes a session substantial');
+  ok(run(world({ s1: quick, mine: quick }, [...solid('s1'), ...solid('mine')]), { skip: ['mine'] }).lines.some((l) => /^Last session \[s1\]/.test(l)), 'a skipped session (the one starting) is not picked');
+}
+
+// 8. Privacy: a private turn's words never appear; a quiet conversation gives no lines.
+{
+  const recs = [user('plan <private>my taxes</private>'), todo(['SECRET task', 'pending']), say('SECRET question?'), user('now plain'), todo(['open task', 'pending']), say('fine')];
+  const out = JSON.stringify(run(world({ s1: recs }, solid('s1'))));
+  ok(!out.includes('SECRET') && out.includes('open task'), 'a private turn adds nothing, the plain turn after it shows');
+  const forgot = [user('forget it'), todo(['SECRET task', 'pending']), ...bash('node "C:/p/memory.mjs" forget "x"', 'removed'), say('SECRET?')];
+  ok(!JSON.stringify(run(world({ s1: forgot }, solid('s1')))).includes('SECRET'), 'a forget turn adds nothing');
+  const failed = [user('<private> go'), ...bash('npm run SECRETSCRIPT', 'Exit code 1\nSECRET error', true), say('x')];
+  ok(!JSON.stringify(run(world({ s1: failed }, solid('s1')))).includes('SECRET'), 'a failure in a private turn is not listed');
+  const w = world({ s1: [user('go'), todo(['a', 'pending']), say('Q?')] }, solid('s1'), { quiet: (_, s) => s === 's1' });
+  eq(run(w), { lines: [], missing: [] }, 'a quiet conversation gives no lines and no missing');
+  eq(run(world({}, [])), { lines: [], missing: [] }, 'no session at all gives nothing');
+}
+
+// 9. A cleaned-away transcript leaves tasks, question and failures out and says so in missing.
+{
+  const io = world({ s1: null }, solid('s1'));
+  const r = run(io);
+  ok(r.lines.length === 1 && /^Last session \[s1\]/.test(r.lines[0]), `only the Gap line is left (got ${JSON.stringify(r.lines)})`);
+  eq(r.missing, ['open tasks, question and failures (transcript gone)'], 'missing says so');
+  const none = world({}, solid('s1'));
+  eq(run(none).missing, ['open tasks, question and failures (transcript gone)'], 'no transcript file for the session: the same');
+}
+
+// 10. Helpers still running and handoff lines join the open tasks (openTasks); a handoff line shows when the handoff has one.
+{
+  const recs = [user('go'), todo(['a', 'pending']), say('x')];
+  const lines = run(world({ s1: recs }, solid('s1'), { handoff: () => '## NEXT\n- ship the page\n' })).lines;
+  ok(lines.includes('- ship the page'), 'a handoff open line is an open task');
+}
+
+// 11. io that throws costs the line, not the call; text lines hold no secrets.
+{
+  const bad = world({ s1: [user('go')] }, solid('s1'), { entries: () => { throw new Error('boom'); }, transcripts: () => { throw new Error('boom'); } });
+  eq(run(bad), { lines: [], missing: [] }, 'an unreadable handoff and transcript list give nothing, no throw');
+  const key = 'sk-ant-api03-' + 'a1B2c3D4e5F6g7H8i9J0'.repeat(3);
+  const recs = [user('go'), ...bash(`curl -H "x-api-key: ${key}" https://x.test`, `Exit code 7\ncould not connect ${key}`, true), say('x')];
+  ok(!JSON.stringify(run(world({ s1: recs }, solid('s1')))).includes(key), 'a key in a failed command is redacted');
+}
+
+console.log(`open-work.test.mjs: ${n} checks passed`);
