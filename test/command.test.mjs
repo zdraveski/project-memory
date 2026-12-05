@@ -5,6 +5,7 @@ import { commandsIn, segments, tokens } from '../src/command.mjs';
 import { familyOf, hits } from '../src/enforce.mjs';
 import { targetOf } from '../src/mistakes.mjs';
 import { turns } from '../src/transcript.mjs';
+import { carriedOver } from '../src/journal.mjs';
 import { atStop, readCounters, lessonLine } from '../src/lessons.mjs';
 import { sessionsOf, sessionLine } from '../src/sessions.mjs';
 import { tempHome, storeFor } from './harness.mjs';
@@ -248,6 +249,12 @@ const HERE = "git commit -m @'\nDon't force push: the hook refuses\ngit push --f
   ok(await verdict({ ran: ['git push', HERE], tools: ['Bash', 'PowerShell'] }) === 'f', 'F12: a push, and a here-string that only quotes a force push under PowerShell, is followed');
   ok(await verdict({ ran: ['git push', HERE] }) === 'b', 'F12: a command with no tool is read as bash, as the replay reads it');
   ok(await verdict({ ran: ['git push --force'], tools: ['PowerShell'] }) === 'b', 'F12: a real force push under PowerShell is broken');
+}
+// F12: an open turn the import carries into the next segment keeps each command's tool, in memory only (the journal's format is the same).
+{
+  const prompt = JSON.stringify({ type: 'user', timestamp: '2026-12-05T10:00:00Z', uuid: 'u1', message: { role: 'user', content: 'push it' } }) + '\n';
+  const got = turns(prompt + carriedOver({ ran: ['git push', HERE, 'git status'], tools: ['Bash', 'PowerShell'], changed: [], said: 'done' })).at(-1);
+  ok(got?.tools?.join() === 'Bash,PowerShell,Bash', `F12: a carried-over turn keeps its tools, Bash where none was kept (got ${got?.tools})`);
 }
 
 console.log(`command: ${checks} checks passed`);
