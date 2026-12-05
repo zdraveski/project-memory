@@ -243,5 +243,10 @@ ok(openTasks({ records: [write(['x'.repeat(300), 'pending'])] })[0].text.length,
   ok(helpersRunning([prompt('forget it'), agent('SECRET helper'), forget]), [], 'an Agent call in a forget turn stays hidden');
   ok(todosOf([prompt('forget it'), write(['SECRET', 'pending']), forget, prompt('now plain'), ...create('open', 2)]), [{ id: '2', subject: 'open', status: 'pending' }], 'the next plain prompt is not hidden');
   ok(todosOf([prompt('look'), write(['kept', 'pending']), plainRun]).map((t) => t.subject), ['kept'], 'a search for the word forget is no forget');
+  // A precomputed flags array is used as given, by todosOf and helpersRunning alike (openTasks computes it once).
+  const recs = [prompt('go'), write(['t', 'pending']), agent('H')];
+  ok(todosOf(recs, [true, true, true]), [], 'todosOf takes flags: all private gives nothing');
+  ok(helpersRunning(recs, [true, true, true]), [], 'helpersRunning takes flags: all private gives nothing');
+  ok(todosOf(recs, [false, false, false]).length, 1, 'todosOf takes flags: none private shows the list');
 }
 console.log(`todos.test.mjs (forget, flags): ${n} checks passed`);
