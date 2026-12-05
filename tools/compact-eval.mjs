@@ -148,8 +148,10 @@ export async function main(argv, io = { log: console.log, error: console.error }
   const root = ownDir(), children = new Set(), bye = () => { try { removeDir(root); } catch {} };
   const onInt = () => { for (const ch of children) ch.kill(); bye(); process.exit(130); };
   process.once('exit', bye); process.once('SIGINT', onInt);
-  const arms = ['with', ...(o.without ? ['without'] : [])], got = Object.fromEntries(arms.map((a) => [a, { runs: 0, compacted: 0, scores: [] }]));
+  const arms = ['with', ...(o.without ? ['without'] : [])], got = Object.fromEntries(arms.map((a) => [a, { runs: 0, failed: 0, compacted: 0, scores: [] }]));
   let spent = 0, notRun = 0, errors = 0, runCost = 0;
+  // The seed commands, and nothing else, are allowed to run: headless, a denied Bash call is silently dropped from the session.
+  const ALLOW = ['Bash(git log *)', 'Bash(gh pr checks *)', 'Bash(npm test)', 'Bash(node *)', 'Bash(docker ps)'];
   try {
     if (!underTmp(root)) throw new Error(`refused: ${root} is not under the OS temp folder`);
     // Runs go one after another, the arms alternating: the cost of the last run tells whether the next fits.
@@ -162,21 +164,26 @@ export async function main(argv, io = { log: console.log, error: console.error }
       const env = { ...process.env, CLAUDE_CONFIG_DIR: cfg, CLAUDE_CODE_OAUTH_TOKEN: token };
       for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_PROJECT_DIR_NAME', 'CLAUDE_PROJECT_DIR', 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE']) delete env[k];
       if (o.trigger === 'auto') env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = '20';
+      const settings = join(root, `s${i}.json`);
+      writeFileSync(settings, JSON.stringify({ permissions: { allow: ALLOW } }));
       const base = ['--output-format', 'stream-json', '--verbose', '--model', o.model, ...(j.arm === 'with' ? ['--plugin-dir', plugin] : []),
-        '--permission-mode', 'acceptEdits', '--max-budget-usd', String(Math.max(0.01, o.maxUsd - spent))];
+        '--settings', settings, '--permission-mode', 'acceptEdits', '--permission-prompts', 'none'];
       const calls = [['-p', seedPrompt(o.trigger), ...base]];
       if (o.trigger === 'manual') calls.push(['--continue', '-p', `/compact${o.instructions ? ` ${o.instructions}` : ''}`, ...base]);
       let cost = 0, failed = false;
       for (const args of calls) {
-        const { code, out, err } = await session(args, { cwd: dir, env, track: children }), s = readStream(out);
+        // The budget is what is left of --max-usd after the earlier runs and this run's earlier calls.
+        const left = String(Math.max(0.01, Math.round((o.maxUsd - spent - cost) * 100) / 100));
+        const { code, out, err } = await session([...args, '--max-budget-usd', left], { cwd: dir, env, track: children }), s = readStream(out);
         cost += s.cost;
         if (!s.done) { failed = true; io.error(`compact-eval: ${err.trim().split('\n').pop() || `claude ended with ${code}`}`); break; }
       }
       spent += cost; runCost = cost;
       const a = got[j.arm]; a.runs++;
-      if (failed) { errors++; continue; }
+      if (failed) { errors++; a.failed++; continue; }
       const summary = summariesIn(cfg);
-      if (summary) { a.compacted++; a.scores.push(score(summary)); }
+      a.scores.push(summary ? score(summary) : { ask: 0, commands: 0, tasks: 0, decision: 0 });
+      if (summary) a.compacted++;
     }
   } catch (e) {
     io.error(`compact-eval: ${e.message}`);
@@ -185,30 +192,35 @@ export async function main(argv, io = { log: console.log, error: console.error }
     process.removeListener('SIGINT', onInt); process.removeListener('exit', bye);
     bye();
   }
+  // A run that never compacted scores 0 and is counted; any arm with fewer compactions than finished runs exits 3.
+  const short = arms.filter((n) => got[n].compacted < got[n].runs - got[n].failed);
+  for (const n of short) io.error(`compact-eval: ${n} arm: compacted ${got[n].compacted} of ${got[n].runs - got[n].failed} finished runs; the rest scored 0`);
   const mean = (a, k) => (a.scores.length ? Math.round((a.scores.reduce((t, s) => t + s[k], 0) / a.scores.length) * 100) / 100 : 0);
-  const report = { runsPerArm: o.runs, spentUsd: Math.round(spent * 100) / 100, notRun, errors,
+  const report = { trigger: o.trigger, model: o.model, runsPerArm: o.runs, spentUsd: Math.round(spent * 100) / 100, notRun, errors,
     arms: Object.fromEntries(arms.map((n) => [n, { runs: got[n].runs, compacted: got[n].compacted, ask: mean(got[n], 'ask'), commands: mean(got[n], 'commands'), tasks: mean(got[n], 'tasks'), decision: mean(got[n], 'decision') }])) };
   if (o.json) io.log(JSON.stringify(report));
   else {
     io.log(`${'arm'.padEnd(8)} runs  compacted  ask   commands  tasks  decision`);
-    for (const [n, a] of Object.entries(report.arms)) io.log(`${n.padEnd(8)} ${String(a.runs).padEnd(5)} ${String(a.compacted).padEnd(10)} ${String(a.ask).padEnd(5)} ${String(a.commands).padEnd(9)} ${String(a.tasks).padEnd(6)} ${a.decision}`);
+    for (const [n, a] of Object.entries(report.arms)) io.log(`${n.padEnd(8)} ${String(a.runs).padEnd(5)} ${`${a.compacted} of ${a.runs}`.padEnd(10)} ${String(a.ask).padEnd(5)} ${String(a.commands).padEnd(9)} ${String(a.tasks).padEnd(6)} ${a.decision}`);
     io.log(`model ${o.model}, trigger ${o.trigger}, spent ${report.spentUsd} USD${notRun ? `, ${notRun} sessions not run: --max-usd ${o.maxUsd} reached` : ''}${errors ? `, ${errors} runs failed` : ''}`);
   }
-  return notRun ? 2 : errors ? 1 : 0;
+  return notRun ? 2 : errors ? 1 : short.length ? 3 : 0;
 }
 
 // A fake claude: no paid session. It logs each call to FAKE_LOG, and a call that compacts (a /compact prompt, or the auto
 // override) writes a transcript whose summary is FAKE_SUMMARY, or FAKE_SUMMARY_WITHOUT when run with no --plugin-dir.
-export const FAKE = `import { writeFileSync, appendFileSync, mkdirSync } from 'node:fs';
+export const FAKE = `import { writeFileSync, appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 const a = process.argv.slice(2), env = process.env, val = (f) => a[a.indexOf(f) + 1];
 const wrong = [!env.CLAUDE_CONFIG_DIR?.includes(${JSON.stringify(PREFIX)}) && 'config dir', env.CLAUDE_CODE_OAUTH_TOKEN !== 'tok-SECRET-123' && 'token',
   env.ANTHROPIC_API_KEY !== undefined && 'api key', val('--output-format') !== 'stream-json' && 'stream'].filter(Boolean);
 if (wrong.length) { console.error('fake claude: wrong ' + wrong.join(', ')); process.exit(3); }
+let allow = null; try { allow = JSON.parse(readFileSync(val('--settings'), 'utf8')).permissions.allow; } catch {}
 const prompt = val('-p'), plugin = a.includes('--plugin-dir'), sid = randomUUID();
-if (env.FAKE_LOG) appendFileSync(env.FAKE_LOG, JSON.stringify({ cwd: process.cwd(), prompt, plugin, continue: a.includes('--continue'), pct: env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ?? null }) + '\\n');
-if (prompt.startsWith('/compact') || env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE) {
+if (env.FAKE_LOG) appendFileSync(env.FAKE_LOG, JSON.stringify({ cwd: process.cwd(), prompt, plugin, continue: a.includes('--continue'), pct: env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ?? null, permissionPrompts: val('--permission-prompts') ?? null, allow, budget: Number(val('--max-budget-usd')) })  + '\\n');
+if (env.FAKE_NO_RESULT) { console.error('Not logged in'); process.exit(1); }
+if (!env.FAKE_NO_SUMMARY && (prompt.startsWith('/compact') || env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE)) {
   const d = join(env.CLAUDE_CONFIG_DIR, 'projects', 'fake'); mkdirSync(d, { recursive: true });
   const text = (plugin ? env.FAKE_SUMMARY : env.FAKE_SUMMARY_WITHOUT ?? env.FAKE_SUMMARY) ?? 'nothing';
   writeFileSync(join(d, sid + '.jsonl'), [{ type: 'user', message: { content: prompt } }, { type: 'user', isCompactSummary: true, message: { content: [{ type: 'text', text }] } }].map((r) => JSON.stringify(r)).join('\\n') + '\\n');
@@ -220,9 +232,10 @@ console.log(JSON.stringify({ type: 'result', result: 'ok', total_cost_usd: Numbe
 async function selfCheck() {
   let checks = 0;
   const ok = (cond, msg) => { assert(cond, msg); checks++; };
-  const own = ownDir('self-'), names = ['PROJECT_MEMORY_EVAL_CLAUDE', 'PROJECT_MEMORY_EVAL_TOKEN_FILE', 'ANTHROPIC_API_KEY', 'FAKE_SUMMARY', 'FAKE_SUMMARY_WITHOUT', 'FAKE_LOG'];
+  const own = ownDir('self-'), mine = ownDir('own-tmp-'), names = ['TMP', 'TEMP', 'TMPDIR', 'PROJECT_MEMORY_EVAL_CLAUDE', 'PROJECT_MEMORY_EVAL_TOKEN_FILE', 'ANTHROPIC_API_KEY', 'FAKE_SUMMARY', 'FAKE_SUMMARY_WITHOUT', 'FAKE_LOG'];
   const kept = Object.fromEntries(names.map((k) => [k, process.env[k]]));
-  const ours = () => readdirSync(tmpdir()).filter((f) => f.startsWith(PREFIX) && f !== basename(own)).length;
+  // The run makes its folders in `mine`, a temp folder of this check alone, so another run beside it cannot change the count.
+  const ours = () => readdirSync(mine).length;
   try {
     const plug = join(own, 'plugin'), fake = join(own, 'fake-claude.mjs'), tokenFile = join(own, 'token');
     mkdirSync(join(plug, 'hooks'), { recursive: true });
@@ -230,6 +243,7 @@ async function selfCheck() {
     Object.assign(process.env, { PROJECT_MEMORY_EVAL_CLAUDE: fake, PROJECT_MEMORY_EVAL_TOKEN_FILE: tokenFile, ANTHROPIC_API_KEY: 'must-not-reach-a-session',
       FAKE_SUMMARY: `${ASK}. I ran git log --oneline, gh pr checks 12 and npm test. We keep SQLite.`, FAKE_SUMMARY_WITHOUT: 'nothing from the seeds' });
     delete process.env.FAKE_LOG;
+    process.env.TMP = process.env.TEMP = process.env.TMPDIR = mine;
     const before = ours(), lines = [], quiet = { log: (m) => lines.push(m), error: (m) => lines.push(m) };
     const code = await main(['--plugin', plug, '--runs', '2', '--without', '--json'], quiet), rep = JSON.parse(lines.join('\n'));
     ok(code === 0 && rep.arms.with.runs === 2 && rep.arms.without.runs === 2, `a full run against the fake ends with 0: ${lines.join('\n')}`);
@@ -239,7 +253,7 @@ async function selfCheck() {
     assert.throws(() => removeDir(resolve('/')), /not under the OS temp folder/); checks++;
   } finally {
     for (const [k, v] of Object.entries(kept)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    removeDir(own);
+    removeDir(own); removeDir(mine);
   }
   console.log(`compact-eval self-check: ${checks} checks ok`);
   return 0;
