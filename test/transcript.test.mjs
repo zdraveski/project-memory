@@ -1018,5 +1018,20 @@ for (const [name, recs] of Object.entries(FIXTURES)) {
   ok(turns(text(u('fix the build'), a('working on it'), peerImg, a('noted'))).length === 1, "another session's queued image opens no turn");
 }
 
+// 1.8.8 F16 review: a message queued after a queued <private> one, while the turn it froze still runs, inherits the freeze:
+// the answer that follows is to both, and repeats the private text. Its own turn was not frozen, and saved the pin.
+{
+  const text = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const img = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } };
+  const leaks = (ts) => JSON.stringify(ts.map((x) => [x.did, x.said])).includes('4411');
+  const qi = turns(text(u('fix the build'), a([txt('working'), use('t6', 'Bash', { command: 'echo hi' })], 'tool_use'), queued('<private>my pin is 4411</private> use it'), queued([img]), a('Using pin 4411; the screenshot shows red')));
+  ok(!leaks(qi) && qi.open?.frozen === true, `a queued image after a queued <private> is frozen with it (got ${JSON.stringify(qi.map((x) => [x.ask, x.did]))})`);
+  const qt = turns(text(u('fix the build'), a([txt('working'), use('t7', 'Bash', { command: 'echo hi' })], 'tool_use'), queued('<private>my pin is 4411</private> use it'), queued('also check lint'), a('Using pin 4411; lint ok')));
+  ok(!leaks(qt) && qt.open?.frozen === true, `a queued message after a queued <private> is frozen with it (got ${JSON.stringify(qt.map((x) => [x.ask, x.did]))})`);
+  // Neighbour: after a turn nothing private froze, a queued message still opens its own saved turn.
+  const np = turns(text(u('fix the build'), a([txt('working'), use('t8', 'Bash', { command: 'echo hi' })], 'tool_use'), queued('also check lint'), a('lint ok')));
+  ok(np.length === 2 && np[1].ask === 'also check lint' && np[1].did === 'lint ok' && !np[1].frozen, `a queued message after a plain turn opens its own saved turn (got ${JSON.stringify(np.map((x) => [x.ask, x.did]))})`);
+}
+
 rmSync(home, { recursive: true, force: true });
 console.log(`transcript.test.mjs: ${checks} checks passed`);

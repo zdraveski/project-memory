@@ -479,7 +479,9 @@ export function turns(tail, { sidechain = false } = {}) {
     if (r.type === 'assistant' && t) said = t;
     if (ask && BARE(ask, said)) ask = '[redacted]';   // a queued message too (an attachment record)
     // A message queued before a private ask was answered: that answer is to both, and may repeat the private text, so it is not this turn's either.
-    const inherit = !!q && !!pending && !pending.did && PRIVATE.test(userText(pending));
+    // So too one queued into a turn a private message froze, whatever that turn had said before (a queued <private>, then an
+    // image or more words: the reply to them repeated the private text and was saved, 1.8.8 F16 review).
+    const inherit = !!q && !!pending && (pending.frozen === true || (!pending.did && PRIVATE.test(userText(pending))));
     if (ask) { pending = { at: local(r.timestamp), ms: Date.parse(r.timestamp), ask, raw: unwrap(n), queued: !!q, did: '', changed: [], ran: [], base: [], ids: [], edits: new Map(), said: '', picked: [],
       id: r.uuid || '', branch: r.gitBranch && r.gitBranch !== 'HEAD' ? r.gitBranch : '', cwd: r.cwd || '', ...(inherit && { frozen: true }),
       // A scripted session (`claude -p`): Claude Code writes entrypoint "sdk-cli" on its records, "cli" on a typed one (1.8.3 G42).
