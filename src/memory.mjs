@@ -1128,7 +1128,7 @@ function measureCommand(here, rest, opt, every, failed) {
     journal: (d) => recentOf(d, { days: days + 1, bytes: 64 * 1024 * 1024, deadline: performance.now() + 120_000, now }, () => true),
     // Each transcript the window touched, by its session id; read as lines, which measure parses.
     transcripts: (d) => { const out = []; for (const t of transcripts(d, null, null)) { if (t.m < since) continue; try { out.push({ name: t.s, lines: readFileSync(t.p, 'utf8').replace(/^﻿/, '').split(/\r?\n/) }); } catch (e) { failed.push({ path: t.p, code: e.code }); } } return out; },
-    timing: () => readTimes(since, join(projectsRoot(), TIMING)),
+    timing: () => readTimes(0, join(projectsRoot(), TIMING)),   // all of it: measure cuts the window and says where the file starts
     ledger: () => null,   // the hint ledger comes with 1.9.0's hints (section 5)
   };
   const result = measureRun(stores, { days, now, io });

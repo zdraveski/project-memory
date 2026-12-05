@@ -40,7 +40,7 @@ const typedOf = (e) => {
 const ymd = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const round = (v, n) => Math.round(v * 10 ** n) / 10 ** n;
 
-// io: journal(store) → entries | null, transcripts(store) → [{ name, lines }], timing() → [{ t, h, ms }], ledger(store) → records | null.
+// io: journal(store) → entries | null, transcripts(store) → [{ name, lines }], timing() → every [{ t, h, ms }] line (the window is cut here), ledger(store) → records | null.
 export function measure(stores, { days, now, io }) {
   const numbers = {}, notChecked = [];
   const from = ymd(now - (days - 1) * 864e5), to = ymd(now);
@@ -80,7 +80,9 @@ export function measure(stores, { days, now, io }) {
   numbers.unreadableRecords = unreadable;
 
   // M6: p50 and p90 per hook, from the lines of the window.
-  const times = (io.timing() ?? []).filter((r) => r && typeof r.t === 'number' && typeof r.ms === 'number' && r.t >= now - days * 864e5 && r.t <= now);
+  const all = (io.timing() ?? []).filter((r) => r && typeof r.t === 'number' && typeof r.ms === 'number');
+  const times = all.filter((r) => r.t >= now - days * 864e5 && r.t <= now);
+  const first = all.length ? Math.min(...all.map((r) => r.t)) : Infinity;
   for (const h of HOOKS) {
     const ms = times.filter((r) => r.h === h).map((r) => r.ms);
     if (!ms.length) continue;
@@ -88,6 +90,7 @@ export function measure(stores, { days, now, io }) {
     numbers[`latency_${h}_p50`] = s.median; numbers[`latency_${h}_p90`] = s.p90; numbers[`latency_${h}_runs`] = s.runs;
   }
   if (!times.length) notChecked.push({ number: 'M6 hook latency', why: 'no hook times in the window' });
+  else if (ymd(first) > from) notChecked.push({ number: 'M6 hook latency', why: `the .timing file starts ${ymd(first)}, after the window start ${from}` });
 
   // What this version does not compute: said, never skipped silently.
   if (!files) {

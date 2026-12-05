@@ -82,6 +82,16 @@ const io = (o = {}) => ({ ...noIo, journal: () => fixture, ...o });
   eq([r.numbers.latency_brief_p50, r.numbers.latency_brief_p90, r.numbers.latency_brief_runs], [60, 80, 3], 'brief: p50 60, p90 80 over 3 runs');
 }
 
+// 3b. M6 says where the .timing file starts when that is after the window: the numbers cover less than the window.
+{
+  const line = (daysBack, ms) => ({ t: NOW - daysBack * 864e5, h: 'save', e: 'Stop', start: 40, p: {}, ms });
+  const young = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: () => [line(10, 100), line(2, 200)] }) });
+  const x = young.notChecked.find((n) => n.number === 'M6 hook latency');
+  ok(x && x.why.includes(ymd(NOW - 10 * 864e5)) && /starts/.test(x.why), `the oldest line's date is named (got ${JSON.stringify(young.notChecked)})`);
+  const old = measure(['store-a'], { days: 30, now: NOW, io: io({ timing: () => [line(45, 100), line(2, 200)] }) });
+  ok(!old.notChecked.some((n) => n.number === 'M6 hook latency'), 'a file that starts before the window: nothing said');
+}
+
 // 4. No transcripts: not checked for M2 and M4, no throw.
 {
   const r = measure(['store-a'], { days: 30, now: NOW, io: io() });
