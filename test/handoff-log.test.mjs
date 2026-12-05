@@ -8,7 +8,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { join, dirname, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert';
-import { ROOT, tool, tempHome, tempDir, storeFor, fastClock, fastest, vary } from './harness.mjs';
+import { ROOT, tool, tempHome, tempDir, storeFor, fastClock, fastest, vary, linearTime } from './harness.mjs';
 
 // A Stop is run as the hook runs it, memory-tier.mjs --stop (its tidy-up inline: harness.mjs); LOG is the module, for its exports.
 const LOG = tool('src/handoff-log.mjs'), BRIEFING = tool('src/briefing.mjs'), TIER = tool('src/memory-tier.mjs'), STOP = [TIER, '--stop'];
@@ -2204,12 +2204,14 @@ envKept.push('set PATH=C:\\tools', 'set KEY_ALGORITHM=RS256 && run', 'cd app && 
   '"secrets": {"name": "production"}', '"api_key": {"type": "apiKey", "in": "header"}', '"tokens": {"input": "12345678", "output": 5678}');
 const envCut = envKept.filter((s) => red(s) !== s);
 ok(!envCut.length, `a path, a reference, a count, an ordinary name and an Azure key's name are kept (cut: ${envCut.map(red).join(' | ')})`);
-{
-  const [good, how] = linear((m) => {
-    red('secret:'.repeat(3_000 * m)); red('secret: ' + 'a: '.repeat(3_000 * m)); red('secrets:\n' + '  a: b  c: d e:'.repeat(500 * m)); red('secrets:\n' + '  a:\n'.repeat(3_000 * m));
-    red('"secret":{'.repeat(3_000 * m)); red('- name: "'.repeat(3_000 * m)); red('&& A_KEY='.repeat(3_000 * m));
-  }, 1000);
-  ok(good, `a parent key repeated, or a block of 30,000 children, is read in linear time (${how})`);
+// Each shape on its own, by linearTime (harness.mjs): 7,500 and 30,000 parts, the sizes in turn, a fresh text each run. linear() timed
+// its small size on a second call of the same texts, which redact() answers from its cache: its limit was the 1 s floor alone, and
+// all seven at full size under load went past it (TZ=America/New_York in check.mjs, 1101 ms vs "1.2 ms at a tenth").
+for (const [shape, make] of [['secret:', (k) => 'secret:'.repeat(7_500 * k)], ['secret: a: ', (k) => 'secret: ' + 'a: '.repeat(7_500 * k)],
+  ['secrets: a: b  c: d e:', (k) => 'secrets:\n' + '  a: b  c: d e:'.repeat(1_250 * k)], ['secrets: a:', (k) => 'secrets:\n' + '  a:\n'.repeat(7_500 * k)],
+  ['"secret":{', (k) => '"secret":{'.repeat(7_500 * k)], ['- name: "', (k) => '- name: "'.repeat(7_500 * k)], ['&& A_KEY=', (k) => '&& A_KEY='.repeat(7_500 * k)]]) {
+  const { big, small } = linearTime(make, red);
+  ok(big < 1000 && big < 8 * small, `a parent key repeated, or a block of 30,000 children, is read in linear time: ${shape} (30,000 parts ${big.toFixed(0)} ms, 7,500 ${small.toFixed(0)} ms)`);
 }
 
 // Two real turns in one minute, one ask inside the other, the first past the
