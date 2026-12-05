@@ -199,7 +199,7 @@ const cellLabel = (c, later) => {
   if (c.length > 100) return null;
   // 1.8.8 R4: a qualifier in brackets (`Password (prod)`) and a plural `s` (`Passwords`, `API Keys`) are read as the singular label is.
   const t = cellText(c).replace(/[ \t]?\([\w .,/-]{1,30}\)$/, '');
-  for (const x of [t, t.replace(/s$/i, '')]) {
+  for (const x of /(?:^|\s)[A-Za-z]+s$/i.test(t) ? [t, t.slice(0, -1)] : [t]) {   // a plural is a last word of letters (`pin_retries` is no plural)
     const k = LABEL_CELL.exec(x);
     if (k && !k[1].split(/[ _-]/).some((w) => FUNC.has(w.toLowerCase())) && sfxOk(k[2], '') && !(later && /^(?:pass|pw)$/i.test(k[2]))) return k[2];
   }
@@ -253,7 +253,7 @@ const tableRow = (m, lead, row) => {
     const t = cells[j].trim();
     if (!t || PH_CELL.test(t) || /^[A-Za-z]+(?: [A-Za-z]+){0,2}$/.test(t)) continue;
     const out = cutCell(label, cells[j], cellKind(cells[i - 1]));
-    if (out === null) continue;   // 1.8.8 R15: a cell that is no value (a version, a date, `n/a (...)`) is skipped, the next is judged
+    if (out === null) { if (/^(?:v\d+(?:\.\d+)*|\d+(?:[.-]\d+)+|n\/a(?:\s*\([^)]{0,40}\))?)$/i.test(t)) continue; return m; }   // 1.8.8 R15: a version, a date or `n/a (...)` is skipped, the next cell is judged; any other cell that is no value ends the row
     cells[j] = out; return lead + cells.join('|');
   }
   return m;
