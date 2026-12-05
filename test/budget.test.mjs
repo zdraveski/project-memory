@@ -2,7 +2,9 @@
 // Run: node budget.test.mjs
 import assert from 'node:assert';
 import * as budget from '../src/budget.mjs';
-const { pack } = budget;
+const { pack, allow } = budget;
+import { createHash } from 'node:crypto';
+import { sessionLine } from '../src/sessions.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -150,6 +152,101 @@ for (const limit of [0, 1, 20, 100, 105, 150, 400]) {
   ok(r.counts.a + r.counts.b === r.lines.length && r.counts.a < 4 && r.counts.a >= 1, `counts says how many lines of each block were kept (got ${JSON.stringify(r)})`);
   ok(r.lines.join('\n') === r.text.split('\n').slice(0, r.lines.length).join('\n'), 'and lines are the kept lines in print order');
 }
-ok(Object.keys(budget).join() === 'pack', `only pack exported, got ${Object.keys(budget)}`);
+ok(Object.keys(budget).join() === 'allow,fsIo,pack', `exports are pack, allow and fsIo, got ${Object.keys(budget)}`);
+
+// H4a: allow(payload, candidates, { io, now }). io fakes: session() -> lines | null, ledger() -> text | null, and the two appends.
+const NOW = Date.parse('2026-12-05T12:00:00Z'), DAY = 864e5;
+const hex = (key) => createHash('sha256').update(key).digest('hex').slice(0, 12);
+const iso = (t) => new Date(t).toISOString();
+const fake = ({ session = [], ledger = '', sessionOut = [], ledgerOut = [] } = {}) => ({
+  session: () => session, ledger: () => ledger, appendSession: (t) => sessionOut.push(t), appendLedger: (t) => ledgerOut.push(t), sessionOut, ledgerOut,
+});
+const L = (kind, at, rest = '', by = '') => ({ kind, at: iso(at), by, rest });
+const cand = (key, len, rank, kind = 'lesson') => ({ kind, key, text: 'x'.repeat(len), rank });
+const shownOf = (r) => r.map((c) => c.key);
+
+// Acceptance 1: five candidates of 1,200 characters in all: 3 shown within 800, 2 drops with reasons.
+{
+  const io = fake({ session: [L('asked', NOW - 1000)] });
+  const kept = allow({}, [cand('a', 300, 1), cand('b', 300, 2), cand('c', 300, 3), cand('d', 150, 4), cand('e', 150, 5)], { io, now: NOW });
+  ok(kept.length === 3 && kept.reduce((n, c) => n + c.text.length, 0) <= 800, `3 shown within 800 characters (${shownOf(kept)})`);
+  const led = io.ledgerOut.join('').trim().split('\n');
+  ok(led.length === 5 && led.filter((l) => l.endsWith(' shown')).length === 3 && led.filter((l) => l.endsWith(' turn-cap')).length === 2, `ledger: 3 shown, 2 turn-cap (${led})`);
+  ok(/^2026-12-05T12:00:00\.000Z lesson [0-9a-f]{12} 300 shown$/.test(led[0]), `ledger line format (${led[0]})`);
+  const hints = io.sessionOut.join('').trim().split('\n');
+  ok(hints.length === 3 && /^hint 2026-12-05T12:00:00\.000Z lesson 300 [0-9a-f]{12}$/.test(hints[0]), `session hint lines for the 3 shown only (${hints})`);
+}
+// Rank: lower first, ties keep input order; a misfit is dropped and the next tried.
+{
+  const kept = allow({}, [cand('long', 700, 1), cand('big', 300, 2), cand('s1', 50, 3), cand('t1', 10, 3), cand('t2', 10, 3)], { io: fake(), now: NOW });
+  ok(shownOf(kept).join() === 'long,s1,t1', `misfit skipped, the next tried, 3 max (${shownOf(kept)})`);
+  const tie = allow({}, [cand('q', 10, 2), cand('p', 10, 1), cand('r', 10, 2)], { io: fake(), now: NOW });
+  ok(shownOf(tie).join() === 'p,q,r', `rank order, ties in input order (${shownOf(tie)})`);
+}
+// Acceptance 2: one hint at the prompt and 2 after an edit in the same turn; the next is over the turn's allowance.
+{
+  const session = [L('told', NOW - 9000, 'k'), L('asked', NOW - 8000), L('hint', NOW - 7000, `lesson 100 ${hex('a')}`), L('hint', NOW - 5000, `edit 100 ${hex('/f1')}`), L('hint', NOW - 4000, `edit 100 ${hex('/f2')}`)];
+  const io = fake({ session });
+  const kept = allow({}, [cand('/f3', 100, 1, 'edit')], { io, now: NOW });
+  ok(kept.length === 0 && /turn-cap$/.test(io.ledgerOut.join('').trim()), `the 4th hint of the turn is dropped as turn-cap (${io.ledgerOut})`);
+  // Hints before the last asked line belong to an earlier turn; a helper's hints do not count for the main agent.
+  const older = fake({ session: [L('hint', NOW - 9000, `lesson 700 ${hex('z')}`), L('asked', NOW - 8000), L('hint', NOW - 100, `lesson 700 ${hex('y')}`, 'helper1')] });
+  ok(allow({}, [cand('n', 400, 1)], { io: older, now: NOW }).length === 1, 'earlier turn and other agent do not count');
+  const chars = fake({ session: [L('asked', NOW - 8000), L('hint', NOW - 100, `lesson 500 ${hex('y')}`)] });
+  ok(allow({}, [cand('n', 301, 1)], { io: chars, now: NOW }).length === 0 && allow({}, [cand('n', 300, 1)], { io: fake({ session: [L('asked', NOW - 8000), L('hint', NOW - 100, `lesson 500 ${hex('y')}`)] }), now: NOW }).length === 1, '800 characters are the turn limit (500 + 300 fits, 500 + 301 does not)');
+}
+// Acceptance 5: shown 13 days ago stays out; 15 days ago may be shown.
+{
+  const led = (days) => `${iso(NOW - days * DAY)} lesson ${hex('k')} 100 shown\n`;
+  const r13 = fake({ ledger: led(13) }), r15 = fake({ ledger: led(15) });
+  ok(allow({}, [cand('k', 100, 1)], { io: r13, now: NOW }).length === 0 && /repeat$/.test(r13.ledgerOut.join('').trim()), '13 days ago: held back as repeat');
+  ok(allow({}, [cand('k', 100, 1)], { io: r15, now: NOW }).length === 1, '15 days ago: may be shown');
+  const dropped = fake({ ledger: `${iso(NOW - DAY)} lesson ${hex('k')} 100 turn-cap\n` });
+  ok(allow({}, [cand('k', 100, 1)], { io: dropped, now: NOW }).length === 1, 'a drop in the ledger is no earlier showing');
+}
+// Edit-once across the whole session file, a compaction does not reset it; reason precedence silent > edit-once > repeat > turn-cap.
+{
+  const session = [L('hint', NOW - 50 * 60e3, `edit 100 ${hex('/a.js')}`), L('asked', NOW - 40 * 60e3), L('compact', NOW - 30 * 60e3), L('asked', NOW - 20 * 60e3)];
+  const io = fake({ session, ledger: `${iso(NOW - DAY)} edit ${hex('/a.js')} 100 shown\n` });
+  const kept = allow({}, [cand('/a.js', 100, 1, 'edit'), cand('/a.js', 100, 2, 'lesson')], { io, now: NOW });
+  const reasons = io.ledgerOut.join('').trim().split('\n').map((l) => l.split(' ').pop());
+  ok(kept.length === 0 && reasons.join() === 'edit-once,repeat', `edit-once beats repeat across an old turn and a compact line; a lesson of the same key is a repeat (${reasons})`);
+  const two = fake({ ledger: `${iso(NOW - DAY)} edit ${hex('/b.js')} 100 shown\n`, session: [L('asked', NOW - 1000), L('hint', NOW - 900, 'lesson 10 aaaaaaaaaaaa'), L('hint', NOW - 800, 'lesson 10 bbbbbbbbbbbb'), L('hint', NOW - 700, 'lesson 10 cccccccccccc')] });
+  allow({ silent: true }, [cand('/b.js', 100, 1, 'edit')], { io: two, now: NOW });
+  ok(two.ledgerOut.join('').trim().endsWith(' silent'), 'silent beats the rest');
+  const rep = fake({ ledger: `${iso(NOW - DAY)} lesson ${hex('/c')} 100 shown\n`, session: [L('asked', NOW - 1000), L('hint', NOW - 900, 'lesson 10 aaaaaaaaaaaa'), L('hint', NOW - 800, 'lesson 10 bbbbbbbbbbbb'), L('hint', NOW - 700, 'lesson 10 cccccccccccc')] });
+  allow({}, [cand('/c', 100, 1)], { io: rep, now: NOW });
+  ok(rep.ledgerOut.join('').trim().endsWith(' repeat'), 'repeat beats turn-cap');
+  const cmd = fake({ session: [L('hint', NOW - 100, `cmd 50 ${hex('npm')}`), L('asked', NOW - 50)] });
+  ok(allow({}, [cand('npm', 50, 1, 'cmd')], { io: cmd, now: NOW }).length === 0 && cmd.ledgerOut.join('').endsWith(' edit-once\n'), 'a command family is told once per session');
+}
+// Acceptance 7: .hints holds no planted secret or path.
+{
+  const secret = 'sk-live-SECRET1234567890', path = 'C:/Users/me/private/plan.md';
+  const io = fake();
+  allow({}, [{ kind: 'edit', key: path, text: `use ${secret} in ${path}`, rank: 1 }, { kind: 'lesson', key: `${secret} ${path}`, text: secret, rank: 2 }], { io, now: NOW });
+  const all = io.ledgerOut.join('') + io.sessionOut.join('');
+  ok(!all.includes('SECRET') && !all.includes('private') && !all.includes('plan.md') && io.ledgerOut.length > 0, `no secret, path or text in either ledger (${all})`);
+}
+// Ledger unreadable: the per-turn cap holds, the repeat rule is skipped, nothing throws. Same for a throwing io.
+{
+  const bad = fake({ session: [L('asked', NOW - 1000)] }); bad.ledger = () => { throw new Error('locked'); };
+  const kept = allow({}, [cand('a', 10, 1), cand('b', 10, 2), cand('c', 10, 3), cand('d', 10, 4)], { io: bad, now: NOW });
+  ok(kept.length === 3, `ledger throws: per-turn cap still holds (${kept.length})`);
+  const nul = fake(); nul.ledger = () => null;
+  ok(allow({}, [cand('a', 900, 1), cand('b', 10, 2)], { io: nul, now: NOW }).length === 1, 'ledger null: the 800 cap holds');
+  const dead = { session: () => { throw new Error('x'); }, ledger: () => { throw new Error('y'); }, appendSession: () => { throw new Error('z'); }, appendLedger: () => { throw new Error('w'); } };
+  ok(allow({}, [cand('a', 10, 1)], { io: dead, now: NOW }).length === 1, 'every io call throwing: still no throw');
+  ok(allow({}, [cand('a', 10, 1)], { io: { session: () => null, ledger: () => null, appendSession() {}, appendLedger() {} }, now: NOW }).length === 1, 'session unreadable: treated as no spend');
+}
+// Acceptance 6: the other-session note is outside the 3 hints and 800 characters; allow never sees it, so its candidates are only hints.
+{
+  const note = { kind: 'note', key: 'n', text: 'x'.repeat(300), rank: 0, outside: true };
+  const kept = allow({}, [note, cand('a', 300, 1), cand('b', 250, 2), cand('c', 250, 3)], { io: fake(), now: NOW });
+  ok(shownOf(kept).join() === 'n,a,b,c' && kept.filter((c) => !c.outside).length === 3, 'a candidate marked outside is passed through and not counted');
+  const io = fake({ session: [L('asked', NOW - 1), L('hint', NOW, `lesson 100 ${hex('z')}`)] });
+  allow({}, [note], { io, now: NOW });
+  ok(io.sessionOut.length === 0 && io.ledgerOut.length === 0, 'the note writes no hint line and no ledger line');
+}
 
 console.log(`budget.test.mjs: ${checks} checks passed`);

@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import assert from 'node:assert';
 import { tempHome, tool, storeFor } from './harness.mjs';
 import { onChange, onPrompt, cleanPath, titleOf } from '../src/recall.mjs';
-import { sessionsOf, readSession, sessionLine, dropSessions, others, ACTIVE, sweepSessions, SESSIONS } from '../src/sessions.mjs';
+import { sessionsOf, readSession, sessionLine, dropSessions, others, ACTIVE, sweepSessions, SESSIONS, hintLine, hintState, tidy } from '../src/sessions.mjs';
 import { readTail } from '../src/transcript.mjs';
 import { hushed } from '../src/privacy.mjs';
 import { local, projectsRoot } from '../src/store.mjs';
@@ -157,6 +157,27 @@ ok(existsSync(`${p.file(A)}.pre-toolu_1`), 'and not another conversation\'s mark
   for (const s of ['.DS_Store', '0-stray', 'B-stray', 'N-stray']) writeFileSync(join(sroot, s), 'x'); // names on both sides of every project, whatever order readdir has
   const n = sweepSessions();
   ok(n === 3 && olds.every((f) => !existsSync(f)), `a stray file in .sessions does not stop the sweep (swept ${n} of 3)`);
+}
+
+// H4a (ADR 0008): the `hint` line kind. 1.8.8's readers filter by kind and keep their keys when 1.9.0's lines sit between theirs.
+{
+  const at = (k) => new Date(Date.UTC(2026, 11, 5, 10, 0, k)).toISOString();
+  const text = sessionLine('told', '2026-12-01 abcdef', '', at(1)) + sessionLine('asked', 'fix the parser', '', at(2))
+    + hintLine('edit', 120, 'abc123abc123', '', at(3)) + hintLine('lesson', 90, 'def456def456', 'h1', at(4)) + sessionLine('told', 'more', '', at(5));
+  const f = join(home, 'hint-mixed'); writeFileSync(f, text);
+  const lines = readSession(f);
+  ok(lines.length === 5 && lines[2].kind === 'hint' && lines[2].rest === 'edit 120 abc123abc123' && lines[3].by === 'h1', 'a hint line parses: kind, time, agent, rest');
+  const told = lines.filter((l) => l.kind === 'told').map((l) => l.rest);
+  ok(told.join() === '2026-12-01 abcdef,more', `1.8.8's told keys are intact beside hint lines (${told})`);
+  ok(lines.findLastIndex((l) => l.kind === 'asked') === 1 && lines.slice(2).filter((l) => l.kind === 'told').length === 1, 'the last asked line is found as before; told after it counts the same');
+  const st = hintState(lines, '');
+  ok(st.n === 1 && st.chars === 120 && st.once.has('abc123abc123') && !st.once.has('def456def456'), `hintState: this turn's spend and the edit keys (${JSON.stringify([st.n, st.chars])})`);
+  const old = readSession(join(home, 'no-such-session'));
+  ok(Array.isArray(old) && hintState(old, '').n === 0, 'a session file begun under 1.8.8 (no hint line) reads as no spend');
+  const big = text.split('\n').filter(Boolean).concat(Array.from({ length: 30 }, (_, i) => `file ${at(10 + i % 40)} /x/${i % 3}`));
+  const f2 = join(home, 'hint-tidy2'); writeFileSync(f2, big.join('\n') + '\n');
+  const tidied = readSession(f2); const out = tidy(tidied).split('\n').filter(Boolean);
+  ok(out.some((l) => l.startsWith('hint ') && l.endsWith('edit 120 abc123abc123')), 'tidy keeps the edit hint line');
 }
 
 console.log(`sessions.test.mjs: ${checks} checks passed`);
