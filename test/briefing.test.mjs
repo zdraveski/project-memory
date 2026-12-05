@@ -687,6 +687,16 @@ const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSyn
     handoff(p, entries(1, 'aaaaaaaa'));
     const fb = await briefing({ cwd: p.cwd, session_id: 'aaaaaaaa-1', source: 'compact', transcript_path: tr });
     ok(fb.includes(`The request in progress: ${ASKED}`) && /Open tasks:\n- fix the rounding/.test(fb), `no note: the ask and open tasks from the transcript (got ${JSON.stringify(fb.slice(0, 300))})`);
+    // The file's note is not printed for a private conversation, nor when the forget list will not read (recover counts both as private).
+    handoff(p, [...entries(1, 'aaaaaaaa'), cut('aaaaaaaa', 'FILE-NOTE-WORDS')]);
+    writeFileSync(join(p.dir, '.private-sessions'), 'aaaaaaaa\n');
+    const priv = await briefing({ cwd: p.cwd, session_id: 'aaaaaaaa-1', source: 'compact', transcript_path: tr });
+    ok(!priv.includes('FILE-NOTE-WORDS') && !priv.includes('cut mid-turn'), 'a private conversation: no note from handoff.md');
+    rmSync(join(p.dir, '.private-sessions'), { force: true });
+    mkdirSync(join(p.dir, 'journal', '.forgotten'), { recursive: true });
+    const shutOut = await briefing({ cwd: p.cwd, session_id: 'aaaaaaaa-1', source: 'compact', transcript_path: tr });
+    ok(!shutOut.includes('FILE-NOTE-WORDS') && !shutOut.includes('cut mid-turn'), 'a forget list that will not read: no note from handoff.md');
+    rmSync(join(p.dir, 'journal', '.forgotten'), { recursive: true, force: true });
     // A private conversation prints no ask and no task.
     const q = join(home, 'h2c-private.jsonl');
     writeFileSync(q, [rec('user', '<private-session> secret plan'), rec('assistant', [{ type: 'tool_use', id: 'td', name: 'TodoWrite', input: { todos: [{ content: 'hidden task', status: 'pending', activeForm: 'x' }] } }], { stop_reason: 'end_turn' })].join('\n') + '\n');

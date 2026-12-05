@@ -392,14 +392,15 @@ async function print(input, { dry = false, run, info, now: at, journal: byDay, o
   try { note = recover(input); } catch {}
   // H2c: a note exists for this session while its auto section holds one tagged for it (presence, not a latch): a second compaction
   // before the next Stop finds the transcript's turn no longer cut, and the 1.8.8-written note reads the same.
-  if (!note && me) {
+  // A private conversation, or a forget list that will not read (as `recover` counts it), gets no note back from the file either.
+  const { listed, shut } = forgottenIn(dir), gone = new Set(listed.filter(([, t]) => t).map(([, t, at]) => `${tag(basename(t))} ${at}`));
+  if (!note && me && !shut && !quiet(me)) {
     const ls = section.split(/\r?\n/), at = ls.findIndex((l) => l.startsWith(`- **cut mid-turn** [${me}]`));
     if (at !== -1) { let end = at + 1; while (end < ls.length && ls[end].startsWith('  ')) end++; note = ls.slice(at, end).join('\n'); }
   }
   // Its own exchanges only. None yet (cut in its first turn, or a private
   // conversation) is none: another session's, shown here, read as its own.
   // Not a conversation marked private, nor an exchange forget took out (a list that won't read could name any), as at a startup (F20).
-  const { listed, shut } = forgottenIn(dir), gone = new Set(listed.filter(([, t]) => t).map(([, t, at]) => `${tag(basename(t))} ${at}`));
   // Newest first: `pack` cuts the oldest, the last line, first.
   const mine = shut || quiet(me) ? [] : all.filter((t) => t.s === me && !gone.has(`${t.s} ${t.at}`)).map(render).reverse();
   const pre = [
