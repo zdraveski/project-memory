@@ -37,17 +37,16 @@
 // value), built from pieces, 40 % of them with that wider blank, and near-misses
 // (process.env.API_KEY, user.password). 10 % of conversations are held with auto
 // memory off from some Stop on: a Stop with CLAUDE_CODE_DISABLE_AUTO_MEMORY set.
-// What must hold: every hook and command exits as it should (the gate with 2
-// exactly for an automatic compaction mid-turn between the floor and the
-// ceiling); no private or forgotten text is written, briefed or printed, a gate's
+// What must hold: every hook and command exits as it should (the gate always 0:
+// it never holds a compaction); no private or forgotten text is written, briefed or printed, a gate's
 // note included; a private conversation leaves nothing; every other exchange is
 // in handoff.md once and in the journal once (an older conversation's: in the
-// journal once; one held with auto memory off: in neither, nor briefed); a gate over
-// the ceiling leaves a cut-turn note naming the launches not yet done and no
+// journal once; one held with auto memory off: in neither, nor briefed); an
+// automatic compaction that cuts a turn, at any size, leaves a cut-turn note naming the launches not yet done and no
 // ended one, gone after the turn's Stop; the nudge comes once between dips under the trigger, never in
 // a private conversation, and at the first Stop of a plain turn past it; every
 // note keeps its text and one index line; repeating the last Stop settles within four.
-// Under faults or a kill: a hook exits 0 (the gate 0 or 2, a command 0 or 1; not a killed
+// Under faults or a kill: a hook exits 0 (the gate too, a command 0 or 1; not a killed
 // one), prints no stack trace (a frame line in stderr or stdout) and no private text, and
 // changes no note; after settling no .handoff-failed-* file and no journal failure, in journal/.failed or kept aside (but a
 // store whose conversations are all private or held with auto memory off keeps its
@@ -361,15 +360,15 @@ function generate(seed) {
     steps.push(st);
     if (!gated) return null;
     const trigger = r() < 0.85 ? 'auto' : 'manual';
-    // Any compaction that is not deferred (a manual one, or auto under the floor or over the ceiling) brings the size down.
-    if (trigger === 'manual' || s.idx === top || SIZES[s.idx] < 200_000) { s.idx = 0; s.fell = true; }
+    // Every compaction goes through (the gate never holds one), so it brings the size down.
+    s.idx = 0; s.fell = true;
     return { type: 'gate', s: s.id, trigger };
   };
   for (let k = 0, n = int(1, 6); k < n; k++) {
     const tz = pick(zones);
     if (sessions.length === 2 && r() < 0.3) { const gs = sessions.map((s) => turn(s, tz)).filter(Boolean); steps.push(...gs.map((g) => ({ ...g, tz }))); steps.push({ type: 'stops', ss: sessions.map((s) => s.id), tz }); }
     else { const s = pick(sessions), g = turn(s, tz); if (g) steps.push({ ...g, tz }); steps.push({ type: 'stop', s: s.id, tz }); }
-    if (r() < 0.15) { const s = pick(sessions), trigger = pick(['auto', 'manual']); steps.push({ type: 'gate', s: s.id, trigger, tz }); s.idx = 0; s.fell = true; }   // after a Stop: a turn boundary, never deferred, so the compaction goes through
+    if (r() < 0.15) { const s = pick(sessions), trigger = pick(['auto', 'manual']); steps.push({ type: 'gate', s: s.id, trigger, tz }); s.idx = 0; s.fell = true; }   // after a Stop: a turn boundary, so the compaction goes through
     // Memory off from here on, for a conversation chosen to be (its Stop with the variable set tags it; a SessionStart would too).
     for (const s of sessions) if (s.off && !s.offDone && x() < 0.5) { s.offDone = true; steps.push({ type: 'off', s: s.id, tz }); }
   }
@@ -634,22 +633,19 @@ async function execute(steps, meta) {
       const marked = existsSync(file) && readFileSync(file, 'utf8').includes('<!-- auto:start -->');
       const g = await run(GATE, [], JSON.stringify({ cwd, transcript_path: c.t, session_id: s, hook_event_name: 'PreCompact', trigger }), tz, { fault: faultOf({ fault }) });
       if (fault) hurtRules(g, 'the compaction gate', { fault });
-      // 2 exactly for an automatic compaction in the middle of a turn, from the floor to the ceiling.
-      const want = trigger === 'auto' && c.mid && c.ctx >= 200_000 && c.ctx < 0.9 * MODEL_WINDOW ? 2 : 0;
-      if (g.status !== 0 && g.status !== 2) problems.push(`the compaction gate exited ${g.status ?? g.signal}: ${g.err.trim().split('\n').slice(-1)}`);
-      else if (g.status !== want && !fault) problems.push(`the compaction gate exited ${g.status}, not ${want} (${trigger}, ${c.mid ? 'mid-turn' : 'at a turn boundary'}, ${c.ctx} tokens)`);
+      if (g.status !== 0) problems.push(`the compaction gate exited ${g.status ?? g.signal}, not 0 (${trigger}, ${c.mid ? 'mid-turn' : 'at a turn boundary'}, ${c.ctx} tokens): ${g.err.trim().split('\n').slice(-1)}`);
       for (const sec of secrets) if ((g.out + g.err).includes(sec)) problems.push(`the compaction gate printed private text ${sec}`);
       // What it wrote, read now: the next Stop takes the note out again.
       const h = existsSync(file) ? readFileSync(file, 'utf8') : '';
       for (const sec of secrets) if (h.includes(sec)) problems.push(`private text ${sec} is in handoff.md after the compaction gate`);
       for (const [mark, m] of marks) if (m.kind === 'forget' && h.includes(mark)) problems.push(`a turn that ran forget: ${mark} is in handoff.md after the compaction gate`);
-      // A compaction let through over the ceiling, in a conversation that is not private, leaves a note
+      // An automatic compaction that cuts a turn, at any size, in a conversation that is not private, leaves a note
       // that names each of the turn's launches not yet done, and none whose notice has come, from this turn or an
       // earlier one (whether an earlier launch is named depends on how much of the file is read) -- when the file had its section to put it in.
       const turnCut = c.open?.st;
-      if (trigger === 'auto' && c.mid && c.ctx >= 0.9 * MODEL_WINDOW && turnCut?.kind === 'plain' && !turnCut.secret && !turnCut.queued?.secret && !c.private && !c.off && marked && !fault) {
+      if (trigger === 'auto' && c.mid && turnCut?.kind === 'plain' && !turnCut.secret && !turnCut.queued?.secret && !c.private && !c.off && marked && !fault) {
         const head = `**cut mid-turn** [${s.slice(0, 8)}]`, i = h.indexOf(head), note = i === -1 ? '' : h.slice(i, h.indexOf('**edited this turn:**', i));
-        if (i === -1) problems.push(`no cut-turn note in handoff.md after the gate over 90% (${s}, ${c.ctx} tokens)`);
+        if (i === -1) problems.push(`no cut-turn note in handoff.md after the gate on a cut turn (${s}, ${c.ctx} tokens)`);
         else {
           for (const l of turnCut.launches) if (!l.done && !note.includes(l.id)) problems.push(`the cut-turn note does not name launch ${l.id}, not yet done`);
           for (const id of ended) if (note.includes(id)) problems.push(`the cut-turn note names launch ${id}, done`);
