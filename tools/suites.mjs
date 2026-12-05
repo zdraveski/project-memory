@@ -43,7 +43,7 @@ export const sourceSuites = {
   'tools/deploy.mjs': 'test/handoff-log.test.mjs',
   'src/brief.mjs': 'test/handoff-log.test.mjs',
   'src/briefing.mjs': ['test/handoff-log.test.mjs', 'test/briefing.test.mjs', 'test/compact-gate.test.mjs', 'test/recall-compact.test.mjs', 'test/journal.test.mjs', 'test/memory-switch.test.mjs', 'test/memory-tier.test.mjs', 'test/sessions.test.mjs'],
-  'src/enforce.mjs': ['test/enforce.test.mjs', 'test/enforce-timed.test.mjs', 'test/lessons.test.mjs', 'test/golden.test.mjs'],
+  'src/enforce.mjs': ['test/enforce.test.mjs', 'test/enforce-notes.test.mjs', 'test/enforce-timed.test.mjs', 'test/lessons.test.mjs', 'test/golden.test.mjs'],
   'src/note-checks.mjs': ['test/note-checks.test.mjs', 'test/note-checks-timed.test.mjs', 'test/enforce.test.mjs', 'test/lessons.test.mjs', 'test/notes-health.test.mjs', 'test/enforce-hook.test.mjs', 'test/memory-cli.test.mjs', 'test/memory-doctor.test.mjs'],
   'src/lessons.mjs': ['test/lessons.test.mjs', 'test/briefing.test.mjs', 'test/recall-hook.test.mjs'],
   'src/switches.mjs': ['test/lessons.test.mjs', 'test/memory-switch.test.mjs'],
