@@ -755,8 +755,19 @@ export const redact = (s) => {
 };
 const redactOnce = (s) => {
   // Not before a bare `key:` line: no shell command goes on with one, and a markdown line break (`\`) glued a YAML head onto prose (fuzz 1059385974).
-  const u = s.replace(/\\\r?\n(?![ \t]*[\w.-]{1,40}:[ \t]*(?:\r?\n|$))[ \t]*/g, ''), r0 = redactRaw(u), r = r0 === u && u !== s ? redactRaw(s) : r0, base = r === s ? u : r, f = fold(base), g = f === base ? r : redactRaw(f);
-  return g === f ? (r === s ? s : r) : g;   // the folded text only when its pass found a secret the raw one missed
+  // 1.8.8 F3: the join glues a token onto the word before a hard break (`word\` + newline + `ghp_...`), which hides it from the vendor rules' lookbehind. So the text is
+  // also read with a blank in place of each join; a word that copy cuts is cut in the joined result too (whatever else the text holds). A wrapped secret is still joined first.
+  const JOIN = /\\\r?\n(?![ \t]*[\w.-]{1,40}:[ \t]*(?:\r?\n|$))[ \t]*/g, u = s.replace(JOIN, '');
+  const r0 = redactRaw(u), r = r0 === u && u !== s ? redactRaw(s) : r0, base = r === s ? u : r, f = fold(base), g = f === base ? r : redactRaw(f);
+  const out = g === f ? (r === s ? s : r) : g;   // the folded text only when its pass found a secret the raw one missed
+  if (u === s) return out;
+  const v = s.replace(JOIN, ' '), rv = redactRaw(v);
+  if (rv === v) return out;
+  const a = v.split(/(\s+)/), b = rv.split(/(\s+)/);
+  if (a.length !== b.length) return out === s ? rv : out;   // shortcut: a cut that changed the word count, with nothing found in the joined copy: the blank copy's result stands
+  let res = out;
+  for (let i = 0; i < a.length; i += 2) if (a[i] !== b[i] && a[i].length >= 3) res = res.split(a[i]).join('[redacted]');
+  return res;
 };
 // Does a note's own text hold a secret? Anything inside the <private> tag does, closed or not ("<private/>" opens one too): the
 // tag is where a user puts what no rule names, such as a PIN (1.4.3 review). A note that only explains the tag holds none (defect

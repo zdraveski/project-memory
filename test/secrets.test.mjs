@@ -1249,4 +1249,25 @@ ok(redact('| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | toke
   ok(redact(`[${arr(40, '256')}]`) === `[${arr(40, '256')}]`, 'numbers over 255 are kept');
 }
 
+// 1.8.8 F3: a line ending in a backslash (a Markdown hard break) is joined to the next, which glued a token onto the word before it
+// and hid it from the vendor rules' lookbehind; the raw pass ran only when the joined pass found nothing, so another secret in the text
+// let the token leak. Every secret is cut now, whatever else the text holds.
+{
+  const GH = 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8', AWS = 'AKIAIOSFODNN7EXAMPLE', ANT = 'sk-ant-api03-AbCdEf1234567890AbCdEf';
+  for (const s of [`Here it is\\\n${GH}\npassword: Hunt3r!x9q`, `see\\\n${AWS}\npassword: Hunt3r!x9q`, `note\\\n${ANT}\ntoken: abcd1234efgh5678`, `Here it is\\\n${GH}`, `password: Hunt3r!x9q\nHere it is\\\n${GH}\n`]) {
+    const r = redact(s);
+    ok(!/ghp_A1b2|AKIAIOSF|sk-ant-api03|Hunt3r|abcd1234efgh/.test(r), `hard break before a token: all secrets cut (${JSON.stringify(r)})`);
+  }
+  // the join's reason stays: a secret wrapped with a backslash is still cut, with or without another secret beside it.
+  ok(!redact(`export AWS_KEY=AKIAIOSF\\\nODNN7EXAMPLE`).includes('ODNN7EXAMPLE'), 'a wrapped key is still joined and cut');
+  ok(!/ODNN7EXAMPLE|Hunt3r/.test(redact(`password: Hunt3r!x9q\nexport AWS_KEY=AKIAIOSF\\\nODNN7EXAMPLE`)), 'a wrapped key beside a raw secret is cut');
+  ok(!/ghp_A1b2|Hunt3r/.test(redact(`password: Hunt3r!x9q\nx ${GH.slice(0, 12)}\\\n${GH.slice(12)}`)), 'a wrapped token beside a raw secret is cut');
+  // neighbours: plain text with a hard break is kept as written.
+  const prose = 'First line\\\nsecond line\\\nthird line';
+  ok(redact(prose) === prose, 'prose with hard breaks is kept');
+  ok(redact('the logo \\\ntokens:\n  github: J4srMH9bHwtqKj3MYC6Eg4qo') === 'the logo \\\ntokens:\n  github: [redacted]', 'bare key line after a hard break stays apart');
+  const ms = fastest((_, i) => redact(`Here it is\\\n${GH}\npassword: Hunt3r!x9q` + ' '.repeat(i)), { lim: 100 });
+  ok(ms < 100, `hard-break text is read fast (${ms.toFixed(1)} ms)`);
+}
+
 console.log(`secrets.test.mjs:${checks} checks passed`);
