@@ -317,5 +317,10 @@ same('sshpass ' + '-fx '.repeat(3000));
 for (const t of ['login `user/' + 'A_'.repeat(40) + 'A!', 'login `user/a/' + 'A_'.repeat(40) + 'A!']) ok(redact(t).includes('[redacted]'), `cut, no hang: ${t.slice(0, 30)}`);
 // Its neighbours: a folder whose words hold `_` still stays.
 for (const t of ['log in `reports/hunt_dir-1.6.4`', 'log in `a_b/c_d.e-2.0.1`', 'log in `x/_y_/z-1.2`']) same(t);
+// The same in secretish(), for a later item of a token list: letters around an optional `-`/`.` split every way, before and
+// after the digits (26 letters: 1.4 s, and an item may hold 200).
+for (const t of ['tokens: input, ' + 'a'.repeat(60) + '1~', 'tokens: input, 1' + 'a'.repeat(60) + '~']) exact(t, 'tokens: input, [redacted]');
+// Its neighbours: a word with a short number is still no secret.
+for (const t of ['tokens: input, ab-cd.ef2-gh', 'tokens: input, v1.2.3', 'tokens: input, build-12-final', 'tokens: input, -ab1']) same(t);
 
 console.log(`secrets.test.mjs:${checks} checks passed`);
