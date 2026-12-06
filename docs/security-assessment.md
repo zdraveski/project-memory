@@ -15,7 +15,9 @@ events, a command-line tool that its skill runs, and a helper agent that
 runs the same tool. It is plain JavaScript
 run by Node.js, with no dependencies. It runs with the rights of the user
 who runs Claude Code, on their computer. It has no server, no account and
-no network code.
+no network code of its own. The one outside call is the user's own `gh`, run at most
+once in 10 minutes to read the newest CI run of the current branch (see the table
+below).
 
 ## Actors and actions
 
@@ -26,12 +28,13 @@ no network code.
 | Claude (the model) | Reads the briefing and the notes; writes notes itself; runs the memory tool through the skill (`skills/memory/SKILL.md`), with commands it composes. |
 | The Stop hook (`memory-tier.mjs --stop`) | After every reply: tidies the indexes, writes the handoff and the journal, imports other conversations, takes a snapshot, and may remind Claude to save notes. |
 | The SessionStart hook (`brief.mjs --print`) | Prints the startup briefing. |
-| The compaction gate (`compact-gate.mjs`) | Before an automatic compaction: may ask Claude Code to wait for the turn to end, or writes a note of the work in progress. |
+| The compaction gate (`compact-gate.mjs`) | Before an automatic compaction: never blocks it. Writes a note of the work in progress when the compaction cuts a turn, and prints the keep list that steers the summary. |
 | The git-rule watcher (`enforce-hook.mjs`) | Before a git command: logs which note's `enforce:` rule matched. It blocks only a rule you allowed with `memory enforce block` (a deny with exit 0, see the fail-open paragraph below) and prints at most that rule's `instead:` line. Since 1.7.0, on Edit, Write and NotebookEdit (`PROJECT_MEMORY_LESSONS=edit`) it prints up to 2 lessons for the file as `additionalContext`, which reaches Claude with that edit's result (the edit itself still runs), never a decision, and appends a `lesson` line to the session file. Likewise, since 1.7.0 step 9, for a Bash or PowerShell command of a risky kind (push, merge, publish, release, deploy, destroy; on by default, `-command` turns it off), with a `lesson ... cmd:<kind>` line and an empty `<tag>.pre-<tool call id>` marker so a call the hook starts twice speaks once. Since 1.8.0, on a Write or Edit of a note in a memory folder, it reads the text being added and denies a key, token, password or hidden characters (the write barrier; see the fail-open paragraph below). |
 | The recall hook (`recall-hook.mjs`) | After Claude changes a file, and at each message the user sends: names earlier exchanges of this project (date, conversation tag, request, up to three files) and other open sessions, and writes the conversation's session file. At SessionEnd: writes one `end` line. Blocks nothing. |
 | The recall helper (`agents/recall.md`) | A Claude Code agent with Bash only, told to run `search`, `show`, `history` and `status`; reports what it found. Its report is not saved again. |
-| The memory tool (`memory.mjs`) | `search`, `show`, `forget`, `status`, `history`, `restore`, `promote`, `doctor`, `enforce` (`status`, `replay`), `lessons` (and `lessons replay`), `rescan` (`--apply --yes` rewrites saved text and the snapshot history, using a temporary working copy of it), `forget --purge`, and `off`, `on` and `incognito` ([commands](how-it-works.md#the-memory-tool-from-a-terminal)). |
+| The memory tool (`memory.mjs`) | `search`, `show`, `forget`, `status`, `history`, `restore`, `promote`, `doctor`, `enforce` (`status`, `replay`), `lessons` (and `lessons replay`), `rescan` (`--apply --yes` rewrites saved text and the snapshot history, using a temporary working copy of it), `forget --purge`, `measure` (read-only but for one numbers-only line), `ruling` (`list`, `add`, `supersede`, `drop`, `scan`) and `adopt` (copies one store's notes into another, never over a file), and `off`, `on` and `incognito` ([commands](how-it-works.md#the-memory-tool-from-a-terminal)). |
 | git | Run by the hooks and the tool, as a program, for the snapshot repository. |
+| `gh` | At most one `gh run list --branch <branch> --limit 1` every 10 minutes, from the Stop's background tidy-up, 3-second limit, only when `gh` is on the path and the repository has a `github.com` remote. It reads the newest run of the current branch for the next start's Open block; the branch name goes to GitHub as part of the request, and nothing else of yours is sent. |
 | Other processes | Another Claude Code window on the same project, Claude's own edits, a virus scanner or a sync tool holding a file. |
 | The maintainer and GitHub | Write, review and release the code; GitHub hosts it, runs CI and serves it to Claude Code's `/plugin`. |
 
@@ -48,8 +51,7 @@ no network code.
   `notebook_path`, `prompt`, `reason` and `agent_id`; for the stuck-streak line `tool_name`, `tool_input.command`, `error` and
   `is_interrupt`. Output: the briefing as text (SessionStart, up to 3,500
   characters), a reminder as `additionalContext` JSON (Stop), the recall hook's notes as
-  `additionalContext` JSON (PostToolUse, UserPromptSubmit), and the gate's
-  request to wait (PreCompact, exit status 2). Any other failure exits 0.
+  `additionalContext` JSON (PostToolUse, UserPromptSubmit), and the keep list as text (PreCompact, which never blocks). Every hook exits 0, a failure included; none exits 2 or prints `decision: block`.
 - **Transcripts**: Claude Code's JSONL files in `~/.claude/projects`, read
   only ([What it reads](../PRIVACY.md#what-it-reads)).
 - **Notes and bookkeeping files**: read and written in `~/.claude/projects`
@@ -120,7 +122,7 @@ no network code.
   the first two. Incognito adds to `.private-sessions`, and so does the Stop
   hook when a conversation asks to be private
   ([Turning it off](how-it-works.md#turning-it-off)).
-- **The network**: none.
+- **The network**: no code of its own. The only outside reach is the `gh run list` call above, through the user's own `gh` login, with a 3-second limit.
 
 ## Trust boundaries
 

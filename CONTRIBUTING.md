@@ -160,8 +160,8 @@ they finish.
 ## Changing the code
 
 - A hook must exit 0 whatever happens, and finish fast: it runs after every
-  reply. The one deliberate exception is the compaction gate's exit 2, its
-  request to wait.
+  reply. No hook blocks: none exits 2 or prints `decision: block`, and
+  PreCompact never blocks a compaction.
 - Write through `replaceIfUnchanged` under `withLock` (`store.mjs`), never
   straight to a file another process may be editing.
 - Keep the numbers at the top of each file; the comments say why each is
