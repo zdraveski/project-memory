@@ -22,7 +22,7 @@ import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
 import { srcFiles, pluginFiles, plan, pool, sourceSuites, testsOf } from './suites.mjs';
 import { decide } from './pretested.mjs';
-import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter } from './release.mjs';
+import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter, releaseStart } from './release.mjs';
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
@@ -253,6 +253,36 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   f = fake([[/^gh pr view patch-1\.8\.9 --json mergeCommit,headRefOid/, '{"mergeCommit":null,"headRefOid":"h1"}']]);
   assert.equal(releaseAfter('1.8.9', f.io), 1);
   assert.match(f.errs.join('|'), /not merged yet/);
+  // start: a new branch from master, bumped, pushed, opened as a draft.
+  const files = (pj, cl) => { const m = { 'plugin.json': pj, 'CHANGELOG.md': cl }; return { m, read: (p) => m[p.replace(/^.*[\\/]/, '')], write: (p, t) => { m[p.replace(/^.*[\\/]/, '')] = t; } }; };
+  const PJ = '{\n  "version": "1.8.8"\n}\n', CL = '# Changelog\n\n## Unreleased\n\n- **One fix.** It works now.\n\n## 1.8.8 (2026-12-04)\n\nold\n';
+  let dirty = '';
+  const startRoutes = (remote, pr = '') => [
+    [/^git status --porcelain/, () => dirty], [/^git (fetch|add|commit|merge|push)/, ''], [/^git show origin\/master:CHANGELOG\.md/, CL],
+    [/^git ls-remote --heads origin patch-1\.8\.9/, remote ? 'abc\trefs/heads/patch-1.8.9' : ''], [/^git rev-parse --verify -q refs\/heads\/patch-1\.8\.9/, new Error('none')],
+    [/^git switch/, () => { dirty = 'x'; return ''; }], [/^gh pr list --head patch-1\.8\.9/, pr], [/^gh pr create/, ''],
+  ];
+  let fs1 = files(PJ, CL); dirty = ''; f = fake(startRoutes(false));
+  assert.equal(releaseStart('1.8.9', '', f.io, fs1), 0, f.errs.join('|'));
+  assert.ok(f.calls.includes('git switch -c patch-1.8.9 origin/master') && f.calls.some((c) => /^git commit -s -m release: 1\.8\.9/.test(c)) && f.calls.some((c) => /^gh pr create --draft --base master --head patch-1\.8\.9/.test(c)), f.calls.join('|'));
+  assert.match(fs1.m['plugin.json'], /"version": "1\.8\.9"/); assert.match(fs1.m['CHANGELOG.md'], /^## 1\.8\.9 \(\d{4}-\d\d-\d\d\)$/m);
+  // start on a patch branch made by hand (1.9.1 was made with gh api): taken over, not refused; its open pull request is kept.
+  fs1 = files(PJ, CL); dirty = ''; f = fake(startRoutes(true, '512'));
+  assert.equal(releaseStart('1.8.9', '', f.io, fs1), 0, f.errs.join('|'));
+  assert.ok(f.calls.includes('git switch -c patch-1.8.9 origin/patch-1.8.9') && !f.calls.some((c) => /^gh pr create/.test(c)) && f.calls.some((c) => /^git push -u origin patch-1\.8\.9/.test(c)), f.calls.join('|'));
+  assert.match(f.outs.join('|'), /#512/);
+  // ... with no pull request yet: one is opened as a draft.
+  fs1 = files(PJ, CL); dirty = ''; f = fake(startRoutes(true, ''));
+  assert.equal(releaseStart('1.8.9', '', f.io, fs1), 0, f.errs.join('|'));
+  assert.ok(f.calls.some((c) => /^gh pr create --draft/.test(c)), f.calls.join('|'));
+  // ... already bumped: twice is once, no empty commit.
+  fs1 = files('{\n  "version": "1.8.9"\n}\n', heading(CL, '1.8.9', '2026-12-06')); dirty = ''; f = fake([...startRoutes(true, '512').filter(([re]) => !re.test('git switch')), [/^git switch/, '']]);
+  assert.equal(releaseStart('1.8.9', '', f.io, fs1), 0, f.errs.join('|'));
+  assert.ok(!f.calls.some((c) => /^git commit/.test(c)), f.calls.join('|'));
+  // a working tree with changes: refused before anything is made.
+  dirty = ' M x'; f = fake(startRoutes(false));
+  assert.equal(releaseStart('1.8.9', '', f.io, files(PJ, CL)), 1);
+  assert.ok(!f.calls.some((c) => /^git switch/.test(c)));
 }
 // The suites' order: biggest first in a pool a core narrower than the machine; never no pool at all.
 assert.deepEqual(plan([{ file: 'a.test.mjs', size: 1 }, { file: 'c.test.mjs', size: 5 }], 4), { width: 3, pool: ['c.test.mjs', 'a.test.mjs'] });

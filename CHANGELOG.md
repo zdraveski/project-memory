@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+A bug-fix release: three patterns that could freeze a hook on crafted text no longer do, and the repository's own security checks are clean again.
+
+### No more freezes
+
+- **Saving a note whose text names a long folder with `_` in it no longer hangs the secret check**: the folder pattern read `_` both as a letter and as a separator, so a crafted name took seconds, then days.
+- **A later item of a token list (`tokens: input, …`) is read in one pass**: 26 letters before a digit took 1.4 s, and an item may hold 200.
+- **On Windows, a note path ending in many dots or spaces no longer stalls the write barrier**: 28 spaces took 4.6 s, 40 never finished. The same paths are still read as the note.
+
+### Release and repository checks
+
+- **The release tool reads a version as plain text** when it looks for its changelog heading, so `1+.6.6` no longer finds `## 11.6.6`.
+- **`release.mjs start` takes over a patch branch that already exists**, keeping its commits and its pull request.
+- **OpenSSF Scorecard sees the `.github` folder again** (Dependabot and the workflows), and CodeQL now runs on every pull request.
+- **Test fixtures build their fake Telegram and Vault tokens from parts**, so GitHub's secret scanning has nothing to flag.
+
 ## 1.9.0 (2026-12-05): Helios, nothing lost, nothing re-explained
 
 A new conversation opens with what is still open, a compaction keeps what you were doing and is never held up, the briefing has a fixed size, your decisions are kept in your own words, and a re-cloned project finds its memory. A store from 1.8.x works as it is; every new file is optional, and an older version ignores them.
