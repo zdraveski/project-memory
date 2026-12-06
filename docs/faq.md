@@ -53,8 +53,12 @@ by Claude like any other text, so it uses a little of the conversation's room
 
 ### Does it send anything over the internet?
 
-No. project-memory makes no internet connections, and what it saves stays in
-Claude Code's own folder (`.claude`, in your home folder). What Claude reads
+Almost nothing. project-memory opens no internet connection of its own, and what
+it saves stays in Claude Code's own folder (`.claude`, in your home folder). The
+one exception, from 1.9.0: if your tool `gh` is installed and the project has a
+`github.com` remote, the tidy-up after a reply asks GitHub (with your own `gh`
+login, at most once in 10 minutes) whether your CI is red, and sends the branch
+name. What Claude reads
 during a conversation goes to Anthropic with the rest of it, as with Claude
 Code's own memory. [Privacy policy](../PRIVACY.md).
 

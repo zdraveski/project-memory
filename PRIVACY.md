@@ -60,7 +60,7 @@ The command `memory lessons replay` is run by hand. It reads the journal of this
 
 The command `memory enforce replay <note>` is run by hand. It reads the git commands Claude ran through Bash or PowerShell in this project's conversation records of the last 30 days (every project's with `--all`) and prints the ones that match the note's rule to your terminal, each clipped to 160 characters with secrets replaced. It skips private conversations and projects with memory off, and saves nothing.
 
-At a startup (not after `clear`, `resume` or a compaction) the briefing also runs `git status --porcelain=v2 --branch` and `git diff --shortstat HEAD` in the folder the conversation starts in, without a shell, for at most 1.5 seconds each, and prints one line: the branch, how far it is from its remote, the number of uncommitted files with the lines added and removed, and up to five of their names (secrets replaced, at most 300 characters). Git's output is read, not saved. A folder with no repository, no git, an error or a timeout prints no line. `PROJECT_MEMORY_LESSONS=0` turns it off. The same briefing prints the notes that carry an `instead:` line (dead ends) and the errors in `.mistakes.json` that keep coming back, when those are switched on, and a retired lesson once. `memory preview` runs the briefing in a process of its own and prints it to your terminal; it counts and saves nothing.
+At a startup (not after `clear`, `resume` or a compaction) the briefing also runs `git status --porcelain=v2 --branch` and `git diff --shortstat HEAD` in the folder the conversation starts in, without a shell, for at most 1.5 seconds each, and prints one line: the branch, how far it is from its remote, the number of uncommitted files with the lines added and removed, and up to five of their names (secrets replaced, at most 300 characters). Git's output is read, not saved. A folder with no repository, no git, an error or a timeout prints no line. `PROJECT_MEMORY_LESSONS=0` turns it off. The same briefing prints the Open block: from the files `.left` and `.ci` (below) and from `git log` in that folder, run only when HEAD is not where `.left` says it was, for at most 1.5 seconds. It never runs `gh`; the tidy-up after a reply does. When a Stop finds the repository has a `github.com` remote and `gh` is on the path, and the last look was more than 10 minutes ago, its background tidy-up runs one `gh run list --branch <branch> --limit 1` for at most 3 seconds. That asks GitHub, through your own `gh` login, for the newest run of your current branch: the branch name goes to GitHub as part of that request, and nothing else of yours does. With no `gh`, no remote on `github.com` or no branch, it asks nothing. The same briefing prints the notes that carry an `instead:` line (dead ends) and the errors in `.mistakes.json` that keep coming back, when those are switched on, and a retired lesson once. `memory preview` runs the briefing in a process of its own and prints it to your terminal; it counts and saves nothing.
 
 Pointers to earlier exchanges are off by default: unless `PROJECT_MEMORY_RECALL` is `1`, neither hook below reads the journal, and they only keep the session file and the other-session lines.
 
@@ -82,6 +82,11 @@ All of it stays in `~/.claude/projects` on your computer:
 - `.sessions/<project folder>/<conversation tag>`, one small file per conversation: the full path of each file it changed (lower case on Windows and macOS) the keys of the earlier exchanges it was told about, a line for each compaction, a `lesson` line for each lesson Claude was shown with an edit (the note's file name and the path being edited, as for a changed file) or before a command (the note's file name and the kind of command, `cmd:push`), and, only when a lesson is shown before a command, an empty `<conversation tag>.pre-<tool call id>` file for that call (so a call the hook starts twice speaks once; swept with the rest after 7 days), likewise an empty `<conversation tag>.pre-said-<tool call id>` file when a rule's `instead` line is said, each message you sent (an `asked` line: secrets replaced, cut to 120 characters) or a `quiet` line for a private one, the title you gave the conversation (a `title` line, secrets replaced, cut to 80 characters), a `saw` line with another session's tag (and a file path) once Claude was told about it, an `end` line with the reason when the conversation ended, with `PROJECT_MEMORY_LESSONS=stuck` a `fail` line (two eight-character hashes: of the failed command's name, such as `npm test`, and of its error line) for each failed command and a `stuck` line (the first hash) when Claude was told of it, with `PROJECT_MEMORY_LESSONS=claim` a `claim` line (one eight-character hash of the failed command's name) and with `cochange` an `apart` line (one hash of the two file names) and a `lesson` line holding the file Claude was told to look at (its path under the project, a file that may not have been edited) when Claude was told of them, a `nudge` line when the correction nudge (`PROJECT_MEMORY_LESSONS=nudge`) fired or a filter dropped it (the ids of the patterns or the filter, a version and a count, never a word of your message), each with the time (and a helper's id when a helper wrote it). No other text of a conversation. Over 64 KB it is rewritten with the newest line of each kind and file. Nothing is written for a private conversation or turn, or while memory is off. Each reply's save deletes those older than 7 days; `forget` and `memory off` delete the project's, `rescan --apply --yes` every project's, and `incognito` (or a `<private-session>` mark) the conversation's.
 - The journal page, `project-memory/journal.html` in `~/.claude`, only when you run `memory page`: the journal text of the days you asked for, secrets already replaced, private turns without text, helper entries and switched-off projects left out. Only you can read it, and it loads nothing from the network.
 - `.mistakes.json` in a project's `memory` folder, built once a day by the Stop's background tidy-up from the last 90 days of that project's journal (never a private or forgotten exchange): each command that failed, cut to what names it (`npm test`, `git push`), the error line of its output (numbers, hashes, times and temp paths folded, secrets replaced, 120 characters), the command that fixed it, the key of the exchange, and counts; and pairs of files that changed together (at most 500 errors and 200 pairs). Only you can read it (mode 0600). A one-line file beside it, `.mistakes.json.tried`, holds the date of the last try, so a build that fails is not tried again that day. Nothing is written while memory is off.
+- `.measure-history` in a project's `memory` folder, written only when you run `memory measure`: one line a run with the plugin's version, the time, the number of days and the numbers it counted (re-explain rate, what a compaction kept, hit rates, briefing size, hook times). Numbers and fixed names only: no prompt, path, command or file name. It is capped at 64 KB. `memory measure` itself also reads your transcripts, the journal and `.timing` on your computer, and prints to your terminal.
+- `.hints` in a project's `memory` folder, written by the hooks that speak (the prompt, edit, command and change hooks): one line for each hint they would say, with the time, its kind, 12 hex characters of a hash of its key, its length, and `shown` or the reason it was dropped. No text, path or key. It lets the same hint stay quiet for 14 days, and is cut to its newest lines at 64 KB.
+- `.left` and `.ci` in a project's `memory` folder, written at a Stop and read by the next start's Open block: HEAD's commit, the branch and the time the session ended; and the newest run of that branch on GitHub (its result, workflow name, web address, commit and time), or why it could not be read (`gh not found`). Names, addresses and hashes of your repository only, never a word of a conversation.
+- `.project-id` in a project's `memory` folder: an id made from a hash of the repository's `origin` address (credentials removed), and the folder the repository was in. It lets a re-clone or a moved folder of the same repository find the earlier memory (`memory adopt`). The address itself is not stored, but the briefing names it when it copies memory over. The shared notebook has none.
+- `rulings.md` and `rulings-archive.md` in a project's `memory` folder: what you decided when Claude asked, in your own words, with the question it answered (secrets replaced; the answer cut to 300 characters, the question to its last 400), the time, the key of the exchange and whether you or Claude wrote it. Nothing is saved for a private or quiet conversation, a helper, or a turn kept out of the journal. They are notes, so snapshots hold them: `forget` removes the cards of the exchanges it removes, and `--purge` rewrites the snapshot history without them. `incognito` sweeps them.
 - `.replay-history` in a project's `memory` folder, written only when you run `memory lessons replay`: one line a run with the time, the number of days and exchanges, and for each trigger how many times it would have fired and how many of those were followed by a correction and how many by a failure (`failHits`). Numbers only: no name, request, file or command. Only you can read it (mode 0600); it is cut to its newer half at 64 KB.
 - `.lessons.json` in a store, written by the startup briefing and by the Stop, under the store's lock: for each lesson note (or, for a co-change reminder, a `cochange:` name made of a hash of the two file names, with no note), its name, a hash of its keys, the counts of times it was shown, followed, broken, not applicable and unknown, the eight-character tags of up to 20 conversations that saw it, the day it was last shown, whether it was retired (a retired co-change reminder stays retired until this file is deleted) and whether you were told; the Stop reads the turn's changed files and commands to decide, and keeps none of them (it also appends one `judged` line of note names and verdict letters to the conversation's session file, which goes after 7 days); for each recurring error, its eight-character id and how many startups listed it. Names and numbers only, no text. Nothing is written while memory is off, in a private conversation or by `memory preview`.
 - `.enforce-log` and `.enforce.json` in a store: which note's rule a git command matched (note name, session tag, sub-agent type, tool-call id, and what the hook did: blocked, said or watched; never the command), `.enforce-block` (the names of the notes whose rule you allowed to block with `memory enforce block`, each with a salted hash of the rule; nothing else) and a cache of the rules and of each lesson note (its clipped name and description, 120 and 300 characters, and the paths and words it is tagged with). Nothing is written for a private conversation or while memory is off.
@@ -93,7 +98,12 @@ All of it stays in `~/.claude/projects` on your computer:
   first reply of each day found it sits beside it as `handoff.md.prev`, so a
   bad edit can be undone. It is not part of the history either, and none is
   made for a private conversation (one made earlier goes when a conversation
-  is marked private, or an exchange is forgotten).
+  is marked private, or an exchange is forgotten). When `handoff.md` passes
+  16 KB, a section you wrote by hand in it (never the automatic record) moves
+  word for word to `handoff-archive.md` once every date it names is 14 days
+  old and it holds no open item. Unlike `handoff.md`, that archive is a
+  note and enters the history below; `forget`, `incognito` and `rescan`
+  cover it as they cover the notes.
   - Keys, tokens and passwords are replaced with `[redacted]` first: the
     keys and tokens of many services (cloud, AI, payment, code hosting, chat,
     monitoring and more), long tokens in Authorization headers, passwords in web
@@ -252,7 +262,7 @@ All of it stays in `~/.claude/projects` on your computer:
     when it searches the journal, shows one in full, lists them for
     `forget`, or opens a day's file.
 - When Claude Code shortens a nearly full conversation in the middle of a
-  task, with no room to wait for the task's step to end, a note of what was in
+  task (at any size; no hook holds the compaction back), a note of what was in
   progress: your request, the start of Claude's last words, any background
   tasks still running, and the names of the files Claude had changed. It
   lasts until Claude's next reply. None is made for a private conversation,
@@ -263,6 +273,11 @@ All of it stays in `~/.claude/projects` on your computer:
   automatic record. Those lines are Claude's own writing, and stay until
   Claude or you change them. Claude isn't asked in a private conversation,
   or in one held with auto memory off.
+- Before a compaction, the plugin prints a keep list that Claude Code adds to the
+  instructions for the summary: your latest request, the open tasks, the last
+  commands, the helpers still running, the files changed and the git branch, up
+  to 4,000 characters. It is not saved by the plugin, and a private turn's words,
+  a private conversation and one held with auto memory off give none.
 - A history of your notes, in a local git repository: after each reply that
   changed a note, its new version is kept. Once a day is over, that day's
   journal file is kept there too, and when a day's file is deleted later,
@@ -326,9 +341,14 @@ keeps its own transcript and its own auto memory may still save notes.
 
 ## What it sends
 
-project-memory itself connects to nothing: it makes no internet connections
-and has no server, and the git repository it keeps has no remote and is never
-pushed.
+project-memory itself opens no internet connection and has no server, and the
+git repository it keeps has no remote and is never pushed. The one thing that
+reaches GitHub is `gh`, your own installed tool: from 1.9.0 the tidy-up after a
+reply runs `gh run list --branch <branch> --limit 1` (at most once in 10 minutes,
+only when `gh` is on the path and the repository has a `github.com` remote) to
+see whether your CI is red, so the next briefing can say so. The branch name goes
+to GitHub in that request, with your own `gh` login, and nothing else of yours
+does.
 
 It does add a briefing to your conversations: when one starts, after
 `/clear` and after a compaction, up to 3,500 characters. The briefing can hold
