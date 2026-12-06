@@ -9,7 +9,7 @@
 //                 and from there into the release's title (title(), which publish.yml calls too).
 //   ready X.Y.Z --validated
 //                 the version's changelog section (the pull request head's, not the local file's) has text; it leaves draft (which starts the one full test run), waits for
-//                 every check of the pull request (not only the required ones), and merges. `claude plugin validate . --strict` is run by hand first (--validated says so):
+//                 every check of the pull request (not only the required ones), and prints the merge command to run. `claude plugin validate . --strict` is run by hand first (--validated says so):
 //                 nothing in this repository runs the claude command (CONTRIBUTING).
 //   after X.Y.Z   waits for master's test run; red: a job that never started ("not acquired by Runner") is re-run once and
 //                 watched, a failed publish or assets job is re-run, a failed test or lint is named, and it stops; a newer green

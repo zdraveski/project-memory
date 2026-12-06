@@ -233,7 +233,7 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   f = fake([...noMaster, tree('t1', 't1')]);
   assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
   assert.match(f.outs.join('|'), /has its three files/);
-  // R2: right after ready merges there is no master run and no release yet: say publish has not run, never "though master is green".
+  // R2: right after the merge there is no master run and no release yet: say publish has not run, never "though master is green".
   f = fake([[/^gh release view v1\.8\.9 --json assets/, '{"assets":[]}'], ...noMaster, tree('t1', 't1')]);
   assert.equal(releaseAfter('1.8.9', f.io), 1);
   assert.match(f.errs.join('|'), /publish has not run yet: try again in a minute/);

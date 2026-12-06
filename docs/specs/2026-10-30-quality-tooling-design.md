@@ -6,7 +6,7 @@ Status: design, not built. Parked 2026-10-30 for a later session. Builds on
 ## Intent
 
 The 1.2.2 bug hunt found five bugs: four by reading the code, two of those
-privacy leaks, and one more by the new fuzz test. the maintainer then asked what else
+privacy leaks, and one more by the new fuzz test. The maintainer then asked what else
 could be improved besides the fuzz, and for a spec and a plan to build later.
 The aim is to find bugs before users do, and to keep the checks fast enough to
 run on every change.
@@ -75,7 +75,7 @@ when a note changed; startup 139 ms.
 ## Non-goals
 
 - New features for users, the startup briefing's size, and the hooks' speed.
-  the maintainer decides those (see open decisions).
+  The maintainer decides those (see open decisions).
 - Finding out why GitHub's mutate machines don't hold file locks.
 - Running hooks inside the fuzz's own process to make it faster. In real use
   every hook is a fresh process; calls in one process can share state and
