@@ -64,7 +64,8 @@ const WHAT = { A01: 'what looks like a key, token or password', A02: 'hidden or 
 async function barrier(input) {
   const file = input?.tool_input?.file_path, kind = input?.tool_name;
   // Windows drops a trailing dot or space and opens `::$DATA` as the file itself: `n.md.` is the note n.md. Elsewhere those are other file names.
-  const typed = typeof file === 'string' && process.platform === 'win32' ? file.replace(/(?:::\$data|[. ]+)+$/i, '') : file;
+  // One dot or space per repeat: `[. ]+` inside the repeat read a run two ways and backtracked without end (CodeQL js/redos).
+  const typed = typeof file === 'string' && process.platform === 'win32' ? file.replace(/(?:::\$data|[. ])+$/i, '') : file;
   if ((kind !== 'Write' && kind !== 'Edit') || typeof typed !== 'string') return null;
   let path = resolve(typed);   // resolved: a doubled or trailing separator, a `.` or `..` segment is the same note
   if (!NOTE_PATH.test(path)) { // 1.8.2: not a note as typed; one realpath (the file, else its folder) shows a note reached through a link

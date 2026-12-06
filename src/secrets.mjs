@@ -171,7 +171,7 @@ const countish = (v) => /^#?\d{1,6}(?:[.,]\d{1,3})*$/.test(v) || /^\d{1,6}[-–]
 // Release review: a list item that looks like a secret on its own, for a list whose first item was not cut: a symbol, or letters and digits beyond a plain name with one
 // short number in it (`key1`, `TBD-2`, `v2-beta`, `o3-mini`, `gpt-4o` are names). An `_` is no name's (`sk_live_abc123`). shortcut: such a list's later password of a
 // name and up to 3 digits (`passwords: abc1, letmein1`) is kept.
-const secretish = (v) => /[!@#$%^&*]/.test(v) || (/\d/.test(v) && /[A-Za-z]/.test(v) && !/^[A-Za-z]*(?:[-.]?[A-Za-z]+)*[-.]?\d{1,3}(?:[-.]?[A-Za-z]+)*$/.test(v));
+const secretish = (v) => /[!@#$%^&*]/.test(v) || (/\d/.test(v) && /[A-Za-z]/.test(v) && !/^(?:[-.]?[A-Za-z]+(?:[-.][A-Za-z]+)*)?[-.]?\d{1,3}(?:[-.]?[A-Za-z]+(?:[-.][A-Za-z]+)*)?$/.test(v));   // a run of letters is read one way only (CodeQL-style js/redos: `aaaa…` split every way)
 const listVal = (v, loose) => v.length >= 4 && !arg(v) && !code(v) && !passProse(v) && !countish(v) && !/^\d{1,3}[A-Za-z]{0,3}-\p{L}+$/u.test(v)
   && (/[\d!@#$%^&*]/.test(v) || (loose && /^[A-Za-z]{6,}$/.test(v) && !/ed$/i.test(v) && !FUNC.has(v.toLowerCase()) && !STATE.test(v)));
 // 1.8.4 r1: after a NEW link (`now`, `'s`, `stays`) and in the plural rule a value that is everyday prose is kept: a hyphen word of letters (`auto-refreshes`, `read-only`, `TTL-based`), a measure or version, an algorithm or
