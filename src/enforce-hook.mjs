@@ -101,7 +101,8 @@ async function barrier(input) {
       : { say: `project-memory: ${name} is over 1 MiB, too large to check for keys or hidden characters.` };
     let before = '';
     // A Write replaces the whole note: an oversized old one is judged as empty, so all the new text is checked. An Edit needs the old text.
-    try { if (fs.statSync(file).size <= MAX) before = fs.readFileSync(file, 'utf8'); else if (kind !== 'Write') return big(); } catch (e) { if (e?.code !== 'ENOENT') return null; }
+    // The note judged above, not the path as typed: on Linux `a<60,000 spaces>b/../n.md` failed the stat (ENAMETOOLONG) and let the write through.
+    try { if (fs.statSync(path).size <= MAX) before = fs.readFileSync(path, 'utf8'); else if (kind !== 'Write') return big(); } catch (e) { if (e?.code !== 'ENOENT') return null; }
     const { content, old_string: old, new_string: now, replace_all: all } = input.tool_input; let after;
     if (kind === 'Write') after = content;
     else if (typeof old !== 'string' || typeof now !== 'string') return null;
