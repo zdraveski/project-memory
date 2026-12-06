@@ -1,0 +1,3 @@
+- [handoff](handoff.md) — Where the work stands, by hand and by the Stop hook
+- [Dates are UTC](feedback-dates-utc.md) — store UTC, show local
+- [Archive](MEMORY-archive.md) — 1 older pointer
