@@ -557,7 +557,7 @@ export function forget(dir, terms, { since, until, conversation, keys: only, mor
   if (failed.length > fails) more = [];
   const matched = [...have, ...more.filter((e) => !held.has(e.key) && (!since || e.day >= since) && (!until || e.day <= until))].filter((e) => (!conversation || e.s === conversation) && (!want || want.has(e.key)) &&
     ts.every((t) => holds(e, t)));
-  if (!matched.length) return { matched, removed: [], rulings: [] };
+  // No entry matching is no reason to stop: a card holding the words goes all the same (what holds the words goes), by the same scope.
   const keys = new Set(matched.map((e) => e.key));
   // A ruling goes with its exchange, and so does any card whose question or answer holds every forget word (as an entry would), inside
   // the forget's scope as an entry is: its day (from its time) in the range, its exchange's conversation (by the journal's entry of its
@@ -567,7 +567,12 @@ export function forget(dir, terms, { since, until, conversation, keys: only, mor
     (!conversation || (convOf.get(c.key) ?? String(c.key).split(' ')[0]) === conversation); };
   const goes = cards ? ((ids) => (c) => keys.has(c.key) || ids.has(c.id))(new Set(cards))
     : (c) => keys.has(c.key) || (ts.length > 0 && inScope(c) && ts.every((t) => [c.question, c.answer].some((v) => holds({ asked: v, answered: '', branch: '', changed: [], ran: [] }, t))));
-  if (!apply) return { matched, removed: [], rulings: readRulings(dir, { archive: true }).filter(goes) };
+  if (!apply) return { matched, removed: [], rulings: (readRulings ? readRulings(dir, { archive: true }) : []).filter(goes) };
+  // Only cards: no day, handoff or temp copy to touch.
+  if (!matched.length) return withLock(dir, () => {
+    if (dropRulings) try { const n = dropRulings(dir, goes, { locked: true }); if (n === null) failed.push({ path: join(dir, 'rulings.md'), code: 'busy', write: true }); } catch (e) { failed.push({ path: join(dir, 'rulings.md'), code: e.code || e.message, write: true }); }
+    return { matched, removed: [] };
+  });
   return withLock(dir, () => {
     // An unwritten turn's store may have no journal folder yet: a new project whose first Stop was busy.
     mkdirSync(join(dir, JOURNAL), { recursive: true, mode: 0o700 });

@@ -1,7 +1,7 @@
 // How a query is read and matched: the word splitter and the tests on a journal entry that search and the hooks share.
 // Also the recall hooks' look-ups and handlers (1.6.0 headlines 1b, 1c and 4), over the session file (sessions.mjs). The
 // journal is loaded inside the look-ups that read it, so memory.mjs and the hook's "already seen" path never pay for it.
-import { appendFileSync, writeFileSync, renameSync, unlinkSync, mkdirSync, statSync, readFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync, renameSync, unlinkSync, mkdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { foldCase, projectsRoot, tag, norm, local } from './store.mjs';
 import { gate, PRIVATE, PRIVATE_SESSION } from './privacy.mjs';
@@ -344,7 +344,10 @@ export async function onChange(input, { deadline = performance.now() + DEADLINE,
   async function pointers() {
     // The common case: this conversation changed the file already. It ends here, before the journal is loaded.
     if (seen.length && !late) return none;
-    const turn = cur.slice(p + 1).filter((l) => l.by === by && l.kind === 'told'), blocks = new Set(turn.filter((l) => l.rest !== 'more').map((l) => l.at)).size;
+    // Not the prompt's own `told` lines: the prompt hook appends them after `asked`, among its other lines (title, saw, hint, lesson), before any
+    // change hook line (that one starts with `file` or `late`), so its pointer uses up none of the blocks. A helper's line between them ends that run.
+    let lead = p + 1; while (p >= 0 && lead < cur.length && /^(?:title|saw|hint|lesson|told)$/.test(cur[lead].kind)) lead++;
+    const turn = cur.slice(lead).filter((l) => l.by === by && l.kind === 'told'), blocks = new Set(turn.filter((l) => l.rest !== 'more').map((l) => l.at)).size;
     // shortcut: the files past the third block count as seen and get no pointer later; upgrade if a missed pointer there mattered.
     if (blocks >= BLOCKS && turn.some((l) => l.rest === 'more')) return none;
     // Rule 1b after the real-data check (2026-11-26): only an exchange that shares a rare word with this turn's request; "go" has none.
@@ -423,9 +426,9 @@ export const PROMPT_BYTES = 2 * 1024 * 1024, ASKED = 120, SESSION_MAX = 64 * 102
 // UserPromptSubmit: { say, n } as onChange. Stops, writing nothing, when pointers are off, memory or the project is off, the
 // conversation is private, or the prompt is a helper's (agent_id) or no ask. A private turn writes one `quiet` line and stops: a
 // <private> block appends it, the <private-session> mark cuts the file down to it (the save after the reply then deletes the
-// file). Otherwise the `asked` line (redacted, then cut) goes last, after the `told` lines of the pointer: the change hook counts
-// its blocks from the newest prompt line on, so a prompt's pointer uses up none of them.
-export async function onPrompt(input, { deadline = performance.now() + DEADLINE, now = Date.now(), read = readSession, defer = false } = {}) {
+// file). Otherwise the `asked` line (redacted, then cut) is written; the pointer's `told` lines (not with `defer`, the hook's) come after it,
+// appended by commit() once allow kept the pointer. The change hook counts its blocks after the run of the prompt's own lines, so a prompt's pointer uses up none of them.
+export async function onPrompt(input, { deadline = performance.now() + DEADLINE, now = Date.now(), read = readSession, defer = false, io = {} } = {}) {
   const none = { say: '', n: 0 }, s = tag(input?.session_id);
   if (process.env.PROJECT_MEMORY_RECALL === '0' || input?.agent_id != null || typeof input?.prompt !== 'string' || !/^[\w-]+$/.test(s)) return none;
   const { why, store } = gate(input, s, 1);
@@ -463,10 +466,10 @@ export async function onPrompt(input, { deadline = performance.now() + DEADLINE,
   // ctx: what the correction nudge (lessons.mjs) reads; `lines` are those read before this prompt's own were written.
   return { say: [o.say, say].filter(Boolean).join('\n\n'), n: shown.length, ctx: { store, at, lines, s },
     parts: { store, note: noteOf(o.say), hint: say, keys: shown.map((e) => e.key), silent,
-      // Deferred: the `told` lines go in just before this prompt's `asked` line, where they were written before.
+      // Deferred: the `told` lines are appended after allow, never put before `asked` by rewriting the file: a rewrite lost a line another
+      // hook (a helper's) appended between its read and its rename. They carry this prompt's own time, which the change hook leaves out of its blocks.
       commit: !defer || silent || !shown.length ? undefined : () => { try {
-        const f = readFileSync(at, 'utf8'), m = [...f.matchAll(/^asked /gm)].at(-1);
-        if (m) write(f.slice(0, m.index) + shown.map((e) => sessionLine('told', e.key, '', t)).join('') + f.slice(m.index), true);
+        (io.appendFileSync ?? appendFileSync)(at, shown.map((e) => sessionLine('told', e.key, '', t)).join(''), { mode: 0o600 });
       } catch {} } } };
 }
 // The title the user gave this conversation (/rename): the newest `custom-title` record in its last TITLE_BYTES, '' for none.

@@ -142,7 +142,16 @@ const goAhead = (message, answer, { pick = false } = {}) => {
   const text = optionLine(message, label)?.text;
   return !!text && (GO_VERB.test(text) || WHEN_HEAD.test(text));
 };
-const ANSWER = (a) => { const s = redact(String(a)).trim(); return s && s.length <= ANSWER_MAX ? s : ''; };
+// An answer that is itself a question ("Which one do you think?") decides nothing: none.
+const ANSWER = (a) => { const s = redact(String(a)).trim(); return s && s.length <= ANSWER_MAX && !/[?？]/.test(s) ? s : ''; };
+// A bare number ("1", "option 2") says nothing alone: it is kept with the words of the option it names, cut from the numbered list in the
+// question ("1 — Park it for the next patch"). With no such line, the digit alone.
+const withOption = (message, answer) => {
+  const m = /^[\s(]*(?:(?:option|number|choice)\s*|#)?([1-9]\d?)[\s).,!]*$/i.exec(answer);
+  if (!m) return answer;
+  const text = optionLine(message, m[1])?.text?.replace(/[*_`]+/g, '').replace(/^[\s\p{Extended_Pictographic}\u{FE0E}\u{FE0F}\u{200D}]+/u, '').replace(/\s+/g, ' ').trim();
+  return text ? ANSWER(`${m[1]} — ${redact(text).slice(0, 200)}`) || answer : answer;
+};
 
 // The cards the turns hold: { key, question, answer, at, source: 'user-said', status: 'active' }. `session`: the conversation's tag, for a
 // turn with no uuid (journal.mjs entryOf's key). `from`: the first turn that may give a card (the ones before it are only read as the question
@@ -160,11 +169,14 @@ export function rulingsOf(list, { session = '', from = 0, skip = () => false } =
         // A question that is all private mark ("[private]") gives no card: the answer alone says nothing.
         if (question && answer && !/^\[(?:private|redacted)\]$/.test(question) && !goAhead(q, answer, { pick: true })) out.push(card(t, question, answer));
       }
+      // A turn with a pick (its entry has a "Picked:" line) gives cards from that question alone: the typed words beside it answer
+      // something else (H3c: "no NOT low on haiku" was paired with an unrelated question).
+      if (Array.isArray(t.picks) && t.picks.length) return;
       // A typed reply to the message just before it.
       const p = list[i - 1];
       if (i === 0 || t.queued || t.ask === '[redacted]' || !open(p) || skip(p) || !askedIn(p.did) || !decisive(t.ask)) return;
-      const answer = ANSWER(t.ask), question = tailOf(p.did, answer);
-      if (answer && question && !goAhead(p.did, answer)) out.push(card(t, question, answer));
+      const typed = ANSWER(t.ask), question = tailOf(p.did, typed);
+      if (typed && question && !goAhead(p.did, typed)) out.push(card(t, question, withOption(p.did, typed)));
     });
     return out;
   } catch { return []; }
