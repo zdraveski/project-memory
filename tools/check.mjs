@@ -99,6 +99,12 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.equal(title('1.8.0', minor), 'project-memory 1.8.0: Notes you can trust');
   assert.equal(title('1.8.0', minor.replace(/\n/g, '\r\n')), 'project-memory 1.8.0: Notes you can trust');
   assert.throws(() => title('1.8.0', heading(cl, '1.8.0', '2026-12-03')), /no headline/);
+  // The version is read as text, every regex character in it escaped, not only the dots (CodeQL js/regex-injection,
+  // js/incomplete-sanitization): `1+.6.6` must not find `## 11.6.6`, nor `1\d.6.6` find `## 11.6.6`.
+  const eleven = '# Changelog\n\n## 11.6.6 (2026-11-27): Old\n\nold\n';
+  assert.equal(heading(eleven, '1+.6.6', '2026-11-28'), '# Changelog\n\n## 1+.6.6 (2026-11-28)\n\n## 11.6.6 (2026-11-27): Old\n\nold\n');
+  assert.ok(heading(eleven, '1\\d.6.6', '2026-11-28').startsWith('# Changelog\n\n## 1\\d.6.6 (2026-11-28)\n'));
+  assert.throws(() => title('1+.6.6', eleven), /has no headline/);
   assert.throws(() => title('1.8.0', cl), /no headline/);
   assert.throws(() => heading(cl, '1.8.0', '2026-12-03', 'two\nlines'), /one line/);
   // The command line: a missing headline never takes the next flag.
