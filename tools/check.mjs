@@ -10,6 +10,7 @@
 //      America/New_York row covers the other side of midnight.
 // With --full, by hand, also:
 //   4. after a change to a hook's code, 20 s of fuzz.mjs.
+//   5. `claude plugin validate . --strict`, where the claude command is installed (not in CI).
 // Run: node tools/check.mjs [--full] [--base <ref>]  (from this repo)
 // --base <ref>: "changed" is everything since that ref (a tag, say; committed or not), a renamed file counting only its real edits.
 import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -404,9 +405,13 @@ if (process.argv.includes('--full') && changed.some((f) => f.startsWith('src/') 
 // that a step had brought in days before. Only where the claude command is installed (CI has none); skipped otherwise.
 if (!process.env.CI) {
   const r = spawnSync('claude', ['plugin', 'validate', '.', '--strict'], { cwd: repo, encoding: 'utf8', timeout: 60000, shell: process.platform === 'win32' });
-  if (!r.error && r.status !== null && !/not recognized|not found/i.test(r.stderr ?? '')) {
-    step('claude plugin validate . --strict', r.status === 0 ? [] : // The warnings and errors, not the "Provides:" list or the notes around them.
-      (r.stdout + r.stderr).split('\n').map((l) => l.trim()).filter((l) => /^❯ (?!hooks:|skills:|commands:|agents:|This folder)/.test(l) || /^✘/.test(l)).slice(0, 6));
+  // Not installed: ENOENT, or cmd.exe's "is not recognized" (shell on Windows), or a shell's "command not found".
+  if (!r.error && r.status !== null && !/is not recognized as an internal or external command|command not found/i.test(r.stderr ?? '')) {
+    const out = (r.stdout + r.stderr).split('\n').map((l) => l.trim()).filter(Boolean);
+    // The warnings and errors, not the "Provides:" list or the notes around them; a failure with no such line (a crash, an older
+    // claude) shows its last line and exit code, never an empty list that reads as ok.
+    const bad = out.filter((l) => /^❯ (?!hooks:|skills:|commands:|agents:|This folder)/.test(l) || /^✘/.test(l)).slice(0, 6);
+    step('claude plugin validate . --strict', r.status === 0 ? [] : bad.length ? bad : [`exit ${r.status}: ${out.at(-1) ?? '(no output)'}`]);
   }
 }
 finish();
