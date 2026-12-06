@@ -24,6 +24,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 export const isPatch = (v) => /^\d+\.\d+\.[1-9]\d*$/.test(v);
 export const isVersion = (v) => /^\d+\.\d+\.\d+$/.test(v);
+// A version as literal text inside a RegExp: every special character escaped, the backslash too, not only the dots.
+const lit = (v) => v.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&');
 // plugin.json with its version set, nothing else touched.
 export const bump = (json, v) => {
   const out = json.replace(/("version"\s*:\s*")[^"]*(")/, `$1${v}$2`);
@@ -35,7 +37,7 @@ export const bump = (json, v) => {
 // Twice is once.
 export const heading = (text, v, day, headline = '') => {
   if (/[\r\n]/.test(headline)) throw new Error('the headline must be one line');
-  if (new RegExp(`^## ${v.replace(/\./g, '\\.')}( |\\r?$)`, 'm').test(text)) return text;
+  if (new RegExp(`^## ${lit(v)}( |\\r?$)`, 'm').test(text)) return text;
   const line = `## ${v} (${day})${headline.trim() ? `: ${headline.trim()}` : ''}`;
   const open = /^## Unreleased[ \t]*(?=\r?$)/m;   // a CRLF checkout too
   if (open.test(text)) return text.replace(open, () => line);   // a function: a `$&` in the headline stays literal
@@ -45,7 +47,7 @@ export const heading = (text, v, day, headline = '') => {
 // The release's title: a patch is a bug fix unless its heading names its kind after the date (`## 1.8.8 (date):
 // improvements`, the maintainer 2026-12-05); a minor or major names the headline from its changelog heading.
 export const title = (v, text) => {
-  const m = text.match(new RegExp(`^## ${v.replace(/\./g, '\\.')} \\(\\d{4}-\\d\\d-\\d\\d\\): *(.*?)\\s*$`, 'm'));
+  const m = text.match(new RegExp(`^## ${lit(v)} \\(\\d{4}-\\d\\d-\\d\\d\\): *(.*?)\\s*$`, 'm'));
   if (isPatch(v)) return `project-memory ${v} (${m?.[1] || 'bug fix'})`;
   if (!m || !m[1]) throw new Error(`CHANGELOG.md: ## ${v} has no headline; a minor or major needs ## ${v} (date): Headline`);
   return `project-memory ${v}: ${m[1]}`;
