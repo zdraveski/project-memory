@@ -203,6 +203,12 @@ false test here.
   Wait for the event, not a fixed time.
 - **Processes.** `process.exit()` can cut a pipe's output short on Linux and
   macOS: set `process.exitCode`.
+- **Platforms.** Code that branches on `process.platform` (or on how the
+  disk folds case) needs a test for each branch, and each test must run on
+  the platform it covers, or set the condition itself. A path read raw on
+  Linux once came out too long and was let through, and only CI found it,
+  two rounds later. If you can, run the suites on a second OS before you
+  push (WSL on Windows, for one).
 
 ## Sending a change
 
