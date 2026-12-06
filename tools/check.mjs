@@ -129,7 +129,7 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.deepEqual(pickRun([{ databaseId: 9, conclusion: '' }, { databaseId: 5, conclusion: 'skipped' }], [5]), { databaseId: 9, conclusion: '' });
   // start: the merge command for group pull requests, never --auto.
   assert.match(groupMerge('1.8.3'), /gh pr checks N --watch && gh pr merge N --merge/);
-  assert.match(groupMerge('1.8.3'), /dco only/);
+  assert.match(groupMerge('1.8.3'), /dco and the patch job/);
 }
 // release.mjs ready and after, run against a fake gh (never the real repository): each call is matched, in order, by a route.
 {
@@ -398,5 +398,15 @@ const NO_FUZZ = ['src/page.mjs', 'src/recall.mjs', 'src/enforce.mjs', 'src/enfor
 if (process.argv.includes('--full') && changed.some((f) => f.startsWith('src/') && f.endsWith('.mjs') && !NO_FUZZ.includes(f))) {
   const r = spawnSync(process.execPath, [join(repo, 'tools', 'fuzz.mjs'), '20'], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 26 });
   step('20 s of fuzz', r.status === 0 ? [] : r.stdout.trim().split('\n'));
+}
+
+// 5. The manifest as Claude Code reads it: `claude plugin validate . --strict`, about 1 s. 1.9.0's release found a failure here
+// that a step had brought in days before. Only where the claude command is installed (CI has none); skipped otherwise.
+if (!process.env.CI) {
+  const r = spawnSync('claude', ['plugin', 'validate', '.', '--strict'], { cwd: repo, encoding: 'utf8', timeout: 60000, shell: process.platform === 'win32' });
+  if (!r.error && r.status !== null && !/not recognized|not found/i.test(r.stderr ?? '')) {
+    step('claude plugin validate . --strict', r.status === 0 ? [] : // The warnings and errors, not the "Provides:" list or the notes around them.
+      (r.stdout + r.stderr).split('\n').map((l) => l.trim()).filter((l) => /^❯ (?!hooks:|skills:|commands:|agents:|This folder)/.test(l) || /^✘/.test(l)).slice(0, 6));
+  }
 }
 finish();

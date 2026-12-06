@@ -20,8 +20,8 @@ permissions:
 
 jobs:
   # The matrix runs once per release, on the release pull request (base master, not a draft) and on the push to master. A draft
-  # and a group pull request into patch-X.Y.Z (base not master) skip it: dco still checks them. The macOS row is part of that
-  # matrix, so it runs only there too. The patch job below runs the suites once on such a group pull request.
+  # and a group pull request into patch-X.Y.Z (base not master) skip it: dco checks them, and a group pull request gets the patch job below. The macOS row is part of that
+  # matrix, so it runs only there too.
   test:
     if: github.event_name != 'pull_request' || (github.base_ref == 'master' && !github.event.pull_request.draft)
     strategy:

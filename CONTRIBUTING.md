@@ -69,7 +69,7 @@ every suite (`node tools/suites.mjs`, in parallel) and `node tools/survive.mjs` 
 a compaction still carries; it exits 1 if one is lost) on every pull request into `master` that is not a draft
 and on every push to `master`, in four test jobs (and Linux once more in New York time). CI runs no fuzz or lints: those tools are for a bug hunt by hand.
 Linux with Node 22, Windows with Node 22 and 24, and macOS with Node 26. A draft pull request, and one into another
-branch (a group pull request into `patch-X.Y.Z`), runs only the `dco` check, so the matrix, macOS included,
+branch (a group pull request into `patch-X.Y.Z`), runs only the `dco` check and the `patch` job (the suites once on Ubuntu; a draft runs only `dco`), so the matrix, macOS included,
 runs once per release. A pull request
 can't merge until the Linux 22 (UTC and New York), Windows 24 and macOS 26 jobs and the dco check pass (Windows 22, the oldest Node the README promises, is not required). Each job's log on GitHub shows the same lines as a run here.
 
@@ -251,7 +251,7 @@ A release, patch or minor or major, is one pull request, and merging it is the r
    `CHANGELOG.md` turned into `## X.Y.Z (date)` (or that heading added), and
    opens it as a draft pull request (CI's test matrix skips a draft; only `dco` runs) while the fixes
    are built. Group branches (for example `X.Y.Z/caps`) get pull requests into `patch-X.Y.Z`, which run `dco`
-   only; merge each with `gh pr checks N --watch && gh pr merge N --merge` (`--auto` fails there: `patch-X.Y.Z`
+   and the `patch` job (the suites once on Ubuntu); merge each with `gh pr checks N --watch && gh pr merge N --merge` (`--auto` fails there: `patch-X.Y.Z`
    has no protection rules). `start` prints that command. One commit per fix (each bug fix with a test that failed first),
    and the changelog written for the people who use the plugin. A minor or
    major (X.Y.0) also takes `--headline "Notes you can trust"`: the heading
