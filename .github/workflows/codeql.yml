@@ -2,12 +2,15 @@ name: codeql
 
 # GitHub's code scanner, on the hooks' JavaScript and on these workflow files.
 # Its findings are under Security > Code scanning. On every pull request (OpenSSF
-# Scorecard's SAST check counts the merged ones CodeQL checked) and weekly; they block
+# Scorecard's SAST check counts the merged ones CodeQL checked), on each push to master (so a
+# release closes the alerts it fixed; 1.9.1's stayed open until a run by hand) and weekly; they block
 # nothing: this is a local plugin with no dependencies. If CodeQL's "default setup" is ever turned on in
 # the repo's settings, delete this file: the two can't run side by side.
 on:
   workflow_dispatch:
   pull_request:
+  push:
+    branches: [master]
   schedule:
     - cron: '23 4 * * 1'
 

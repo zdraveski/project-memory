@@ -2,6 +2,10 @@
 
 ## 1.9.2 (2026-12-06)
 
+### Release and repository checks
+
+- **CodeQL also runs on each push to `master`**, so the alerts a release fixes close when it lands: 1.9.1's stayed open until a scan was started by hand.
+
 ## 1.9.1 (2026-12-06)
 
 A bug-fix release: three patterns that could freeze a hook on crafted text no longer do, and the repository's own security checks are clean again.
