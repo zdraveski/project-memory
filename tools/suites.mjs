@@ -24,6 +24,7 @@ export const pluginFiles = () => [...srcFiles(), ...PLUGIN_DIRS.flatMap(filesUnd
 
 // The suites a changed file needs: a test file, or a list of them (memory.mjs is checked by three). check.mjs reads it.
 export const testsOf = (t) => [].concat(t);
+// test/upgrade-1.8.8.test.mjs (U1) runs every hook over a 1.8.8 store: the sources that run in those hooks name it.
 const MEMORY = ['test/memory-cli.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-switch.test.mjs'];
 
 export const sourceSuites = {
@@ -32,11 +33,11 @@ export const sourceSuites = {
   'src/mistakes.mjs': ['test/mistakes.test.mjs', 'test/briefing.test.mjs'],
   // Most of the detector's corpus still lives in handoff-log.test.mjs.
   'src/secrets.mjs': ['test/secrets.test.mjs', 'test/secrets-matrix.test.mjs', 'test/secrets-external.test.mjs', 'test/handoff-log.test.mjs', 'test/golden.test.mjs'],
-  'src/compact-gate.mjs': 'test/compact-gate.test.mjs',
+  'src/compact-gate.mjs': ['test/compact-gate.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
   'src/compaction.mjs': ['test/compaction.test.mjs', 'test/compaction-timed.test.mjs', 'test/compact-gate.test.mjs', 'test/recall-compact.test.mjs', 'test/memory-switch.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-tier.test.mjs'],
   'src/handoff-log.mjs': ['test/handoff-log.test.mjs', 'test/briefing.test.mjs'],
-  'src/memory-tier.mjs': 'test/memory-tier.test.mjs',
-  'src/project-id.mjs': ['test/project-id.test.mjs', 'test/memory-tier.test.mjs', 'test/briefing.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-cli.test.mjs'],
+  'src/memory-tier.mjs': ['test/memory-tier.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
+  'src/project-id.mjs': ['test/project-id.test.mjs', 'test/memory-tier.test.mjs', 'test/briefing.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-cli.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
   'src/memory.mjs': [...MEMORY, 'test/sessions.test.mjs', 'test/measure.test.mjs'],
   'hooks/hooks.json': MEMORY,
   'src/journal.mjs': 'test/journal.test.mjs',
@@ -44,14 +45,14 @@ export const sourceSuites = {
   'src/sessions.mjs': ['test/recall-hook.test.mjs', 'test/sessions.test.mjs'],
   'tools/deploy.mjs': 'test/handoff-log.test.mjs',
   'src/brief.mjs': 'test/handoff-log.test.mjs',
-  'src/briefing.mjs': ['test/handoff-log.test.mjs', 'test/briefing.test.mjs', 'test/briefing-timed.test.mjs', 'test/compact-gate.test.mjs', 'test/recall-compact.test.mjs', 'test/journal.test.mjs', 'test/memory-switch.test.mjs', 'test/memory-tier.test.mjs', 'test/sessions.test.mjs'],
+  'src/briefing.mjs': ['test/handoff-log.test.mjs', 'test/briefing.test.mjs', 'test/briefing-timed.test.mjs', 'test/compact-gate.test.mjs', 'test/recall-compact.test.mjs', 'test/journal.test.mjs', 'test/memory-switch.test.mjs', 'test/memory-tier.test.mjs', 'test/sessions.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
   'src/enforce.mjs': ['test/enforce.test.mjs', 'test/enforce-notes.test.mjs', 'test/enforce-timed.test.mjs', 'test/lessons.test.mjs', 'test/golden.test.mjs'],
   'src/note-checks.mjs': ['test/note-checks.test.mjs', 'test/note-checks-timed.test.mjs', 'test/enforce.test.mjs', 'test/lessons.test.mjs', 'test/notes-health.test.mjs', 'test/enforce-hook.test.mjs', 'test/memory-cli.test.mjs', 'test/memory-doctor.test.mjs'],
   'src/lessons.mjs': ['test/lessons.test.mjs', 'test/briefing.test.mjs', 'test/recall-hook.test.mjs'],
   'src/switches.mjs': ['test/lessons.test.mjs', 'test/memory-switch.test.mjs'],
-  'src/enforce-hook.mjs': 'test/enforce-hook.test.mjs',
-  'src/recall-hook.mjs': ['test/recall-hook.test.mjs', 'test/sessions.test.mjs'],
-  'src/timing.mjs': 'test/timing.test.mjs',
+  'src/enforce-hook.mjs': ['test/enforce-hook.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
+  'src/recall-hook.mjs': ['test/recall-hook.test.mjs', 'test/sessions.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
+  'src/timing.mjs': ['test/timing.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
   'src/budget.mjs': ['test/budget.test.mjs', 'test/budget-timed.test.mjs'],
   'src/page.mjs': 'test/page.test.mjs',
   'src/text.mjs': ['test/text.test.mjs', 'test/handoff-log.test.mjs'],
@@ -59,7 +60,7 @@ export const sourceSuites = {
   'src/transcript.mjs': ['test/transcript.test.mjs', 'test/todos.test.mjs', 'test/open-work.test.mjs', 'test/handoff-log.test.mjs', 'test/compact-gate.test.mjs', 'test/journal.test.mjs', 'test/enforce.test.mjs'],
   'src/snapshot.mjs': ['test/snapshot.test.mjs', 'test/memory-tier.test.mjs', 'test/store.test.mjs', 'test/enforce-hook.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-cli.test.mjs', 'test/memory-switch.test.mjs', 'test/handoff-log.test.mjs'],
   'src/correction.mjs': 'test/correction.test.mjs',
-  'src/rulings.mjs': ['test/rulings.test.mjs', 'test/rulings-timed.test.mjs', 'test/measure.test.mjs'],
+  'src/rulings.mjs': ['test/rulings.test.mjs', 'test/rulings-timed.test.mjs', 'test/measure.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
   'src/notes-health.mjs': ['test/notes-health.test.mjs', 'test/memory-doctor.test.mjs'],
   'src/replay.mjs': 'test/replay.test.mjs',
   'src/measure.mjs': ['test/measure.test.mjs', 'test/compact-eval.test.mjs'],

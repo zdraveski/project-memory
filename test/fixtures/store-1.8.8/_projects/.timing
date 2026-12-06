@@ -1,0 +1,8 @@
+{"t":1795251660000,"h":"brief","e":"SessionStart:startup","start":30,"p":{"load":10},"ms":180}
+{"t":1795251720000,"h":"save","e":"Stop","start":30,"p":{"load":10},"ms":420}
+{"t":1795251780000,"h":"gate","e":"PreCompact:auto","start":30,"p":{"load":10},"ms":90}
+{"t":1795251840000,"h":"recall","e":"PostToolUse","start":30,"p":{"load":10},"ms":60}
+{"t":1795251900000,"h":"enforce","e":"PreToolUse","start":30,"p":{"load":10},"ms":40}
+{"t":1795251960000,"h":"prompt","e":"UserPromptSubmit","start":30,"p":{"load":10},"ms":35}
+{"t":1795252020000,"h":"brief","e":"SessionStart:startup","start":30,"p":{"load":10},"ms":210}
+{"t":1795252080000,"h":"save","e":"Stop","start":30,"p":{"load":10},"ms":380}
