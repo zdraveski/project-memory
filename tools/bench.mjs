@@ -10,7 +10,7 @@
 //                           reads the hook durations Claude Code recorded in its own conversation
 //                           files (read-only): this plugin's hooks beside every other plugin's, and
 //                           for ours how much of it was inside the script and how much outside.
-import { readdirSync, statSync, copyFileSync, mkdirSync, cpSync, utimesSync, realpathSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readdirSync, statSync, copyFileSync, mkdirSync, cpSync, utimesSync, realpathSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
@@ -140,7 +140,7 @@ function measure({ runs, real, plugin, scale, only }) {
     'PreCompact auto': () => spawn('compact-gate.mjs', [], payload({ hook_event_name: 'PreCompact', trigger: 'auto' })),
     'PreToolUse git': () => spawn('enforce-hook.mjs', [], payload({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git status' }, tool_use_id: 'toolu_1' })),
     [EDIT_NONE]: () => spawn('enforce-hook.mjs', [], edit('bbbbbbbb-0000', 'other.js'), LESSONS, false),
-    [EDIT_SHOWN]: () => { const s = next(); asked(s); return spawn('enforce-hook.mjs', [], edit(s, 'lesson-target.js'), LESSONS, true); },
+    [EDIT_SHOWN]: () => { const s = next(); asked(s); rmSync(join(store, '.hints'), { force: true }); /* 1.9.0: a lesson shown in the last 14 days is not said again; each run starts clean */ return spawn('enforce-hook.mjs', [], edit(s, 'lesson-target.js'), LESSONS, true); },
     [RISKY]: () => spawn('enforce-hook.mjs', [], payload({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git push origin main' }, tool_use_id: 'toolu_4' }), LESSONS, false),
     [FAILED]: () => { const s = next(); asked(s); return spawn('recall-hook.mjs', [], payload({ session_id: s, hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_use_id: 'toolu_5', error: ['Exit code 1', 'Error: Cannot find module x'].join('\n'), is_interrupt: false }), LESSONS); },
     // A file of the made-up journal: one conversation has changed it already, and a fresh one each run has not, so its

@@ -85,7 +85,9 @@ eq(projectId(repo(null, { text: '[url "git@github.com:"]\n\tinsteadOf = gh:\n[re
 
 // --- a local path: case-folded, backslashes become slashes ---
 const LOCAL = 'git:784a8e611a1d';
-eq(projectId(repo('C:\\Srv\\Repos\\Proj.git')), LOCAL, 'a local path with backslashes and mixed case');
+// The case is folded as the disk folds it (Windows and macOS do, Linux does not): the same path written with slashes is this disk's own answer.
+const CASED = projectId(repo('C:/Srv/Repos/Proj.git'));
+eq(projectId(repo('C:\\Srv\\Repos\\Proj.git')), CASED, 'a local path with backslashes and mixed case: backslashes are slashes, the case as the disk folds it');
 eq(projectId(repo('c:/srv/repos/proj/')), LOCAL, 'the same path with slashes and a trailing slash');
 
 // --- worktree and main checkout (acceptance 2) ---

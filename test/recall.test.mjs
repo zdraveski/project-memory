@@ -182,7 +182,7 @@ ok((await ask("the webhook isn't firing")).map((x) => x.asked).join() === 'the s
 const was = process.env.CLAUDE_CONFIG_DIR;
 const withDisk = (link, fn) => {
   const cfg = tempDir('pm-near-'); mkdirSync(join(cfg, 'projects', 'abc'), { recursive: true });
-  if (link) symlinkSync('abc', join(cfg, 'projects', 'ABC'), 'dir');
+  if (link && !existsSync(join(cfg, 'projects', 'ABC'))) symlinkSync('abc', join(cfg, 'projects', 'ABC'), 'dir');   // macOS: the disk folds, ABC is abc already
   process.env.CLAUDE_CONFIG_DIR = cfg;
   try { fn(); } finally { if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = was; }
 };
