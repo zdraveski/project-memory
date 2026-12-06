@@ -66,7 +66,7 @@ that fails stops at the first failed check, prints that check's message
 
 CI ([`test.yml`](.github/workflows/test.yml)) runs `node tools/check.mjs`,
 every suite (`node tools/suites.mjs`, in parallel) and `node tools/survive.mjs` (which facts of a session the briefing after
-a compaction still carries; it exits 1 if one is lost) on every pull request into `master` that is not a draft
+a compaction still carries; it exits 1 if one is lost) on every pull request that is not a draft
 and on every push to `master`, in four test jobs (and Linux once more in New York time). CI runs no fuzz or lints: those tools are for a bug hunt by hand.
 Linux with Node 22, Windows with Node 22 and 24, and macOS with Node 26. A draft pull request runs only the `dco` check; every other one, a group pull request into `patch-X.Y.Z`
 included, runs the whole matrix, so a failure shows on the pull request that caused it. A pull request
@@ -209,7 +209,7 @@ false test here.
 Open a pull request against `master`: nobody, the maintainer included, can
 push to it directly. Sign off every commit
 ([below](#developer-certificate-of-origin)). Run `node tools/check.mjs` first; CI runs
-the suites on every platform (once the pull request is out of draft and into `master`), and once more in New York time. When several people (or agents)
+the suites on every platform (once the pull request is out of draft), and once more in New York time. When several people (or agents)
 build at once, each runs `node tools/check.mjs --base <ref>`: the suites of the files
 they changed, and every suite after a change to a shared file; CI and one full
 check before the merge run those. The pull request merges only when its required

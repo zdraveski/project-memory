@@ -2,8 +2,8 @@
 // A release's steps (CONTRIBUTING "Releasing"), so none is done by hand or forgotten:
 //   start X.Y.Z [--headline "..."]
 //                 patch-X.Y.Z from origin/master with the version
-//                 bumped and the changelog heading, signed off, pushed, and a draft pull request. The test matrix skips a draft
-//                 and any pull request not into master: it runs once, when `ready` takes the release pull request out of draft.
+//                 bumped and the changelog heading, signed off, pushed, and a draft pull request. The test matrix skips a draft;
+//                 a group pull request into patch-X.Y.Z runs it too, and the release one when `ready` takes it out of draft.
 //                 Prints the merge command for group pull requests into patch-X.Y.Z.
 //                 A minor or major (Z is 0) needs --headline: it goes into the heading, `## X.Y.0 (date): Headline`,
 //                 and from there into the release's title (title(), which publish.yml calls too).
