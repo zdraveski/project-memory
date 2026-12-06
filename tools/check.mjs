@@ -5,9 +5,9 @@
 //   0. no file in the tree holds a merge-conflict marker line;
 //   1. every .mjs and every .json parses;
 //   2. no file imports a name it never uses;
-//   3. the suites of the changed files, in UTC and in New
-//      York: GitHub's machines run in UTC, where a test of local midnight
-//      once checked nothing.
+//   3. the suites of the changed files, in UTC: GitHub's machines run in UTC,
+//      where a test of local midnight once checked nothing. CI's
+//      America/New_York row covers the other side of midnight.
 // With --full, by hand, also:
 //   4. after a change to a hook's code, 20 s of fuzz.mjs.
 // Run: node tools/check.mjs [--full] [--base <ref>]  (from this repo)
@@ -376,8 +376,10 @@ step('no unused imports', unused);
 const graph = Object.fromEntries(srcFiles().map((f) => [f.slice(4), importsOf(readFileSync(join(repo, f), 'utf8'))]));
 step('no import loops in src/', loopsOf(graph).filter((l) => !KNOWN_LOOPS.includes(l)));
 
-// 3. The changed files' suites, in two time zones.
-const runs = suitesFor(changed).flatMap((t) => ['UTC', 'America/New_York'].map((tz) => [t, tz]));
+// 3. The changed files' suites, in UTC. A second zone here doubled the step (52 s against 32 s with every suite, 2026-12-06);
+// CI's America/New_York row runs it for PRs into master. That row is not a required check: merge after every check is green
+// (`gh pr checks <PR> --watch`), not with --auto, or a New York-only failure can still merge.
+const runs = suitesFor(changed).map((t) => [t, 'UTC']);
 // Why a suite failed: its error line, not the stack or Node's closing version line.
 const why = (text) => { const ls = String(text).split('\n').map((l) => l.trim()).filter((l) => l && !/^at /.test(l) && !/^Node\.js v/.test(l)); return (ls.find((l) => /Error\b/.test(l)) ?? ls.at(-1) ?? '').slice(0, 300); };
 // The zone is set on this process just before each spawn, which copies it, and the child inherits: no child is handed the whole
