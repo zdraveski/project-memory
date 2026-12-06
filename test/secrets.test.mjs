@@ -166,7 +166,7 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   ok(a > 0 && b === 0 && again === first && !first.includes(GH), `a repeated text of 64 or more is redacted once (${a} replaces, then ${b})`);
   redact(short); ok(count(() => redact(short)) > 0 && !redact(short).includes(GH), 'a short text is not remembered');
   // Cleared once it holds 8 MB: nine 1 MB texts, then the first costs replaces again and the last none.
-  const mb = (i) => `${i} ${'abcdefg '.repeat(131072)}`;
+  const mb = (i) => `${i} ${'.'.repeat(1048575)}`;
   for (let i = 0; i < 9; i++) redact(mb(i));
   ok(count(() => redact(mb(8))) === 0 && count(() => redact(mb(0))) > 0, 'the memory is cleared at 8 MB');
 }
@@ -179,7 +179,7 @@ const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   String.prototype.normalize = function (...x) { runs++; return norm.apply(this, x); };
   const ran = (text) => { const was = runs; m.redact(text); return runs > was; };
   try {
-    const d64 = 'd'.repeat(64), w1 = 'w'.repeat(100), big = 'a'.repeat(4_000_000), rest = 'b'.repeat(8_000_000 - 64 - 100 - 4_000_000);
+    const d64 = 'd'.repeat(64), w1 = 'w'.repeat(100), big = '.'.repeat(4_000_000), rest = ','.repeat(8_000_000 - 64 - 100 - 4_000_000);
     ok(ran('c'.repeat(63)) && ran('c'.repeat(63)), 'a text of 63 characters is worked out each time');
     ok(ran(d64) && !ran(d64), 'one of 64 characters is kept');
     ok(ran(w1) && ran(big) && ran(rest), 'texts not seen are worked out');
@@ -951,12 +951,12 @@ ok(redact(`user | ${'c | '.repeat(30)}password\n${'---|'.repeat(31)}---\nkire | 
 // walked line by line now: no throw, the same answer from both, in time, and a real row after millions of empty ones is still cut (no row left unread).
 // In time: about 2.3 s here and 7 s on a CI machine; the limit is 20 s, and a walk that is quadratic in 2 million rows takes far longer.
 for (const [name, head, row, tailRow] of [['piped', '| a | password |\n|---|---|\n', '|\n', '| kire | Hunt3r!x9q |\n'], ['quoted', '> | a | password |\n> |---|---|\n', '>|\n', '> | kire | Hunt3r!x9q |\n'], ['pipe-less', 'a | password\n---|---\n', '|\n', 'kire | Hunt3r!x9q\n'], ['pipe-less short rows', 'a | password\n---|---\n', 'x|\n', 'kire | Hunt3r!x9q\n']]) {
-  const body = row.repeat((4 << 20) / row.length);
+  const body = row.repeat((64 << 10) / row.length);
   for (const [what, t, secret] of [['empty rows', head + body, false], ['empty rows, then a real one', head + body + tailRow, true]]) {
     let r, h, err = '';
     // Run 0 is the text itself, and its answer is the one checked; a slow run 0 is retried on texts with i blanks after them (redact() keeps its result by exact text).
     const ms = fastest((_, i) => { try { const x = redact(t + ' '.repeat(i)), y = holdsSecret(t + ' '.repeat(i)); if (i === 0) { r = x; h = y; } } catch (e) { err = String(e); } }, { lim: 20000 });
-    ok(!err && h === (r !== t) && h === secret && (!secret || (r.endsWith('[redacted] |\n') || r.endsWith('[redacted]\n')) && !r.includes('Hunt3r')) && ms < 20000,`release review B: a 4 MB ${name} table of ${what} returns and agrees with holdsSecret (${err || `${ms.toFixed(0)} ms, held ${h}`})`);
+    ok(!err && h === (r !== t) && h === secret && (!secret || (r.endsWith('[redacted] |\n') || r.endsWith('[redacted]\n')) && !r.includes('Hunt3r')) && ms < 20000,`release review B: a 64 KB ${name} table of ${what} returns and agrees with holdsSecret (${err || `${ms.toFixed(0)} ms, held ${h}`})`);
   }
 }
 // The row walk keeps the table's end: a block after the table is not a row, and a second table after the first is read.

@@ -47,6 +47,15 @@ const swap = async (mod, name, make, fn) => {
   try { return await fn(); } finally { m[name] = real; syncBuiltinESMExports(); }
 };
 
+// Real waits skipped: Atomics.wait only moves a skewed clock, as for a Stop that waits for a held lock.
+const fastClock = async (fn) => {
+  const realWait = Atomics.wait, realNow = Date.now;
+  let skew = 0;
+  Atomics.wait = (arr, i, v, ms) => { skew += ms; return 'timed-out'; };
+  Date.now = () => realNow() + skew;
+  try { return { value: await fn(), skewed: () => skew }; } finally { Atomics.wait = realWait; Date.now = realNow; }
+};
+
 // --- part one: the rules ------------------------------------------------------
 const dir = tempDir('memtier-');
 const iso = (daysAgo) => new Date(Date.now() - daysAgo * 86400000).toISOString();
@@ -777,10 +786,10 @@ rmSync(hpath);
   writeFileSync(tp, rec('user', 'held-turn question') + '\n' + rec('assistant', 'held-turn answer') + '\n');
   mkdirSync(lock);
   let first = 0, prev = 0;
-  r = await swap('node:fs', 'mkdirSync', (real) => (p, ...a) => {
+  r = (await fastClock(() => swap('node:fs', 'mkdirSync', (real) => (p, ...a) => {
     if (p === lock && existsSync(lock)) { const t = Date.now(); first ||= t; if (prev && t - prev >= 150 && t - first >= 2000) rmdirSync(lock); prev = t; }
     return real(p, ...a);
-  }, () => call(['--stop'], JSON.stringify({ cwd: 'C:\\nowhere', transcript_path: tp, session_id: 'heldsess' })));
+  }, () => call(['--stop'], JSON.stringify({ cwd: 'C:\\nowhere', transcript_path: tp, session_id: 'heldsess' }))))).value;
   const h = join(root, 'proj-two', 'memory', 'handoff.md');
   ok(r.status === 0 && prev - first >= 2000 && existsSync(h) && readFileSync(h, 'utf8').includes('held-turn question'),
     `--stop: a store held a little longer than one wait still gets the turn (held ${prev - first} ms; got ${r.stdout}${existsSync(failed) ? readFileSync(failed, 'utf8') : ''})`);
@@ -808,7 +817,7 @@ require('node:module').syncBuiltinESMExports();
   // The holder lets go when its stdin closes, after the Stop: a 6.5 s timer could free the lock before a slow runner's second try.
   const holder = spawn(process.execPath, ['-e', `const fs = require('node:fs'); fs.mkdirSync(${JSON.stringify(lock)}); fs.writeFileSync(${JSON.stringify(join(lock, 'owner'))}, 'other'); process.stdout.write('up'); process.stdin.on('end', () => { fs.unlinkSync(${JSON.stringify(join(lock, 'owner'))}); fs.rmdirSync(${JSON.stringify(lock)}); }).resume()`]);
   await new Promise((up) => holder.stdout.once('data', up));
-  r = await call(['--stop'], JSON.stringify({ cwd: 'C:\\nowhere', transcript_path: tp, session_id: 'busy2sess' }));
+  r = (await fastClock(() => call(['--stop'], JSON.stringify({ cwd: 'C:\\nowhere', transcript_path: tp, session_id: 'busy2sess' })))).value;
   holder.stdin.end();
   const left = existsSync(failed) ? readFileSync(failed, 'utf8') : '';
   ok(r.status === 0 && /busy/.test(left) && !/earlier failure/.test(left) && !readFileSync(join(root, 'proj-two', 'memory', 'handoff.md'), 'utf8').includes('busy-twice question'), `--stop: a store still held on the second try leaves a failure file saying so (got ${left})`);
@@ -871,10 +880,17 @@ cp.execFileSync = function (cmd, args, ...rest) {
   writeFileSync(tp, [line('user', 'k-1', 'question before the kill'), line('assistant', 'k-2', 'answer before the kill')].join('\n') + '\n');
   note('proj-two', 'k1');
   const payload = JSON.stringify({ cwd: 'C:\\nowhere', transcript_path: tp, session_id: 'kill1234', hook_event_name: 'Stop' });
-  const killed = spawnSync(process.execPath, ['--require', hang, TOOL, '--stop'], { env, encoding: 'utf8', input: payload, timeout: 15000 });
   const mem = join(root, 'proj-two', 'memory'), lock = join(root, '.git', 'index.lock');
+  // Killed as soon as it holds the lock (git never returns), not after a fixed timeout.
+  const kid = spawn(process.execPath, ['--require', hang, TOOL, '--stop'], { env });
+  const kidClosed = new Promise((res) => kid.on('close', (code, sig) => res(sig)));
+  kid.stdin.end(payload);
+  for (let i = 0; i < 400 && !existsSync(lock) && kid.exitCode === null; i++) await new Promise((res) => setTimeout(res, 50));
+  const hung = kid.exitCode === null;
+  kid.kill();
+  const killed = { error: hung && (await kidClosed) ? { code: 'killed' } : undefined };
   const journal = () => readdirSync(join(mem, 'journal')).filter((f) => f.endsWith('.md')).map((f) => readFileSync(join(mem, 'journal', f), 'utf8')).join('');
-  ok(killed.error?.code === 'ETIMEDOUT' && existsSync(lock), `the fixture: a Stop killed inside git leaves its lock (got ${killed.error?.code})`);
+  ok(killed.error?.code === 'killed' && existsSync(lock), `the fixture: a Stop killed inside git leaves its lock (got ${killed.error?.code})`);
   ok(journal().includes('question before the kill') && readFileSync(join(mem, 'handoff.md'), 'utf8').includes('question before the kill'), 'a Stop killed during git still left the turn in the journal and handoff.md');
   ok(!tracked().includes('proj-two/memory/k1.md'), 'and the killed Stop committed nothing');
   r = spawnSync(process.execPath, [TOOL, '--stop'], { env, encoding: 'utf8', input: payload, timeout: 60000 });
@@ -2530,10 +2546,10 @@ require('node:module').syncBuiltinESMExports();
   // The fastest of up to 5 Stops (they stop once one is under 6 s): one took 6.4 s on a busy Windows runner (2026-11-24); the bug
   // waits 8 s every time.
   let ms;
-  try { ms = await fastestAsync(() => stop('proj-wait'), { lim: 6000 }); }
+  try { const fc = await fastClock(() => stop('proj-wait')); ms = fc.skewed(); }
   finally { rmdirSync(join(d, '.lock')); rmdirSync(join(shared, '.lock')); }
   // 6 s, not 3.5: a busy Windows runner took 4.1 s (1.3.1); the bug waited 8 s.
-  ok(ms < 6000, `--stop: with its locks held it waits about 2 s in all (took ${ms.toFixed(0)} ms)`);
+  ok(ms < 6000, `--stop: with its locks held it waits about 2 s in all (${ms.toFixed(0)} ms stepped)`);
   rmSync(join(shared, 'wait.md'));
 }
 // A note written while a pass runs is not in that pass's stamp, so the next turn takes it up: stamped from a look after the
@@ -2546,7 +2562,7 @@ require('node:module').syncBuiltinESMExports();
   note('proj-mid', 'b');
   writeFileSync(join(d, 'MEMORY.md'), readFileSync(join(d, 'MEMORY.md'), 'utf8') + '- [b](b.md) — b\n');
   utimesSync(join(d, 'MEMORY.md'), tenMin, tenMin);
-  const child = spawn(process.execPath, [TOOL, '--stop', '--pause', '1000'], { env });
+  const child = spawn(process.execPath, [TOOL, '--stop', '--pause', '300'], { env });
   child.stdin.end(stopInput('proj-mid'));
   const closed = new Promise((res) => child.on('close', res));
   await new Promise((res) => { child.stderr.on('data', (b) => { if (String(b).includes('paused')) res(); }); closed.then(res); });

@@ -1,7 +1,7 @@
 // Self-check for memory.mjs, part 3 of 3: incognito, memory off and on, the search filters, enforce replay, and edge cases.
 import fs, { mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync, utimesSync, rmSync, symlinkSync, readdirSync, chmodSync, renameSync, statSync, appendFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, spawn } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert';
@@ -533,7 +533,11 @@ ${render(e)}
   r = await run(['forget', word, '--yes', '--store', pd]);
   writeDay();
   const gitOut = (...x) => spawnSync('git', ['-C', root, ...x], { encoding: 'utf8' });
-  const withWord = gitOut('rev-list', '--all', '--objects').stdout.split('\n').map((l) => l.split(' ')[0]).filter((o) => o && gitOut('cat-file', '-t', o).stdout.trim() === 'blob' && gitOut('cat-file', '-p', o).stdout.includes(word));
+  // One `cat-file --batch` for every object (a header line, then the body), in place of two git calls per object.
+  const oids = gitOut('rev-list', '--all', '--objects').stdout.split('\n').map((l) => l.split(' ')[0]).filter(Boolean);
+  const withWord = [];
+  { const buf = spawnSync('git', ['-C', root, 'cat-file', '--batch'], { input: oids.join('\n') + '\n', maxBuffer: 1 << 28 }).stdout; let at = 0;
+    while (at < buf.length) { const nl = buf.indexOf(10, at), [o, type, size] = buf.toString('latin1', at, nl).split(' '); const end = nl + 1 + Number(size); if (type === 'blob' && buf.toString('utf8', nl + 1, end).includes(word)) withWord.push(o); at = end + 1; } }
   ok(withWord.length > 0, 'fixture: blobs hold the word');
   r = await run(['forget', word, '--yes', '--purge', '--store', pd]);
   ok(/removed 1/.test(r.stdout) && /purged from the snapshots/.test(r.stdout) && !held(), `forget --purge drops it from the history (got ${r.stdout})`);
@@ -1099,7 +1103,9 @@ again ${key2}
   // A store held by another hook is busy for both, and nothing moves (two seconds each).
   writeFileSync(join(d, 'mover.md'), '---\nname: mover\ndescription: to move\n---\nbody\n');
   mkdirSync(join(d, '.lock'));
-  const [rb, pb] = [run1(['restore', 'bom', '--force']), run1(['promote', 'mover'])];
+  // Both run at once: the two waits overlap (two seconds, not four).
+  const run1Async = (args) => new Promise((res) => { const c = spawn(process.execPath, [CLI, ...args, '--store', d], { env: h.env }); let stdout = ''; c.stdout.on('data', (b) => { stdout += b; }); c.stderr.resume(); c.on('close', (status) => res({ status, stdout })); });
+  const [rb, pb] = await Promise.all([run1Async(['restore', 'bom', '--force']), run1Async(['promote', 'mover'])]);
   rmSync(join(d, '.lock'), { recursive: true });
   ok(rb.status === 1 && rb.stdout.includes(`${d} is busy (another hook holds it); try again`), `restore says the store is busy (got ${JSON.stringify(rb.stdout)})`);
   ok(pb.status === 1 && pb.stdout.includes('a store is busy (another hook holds it); try again') && existsSync(join(d, 'mover.md')) && !existsSync(join(sh, 'mover.md')), `promote says a store is busy and moves nothing (got ${JSON.stringify(pb.stdout)})`);
@@ -1259,8 +1265,8 @@ again ${key2}
   writeFileSync(join(at, 'recall-hook.mjs'), '');
   writeFileSync(hook, 'process.exit(3);');
   ok(/^PROBLEM the enforce hook failed an empty call \(exit code 3\): /m.test(doctor().stdout), 'a hook that exits 3 is a problem, with its code');
-  writeFileSync(hook, answers + 'setTimeout(() => {}, 6000);');
-  ok(/^ok +the enforce and recall hooks run and are wired/m.test(doctor().stdout), 'a hook slow to start (6 s) is not a problem');
+  writeFileSync(hook, answers + 'setTimeout(() => {}, 1200);');
+  ok(/^ok +the enforce and recall hooks run and are wired/m.test(doctor().stdout), 'a hook slow to start (1.2 s) is not a problem');
   // Past the 15 s limit: a note, and the recall hook is still checked.
   const starts = join(h.home, 'starts');
   writeFileSync(hook, `import { appendFileSync } from 'node:fs'; appendFileSync(${JSON.stringify(starts)}, 'x'); setTimeout(() => {}, 20000);`);

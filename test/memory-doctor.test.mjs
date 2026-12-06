@@ -582,6 +582,8 @@ ok(r.status === 0 && /late-lesson\.md[^\n]*\n[\s\S]*\]\(MEMORY-archive\.md\)/.te
   const ms23 = await fastestAsync(async (_, i) => { const out = (await run(['status', '--store', d23])).stdout; if (i === 0) s23 = out; }, { lim: 3000 });
   ok(/ N06 four\.md links to \[\[ghosto\]\]/.test(s23) && / N06 four\.md links to \[\[ghostu\]\]/.test(s23) && !/ghostf/.test(s23), `a \`\`\`\` fence holding a \`\`\` one hides its links, one never closed hides none (got ${s23})`);
   ok(ms23 < 3000, `a long run of tildes does not slow status down (${ms23.toFixed(0)} ms)`);
+  // The snapshot's scan of the big tilde note took 15 s: the history test below needs a snapshot of the index, not of that note.
+  memory(d23, 'tilde', 'tildes', '~~~\n');
   // The shared store has its own index: this one's, deleted, was not promoted.
   tier();
   const h23 = await run(['history', 'MEMORY', '--store', d23]);
@@ -1574,7 +1576,7 @@ After the log: narwhalqq stays.
   // Until a snapshot holds the week's changes, up to 60 s: on a crowded Windows runner one pass took none (its git timed out or
   // met an earlier git's lock), and the week showed only older adds (CI 2026-11-26). The next Stop takes them, as a user's would.
   for (const t0 = Date.now(); tier(), spawnSync('git', gitArgs('cat-file', '-e', 'HEAD:C--mem-cli/memory/zz-fresh.md')).status !== 0 && Date.now() - t0 < 60_000;)
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 20));
   // The snapshots ignore the handoff, but a repository from before that rule holds it: forced in here.
   // On a crowded Windows runner the snapshot's git can pass its 30 s timeout: the kill reaches git's wrapper, and the
   // git under it runs on, and can take index.lock after a check that found none (CI 2026-11-25: the add met it, the commit
@@ -1583,7 +1585,7 @@ After the log: narwhalqq stays.
   for (const g of [['add', '-f', 'C--mem-cli/memory/handoff.md'], ['commit', '-m', 'handoff from an older version', '--', 'C--mem-cli/memory/handoff.md']]) {
     let f;
     for (const t0 = Date.now(); (f = spawnSync('git', gitArgs('-c', 'user.name=t', '-c', 'user.email=t@t', ...g), { encoding: 'utf8' })).status !== 0
-      && /index\.lock/.test(f.stderr) && Date.now() - t0 < 60_000;) await new Promise((r) => setTimeout(r, 200));
+      && /index\.lock/.test(f.stderr) && Date.now() - t0 < 60_000;) await new Promise((r) => setTimeout(r, 20));
     forced.push(f);
   }
   ok(forced.every((f) => f.status === 0), `the handoff is forced into the history (got ${forced.map((f) => f.stderr).join('')})`);
