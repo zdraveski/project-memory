@@ -103,12 +103,15 @@ export const releaseStart = (v, headline, io, files) => {
   // here with nothing changed, so start can simply be run again once master is fixed.
   let name;
   try { name = title(v, heading(io.run('git', 'show', 'origin/master:CHANGELOG.md'), v, today(), headline)); } catch (e) { io.err(`${e.message}: fix it on master first`); return 1; }
-  const onOrigin = io.run('git', 'ls-remote', '--heads', 'origin', branch) !== '';
+  const onOrigin = io.run('git', 'ls-remote', '--heads', 'origin', `refs/heads/${branch}`) !== '';
   if (onOrigin) {
     io.run('git', 'fetch', 'origin', branch);
     let local = true; try { io.run('git', 'rev-parse', '--verify', '-q', `refs/heads/${branch}`); } catch { local = false; }
     // A local copy only moves forward to origin's: one that went its own way stops the merge, and start with it.
-    if (local) { io.run('git', 'switch', branch); io.run('git', 'merge', '--ff-only', `origin/${branch}`); } else io.run('git', 'switch', '-c', branch, `origin/${branch}`);
+    if (local) {
+      io.run('git', 'switch', branch);
+      try { io.run('git', 'merge', '--ff-only', `origin/${branch}`); } catch { io.err(`local ${branch} has diverged from origin: bring it in line by hand (git log ${branch}...origin/${branch}), then rerun`); return 1; }
+    } else io.run('git', 'switch', '-c', branch, `origin/${branch}`);
   } else io.run('git', 'switch', '-c', branch, 'origin/master');
   const pj = join(repo, '.claude-plugin', 'plugin.json'), cl = join(repo, 'CHANGELOG.md');
   files.write(pj, bump(files.read(pj), v));

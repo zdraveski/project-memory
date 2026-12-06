@@ -61,11 +61,20 @@ async function firstStart(store, s, id) {
 // go on. Nothing is saved or logged, and no output holds the secret or the phrase: only the code, the rule and the line. null: nothing to say.
 const NOTE_PATH = /[\\/]memory[\\/][^\\/]+\.md$/i, MAX = 1024 * 1024;
 const WHAT = { A01: 'what looks like a key, token or password', A02: 'hidden or control characters' };
+const winTrim = (s) => {
+  let end = s.length;
+  for (;;) {
+    if (end > 0 && (s[end - 1] === '.' || s[end - 1] === ' ')) end--;
+    else if (end >= 7 && s.slice(end - 7, end).toLowerCase() === '::$data') end -= 7;
+    else return s.slice(0, end);
+  }
+};
 async function barrier(input) {
   const file = input?.tool_input?.file_path, kind = input?.tool_name;
   // Windows drops a trailing dot or space and opens `::$DATA` as the file itself: `n.md.` is the note n.md. Elsewhere those are other file names.
-  // One dot or space per repeat: `[. ]+` inside the repeat read a run two ways and backtracked without end (CodeQL js/redos).
-  const typed = typeof file === 'string' && process.platform === 'win32' ? file.replace(/(?:::\$data|[. ])+$/i, '') : file;
+  // Peeled from the end, one dot, space or `::$DATA` at a time: a regex here backtracked without end (CodeQL js/redos), and even
+  // fixed it was retried from every space of a long run inside the path (60,000: 7.8 s, past the hook's timeout).
+  const typed = typeof file === 'string' && process.platform === 'win32' ? winTrim(file) : file;
   if ((kind !== 'Write' && kind !== 'Edit') || typeof typed !== 'string') return null;
   let path = resolve(typed);   // resolved: a doubled or trailing separator, a `.` or `..` segment is the same note
   if (!NOTE_PATH.test(path)) { // 1.8.2: not a note as typed; one realpath (the file, else its folder) shows a note reached through a link
