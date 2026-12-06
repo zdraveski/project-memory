@@ -66,11 +66,10 @@ that fails stops at the first failed check, prints that check's message
 
 CI ([`test.yml`](.github/workflows/test.yml)) runs `node tools/check.mjs`,
 every suite (`node tools/suites.mjs`, in parallel) and `node tools/survive.mjs` (which facts of a session the briefing after
-a compaction still carries; it exits 1 if one is lost) on every pull request into `master` that is not a draft
+a compaction still carries; it exits 1 if one is lost) on every pull request that is not a draft
 and on every push to `master`, in four test jobs (and Linux once more in New York time). CI runs no fuzz or lints: those tools are for a bug hunt by hand.
-Linux with Node 22, Windows with Node 22 and 24, and macOS with Node 26. A draft pull request, and one into another
-branch (a group pull request into `patch-X.Y.Z`), runs only the `dco` check and the `patch` job (the suites once on Ubuntu; a draft runs only `dco`), so the matrix, macOS included,
-runs once per release. A pull request
+Linux with Node 22, Windows with Node 22 and 24, and macOS with Node 26. A draft pull request runs only the `dco` check; every other one, a group pull request into `patch-X.Y.Z`
+included, runs the whole matrix, so a failure shows on the pull request that caused it. A pull request
 can't merge until the Linux 22 (UTC and New York), Windows 24 and macOS 26 jobs and the dco check pass (Windows 22, the oldest Node the README promises, is not required). Each job's log on GitHub shows the same lines as a run here.
 
 Beyond the suites:
@@ -210,7 +209,7 @@ false test here.
 Open a pull request against `master`: nobody, the maintainer included, can
 push to it directly. Sign off every commit
 ([below](#developer-certificate-of-origin)). Run `node tools/check.mjs` first; CI runs
-the suites on every platform (once the pull request is out of draft and into `master`), and once more in New York time; a pull request into a patch branch runs the suites once on Ubuntu. When several people (or agents)
+the suites on every platform (once the pull request is out of draft), and once more in New York time. When several people (or agents)
 build at once, each runs `node tools/check.mjs --base <ref>`: the suites of the files
 they changed, and every suite after a change to a shared file; CI and one full
 check before the merge run those. The pull request merges only when its required
@@ -251,7 +250,7 @@ A release, patch or minor or major, is one pull request, and merging it is the r
    `CHANGELOG.md` turned into `## X.Y.Z (date)` (or that heading added), and
    opens it as a draft pull request (CI's test matrix skips a draft; only `dco` runs) while the fixes
    are built. Group branches (for example `X.Y.Z/caps`) get pull requests into `patch-X.Y.Z`, which run `dco`
-   and the `patch` job (the suites once on Ubuntu); merge each with `gh pr checks N --watch && gh pr merge N --merge` (`--auto` fails there: `patch-X.Y.Z`
+   and the test matrix; merge each with `gh pr checks N --watch && gh pr merge N --merge` (`--auto` fails there: `patch-X.Y.Z`
    has no protection rules). `start` prints that command. One commit per fix (each bug fix with a test that failed first),
    and the changelog written for the people who use the plugin. A minor or
    major (X.Y.0) also takes `--headline "Notes you can trust"`: the heading

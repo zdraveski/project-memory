@@ -19,11 +19,11 @@ permissions:
   contents: read
 
 jobs:
-  # The matrix runs once per release, on the release pull request (base master, not a draft) and on the push to master. A draft
-  # and a group pull request into patch-X.Y.Z (base not master) skip it: dco checks them, and a group pull request gets the patch job below. The macOS row is part of that
-  # matrix, so it runs only there too.
+  # The matrix runs on every pull request out of draft, a group pull request into patch-X.Y.Z too, and on the push to master;
+  # a draft skips it (dco still checks it). A group pull request runs it so a failure shows on the step that caused it, not
+  # only at the release pull request: 1.9.0's release run found three, one of them macOS-only (2026-12-06).
   test:
-    if: github.event_name != 'pull_request' || (github.base_ref == 'master' && !github.event.pull_request.draft)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
@@ -62,24 +62,6 @@ jobs:
       - run: node tools/survive.mjs
       # Each hook on a made-up busy store must stay within its limit times an empty `node -e` on the same machine.
       - run: node tools/bench.mjs --check 5
-
-  # A group pull request into a patch-X.Y.Z or X.Y.Z/<group> branch: the suites once on Ubuntu, so a failure shows on the step
-  # that caused it, not only at the release pull request (1.9.0's release run found three). Not a required check: the gate on
-  # master stays the matrix above.
-  patch:
-    if: github.event_name == 'pull_request' && github.base_ref != 'master' && !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - run: node tools/check.mjs
-      - run: node tools/suites.mjs
-      - run: node tools/survive.mjs
 
   # May this push publish before its own test run? Only a merge whose tree a pull request run of this repository
   # already passed whole (tools/pretested.mjs); a fork, a squash, a moved master or a red run: no, and the
