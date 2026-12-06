@@ -332,6 +332,19 @@ assert.deepEqual(markersOf('a\r\n<<<<<<< HEAD\r\nm\r\n=======\r\n>>>>>>> b\r\n||
   // The deploy copies pluginFiles(): the same set as the release, nothing missing and nothing untracked shipped.
   assert.deepEqual([...need].filter((f) => !pluginFiles().includes(f)), [], 'the deploy would leave out files the plugin needs');
   assert.deepEqual(pluginFiles().filter((f) => !tracked.has(f)), [], 'the deploy would ship files not in git');
+  // OpenSSF Scorecard reads the repository through GitHub's tarball, which leaves out what is export-ignore: with .github/ in it,
+  // Scorecard found no dependabot.yml and no workflow (Dependency-Update-Tool and SAST scored 0). So .github/ stays in the
+  // tarball, and the release's git archive leaves it out by a pathspec instead; archive.test.mjs builds the archive the same way.
+  // (check-attr can't show it: a `dir/` line matches no file under it, yet git archive drops the folder.)
+  const tarball = (...spec) => execFileSync('tar', ['-t'], { input: execFileSync('git', ['-C', repo, 'archive', '--worktree-attributes', '--format=tar', 'HEAD', ...spec], { maxBuffer: 1 << 28 }) })
+    .toString().split(/\r?\n/).filter(Boolean);
+  assert.ok(['.github/dependabot.yml', '.github/workflows/codeql.yml'].every((f) => tarball().includes(f)), 'Scorecard reads the tarball: .github/ must not be export-ignore');
+  assert.ok(!tarball('--', '.', ':(exclude).github').some((f) => f.startsWith('.github/')), "the release archive's pathspec leaves .github/ out");
+  const archives = readFileSync(join(repo, '.github/workflows/release.yml'), 'utf8').split('\n').filter((l) => /^\s*git archive\b/.test(l));
+  assert.ok(archives.length === 2 && archives.every((l) => l.trimEnd().endsWith("HEAD -- . ':(exclude).github'")), 'the release archive must leave out .github/ by pathspec');
+  assert.ok(readFileSync(join(repo, 'test/archive.test.mjs'), 'utf8').includes("'HEAD', '--', '.', ':(exclude).github'"), 'archive.test.mjs must build the archive as release.yml does');
+  // Scorecard's SAST counts the merged pull requests CodeQL checked: CodeQL runs on every pull request, not only weekly.
+  assert.match(readFileSync(join(repo, '.github/workflows/codeql.yml'), 'utf8').replace(/\r\n/g, '\n'), /^on:\n(?: {2,}.*\n)* {2}pull_request:/m, 'codeql.yml must run on pull_request');
 }
 
 const t0 = Date.now(), problems = [];

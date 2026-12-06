@@ -45,8 +45,8 @@ jobs:
             exit 1
           fi
           mkdir dist
-          git archive --format=tar.gz --prefix="project-memory-$TAG/" -o "dist/project-memory-$TAG.tar.gz" HEAD
-          git archive --format=zip --prefix="project-memory-$TAG/" -o "dist/project-memory-$TAG.zip" HEAD
+          git archive --format=tar.gz --prefix="project-memory-$TAG/" -o "dist/project-memory-$TAG.tar.gz" HEAD -- . ':(exclude).github'
+          git archive --format=zip --prefix="project-memory-$TAG/" -o "dist/project-memory-$TAG.zip" HEAD -- . ':(exclude).github'
           cd dist
           sha256sum "project-memory-$TAG.tar.gz" "project-memory-$TAG.zip" > SHA256SUMS
           cat SHA256SUMS
