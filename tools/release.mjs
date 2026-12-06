@@ -9,7 +9,7 @@
 //                 and from there into the release's title (title(), which publish.yml calls too).
 //   ready X.Y.Z --validated
 //                 the version's changelog section (the pull request head's, not the local file's) has text; it leaves draft (which starts the one full test run), waits for
-//                 every check of the pull request (not only the required ones), and merges. `claude plugin validate . --strict` is run by hand first (--validated says so):
+//                 every check of the pull request (not only the required ones), and prints the merge command to run. `claude plugin validate . --strict` is run by hand first (--validated says so):
 //                 nothing in this repository runs the claude command (CONTRIBUTING).
 //   after X.Y.Z   waits for master's test run; red: a job that never started ("not acquired by Runner") is re-run once and
 //                 watched, a failed publish or assets job is re-run, a failed test or lint is named, and it stops; a newer green
@@ -43,7 +43,7 @@ export const heading = (text, v, day, headline = '') => {
   return at === -1 ? `${text.trimEnd()}\n\n${line}\n` : `${text.slice(0, at)}${line}\n\n${text.slice(at)}`;
 };
 // The release's title: a patch is a bug fix unless its heading names its kind after the date (`## 1.8.8 (date):
-// improvements`, KIRE 2026-12-05); a minor or major names the headline from its changelog heading.
+// improvements`, the maintainer 2026-12-05); a minor or major names the headline from its changelog heading.
 export const title = (v, text) => {
   const m = text.match(new RegExp(`^## ${v.replace(/\./g, '\\.')} \\(\\d{4}-\\d\\d-\\d\\d\\): *(.*?)\\s*$`, 'm'));
   if (isPatch(v)) return `project-memory ${v} (${m?.[1] || 'bug fix'})`;
@@ -116,7 +116,9 @@ export const releaseReady = (v, validated, io) => {
   }
   if (!started) { err(`${branch}: no test run started after leaving draft: see the Actions tab, then rerun`); return 1; }
   try { show('gh', 'run', 'watch', String(started.databaseId), '--exit-status'); show('gh', 'pr', 'checks', branch, '--watch', '--fail-fast'); } catch { err(`${branch}: a check failed: see above, fix and rerun`); return 1; }
-  show('gh', 'pr', 'merge', branch, '--merge', '--match-head-commit', head);
+  // Printed, not run: the merge then goes through the same local merge check as every other one, which a merge run from
+  // inside node never reaches.
+  io.out(`${branch}: every check is green. Merge it with:  gh pr merge ${branch} --merge --match-head-commit ${head}`);
   return 0;
 };
 export const releaseAfter = (v, io) => {

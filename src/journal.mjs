@@ -21,7 +21,7 @@ try { ({ dropRulings, readRulings } = await import('./rulings.mjs')); } catch {}
 export const JOURNAL = 'journal';
 // An entry keeps its request, reply, files and commands whole: the detail is
 // the point of a journal, and a search reads headlines of it, never the whole
-// (KIRE, 2026-10-31: "having a memory from previous sessions in details is a
+// (the maintainer, 2026-10-31: "having a memory from previous sessions in details is a
 // priority"). Only a branch and a path are cut: a pasted text in their place.
 const J_BRANCH = 100;   // chars of a branch name: any real one whole, a pasted text in one cut
 export const J_TEXT = 50000;   // chars of a request or a reply; a pasted log or a huge answer is cut here, not written whole

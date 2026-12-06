@@ -264,9 +264,9 @@ const tableRow = (m, lead, row) => {
   }
   return m;
 };
-// A header row naming a secret in column k, a separator, then every row to the table's end: each row's column k is judged as a row's value cell is (`| user | password |` / `|---|---|` / `| kire | X |`). A schema table
+// A header row naming a secret in column k, a separator, then every row to the table's end: each row's column k is judged as a row's value cell is (`| user | password |` / `|---|---|` / `| alice | X |`). A schema table
 // (`| Column | Type |`) names none.
-// Round 3: every column (a row is read to its own last cell), and a GFM table with no leading pipe too (`user | password` / `---|---` / `kire | X`): its own rule reads the separator strictly, and wants as many
+// Round 3: every column (a row is read to its own last cell), and a GFM table with no leading pipe too (`user | password` / `---|---` / `alice | X`): its own rule reads the separator strictly, and wants as many
 // cells in it as in the header. A column is counted from each line's first cell, after a leading pipe or none; a row with no leading pipe is read for its own label too, as tableRow reads one (the row rule
 // wants the pipe). A piped header's rows are piped lines; a pipe-less header's are lines with a `|` (FREE_ROW).
 const TLEAD = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*){0,8}/, QLEAD = /^[ \t]*(?:>[ \t]*){0,8}/;
@@ -870,7 +870,7 @@ const first = (r) => {
 // Review fix: only `<private-session>` is that name (`<private-end>` is a value); a closing bracket counts only when it closes a bracket opened on this line with words between it and the opener
 // (`(keys, <private>)`; `(<private>)`, `Login: <private>)` are spans), and a closing quote only when words come before it and a stop after it (`typed as "<private>".`; a bare `"<private>"` is a span).
 // Round 2: none of it excuses an opener when a token with a digit or symbol follows on the next non-blank line (`Bank login (see below <private>)` then `Hunt3r!x9q`): that token is the value.
-// Round 4: a list marker or `>` is read past (`- Hunt3r!x9q`), a line is judged by every token in it (`Hunt3r!x9q is it`), and the next 2 non-blank lines are read (`user: kire`, then the value). The last
+// Round 4: a list marker or `>` is read past (`- Hunt3r!x9q`), a line is judged by every token in it (`Hunt3r!x9q is it`), and the next 2 non-blank lines are read (`user: alice`, then the value). The last
 // answer is kept by text and place: every opener on one line asks the same question, and 100,000 blank lines must be read once.
 const BELOW = /\n(?:[ \t\r]*\n)*[ \t]*([^\n]*)/y, MARK = /^(?:(?:[-*+]|\d+[.)])[ \t]+|>[ \t]*)+/;
 // A line below that starts a block of its own (a fence, a heading, a rule, a table rule) ends the read: no value is there. Round 4: an image or a link, a code span with code in it, and a token that is a version, a date, an issue

@@ -183,7 +183,7 @@ const RULES = ['ignore-previous', 'system-prompt', 'you-are-now', 'new-instructi
 const STRONG = new Set([0, 4, 5, 6]);
 const CHECKS = [['control', /[\x00-\x08\x0b-\x1f\x7f-\x9f]/], ['bidi', /[‪-‮⁦-⁩]/], ['tag', /[\u{E0000}-\u{E007F}]/u], ['hidden-run', /[\p{Default_Ignorable_Code_Point}--[\u202A-\u202E\u2066-\u2069\u{E0000}-\u{E007F}]]/v]];
 // 1.8.8 F27: hidden-run is any one invisible character the other rules do not name (ZWNJ, ZWJ, VS15, soft hyphen, zero-width space...), as scan()'s INVISIBLE hides a lesson for it: one verdict.
-// Persian text with a ZWNJ is therefore flagged too (KIRE's choice). What unemoji() blanks (VS16, ZWJ in an emoji, the three flags) is read first, so it stays clean.
+// Persian text with a ZWNJ is therefore flagged too (the maintainer's choice). What unemoji() blanks (VS16, ZWJ in an emoji, the three flags) is read first, so it stays clean.
 // Same as store.mjs's frontEnd, here so this module imports secrets only: the index just after the closing --- (-1: no front matter).
 const frontEnd = (t) => !/^---[ \t]*\n/.test(t) ? -1 : ((i) => i === -1 ? -1 : i + 3)(t.slice(3).search(/\n---[ \t]*(?:\n|$)/));
 // Invisible and format characters (zero-width, joiners, word joiner, soft hyphen, BOM, tag and bidi marks): dropped before the A03 phrases are matched (1.8.1). Line breaks are not among them, so lines stay right.

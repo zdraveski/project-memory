@@ -86,7 +86,7 @@ async function barrier(input) {
     let store = fold(basename(parent)) === 'memory' && same(dirname(dirname(parent)), projectsRoot()) ? parent : null;
     if (!store) try { const real = fs.realpathSync.native(parent); if (fold(basename(real)) === 'memory' && fold(dirname(dirname(real))) === fold(fs.realpathSync.native(projectsRoot()))) store = real; } catch {}
     if (!store || memoryOff({ cwd: typeof input.cwd === 'string' ? input.cwd : undefined }) || isOff(store)) return null;
-    // 1.8.1 (KIRE 2026-12-03): a note over 1 MiB is not checked, so it is refused (watch: said); passing it on let padding carry a key past the barrier.
+    // 1.8.1 (the maintainer 2026-12-03): a note over 1 MiB is not checked, so it is refused (watch: said); passing it on let padding carry a key past the barrier.
     const big = () => mode === 'deny' ? { deny: `project-memory: not written. ${name} would be over 1 MiB, too large to check for keys. Split it into smaller notes. If the user wants this exact text in the note, they can put it there themselves.` }
       : { say: `project-memory: ${name} is over 1 MiB, too large to check for keys or hidden characters.` };
     let before = '';

@@ -263,7 +263,8 @@ A release, patch or minor or major, is one pull request, and merging it is the r
 4. `node tools/release.mjs ready X.Y.Z --validated` once the review is clean:
    it refuses an empty changelog section, takes the
    pull request out of draft (which starts the release's one full test run), waits for every check of the pull
-   request (not only the required ones), stops on a red one, and merges it. When the repository variable
+   request (not only the required ones), stops on a red one, and prints the merge command; run that
+   command yourself, so the merge goes through the same local merge check as any other. When the repository variable
    `PUBLISH_EARLY` is `true` (off until then), on the push to
    `master`, the `pretested` job asks whether the merge's tree is the tree a
    green pull request run of this repository already tested (`tools/pretested.mjs`:
