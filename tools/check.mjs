@@ -397,6 +397,8 @@ assert.deepEqual(markersOf('a\r\n<<<<<<< HEAD\r\nm\r\n=======\r\n>>>>>>> b\r\n||
   assert.ok(readFileSync(join(repo, 'test/archive.test.mjs'), 'utf8').includes("'HEAD', '--', '.', ':(exclude).github'"), 'archive.test.mjs must build the archive as release.yml does');
   // Scorecard's SAST counts the merged pull requests CodeQL checked: CodeQL runs on every pull request, not only weekly.
   assert.match(readFileSync(join(repo, '.github/workflows/codeql.yml'), 'utf8').replace(/\r\n/g, '\n'), /^on:\n(?: {2,}.*\n)* {2}pull_request:/m, 'codeql.yml must run on pull_request');
+  // 1.9.1 retro: alerts on master stayed open after the release until a scan was started by hand; a run on each push to master closes them.
+  assert.match(readFileSync(join(repo, '.github/workflows/codeql.yml'), 'utf8').replace(/\r\n/g, '\n'), /^ {2}push:\n {4}branches: \[master\]$/m, 'codeql.yml must run on a push to master');
 }
 
 const t0 = Date.now(), problems = [];
