@@ -135,7 +135,8 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.equal(pickRun([{ databaseId: 5, conclusion: 'skipped' }], []), undefined);
   assert.deepEqual(pickRun([{ databaseId: 9, conclusion: '' }, { databaseId: 5, conclusion: 'skipped' }], [5]), { databaseId: 9, conclusion: '' });
   // start: the merge command for group pull requests, never --auto.
-  assert.match(groupMerge('1.8.3'), /gh pr checks N --watch && gh pr merge N --merge/);
+  // 1.9.1: `gh pr checks N --watch` run before GitHub has registered any check exits 1 at once, so `&& merge` silently never merged.
+  assert.ok(groupMerge('1.8.3').includes("until gh pr checks N --json name -q length | grep -q '^[1-9]'; do sleep 10; done; gh pr checks N --watch --fail-fast && gh pr merge N --merge"), groupMerge('1.8.3'));
   assert.match(groupMerge('1.8.3'), /dco and the test matrix/);
 }
 // release.mjs ready and after, run against a fake gh (never the real repository): each call is matched, in order, by a route.

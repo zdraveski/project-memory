@@ -5,6 +5,8 @@
 ### Release and repository checks
 
 - **CodeQL also runs on each push to `master`**, so the alerts a release fixes close when it lands: 1.9.1's stayed open until a scan was started by hand.
+- **The merge command `release.mjs start` prints waits for the checks to appear**: `gh pr checks N --watch` run right after a push exits at once, before GitHub has registered any, so the merge chained after it never ran.
+- **The release steps run the review and the full test run side by side**: the release pull request leaves draft as soon as the last fix is pushed, so `ready` finds the checks done.
 
 ## 1.9.1 (2026-12-06)
 
