@@ -14,6 +14,7 @@ A bug-fix release: three patterns that could freeze a hook on crafted text no lo
 
 - **The release tool reads a version as plain text** when it looks for its changelog heading, so `1+.6.6` no longer finds `## 11.6.6`.
 - **`release.mjs start` takes over a patch branch that already exists**, keeping its commits and its pull request.
+- **`release.mjs ready` stops on open security alerts**: a secret-scanning alert, or a CodeQL alert on what the merge would put on `master`.
 - **OpenSSF Scorecard sees the `.github` folder again** (Dependabot and the workflows), and CodeQL now runs on every pull request.
 - **Test fixtures build their fake Telegram and Vault tokens from parts**, so GitHub's secret scanning has nothing to flag.
 
