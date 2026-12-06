@@ -71,13 +71,13 @@ and on every push to `master`, in four test jobs (and Linux once more in New Yor
 Linux with Node 22, Windows with Node 22 and 24, and macOS with Node 26. A draft pull request, and one into another
 branch (a group pull request into `patch-X.Y.Z`), runs only the `dco` check, so the matrix, macOS included,
 runs once per release. A pull request
-can't merge until the Linux 22, Windows 24 and macOS 26 jobs and the dco check pass (Windows 22, the oldest Node the README promises, is not required). Each job's log on GitHub shows the same lines as a run here.
+can't merge until the Linux 22 (UTC and New York), Windows 24 and macOS 26 jobs and the dco check pass (Windows 22, the oldest Node the README promises, is not required). Each job's log on GitHub shows the same lines as a run here.
 
 Beyond the suites:
 
 - `node tools/check.mjs` is the quick check for every edit. Every `.mjs` and `.json` file parses, no
   file imports a name it never uses, and the suites of the files changed since
-  the last commit run, in UTC (CI's New York row covers the other zone; wait for every check, that row too, before merging) (GitHub's
+  the last commit run, in UTC (CI's New York row, a required check, covers the other zone) (GitHub's
   machines run in UTC, where a test of local midnight once checked nothing).
   `--full`, by hand, adds a 20-second fuzz after a change to a hook's code.
   Seconds for most files, a minute or two after a change to `memory.mjs` or
