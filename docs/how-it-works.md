@@ -1764,3 +1764,4 @@ meet most:
   conversation. Update Node.js; the hooks may fail until then.
 - **"node" is not found.** Install Node.js 22 or newer and restart Claude
   Code.
+
