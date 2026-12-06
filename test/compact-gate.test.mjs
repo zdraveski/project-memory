@@ -53,7 +53,7 @@ for (const [args, p] of [[[GATE], { trigger: 'auto' }], [[GATE], { trigger: 'man
   ok(spawnSync(process.execPath, [join(home, 'linked-hooks', 'compact-gate.mjs'), '--state', transcript], { env, encoding: 'utf8' }).stdout.trim() !== '', 'the gate runs through a symlinked folder');
   // Auto memory off, or the project off: exit 0, nothing written.
   fresh(); const before = doc();
-  const am = spawnSync(process.execPath, [GATE], { input: JSON.stringify({ cwd, transcript_path: transcript, trigger: 'auto', session_id: 's1' }), env: { ...env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }, encoding: 'utf8' });
+  const am = spawnSync(process.execPath, [GATE], { input: JSON.stringify({ cwd, transcript_path: transcript, trigger: 'auto', session_id: 's1' }), env: { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }, encoding: 'utf8' });
   writeFileSync(join(dir, '.project-off'), '{}');
   const po = hook({});
   rmSync(join(dir, '.project-off'));
@@ -203,7 +203,7 @@ ok(/mid-turn/.test(gate().why), 'pause_turn is mid-turn');
 ok(tokens('200k') === 200_000 && tokens(' 1.5m ') === 1_500_000 && tokens(0) === 0 && Number.isNaN(tokens('lots')) && Number.isNaN(tokens(undefined)), 'window sizes are read with k and M suffixes');
 {
   const settingsFile = join(home, '.claude', 'settings.json');
-  const read = (vars) => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `import { WINDOW, MODEL_WINDOW, TRIGGER, compactOff } from ${JSON.stringify(new URL('../src/compact-gate.mjs', import.meta.url).href)}; console.log(JSON.stringify({ WINDOW, MODEL_WINDOW, TRIGGER, off: compactOff() }))`], { env: { ...env, ...vars } }).toString());
+  const read = (vars) => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `import { WINDOW, MODEL_WINDOW, TRIGGER, compactOff } from ${JSON.stringify(new URL('../src/compact-gate.mjs', import.meta.url).href)}; console.log(JSON.stringify({ WINDOW, MODEL_WINDOW, TRIGGER, off: compactOff() }))`], { env: { ...process.env, ...vars } }).toString());
   ok(WINDOW - 33_000 - TRIGGER * WINDOW >= 60_000 && TRIGGER === 0.85, 'a 1M window nudges at 0.85, 60k before the compaction');
   const w1 = read({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200k' });
   ok(w1.WINDOW === 200_000 && w1.TRIGGER * w1.WINDOW <= w1.WINDOW - 93_000 + 1e-6, `a 200k window keeps 60k of room (got ${JSON.stringify(w1)})`);

@@ -273,4 +273,18 @@ const rec = (type, content, extra = {}) => JSON.stringify({ type, timestamp: new
   ok(!(await start(p)).includes('Ruled 11-06') && (await start(p)).includes('Ruled 11-03'), 'a dropped card is not shown; the next newest takes its place');
 }
 
+// Auto memory off in the project's settings: one line at a startup, nothing briefed, and the conversation tagged so no
+// backfill imports it (P1 hunt, 2026-10-29). In a child process: settings are read once per process.
+{
+  const cwd = join(home, 'offshop'), store = storeFor(home, cwd);
+  mkdirSync(store, { recursive: true }); writeFileSync(join(store, 'MEMORY.md'), '# Memory Index\n- [Secret plan](plan.md) — zz-briefed-text\n');
+  mkdirSync(join(cwd, '.claude'), { recursive: true }); writeFileSync(join(cwd, '.claude', 'settings.json'), '{"autoMemoryEnabled": false}');
+  const sid = 'cccccccc-0000-4000-8000-000000000000';
+  const say = (source) => execFileSync(process.execPath, [tool('src/briefing.mjs'), '--print'], { input: JSON.stringify({ cwd, session_id: sid, source, hook_event_name: 'SessionStart' }), cwd, env: process.env, encoding: 'utf8' });
+  const first = say('startup');
+  ok(/^Auto memory is off \(autoMemoryEnabled is false in .*settings\.json\)/.test(first) && !first.includes('zz-briefed-text'), `auto memory off: one line, nothing briefed (got ${first})`);
+  ok(say('resume') === '', 'auto memory off: nothing at a resume');
+  ok(readFileSync(join(home, '.claude', 'projects', '.memory-off'), 'utf8').includes(tag(sid)), 'the conversation is tagged, so no backfill imports it');
+}
+
 console.log(`briefing.test.mjs: ${checks} checks passed`);

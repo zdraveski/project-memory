@@ -1,7 +1,7 @@
 // Self-check for sessions that see each other: the session file, the warnings at a change and a prompt, the briefing,
 // status, the SessionEnd hook, deletion and the sweep. Two made-up sessions in one made-up project.
 // Run: node test/sessions.test.mjs
-import { mkdirSync, writeFileSync, appendFileSync, existsSync, utimesSync } from 'node:fs';
+import { mkdirSync, writeFileSync, appendFileSync, existsSync, utimesSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert';
@@ -54,6 +54,11 @@ ok(said.startsWith('project-memory: another session [bbbbbbbb] is working in thi
 ok(await p.prompt('and the changelog') === '', 'the next prompt: nothing');
 dropSessions(p.store, B.slice(0, 8)); p.b(['asked', 'a new start', 0]);
 ok(await p.prompt('quiet now <private>x</private>') === '', 'a private turn: nothing');
+await p.prompt('a public ask before the mark');
+ok(readFileSync(p.file(A), 'utf8').trim().split('\n').length >= 2, 'the session file holds earlier lines before the mark');
+ok(await p.prompt('<private-session> keep this one off the record') === '', 'a private conversation: nothing');
+{ const lines = readFileSync(p.file(A), 'utf8').split('\n').filter(Boolean);
+  ok(lines.length === 1 && lines[0].startsWith('quiet') && !lines.join('').includes('public ask'), `<private-session> leaves the session file one quiet line (got ${JSON.stringify(lines)})`); }
 
 // The briefing and status name a live session.
 p = project();

@@ -58,7 +58,6 @@ node test/enforce.test.mjs
 node test/enforce-hook.test.mjs
 node test/timing.test.mjs
 node test/page.test.mjs
-node test/bench.test.mjs
 ```
 
 A suite that passes ends with one line, `<suite>: <n> checks passed`. One
