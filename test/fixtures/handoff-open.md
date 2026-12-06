@@ -24,7 +24,7 @@ Some prose.
 - not matched
 
 ## START HERE 04:08 2026-12-05 (pre-compaction save)
-KIRE order: scrubbed.
+Owner order: scrubbed.
 Open, with agent ids (outputs in a folder, never read them):
 - aaa111 reviewer round 2
 - bbb222 secrets

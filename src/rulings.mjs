@@ -82,9 +82,9 @@ const tailOf = (m, answer = '') => {
   const line = optionLine(s, label)?.line;
   return line && !tail.includes(line.trim()) ? `${line.trim().slice(0, 200)}\n…\n${tail}` : tail;
 };
-// KIRE 2026-12-05, "drop go-aheads": no card when the option picked, or the yes, only says to act now. An option that opens with one of
+// the maintainer 2026-12-05, "drop go-aheads": no card when the option picked, or the yes, only says to act now. An option that opens with one of
 // these verbs ("1. Run X", "2. Park"), or a bare yes to a permission question ("Shall I mark them?"), is a go-ahead, not a decision.
-// The verbs that only say to act now. KIRE's options open with an emoji (often with U+FE0F or a ZWJ sequence) and bold: "1. 🚀 **Start 1.7.3**",
+// The verbs that only say to act now. the maintainer's options open with an emoji (often with U+FE0F or a ZWJ sequence) and bold: "1. 🚀 **Start 1.7.3**",
 // so the prefix skips pictographs, variation selectors, joiners, spaces and markdown markers before the verb.
 // The one-off tasks too (round 2, from the real transcripts): re-run, save, log, let it run, have me, plan, approve, check, review, trim, say
 // "deploy", done for now, or nothing.

@@ -242,7 +242,7 @@ const mk = (name) => { const d = join(home, name); mkdirSync(join(d, 'journal'),
 }
 
 
-// 6. KIRE 2026-12-05 "drop go-aheads": an option that only says to act now, or a yes to a permission question, is no card.
+// 6. the maintainer 2026-12-05 "drop go-aheads": an option that only says to act now, or a yes to a permission question, is no card.
 {
   eq(rulingsOf(T(...exchange('Your move:\n1. Run X\n2. Park', '1'))), [], '"1" to "1. Run X / 2. Park": no card');
   eq(rulingsOf(T(...exchange('Your move:\n1. Run X\n2. Park', '2'))), [], 'a parked option is a go-ahead too');
@@ -268,7 +268,7 @@ const mk = (name) => { const d = join(home, name); mkdirSync(join(d, 'journal'),
   eq(rulingsOf(T(...exchange('Which one, A or B?', 'B'))).length, 1, '"Which" is a choice, not open');
 }
 
-// 8. Round 2: KIRE's real option shapes (emoji, variation selector, bold, number), wh-questions with a decisive reply, permission = act now.
+// 8. Round 2: the maintainer's real option shapes (emoji, variation selector, bold, number), wh-questions with a decisive reply, permission = act now.
 {
   const move = '**Your move:**\n1. 🚀 **Start 1.7.3**: build both fixes\n2. ⏸️ **Park it** for later';
   eq(rulingsOf(T(...exchange(move, '1'))), [], '"1" to "1. 🚀 **Start 1.7.3**": no card');

@@ -31,7 +31,7 @@ private turn, a quiet conversation or a helper never reach a card.
 **Source.** Two values: `user-said` for a card the Stop hook wrote from plain rules, and `claude` for a card added
 with `memory ruling add`.
 
-**Hook cards are `active`** (decided by KIRE, 2026-12-05). The alternative was `pending` until Claude confirms, but
+**Hook cards are `active`** (decided by the maintainer, 2026-12-05). The alternative was `pending` until Claude confirms, but
 nothing reliably runs a confirming step. The cost is a false positive, such as a casual "yes" kept as a ruling.
 `memory ruling drop` removes it, and 1.9.0 ships only if precision is at least 0.8 on a hand-labelled sample of 40
 cards from a replay of the last 30 days.

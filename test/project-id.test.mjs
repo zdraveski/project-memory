@@ -13,7 +13,7 @@ const ok = (cond, msg) => { assert(cond, msg); checks++; };
 const eq = (got, want, msg) => { assert.deepStrictEqual(got, want, msg); checks++; };
 
 // A profile path with two spaces and Cyrillic letters: every fixture lives under it (acceptance 7, first half).
-const base = join(tempDir('projid-base-'), 'DD  STORE', 'Проект');
+const base = join(tempDir('projid-base-'), 'AB  CDEFG', 'Проект');
 mkdirSync(base, { recursive: true });
 let n = 0;
 const config = (url, eol = '\n') => ['[core]', '\trepositoryformatversion = 0', '[remote "origin"]', `\turl = ${url}`, '\tfetch = +refs/heads/*:refs/remotes/origin/*', '[branch "main"]', '\tremote = origin', ''].join(eol);
@@ -175,7 +175,7 @@ eq(projectId(repo('c:/srv/repos/proj/')), LOCAL, 'the same path with slashes and
 
 // --- sameProject: the stores of a temp projects root ---
 {
-  const cfg = join(tempDir('projid-cfg-'), 'DD  STORE', 'Проект');
+  const cfg = join(tempDir('projid-cfg-'), 'AB  CDEFG', 'Проект');
   process.env.CLAUDE_CONFIG_DIR = cfg;
   const store = (slug, marker) => {
     const d = join(cfg, 'projects', slug, 'memory');
