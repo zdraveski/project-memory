@@ -130,7 +130,7 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.deepEqual(pickRun([{ databaseId: 9, conclusion: '' }, { databaseId: 5, conclusion: 'skipped' }], [5]), { databaseId: 9, conclusion: '' });
   // start: the merge command for group pull requests, never --auto.
   assert.match(groupMerge('1.8.3'), /gh pr checks N --watch && gh pr merge N --merge/);
-  assert.match(groupMerge('1.8.3'), /dco and the patch job/);
+  assert.match(groupMerge('1.8.3'), /dco and the test matrix/);
 }
 // release.mjs ready and after, run against a fake gh (never the real repository): each call is matched, in order, by a route.
 {
@@ -411,7 +411,7 @@ if (!process.env.CI) {
     || (process.platform === 'win32' && r.status === 1 && /^'claude' is not recognized as an internal or external command/i.test(r.stderr ?? ''));
   if (missing) console.log('skip claude plugin validate . --strict (claude not installed)');
   else if (r.error || r.status === null) step('claude plugin validate . --strict', [`did not finish: ${r.error?.message ?? `signal ${r.signal}`}`]);
-  else if (!missing) {
+  else {
     const out = (r.stdout + r.stderr).split('\n').map((l) => l.trim()).filter(Boolean);
     // The warnings and errors, not the "Provides:" list or the notes around them; a failure with no such line (a crash, an older
     // claude) shows its last line and exit code, never an empty list that reads as ok.

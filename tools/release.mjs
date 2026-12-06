@@ -87,7 +87,7 @@ export const annotationsOr = (read) => { try { return read(); } catch { return [
 // commit, has every job skipped) and is not skipped itself. runs: gh run list's { databaseId, conclusion }; before: ids seen earlier.
 export const pickRun = (runs, before) => runs.find((r) => !before.includes(r.databaseId) && r.conclusion !== 'skipped');
 // What `start` prints for group pull requests: auto-merge fails on patch-* (no protection rules there).
-export const groupMerge = (v) => `Group pull requests (into patch-${v}) run dco and the patch job (the suites once on Ubuntu); merge each with:  gh pr checks N --watch && gh pr merge N --merge   (not --auto: patch-${v} has no protection rules)`;
+export const groupMerge = (v) => `Group pull requests (into patch-${v}) run dco and the test matrix; merge each with:  gh pr checks N --watch && gh pr merge N --merge   (not --auto: patch-${v} has no protection rules)`;
 // `ready` and `after` take their gh and git calls in io ({ run, show, sleep, err, out }), so a test can fake them; each returns the exit code.
 // run returns a command's output, show lets it print; both throw when the command fails.
 export const releaseReady = (v, validated, io) => {
