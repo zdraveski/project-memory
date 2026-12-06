@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.9.0 (2026-12-05): Nothing lost, nothing re-explained
+## 1.9.0 (2026-12-05): Helios, nothing lost, nothing re-explained
 
 A new conversation opens with what is still open, a compaction keeps what you were doing and is never held up, the briefing has a fixed size, your decisions are kept in your own words, and a re-cloned project finds its memory. A store from 1.8.x works as it is; every new file is optional, and an older version ignores them.
 
