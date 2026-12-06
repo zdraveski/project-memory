@@ -1,7 +1,9 @@
 # Security
 
-project-memory runs only on your computer. It makes no internet connections,
-opens no credentials file, reads Claude Code's settings files only for two
+project-memory runs only on your computer. It opens no internet connection of its
+own (the one exception, from 1.9.0: your own `gh` tool is asked once in 10 minutes
+whether CI is red, when the project has a `github.com` remote; see
+[PRIVACY.md](PRIVACY.md)), opens no credentials file, reads Claude Code's settings files only for two
 values (`autoMemoryEnabled` and `autoMemoryDirectory`), and writes only inside
 Claude Code's own folder (`~/.claude`). `forget --purge` and `rescan --apply --yes`
 work on a temporary copy of the snapshot history, kept in the snapshot

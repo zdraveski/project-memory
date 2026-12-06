@@ -173,7 +173,9 @@ function lessonProject(notes = { 'edit-a.md': ['Never edit a.mjs by hand.', A] }
   const q = project();
   for (const [file, [desc, extra]] of Object.entries(notes)) { writeFileSync(join(q.store, file), lessonNote(file, desc, extra)); const t = new Date(Date.now() - 12 * 864e5 - 36e5); utimesSync(join(q.store, file), t, t); }
   q.edit = (file = 'src/a.mjs', extra = {}) => q.payload('', { tool_name: 'Edit', tool_input: { file_path: join(q.cwd, file), old_string: 'x', new_string: 'y' }, ...extra });
-  q.session = (s = 'abcd1234') => { const f = join(sessionsOf(q.store), s); return existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean) : []; };
+  // H4b: q.session() leaves out the `hint` lines allow writes (the older checks count lesson lines); q.hints() is those.
+  q.all = (s = 'abcd1234') => { const f = join(sessionsOf(q.store), s); return existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean) : []; };
+  q.session = (s) => q.all(s).filter((x) => !x.startsWith('hint ')); q.hints = (s) => q.all(s).filter((x) => x.startsWith('hint '));
   return q;
 }
 const said = (r) => JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
@@ -182,12 +184,35 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   let q = lessonProject(), r = run(q.edit(), EDIT);
   ok(r.status === 0 && r.stderr === '' && JSON.stringify(Object.keys(JSON.parse(r.stdout))) === '["hookSpecificOutput"]' && JSON.stringify(Object.keys(JSON.parse(r.stdout).hookSpecificOutput)) === '["hookEventName","additionalContext"]' && JSON.parse(r.stdout).hookSpecificOutput.hookEventName === 'PreToolUse', `an Edit for a listed path prints additionalContext for PreToolUse and no decision (got ${r.stdout} ${r.stderr})`);
   ok(said(r) === `${HEAD(1, 'src/a.mjs')}\n- [lesson, 12d] Never edit a.mjs by hand. (note: edit-a.md)`, `the pinned block (got ${said(r)})`);
-  const sl = q.session();
+  const sl = q.session().filter((x) => x.startsWith('lesson '));
   ok(sl.length === 1 && /^lesson \d{4}-\d\d-\d\dT[\d:.]+Z edit-a\.md edit:src\/a\.mjs$/.test(sl[0]), `one lesson line, the note and the path (got ${JSON.stringify(sl)})`);
   r = run(q.edit(), EDIT); ok(r.status === 0 && r.stdout === '' && r.stderr === '' && q.session().length === 1, 'the same payload again prints nothing and writes nothing');
-  writeFileSync(join(sessionsOf(q.store), 'abcd1234'), `${q.session().join('\n')}\n${sessionLine('compact')}`);
-  r = run(q.edit(), EDIT); ok(said(r).includes('edit-a.md') && q.session().length === 3, 'after a compact line it prints again');
+  writeFileSync(join(sessionsOf(q.store), 'abcd1234'), `${q.all().join('\n')}\n${sessionLine('compact')}`);
+  // H4b: once per file per session, a compaction does not reset it (ADR 0008).
+  r = run(q.edit(), EDIT); ok(r.status === 0 && r.stdout === '' && r.stderr === '', 'a second edit of the same file after a compact line prints nothing (once per file per session)');
+  ok(q.session().filter((x) => x.startsWith('lesson ')).length === 1, 'and writes no second lesson line');
+  { const h = q.hints();
+    ok(h.length === 1 && /^hint \S+ edit \d+ [0-9a-f]{12}$/.test(h[0]) && !h[0].includes('a.mjs'), `one hint line, kind edit, the hash of the path (got ${JSON.stringify(h)})`);
+    const led = readFileSync(join(q.store, '.hints'), 'utf8');
+    ok(/ edit [0-9a-f]{12} \d+ shown\n$/.test(led) && !led.includes('a.mjs') && !led.includes('Never edit'), 'the ledger line has no path and no text'); }
   r = run(q.edit('src/b.mjs'), EDIT); ok(r.status === 0 && r.stdout === '', 'a payload for another path prints nothing');
+  // Fix round 1 (3): the 14-day repeat is the lesson's, not the file's. A new session editing the same file gets a lesson it was not shown, and
+  // not the one shown within 14 days.
+  { const q2 = lessonProject({ 'edit-a.md': ['Never edit a.mjs by hand.', A] }); run(q2.edit(), EDIT);
+    const r2 = run(q2.edit('src/a.mjs', { session_id: 'zzzz9999-bbbb' }), EDIT); ok(r2.status === 0 && r2.stdout === '', 'a new session, the same lesson within 14 days: not shown again');
+    writeFileSync(join(q2.store, 'edit-c.md'), lessonNote('edit-c.md', 'Also mind a.mjs.', A)); const t = new Date(Date.now() - 12 * 864e5 - 36e5); utimesSync(join(q2.store, 'edit-c.md'), t, t);
+    const r3 = run(q2.edit('src/a.mjs', { session_id: 'yyyy8888-cccc' }), EDIT); ok(said(r3).includes('edit-c.md'), `a new session, the same file: a block with a new lesson comes (got ${r3.stdout})`);
+    // Builder choice: the repeat key of a block is its lessons' ids together, so the same set is not shown twice in 14 days.
+    const r4 = run(q2.edit('src/a.mjs', { session_id: 'xxxx7777-dddd' }), EDIT); ok(r4.status === 0 && r4.stdout === '', 'a third session, the same set of lessons: not shown again');
+    ok(!/a\.mjs/.test(readFileSync(join(q2.store, '.hints'), 'utf8')), 'the ledger names no path'); }
+  // Fix round 1 (1): a lesson the turn-cap drops is not marked shown: no lesson line, no use of the 6 a context, and it comes in the next turn.
+  { const q3 = lessonProject({ 'edit-a.md': ['Never edit a.mjs by hand, because it is generated. '.repeat(5).trim(), A] }); mkdirSync(sessionsOf(q3.store), { recursive: true });
+    writeFileSync(join(sessionsOf(q3.store), 'abcd1234'), sessionLine('asked', 'edit it') + sessionLine('hint', 'pointer 450 aaaaaaaaaaaa') + sessionLine('hint', 'nudge 250 bbbbbbbbbbbb'));
+    const capd = run(q3.edit(), EDIT); ok(capd.status === 0 && capd.stdout === '' && capd.stderr === '', `a lesson over the turn's 800 characters is dropped (got ${capd.stdout})`);
+    ok(q3.session().filter((x) => x.startsWith('lesson ')).length === 0 && q3.hints().length === 2, 'and is not marked as shown (no lesson line, no hint line)');
+    ok(/ edit [0-9a-f]{12} \d+ turn-cap\n/.test(readFileSync(join(q3.store, '.hints'), 'utf8')), 'the drop is in the ledger');
+    writeFileSync(join(sessionsOf(q3.store), 'abcd1234'), `${q3.all().join('\n')}\n${sessionLine('asked', 'next turn')}`);
+    ok(said(run(q3.edit(), EDIT)).includes('edit-a.md'), 'in the next turn the lesson is shown'); }
   // The tools and path forms: Write, a relative path, MultiEdit, a notebook.
   for (const [what, load] of [['Write', { tool_name: 'Write', tool_input: { file_path: 'src/a.mjs', content: 'x' } }], ['a relative path', { tool_input: { file_path: 'src/a.mjs' } }], ['MultiEdit', { tool_name: 'MultiEdit' }],
     ['NotebookEdit', { tool_name: 'NotebookEdit', tool_input: { notebook_path: 'src/a.mjs' } }]]) {
@@ -222,9 +247,11 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
     for (const d of [gd, join(wt, 'src'), store]) mkdirSync(d, { recursive: true });
     writeFileSync(join(gd, 'commondir'), '../..\n'); writeFileSync(join(gd, 'gitdir'), `${join(wt, '.git')}\n`); writeFileSync(join(wt, '.git'), `gitdir: ${gd}\n`);
     writeFileSync(join(store, 'edit-a.md'), lessonNote('edit-a.md', 'Never edit a.mjs by hand.', A));
+    // Fix round 1: the 14-day repeat is keyed on the lesson, so the second session edits a file with a lesson of its own (b.mjs).
+    writeFileSync(join(store, 'edit-b.md'), lessonNote('edit-b.md', 'Never edit b.mjs by hand.', 'applies_to: [src/b.mjs]\n'));
     const edit = (cwd, file, s) => ({ session_id: s, cwd, hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: join(cwd, file) } });
     r = run(edit(wt, 'src/a.mjs', 'wtree001'), EDIT); ok(r.status === 0 && said(r).startsWith(HEAD(1, 'src/a.mjs')) && said(r).includes('edit-a.md'), `in a worktree the path is relative to the worktree (got ${r.stdout}${r.stderr})`);
-    r = run(edit(join(wt, 'src'), 'a.mjs', 'wtree002'), EDIT); ok(r.status === 0 && said(r).startsWith(HEAD(1, 'src/a.mjs')), `from a folder of the worktree too (got ${r.stdout}${r.stderr})`);
+    r = run(edit(join(wt, 'src'), 'b.mjs', 'wtree002'), EDIT); ok(r.status === 0 && said(r).startsWith(HEAD(1, 'src/b.mjs')), `from a folder of the worktree too (got ${r.stdout}${r.stderr})`);
     quiet(run({ ...edit(wt, 'src/a.mjs', 'wtree003'), tool_input: { file_path: join(main, 'src', 'a.mjs') } }, EDIT), 'a file of the main repository, edited from its worktree'); }
   // A cwd that is no string, or blank, is no place: nothing, and no throw (a hook calls this).
   { const was = process.env.PROJECT_MEMORY_LESSONS; process.env.PROJECT_MEMORY_LESSONS = 'edit';
@@ -251,13 +278,14 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   q = lessonProject(); r = run(q.edit('src/a.mjs', { agent_id: 'a1b2c3', agent_type: 'general-purpose' }), EDIT);
   ok(said(r).includes('edit-a.md') && /^lesson \S+ agent:a1b2c3 edit-a\.md edit:src\/a\.mjs$/.test(q.session()[0]), `a helper's payload writes its line with agent:<id> (got ${JSON.stringify(q.session())})`);
   ok(run(q.edit('src/a.mjs', { agent_id: 'a1b2c3' }), EDIT).stdout === '', 'the same helper is told once');
-  ok(said(run(q.edit(), EDIT)).includes('edit-a.md') && said(run(q.edit('src/a.mjs', { agent_id: 'zzz' }), EDIT)).includes('edit-a.md'), 'the main conversation and another helper each get it once');
+  // H4b: once per file per session, whoever edits (ADR 0008): the helper told it, so the main conversation and another helper get nothing.
+  ok(run(q.edit(), EDIT).stdout === '' && run(q.edit('src/a.mjs', { agent_id: 'zzz' }), EDIT).stdout === '', 'the main conversation and another helper get nothing for a file the session was told');
   // Two at most, the cap of 6 a context, and a lesson shown once whatever file triggers it.
   const eight = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map((i) => [`l${i}.md`, [`Lesson ${i} for a.`, A]]));
   q = lessonProject(eight); const outs = [1, 2, 3, 4, 5].map(() => run(q.edit(), EDIT));
   ok(said(outs[0]) === `${HEAD(2, 'src/a.mjs')}\n- [lesson, 12d] Lesson 1 for a. (note: l1.md)\n- [lesson, 12d] Lesson 2 for a. (note: l2.md)\nand 6 more: memory skill, search --file src/a.mjs`, `two lessons and the rest counted (got ${said(outs[0])})`);
-  ok(said(outs[1]).includes('l3.md') && said(outs[1]).includes('l4.md') && said(outs[1]).endsWith('and 4 more: memory skill, search --file src/a.mjs') && said(outs[2]).includes('l5.md') && said(outs[2]).includes('l6.md'), 'the next two, then the next');
-  ok(outs[3].stdout === '' && outs[4].stdout === '' && q.session().length === 6, 'a seventh lesson is not shown: 6 a context');
+  // H4b: the same file is not told twice in a session, so the 6 left out are not shown on a later edit of it; the cap of 6 a context stays for the lessons of other files.
+  ok(outs.slice(1).every((o) => o.stdout === '') && q.session().length === 2, 'a second edit of the same file shows nothing: once per file per session');
   q = lessonProject({ 'both.md': ['Both files.', 'applies_to: [src/a.mjs, src/b.mjs]\n'] }); run(q.edit('src/a.mjs'), EDIT); ok(run(q.edit('src/b.mjs'), EDIT).stdout === '', 'a lesson is shown once per context whatever file triggers it');
   q = lessonProject({ 'a-glob.md': ['By glob.', 'applies_to: [src/*.mjs]\n'], 'exact.md': ['By path.', A], 'dead.md': ['Dead end.', `${A}instead: use the helper that exists now\n`] });
   r = run(q.edit(), EDIT); ok(said(r).split('\n').filter((l) => l.startsWith('- ')).map((l) => /note: (\S+)\)$/.exec(l)[1]).join() === 'dead.md,exact.md' && said(r).includes('[dead end, 12d] Dead end. Instead: use the helper that exists now'), `the listed paths first, a dead end in its form, a glob after (got ${said(r)})`);
@@ -310,6 +338,7 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   ok(r.status === 0 && r.stderr === '' && JSON.stringify(Object.keys(JSON.parse(r.stdout).hookSpecificOutput)) === '["hookEventName","additionalContext"]' && JSON.parse(r.stdout).hookSpecificOutput.hookEventName === 'PreToolUse', `a push prints additionalContext for PreToolUse and no decision (got ${r.stdout}${r.stderr})`);
   ok(said(r) === `${HEAD(1, 'push')}\n- [lesson, 12d] Never push to main by hand. (note: push.md)`, `the pinned block (got ${said(r)})`);
   ok(q.session().length === 1 && /^lesson \d{4}-\d\d-\d\dT[\d:.]+Z push\.md cmd:push$/.test(q.session()[0]), `one lesson line with cmd:push (got ${JSON.stringify(q.session())})`);
+  ok(q.hints().length === 1 && /^hint \S+ cmd \d+ [0-9a-f]{12}$/.test(q.hints()[0]), `H4b: a hint line of kind cmd (got ${JSON.stringify(q.hints())})`);
   r = run(q.payload('git push origin main', { tool_use_id: 'toolu_2' }), CMD); quiet(r, 'the same lesson again in the same context'); ok(q.session().length === 1, 'and no second line');
   // 1.8.5 B22, release review: a `@'` line is a PowerShell here-string, no bash one. The push after it runs under bash and is told; under PowerShell it is text and is not.
   { const hereCmd = "git commit -m @'\nDon't\ngit push\n'@";
@@ -348,7 +377,7 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   r = run(q.payload('git push', { tool_use_id: 'toolu_8' }), CMD); ok(said(r).includes('push.md') && existsSync(marker('toolu_8')), 'a call with no marker speaks and leaves one');
   // A helper has its own list; an incognito or private turn is silent; so is a memory-off project.
   q = cp({ 'push.md': ['Check before pushing.', W('push')] }); run(q.payload('git push', { agent_id: 'a1' }), CMD);
-  ok(/^lesson \S+ agent:a1 push\.md cmd:push$/.test(q.session()[0]) && said(run(q.payload('git push', { tool_use_id: 'toolu_7' }), CMD)).includes('push.md'), 'a helper is told once and the main conversation too');
+  ok(/^lesson \S+ agent:a1 push\.md cmd:push$/.test(q.session()[0]) && run(q.payload('git push', { tool_use_id: 'toolu_7' }), CMD).stdout === '', 'a helper is told; H4b: once per command family per session, so the main conversation is not told again');
   q = cp({ 'push.md': ['Check before pushing.', W('push')] }); writeFileSync(join(q.store, QUIET), 'abcd1234\n'); quiet(run(q.payload('git push'), CMD), 'incognito');
   q = cp({ 'push.md': ['Check before pushing.', W('push')] }); quiet(run(q.payload('git push'), { ...CMD, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }), 'auto memory off');
   q = cp({ 'push.md': ['Check before pushing.', W('push')] }); mkdirSync(sessionsOf(q.store), { recursive: true }); writeFileSync(join(sessionsOf(q.store), 'abcd1234'), `${sessionLine('asked', 'x')}${sessionLine('quiet')}`);
@@ -365,11 +394,11 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   // The cap of 6 a context (shared with the edit lessons), a context already past it, a compact line, the helper id, a session id that is no tag.
   const eight = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map((i) => [`l${i}.md`, [`Lesson ${i} for push.`, W('push')]]));
   q = cp(eight); const outs = [1, 2, 3, 4].map((i) => run(q.payload('git push', { tool_use_id: `toolu_c${i}` }), CMD));
-  ok(said(outs[0]).startsWith(HEAD(2, 'push')) && said(outs[0]).endsWith('and 6 more: memory skill, lessons') && said(outs[1]).includes('l3.md') && said(outs[2]).includes('l5.md') && outs[3].stdout === '' && q.session().length === 6, 'two a time, 6 a context');
+  ok(said(outs[0]).startsWith(HEAD(2, 'push')) && said(outs[0]).endsWith('and 6 more: memory skill, lessons') && outs.slice(1).every((o) => o.stdout === '') && q.session().length === 2, 'two lessons for the family; H4b: once per command family per session, so the later pushes show nothing');
   q = cp(eight); mkdirSync(sessionsOf(q.store), { recursive: true }); writeFileSync(join(sessionsOf(q.store), 'abcd1234'), [1, 2, 3, 4, 5, 6, 7, 8].map((i) => sessionLine('lesson', `other${i}.md edit:src/z.mjs`)).join(''));
   quiet(run(q.payload('git push'), CMD), 'more than the cap already told'); ok(q.session().length === 8 && !fs.readdirSync(sessionsOf(q.store)).some((n) => n.includes('.pre-')), 'past the cap nothing more is told, and no marker is left');
-  q = cp({ 'push.md': ['Check before pushing.', W('push')] }); run(q.payload('git push'), CMD); writeFileSync(join(sessionsOf(q.store), 'abcd1234'), `${q.session().join('\n')}\n${sessionLine('compact')}`);
-  ok(said(run(q.payload('git push', { tool_use_id: 'toolu_k' }), CMD)).includes('push.md'), 'after a compact line it is told again');
+  q = cp({ 'push.md': ['Check before pushing.', W('push')] }); run(q.payload('git push'), CMD); writeFileSync(join(sessionsOf(q.store), 'abcd1234'), `${q.all().join('\n')}\n${sessionLine('compact')}`);
+  ok(run(q.payload('git push', { tool_use_id: 'toolu_k' }), CMD).stdout === '', 'H4b: after a compact line it is not told again (once per command family per session)');
   q = cp({ 'push.md': ['Check before pushing.', W('push')] }); run(q.payload('git push', { agent_id: 'a1 b2!' + 'x'.repeat(100) }), CMD); ok(q.session()[0].split(' ')[2] === `agent:a1b2${'x'.repeat(60)}`, 'the helper id loses what is no word character and is cut at 64');
   q = cp({ 'push.md': ['Check before pushing.', W('push')] }); quiet(run(q.payload('git push', { session_id: '../x' }), CMD), 'a session id that is no tag'); ok(q.session().length === 0, 'no line for it');
   // A session line that will not write: nothing told.
@@ -540,7 +569,7 @@ const HEAD = (n, what) => `project-memory: ${n} lesson${n === 1 ? '' : 's'} for 
   q = withLesson(bp({ rule: PUSH('instead: open a pull request with gh pr create\n') })); r = run(q.payload('git push origin main'), LW);
   let o = JSON.parse(r.stdout).hookSpecificOutput; ok(r.stdout.trim().split('\n').length === 1 && r.status === 0 && o.permissionDecision === 'deny' && Object.keys(o).join() === 'hookEventName,permissionDecision,permissionDecisionReason', `one object, a deny (got ${r.stdout})`);
   ok(o.permissionDecisionReason === `project-memory: blocked by the rule in stage.md. Instead: open a pull request with gh pr create\nIf the user asked for exactly this command, say so and ask them to run it or to unblock the rule.\n${BLOCK_LESSON}`, `the lesson text stays with the deny, after it (got ${o.permissionDecisionReason})`);
-  ok(q.session().length === 2 && q.session()[1].endsWith('push-lesson.md cmd:push'), 'the lesson counts as shown');
+  ok(q.session().filter((x) => !x.startsWith('hint ')).length === 2 && q.session().filter((x) => !x.startsWith('hint '))[1].endsWith('push-lesson.md cmd:push'), 'the lesson counts as shown');
   q = withLesson(bp({ rule: PUSH('instead: open a pull request with gh pr create\n'), allow: false })); r = run(q.payload('git push origin main'), LW); o = JSON.parse(r.stdout).hookSpecificOutput;
   ok(r.stdout.trim().split('\n').length === 1 && !('permissionDecision' in o) && o.additionalContext === `project-memory: the rule in stage.md matches this command. Instead: open a pull request with gh pr create\n${BLOCK_LESSON}`, `a said rule and a lesson are one additionalContext (got ${r.stdout})`);
   q = withLesson(bp({ rule: PUSH('') })); r = run(q.payload('git push origin main'), LW); ok(r.stdout.trim().split('\n').length === 1 && said(r) === BLOCK_LESSON && lines(q.store)[0].did === 'watched', 'a rule with no instead leaves the lesson as it was');

@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.9.0 (2026-12-05): Helios, nothing lost, nothing re-explained
+
+A new conversation opens with what is still open, a compaction keeps what you were doing and is never held up, the briefing has a fixed size, your decisions are kept in your own words, and a re-cloned project finds its memory. A store from 1.8.x works as it is; every new file is optional, and an older version ignores them.
+
+### Nothing lost at a compaction
+
+- **A compaction is never held.** The automatic compaction no longer waits for the end of a turn: no hook exits with status 2 or blocks, whatever the context size. A compaction that cuts a turn writes the handoff and a note of what was in flight first, at any size (it was only past 200,000 tokens before).
+- **The summary is told what to keep.** Both a manual `/compact` and an automatic one print a keep list: your active ask word for word, the open tasks, the last five finished ones, the last five commands, the helpers still running with their output files, the files changed and the git branch, in at most 4,000 characters. A private turn's words and a private conversation are left out.
+- **The note comes back every time.** After a compaction, the briefing shows the open tasks, then the in-flight note whenever there is one, then the conversation's own exchanges. The Stop reminder says "Finish or park the current step before starting another" instead of "Start no new work".
+
+### Nothing re-explained
+
+- **The briefing opens with what is still open.** At a start or after `/clear`: how long ago the last session ended and whether it stopped mid-task, the next task, up to 5 open tasks, the question Claude asked that nobody answered, commands that failed and were not fixed, red CI on the current branch, the commits made since you left, and what could not be read. After a compaction it shows the open tasks.
+- **Your decisions are kept in your own words.** When you answer Claude's question with a decision, the answer and the question are saved as a ruling in `rulings.md`, and the briefing shows the newest three. `memory ruling list`, `add`, `supersede`, `drop` and `scan` manage them; `forget` and `incognito` remove them with their exchanges. Nothing blocks a command that contradicts one.
+- **Old hand-written handoff sections are filed away.** When `handoff.md` passes 16 KB, a section you wrote that names only dates 14 or more days old and holds no open item moves, word for word, to `handoff-archive.md`.
+- **A repository on GitHub gets one CI look.** The tidy-up after a reply runs `gh run list` at most every 10 minutes, only when `gh` is installed and the repository has a `github.com` remote. See [PRIVACY.md](PRIVACY.md).
+
+### Memory follows the project
+
+- **A re-cloned or moved folder opens with its memory.** A repository with an `origin` remote gets a project id in `.project-id`. A new, empty store of the same repository copies the earlier one at its first start, never over a file, and the briefing says so once. With more than one match, it names them instead.
+- **`memory adopt <store folder>` does it by hand.** It also covers stores from before 1.9.0 and one that already holds memory: notes the target lacks are copied, notes that differ are left and listed, journal days are joined. It prints what it would do until you add `--yes`.
+- **`memory doctor` lists stores that share an id**, and stores with no id whose project folder is gone.
+
+### A briefing of a fixed size, and fewer hints
+
+- **The briefing never passes 3,500 characters**, the shared index included (it sat outside the limit before), at a start and after a compaction alike. Each part has a share and the unused room passes down.
+- **It says what it left out.** A last line names the parts that did not fit and points to the memory skill. Each exchange shows its request, the first 100 characters of its answer and its last sentence.
+- **Memory speaks less.** Between two prompts you typed, hints are limited to 3 and 800 characters together. None comes on a prompt you did not type or one under 3 words, edits and commands get at most 2 lines and once per file or kind of command in a conversation (a compaction no longer starts the count again), and a hint is not repeated for 14 days. The note about another session is still shown.
+
+### Measuring it
+
+- **`memory measure` counts what the other changes are for.** Over the last 30 days (`--days N`, `--all`): how often you re-explain and ask where you left off, what a compaction kept of the ask, commands, tasks and decisions, how the look-up for past exchanges would have done, whether the briefing covered your first prompt, its size and tokens a month, and each hook's p50 and p90 time. `--baseline` marks a run to compare later ones with, and a `not checked:` line names every number it could not compute. It saves one numbers-only line in `.measure-history`.
+
+### Smaller fixes
+
+- **Paths are shortened on Windows and macOS.** A file under `C:Users...` was not shortened against a working folder written `c:/users/...`; both sides are now compared in the disk's own case.
+- **A hook that fails still exits 0.** No hook in 1.9.0 blocks or prints `decision: block`.
+- **For developers.** `tools/compact-eval.mjs` measures a compaction with and without the new hook (it spends plan usage, so it never runs in CI), and the fuzz secret-leak scan now covers `.measure-history`.
+
 ## 1.8.8 (2026-12-05): improvements
 
 The last patch before 1.9.0: every bug from two Opus bug hunts is fixed, private turns stay out of saved memory in more cases, one command reader now serves lessons, rules and the Stop judge, and new function checks and an update-path test come with the repo.

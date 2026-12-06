@@ -8,6 +8,24 @@
 // line is written. Each starts fast.
 import * as T from './timing.mjs';
 import { resolve, dirname, basename } from 'node:path';
+// H4b (ADR 0008): the lesson block (kind edit or cmd) goes through allow once, just before additionalContext is written: allowHints, in
+// budget.mjs. The barrier's warning and the rule's `instead` lines are not hints and are not counted. `key` (the lessons shown) is the 14-day
+// repeat key, `onceKey` (the file or command family) the once-per-session key. Only a block allow kept is marked shown (`r.commit()` writes its
+// `lesson` lines). When allow fails or budget.mjs will not load, stderr names it and nothing is shown (ADR 0008, failure modes).
+// Returns the text to print, '' for none.
+const allowed = async (input, store, kind, r) => {
+  if (!r?.say) return '';
+  if (!store || !r.key) return ''; // no way to key it: not shown
+  try {
+    const kept = (await import('./budget.mjs')).allowHints(input, store, [{ kind, key: r.key, onceKey: r.onceKey, text: r.say, rank: r.rank ?? 1 }]);
+    if (!kept.length) return '';
+    try { r.commit?.(); } catch {}
+    return kept.map((c) => c.text).join('\n\n');
+  } catch (e) {
+    process.stderr.write(`project-memory: the hint allowance would not load (${String(e?.message ?? e).slice(0, 120)}); no hint is shown\n`);
+    return '';
+  }
+};
 T.begin('enforce');
 // L11. What a hit of `rule` (in the note `file`, which says `instead`) does: 'blocked', 'said' (its instead line; the command runs) or
 // 'watched'. A rule blocks only when it has an instead, is on the block list with its current hash, PROJECT_MEMORY_ENFORCE is not
@@ -110,10 +128,10 @@ try {
     try { // a lessons.mjs that is missing or throws loses the lessons, not the barrier's warning
       const { onEdit, EDIT_MS } = await import('./lessons.mjs');
       T.mark('load');
-      const r = onEdit(input, { deadline: t0 + EDIT_MS });
-      say = r.say;
+      const r = onEdit(input, { deadline: t0 + EDIT_MS, defer: true });
       T.mark('look');
-      T.shown(r.shown.length);
+      say = await allowed(input, r.store, 'edit', r);
+      T.shown(say ? r.shown.length : 0);
     } catch {}
     T.tag('PreToolUse');
     const both = [bar?.say, say].filter(Boolean).join('\n');
@@ -144,10 +162,10 @@ try {
     if (families.length) {
       T.name('lesson');
       const { onCommand, EDIT_MS } = await import('./lessons.mjs');
-      const { say, shown } = onCommand(input, families, { deadline: t0 + EDIT_MS });
+      const r = onCommand(input, families, { deadline: t0 + EDIT_MS, defer: true });
       T.mark('look');
-      T.shown(shown.length);
-      lesson = say;
+      lesson = await allowed(input, r.store, 'cmd', r);
+      T.shown(lesson ? r.shown.length : 0);
     }
     // One JSON object, whatever was decided: a deny keeps the lesson block after its own text; the others put the instead lines before it.
     const out = deny ? { permissionDecision: 'deny', permissionDecisionReason: [deny, note, lesson].filter(Boolean).join('\n') } : note || lesson ? { additionalContext: [note, lesson].filter(Boolean).join('\n') } : null;

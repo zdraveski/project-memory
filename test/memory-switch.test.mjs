@@ -227,7 +227,7 @@ tier();
   // A journal.mjs that will not load: replay says so on one line and exits 1 (it threw a TypeError).
   const nj = join(home, 'cli-nojournal');
   mkdirSync(nj, { recursive: true });
-  for (const f of ['memory.mjs', 'recall.mjs', 'sessions.mjs', 'page.mjs', 'store.mjs', 'secrets.mjs', 'timing.mjs', 'handoff-log.mjs', 'text.mjs', 'privacy.mjs', 'transcript.mjs', 'snapshot.mjs', 'run-records.mjs', 'command.mjs', 'enforce.mjs', 'note-checks.mjs', 'compact-gate.mjs', 'notes-health.mjs', 'lessons.mjs', 'mistakes.mjs', 'switches.mjs', 'correction.mjs']) writeFileSync(join(nj, f), readFileSync(tool(`src/${f}`)));
+  for (const f of ['memory.mjs', 'project-id.mjs', 'recall.mjs', 'sessions.mjs', 'page.mjs', 'store.mjs', 'secrets.mjs', 'timing.mjs', 'handoff-log.mjs', 'text.mjs', 'privacy.mjs', 'transcript.mjs', 'snapshot.mjs', 'run-records.mjs', 'command.mjs', 'enforce.mjs', 'note-checks.mjs', 'compact-gate.mjs', 'compaction.mjs', 'todos.mjs', 'notes-health.mjs', 'lessons.mjs', 'mistakes.mjs', 'switches.mjs', 'correction.mjs']) writeFileSync(join(nj, f), readFileSync(tool(`src/${f}`)));
   writeFileSync(join(nj, 'journal.mjs'), 'this is not javascript (');
   r = spawnSync(process.execPath, [join(nj, 'memory.mjs'), 'enforce', 'replay', 'stage-by-name', '--store', pm], { env, encoding: 'utf8' });
   ok(r.status === 1 && /replay needs journal\.mjs/.test(r.stdout) && !/TypeError/.test(r.stderr), `replay with a journal.mjs that will not load says so (got ${r.status} ${r.stdout}${r.stderr})`);
@@ -487,6 +487,25 @@ See [[nonexist-${GH}]]
     const p = await run(['promote', 'tag-pin', '--store', sd]);
     ok(!existsSync(join(shared, 'tag-pin.md')), `promote refuses a note with a word the rules miss wrapped in <private> (got ${p.stdout.trim()})`); }
   ok(r.status === 1 && /nothing moved/.test(r.stdout) && !existsSync(join(shared, 'tag-pass.md')), `promote refuses a password wrapped in the <private> tag (got ${r.stdout.trim()})`);
+}
+
+// forget --purge also drops rulings.md and rulings-archive.md from the snapshot history (H3b round 1): their cards hold the words.
+{
+  const { render } = await import('../src/journal.mjs'), { writeRulings } = await import('../src/rulings.mjs');
+  const rd = join(root, 'C--purge-rl', 'memory'), word = 'okapi-' + 'purge';
+  mkdirSync(join(rd, 'journal'), { recursive: true });
+  const e = { key: 'rq1', at: '2020-01-02 10:00', s: 'c0ffee13', t: 'C--purge-rl/c0ffee13-full', branch: 'main', asked: `go with ${word}`, answered: 'noted', changed: [], ran: [] };
+  writeFileSync(join(rd, 'journal', '2020-01-02.md'), `# Journal 2020-01-02
+
+${render(e)}
+`);
+  writeFileSync(join(rd, 'MEMORY.md'), '# Memory Index\n');
+  writeRulings(rd, { add: [{ key: 'rq1', question: 'Which?', answer: `go with ${word}`, at: '2020-01-02 10:00', source: 'user-said', status: 'active' }] });
+  tier(); tier();
+  const held = () => spawnSync('git', ['-C', root, 'log', '--all', '--reflog', '-S' + word, '--format=%H'], { encoding: 'utf8' }).stdout.trim() !== '';
+  ok(held(), 'fixture: the snapshots hold the ruling');
+  const r = await run(['forget', word, '--yes', '--purge', '--store', rd]);
+  ok(/purged/.test(r.stdout) && !held(), `forget --purge takes the ruling out of the snapshot history (got ${r.stdout})`);
 }
 
 // forget --purge: the finished day is in the snapshots; --yes alone leaves it there, --purge drops it from every commit.

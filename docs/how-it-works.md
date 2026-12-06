@@ -4,7 +4,7 @@ This page is the technical side of the [README](../README.md): what runs when,
 which files it writes, and the numbers it works to. You don't need any of it
 to use the plugin.
 
-**On this page:** [Using it](#using-it) · [When it runs](#when-it-runs) · [Where things live](#where-things-live) · [The index](#the-index) · [The handoff](#the-handoff) · [The journal](#the-journal) · [The startup briefing](#the-startup-briefing) · [Compaction](#compaction) · [Turning it off](#turning-it-off) · [Snapshots](#snapshots) · [The shared notebook](#the-shared-notebook) · [Several conversations at once](#several-conversations-at-once) · [Search and forget](#search-and-forget) · [Checked lessons (experimental)](#checked-lessons-experimental) · [The memory tool from a terminal](#the-memory-tool-from-a-terminal) · [Good to know](#good-to-know) · [Requirements and limits](#requirements-and-limits) · [When something seems wrong](#when-something-seems-wrong)
+**On this page:** [Using it](#using-it) · [When it runs](#when-it-runs) · [Where things live](#where-things-live) · [The index](#the-index) · [The handoff](#the-handoff) · [The journal](#the-journal) · [The startup briefing](#the-startup-briefing) · [The noise budget](#the-noise-budget) · [Rulings](#rulings) · [Measuring it](#measuring-it) · [A moved or re-cloned project](#a-moved-or-re-cloned-project) · [Compaction](#compaction) · [Turning it off](#turning-it-off) · [Snapshots](#snapshots) · [The shared notebook](#the-shared-notebook) · [Several conversations at once](#several-conversations-at-once) · [Search and forget](#search-and-forget) · [Checked lessons (experimental)](#checked-lessons-experimental) · [The memory tool from a terminal](#the-memory-tool-from-a-terminal) · [Good to know](#good-to-know) · [Requirements and limits](#requirements-and-limits) · [When something seems wrong](#when-something-seems-wrong)
 
 ## Using it
 
@@ -14,7 +14,8 @@ There is nothing to learn. Ask in your own words:
 |---|---|
 | *"What did we decide about the logo in September?"* | Claude searches your notes and the journal, and answers with the date. |
 | *"What did I work on last week?"* | Claude lists what you asked each day, from the journal. |
-| *"Where did we leave off?"* | Claude already knows: each new conversation starts with the last one's latest exchanges, as many as fit in a short briefing. For more, it reads the record of your last conversation. |
+| *"Where did we leave off?"* | Claude already knows: each new conversation starts with what is still open from the last one (unfinished tasks, a question nobody answered, a failed command, red CI, commits since you left) and its latest exchanges, as many as fit in a short briefing. For more, it reads the record of your last conversation. |
+| *"What did I decide about the logo? Don't ask me again."* | Claude keeps your answer as a ruling, in your own words with the question it answered (`ruling add`); the startup briefing shows the newest three. |
 | *"Remember that I prefer short answers."* | Claude saves a note. |
 | *"I deleted the note about pricing by mistake. Bring it back."* | Claude restores it from the history. |
 | *"Forget the password I pasted yesterday."* | Claude lists the journal entries that match, and removes the ones you confirm from project-memory's files. Claude Code's own conversation files still hold them. |
@@ -33,6 +34,9 @@ If you would rather type a command, start with `/project-memory:memory`:
 | `status` / `doctor` | A health check of this project's notes / of project-memory itself |
 | `incognito`, `off`, `on` | Stop saving this conversation / turn this project off / turn it back on ([Turning it off](#turning-it-off)); also available as `/project-memory:incognito`, `/project-memory:memory-off` and `/project-memory:memory-on` |
 | `enforce status`, `enforce replay <note>` | Checked lessons, experimental ([Checked lessons](#checked-lessons-experimental)) |
+| `ruling list`, `ruling add`, `ruling scan` | The decisions you made when Claude asked, in your own words ([Rulings](#rulings)) |
+| `adopt <store folder>` | Copies the memory of the same repository's earlier folder into this one ([A moved or re-cloned project](#a-moved-or-re-cloned-project)) |
+| `measure` | Counts how often you re-explain, what a compaction keeps, how often a hint is used, how well the briefing covered your first prompt, and how long each hook takes ([Measuring it](#measuring-it)) |
 
 The full list of commands and options is [below](#the-memory-tool-from-a-terminal).
 
@@ -54,15 +58,15 @@ three slash commands in `commands/`: `/project-memory:incognito`,
 | Claude stops because of an error (an API error, for example) | `StopFailure` | `memory-tier.mjs --stop`, the same as `Stop`, so the turn is saved at once and not at the next reply |
 | A conversation starts, is resumed, is cleared with `/clear`, or goes on after a compaction | `SessionStart` | `brief.mjs --print`: the startup briefing (none for a resumed conversation) |
 | Claude is about to run a `git` command in Bash or PowerShell | `PreToolUse` | `enforce-hook.mjs`: logs which note's rule matched, if a note holds one (see [Checked lessons](#checked-lessons-experimental)). It stops the command only for a rule you allowed with `memory enforce block`, as a deny with that note's `instead:` line; otherwise it prints at most that line |
-| Claude is about to run a risky command (`git push`, `git merge`, `gh pr merge`, `gh release`, `npm`, `pnpm`, `yarn` or `cargo publish`, `twine upload`, `terraform` or `kubectl apply`, a script with "deploy" in its name, and the destructive ones: a forced push, `git reset --hard`, `git clean -f`, `rm -rf`, `Remove-Item -Recurse`, `terraform destroy`, `kubectl delete`) | `PreToolUse` | `enforce-hook.mjs`: up to 2 lessons for that kind of command (`applies_when:`, or a feedback note that names it) as `additionalContext` with that call's result, once per lesson per context, 6 a context; on by default, `PROJECT_MEMORY_LESSONS=-command` turns it off. A filter can start the script twice for one call; an exclusive-create marker per tool-call id makes one start speak |
+| Claude is about to run a risky command (`git push`, `git merge`, `gh pr merge`, `gh release`, `npm`, `pnpm`, `yarn` or `cargo publish`, `twine upload`, `terraform` or `kubectl apply`, a script with "deploy" in its name, and the destructive ones: a forced push, `git reset --hard`, `git clean -f`, `rm -rf`, `Remove-Item -Recurse`, `terraform destroy`, `kubectl delete`) | `PreToolUse` | `enforce-hook.mjs`: up to 2 lessons for that kind of command (`applies_when:`, or a feedback note that names it) as `additionalContext` with that call's result, once per lesson per context, 6 a context, and once per command family in a conversation (a compaction does not reset that; see [The noise budget](#the-noise-budget)); on by default, `PROJECT_MEMORY_LESSONS=-command` turns it off. A filter can start the script twice for one call; an exclusive-create marker per tool-call id makes one start speak |
 | Claude is about to write a note with Write or Edit (a `.md` file in a `memory` folder) | `PreToolUse` | `enforce-hook.mjs`: the write barrier (see [The write barrier](#the-write-barrier)); refuses a key, token, password or hidden characters |
-| Claude is about to edit a file with Edit, Write or NotebookEdit | `PreToolUse` | `enforce-hook.mjs`: with `PROJECT_MEMORY_LESSONS=edit`, up to 2 lessons for that file as `additionalContext` with the edit's result (never a decision), within 150 ms; with the switch off the script ends after reading the switch |
+| Claude is about to edit a file with Edit, Write or NotebookEdit | `PreToolUse` | `enforce-hook.mjs`: with `PROJECT_MEMORY_LESSONS=edit`, up to 2 lessons for that file as `additionalContext` with the edit's result (never a decision), once per file in a conversation (a compaction does not reset that), within 150 ms; with the switch off the script ends after reading the switch |
 | Claude has changed a file with Edit, Write or NotebookEdit | `PostToolUse` | `recall-hook.mjs`: with `PROJECT_MEMORY_RECALL=1` (pointers are off by default; the session file and the other-session warning below are not), the first time a conversation changes a file (since its last compaction), it names the newest two earlier exchanges of this project that changed the same file and share a rare word (as the prompt hook below counts them) with the conversation's newest `asked` line, none when that request has no rare word ("go") or there is none, with `and N more` and the `search --file` command. Never this conversation's own, a `[private]` entry, a forgotten one or a private conversation's; at most three such blocks between two prompts, then one line that more files have a past; nothing in a private conversation or turn, or with memory off. It writes the conversation's session file (below). When another live session (below) changed the same file in the last 30 minutes, it says so with the change's result, once per session and file (again after that session changes it again), and writes a `saw <tag> <path>` line; it never blocks the change. `PROJECT_MEMORY_RECALL=0` turns it off. It gives up and says nothing after 400 ms |
 | You send a message | `UserPromptSubmit` | `recall-hook.mjs`: with `PROJECT_MEMORY_RECALL=1` (off by default), splits the message into words as `search` does and counts, over this project's journal (the newest 90 days or 2 MB, Asked, Answered and Changed), how many exchanges hold each. A word is rare when an exchange holds it and fewer than 5% do (one or two, when the window holds under 40). It names up to three earlier exchanges that share max(3, ceil(words / 5)) rare words with the message (two, for a message of exactly two words), the rarest first, each with its request, up to three changed files and the shared words (the matcher the briefing runs after a compaction). Never this conversation's own (unless older than its last compaction), a helper's, a `[private]` entry, a forgotten one or a private conversation's; each once per conversation. It writes the message as an `asked` line; a `<private>` block or the `<private-session>` mark writes only a `quiet` line, and the change hook then stays silent and writes no `file` line until the next message. It writes a `title` line when the conversation's record holds a new title (`/rename`, the newest `custom-title` record in its last 64 KB), and names each other live session once after it became live (`saw <tag>`): its title, request, newest three files, and the files both changed. Nothing inside a subagent, in a private conversation or with memory off. `PROJECT_MEMORY_RECALL=0` turns it off. It gives up and says nothing after 400 ms |
 | A Bash or PowerShell command fails | `PostToolUseFailure` | `recall-hook.mjs`: with `PROJECT_MEMORY_LESSONS=stuck`, counts the failures of one command in a turn (hashes only, in the session file) and says a line once on the second in a row; a run that worked in between, an interrupt, a timeout and a refused call reset or count for nothing; a helper's failures are counted apart. `PROJECT_MEMORY_RECALL=0` turns it off |
 | A conversation ends (exit, `/clear`, logout) | `SessionEnd` | `recall-hook.mjs`: appends `end <reason>` to the conversation's session file if it has one, so the other sessions stop counting it as live. Prints nothing |
-| You run `/compact` | `PreCompact` (manual) | `memory-tier.mjs --stop`, so the notebook is tidy and the handoff current before the summary is made |
-| Claude Code compacts on its own | `PreCompact` (auto) | `compact-gate.mjs`: may ask Claude Code to wait for the end of the turn (see [Compaction](#compaction)) |
+| You run `/compact` | `PreCompact` (manual) | `memory-tier.mjs --stop`, so the notebook is tidy and the handoff current before the summary is made; it then prints the keep list (see [Compaction](#compaction)) |
+| Claude Code compacts on its own | `PreCompact` (auto) | `compact-gate.mjs`: never blocks. It writes the handoff and a note of the work in flight when the compaction cuts a turn, and prints the keep list that steers the summary (see [Compaction](#compaction)) |
 
 The skill is `memory` (`/project-memory:memory`). It runs `memory.mjs`, the
 command-line tool described [below](#the-memory-tool-from-a-terminal).
@@ -80,9 +84,9 @@ busy until the lock git left is ten minutes old, then takes it. That one rule (`
 the plugin runs `git gc --auto` itself, in that same process (git's own automatic gc is off in
 every git command the plugin runs). Each hook shows
 a short status message while it runs, except the git-rule watcher, which runs
-silently. Nothing is printed during `/compact`:
-what a PreCompact hook prints becomes part of the instructions for the summary,
-so that run stays silent whatever it finds.
+silently. What a PreCompact hook prints becomes part of the instructions for the
+summary, so those runs print nothing but the keep list (see
+[Compaction](#compaction)); whatever else they find stays unsaid.
 
 The briefing is printed on a new conversation, `/clear` and after a
 compaction, not on a resume, which has its history, and not on a fork. A fork
@@ -92,10 +96,11 @@ from. This hasn't been checked against a real fork's transcript; a fork that
 gives its turns new ids would journal them again.
 
 A hook that fails exits with status 0, so a failure never blocks a session:
-what went wrong is reported in the startup briefing instead. Two hold things up
-on purpose, briefly: once per compaction cycle the Stop hook sends Claude
-feedback that keeps the conversation going, to ask it to write its notes, and
-the compaction gate can ask Claude Code to wait (exit status 2). While
+what went wrong is reported in the startup briefing instead. One holds things
+up on purpose, briefly: once per compaction cycle the Stop hook sends Claude
+feedback that keeps the conversation going, to ask it to write its notes. No
+hook blocks a compaction: PreCompact never blocks, and no hook exits with
+status 2 or prints `decision: block`. While
 `CLAUDE_CODE_DISABLE_AUTO_MEMORY` is `1`, `true`, `yes` or `on` (in any case),
 every hook (the git-rule watcher too, which then logs nothing) does nothing, except that the SessionStart and Stop hooks note
 the conversation's tag in `.memory-off` so the journal never imports it; the
@@ -121,6 +126,7 @@ that step 18 of 1.6.0 removes.
 - `run-records.mjs`: reads and writes the run records (GLOSSARY.md, "Run records"): store health, the Stop record, the two failure records and the deploy record, and reads Claude Code's `installed_plugins.json` and `known_marketplaces.json`. One read rule: a missing file is none, an unreadable or unparseable one is damaged (and reads as none), a BOM is stripped. It imports `store.mjs` only.
 - `handoff-log.mjs`: writes `handoff.md`. It is no hook of its own: the Stop (`memory-tier.mjs --stop`) and the compaction gate call `handoff()`.
 - `sessions.mjs`: the session file (`.sessions/`, one per conversation): its line format, the 7-day sweep, every deletion, and which other sessions are live (`ACTIVE`, the plugin's one 30-minute window). It imports `store.mjs` and `privacy.mjs` only.
+- `todos.mjs`, `compaction.mjs`, `open-work.mjs`, `budget.mjs`, `rulings.mjs`, `project-id.mjs`, `measure.mjs` (1.9.0): the task replay, what a compaction needs to know and the keep list, the Open block, the briefing's character budget and the hint allowance, the rulings, the project id and adopt, and the numbers of `measure`.
 - `journal.mjs`, `compact-gate.mjs`, `memory-tier.mjs`, `memory.mjs`, `recall.mjs`, `page.mjs`, `enforce.mjs`, `enforce-hook.mjs`, `recall-hook.mjs`, `brief.mjs`, `timing.mjs`: the journal, the compaction gate, the Stop hook and tidy-up, the `memory` command, search words, the journal page, the git rule, and the rest.
 
 The 1.7.0 modules, with no import loops (a run-time `import(` counts as an import):
@@ -173,6 +179,12 @@ Windows device names such as `con` and `nul`.
 | `…/memory/.facts` | what the tidy-up read at the top of each note (its type, its `tier:` and its date), with the note's size and time, so a note is read again only once it changes |
 | `…/memory/.enforce-log`, `.enforce.json`, `.enforce-block` | the git-rule watcher's log (note name, conversation tag, sub-agent type, tool-call id and what it did, never the command), the rules you allowed to block (note names and rule hashes) and its cache of the rules (see [Checked lessons](#checked-lessons-experimental)) |
 | `…/memory/.private-sessions` | the tags of conversations marked private (the newest 999, and every one whose transcript is still on disk, up to 10,000) |
+| `…/memory/.hints` | the hint ledger: one line per hint, a time, a kind, 12 hex of its hashed key, its length, and `shown` or why it was dropped; no text or path; cut at 64 KB (see [The noise budget](#the-noise-budget)) |
+| `…/memory/.left`, `.ci` | one JSON line each, written by a Stop: HEAD, branch and time as the session ended; and the newest CI run on that branch (conclusion, workflow name, URL, sha, time) or why it was not read. Repository facts only, never conversation text; the next start's Open block reads them |
+| `…/memory/.project-id` | the project id and the repository folder it was read from (see [A moved or re-cloned project](#a-moved-or-re-cloned-project)) |
+| `…/memory/rulings.md`, `rulings-archive.md` | the rulings, in your own words with the question (see [Rulings](#rulings)); `.rulings-since` keeps how far each conversation was read |
+| `…/memory/handoff-archive.md` | sections of a hand-written part of `handoff.md` moved out word for word when it passed 16 KB (see [The handoff](#the-handoff)); an archived note, so it takes no index line |
+| `…/memory/.measure-history` | one numbers-only line per `memory measure` run (see [Measuring it](#measuring-it)); cut at 64 KB |
 | `…/memory/.project-off`, `.off-periods` | the marker while `memory off` holds, and the times it was off before, whose turns are never written |
 | `~/.claude/projects/_shared/memory/` | the shared notebook, same layout |
 | `~/.claude/projects/.git`, `.gitignore` | the snapshot repository, and what it ignores |
@@ -690,8 +702,8 @@ At the start of a conversation, and after `/clear`, Claude is told:
   transcript changed in the last 30 minutes and has a turn still open), and
   the last request recorded for each, said as such: what it works on now may
   be newer; and where the last conversation stopped, however long ago, followed by that conversation's own exchanges
-  from the handoff, oldest first, the newest five as headlines (the request, the first 160
-  characters of the answer and the files), as many as fit (see below). That is the last
+  from the handoff, oldest first, the newest five as headlines (the request, the first 100
+  characters of the answer and its last sentence, 160 in all; the request and the files are held to 160 too), as many as fit (see below). That is the last
   conversation that finished and did real work (it changed a file or had three exchanges),
   not a quick check-in after it, and never one that is working now. After `/clear` it is the
   conversation before the one just cleared, said to be earlier: the cleared one is not named,
@@ -751,20 +763,135 @@ the one it got when it started. When the briefing cannot load, it says so in
 one line instead of showing nothing. Set `PROJECT_MEMORY_BRIEFING=0` in the
 environment to turn the briefing off.
 
-The briefing stays under 9,500 characters, inside the 10,000 Claude Code
-passes on whole. After a compaction, the oldest exchanges are left out first,
-until it fits. At the start of a conversation, the last conversation's
-exchanges fill the briefing up to 3,500 characters, the oldest left out first; with a full shared index (3,000
-bytes) they get a reserve of about 1,000 characters of their own, so the newest are still shown. Each line is cut to 1,000 characters, then the end is cut, so
-the shared index goes first. A `<` that starts a
+The briefing stays under 3,500 characters, inside the 10,000 Claude Code
+passes on whole, at a start and after a compaction alike. It is built as ranked blocks
+(warnings, open work, work in flight, the last exchanges, rulings, the journal's pointer, the shared index, the rest),
+each with a share that the blocks above it pass down when empty, and packed once by `src/budget.mjs`.
+The exchanges are packed newest first, so the oldest are left out first; each is a headline (the request,
+the first 100 characters of the answer and its last sentence, up to 160 in all; the request and the files are held to 160 too), and a line says how many were left out
+and where they are. Warnings come first and have a share of their own, up to 1,500 characters, each cut to 300 with its start kept:
+a failing snapshot and a note held back for a secret print first, then the snapshots' privacy warning, then the rest, and
+the journal-write failures last, as one counted line (how many replies, each error code with its count, the latest and its error).
+Only when the briefing has no more room a line says how many more warnings were left out. The shared index sits inside the 3,500 and its head names the full path of its MEMORY.md; when
+the limit bites, its tail goes first. A block that cannot be built is left out, and the last line, "Left out to fit", names it and every block cut whole.
+Each line is cut to 1,000 characters. A `<` that starts a
 tag is written `&lt;`, so text from an earlier conversation can't pose as part
 of Claude Code's own message.
+
+**The Open block.** At a start and after `/clear`, the first block of the
+briefing says what is still open from the last substantial session of this
+project (the newest with at least 3 exchanges or a file change, else the newest
+at all). Each line is left out when empty: how long ago it ended and whether it
+stopped mid-task; the next task; up to 5 open tasks, replayed from the session's
+task lists; the question Claude asked that no prompt answered; up to 3 commands
+that failed and were not run again with success; CI when the newest run on the
+current branch is not green; the commits made since you left; and a line that
+names what could not be read (`Not checked: CI (gh not found)`). It is built
+from files the Stop wrote, so a start runs no `gh`, and runs `git log` only when
+HEAD is not where `.left` says it was. After a compaction the same block holds
+only the open tasks.
+
+**What was left out.** When the 3,500 characters cannot hold every block, the
+last line names the blocks that were left out whole (`Left out to fit: …; the
+memory skill finds them.`), and the highest-numbered block goes first.
+In the packed order, a block gets its share (warnings 400, the Open block
+1,000, exchanges 900, rulings 400, the journal pointer and rules 400, the shared
+index 300; after a compaction 300, 500, in-flight 1,400, exchanges 800, journal
+400). A share a block does not use passes down to the next.
+
+## The noise budget
+
+Memory speaks rarely and briefly. Between one prompt you typed and the next, all
+hints together are limited to 3 and 800 characters: recall pointers, the
+correction nudge, the stuck-streak line, the dead-end and recurring lessons, and
+the co-change and claim lines. When more want in, the highest-ranked fit and
+the rest are dropped. No hint comes on a prompt you did not type (a
+task-notification or other report), on a cron or loop prompt, or on one under 3
+words. Before an edit or a command a hook shows at most 2 lines, once per file
+or command family for a conversation, and a compaction does not start the count
+again. A hint shown in this project in the last 14 days is not shown again. The
+note about another live session is a safety warning: it is not counted, but it
+is one line of at most 300 characters and keeps its 5-minute rule. The ledger
+`.hints` records each hint as a time, a kind, a hashed key, a length and either
+`shown` or the reason it was dropped; it holds no text, path or key, and is cut
+at 64 KB.
+
+## Rulings
+
+When you decide something in answer to Claude's question, the decision is kept in
+your own words, with the question, so a later conversation sees it instead of
+asking again. At the Stop, a prompt of at most 40 words is kept when the message
+before it ended with a question or numbered options and the prompt is decisive
+(yes or no, an option, "go with", "keep", "use", "drop", "don't", in English or
+Macedonian). It is not kept when it is a question, a go-ahead about this turn only
+(`continue`, `run it`), a pick that only says to act now, a bare yes to a permission
+question, a helper's, or from a private or quiet conversation. An AskUserQuestion
+answer always counts. Claude can also add one: `ruling add --key <key> --quote
+"<words>"` is refused unless the quote is word for word in a prompt you typed in
+that exchange. `ruling supersede <old> <new>` and `ruling drop <id>` change a
+card's status; the hook never does. `ruling scan [--days N] [--yes]` finds the
+rulings in earlier conversations (a dry list without `--yes`).
+
+The cards are in `rulings.md`, a note in the store (`tier: hot`), with the id
+(`R-<date>-<4 hex>`), the status, the question (400 characters), the answer (300),
+the time, the journal key and the source (`user-said` or `claude`). It keeps 200
+active cards; older ones move to `rulings-archive.md`. The startup briefing shows
+the newest 3 active ones within 400 characters. `forget` removes the cards of the
+exchanges it removes, and any card whose question or answer holds every word it was given; `incognito` sweeps
+them. Nothing blocks a command that contradicts a ruling.
+
+## Measuring it
+
+`memory measure` is read-only apart from one numbers-only line in
+`<store>/.measure-history` (64 KB, with the plugin version). It reads the journal
+of this project (`--all`: every project, never the shared notebook), the
+transcripts Claude Code still keeps and the `.timing` file, over `--days N` (30
+by default, up to 365). It prints one line per number with its window, the
+baseline beside it once `--baseline` has marked one, and then a `not checked:`
+line for every number it could not compute (for example, no transcript older
+than a month was kept). The numbers: how often your typed prompts re-explain
+(per 100 prompts) and how often you ask where you left off; what a compaction
+kept of the ask, the commands, the tasks and the decisions; how well the
+look-up for a past exchange would have done, against the newest 3; whether the
+startup briefing covered the first prompt; the briefing's size and tokens a
+month (characters divided by 4); and each hook's p50 and p90 time. Nothing
+from a conversation, no path or command, ever enters the history line. It never
+runs in a hook.
+
+## A moved or re-cloned project
+
+A conversation in a git repository with an `origin` remote has a project id:
+`git:` and the first 12 hex digits of the SHA-256 of the normalized remote
+(credentials removed, `git@host:owner/repo` and `ssh://` written as
+`host/owner/repo`, the scheme, a trailing `/` and `.git` dropped, lower case). It is read
+from the repository's config, with no git process, and stored in
+`<store>/.project-id` (the id and the repository folder it was read from) at
+the first Stop of a store. The shared notebook has none. With no remote, no git, or a
+project folder name set by `CLAUDE_CODE_PROJECT_DIR_NAME`, there is no id and
+nothing here applies.
+
+At a startup in an empty store (no notes, no journal, no handoff) with an id, the
+other stores are looked at for the same id. If exactly one matches and is not
+switched off, its notes, indexes, handoff, journal, forgotten list, off periods,
+rulings and mistakes are copied in, never over a file that is there, and the
+briefing says so once (`Memory copied from <old folder> (same repository: <remote>).
+The old store is unchanged.`). With more than one match nothing is copied, and the
+briefing names them and the command. Run records and session files are not copied.
+Two windows starting at once copy once.
+
+`memory adopt <store folder>` covers the rest: a store from before 1.9.0 that has
+no marker, and a target that already holds memory. Without `--yes` it only prints
+what it would do. With it, notes the target lacks are copied, same-name notes
+that differ are left as they are and listed, journal days are joined by entry
+key, and the forgotten list and off periods are joined. Both stores are locked,
+and a snapshot is taken first. `memory doctor` lists stores that share an id and
+stores with no marker whose last conversation's folder no longer exists.
 
 ## Compaction
 
 Claude Code compacts a conversation when it nears the size limit, and it
 checks before every step, so a long task can be cut in the middle. Three
-things soften that.
+things soften that, and none of them holds the compaction back.
 
 - **A reminder.** When a conversation passes 85% of the compaction window
   (less in a small window, so that 60k tokens stay free before the compaction
@@ -777,23 +904,32 @@ things soften that.
   error is shown. What Claude writes in answer is its notes, not the turn's
   result, so the record keeps the answer from before the reminder until the
   next piece of work starts, such as a background task finishing.
-- **A short wait.** When Claude Code compacts on its own in the middle of a
-  turn, `compact-gate.mjs` asks it to wait for the end of the turn, while the
-  conversation is between 200,000 tokens and 90% of the model's window. Past
-  90% there may be no room for one more step, so the compaction goes ahead,
-  and the gate first writes the handoff and the turn's in-flight note into
-  `handoff.md`. Under 200,000 tokens, or at the end of a turn, it goes ahead
-  and nothing is written. Claude Code compacts about 33,000 tokens short of its
-  compaction window, so the gate waits only for a window of about 233,000 to
-  933,000 tokens (on a 1M model): set `CLAUDE_CODE_AUTO_COMPACT_WINDOW` to
-  `800000`, and Claude Code compacts at about 767,000 tokens, so the turn can
-  finish first. Under about 233,000 (a 200,000-token model) or over about
-  933,000 (the 1M default), the compaction goes ahead, and the recovery note
-  below does the work. Claude Code doesn't always honour the request either.
-- **A recovery note.** When a turn is cut anyway, the briefing right after
-  the compaction gives Claude what it had in flight: what you asked, its last
-  words, background tasks still running with their output files, and the
-  names of the files it had edited. A task counts as running from the result
+- **A compaction that is never held.** Through 1.8.x the gate asked Claude
+  Code to wait for the end of the turn (exit status 2). From 1.9.0 no hook
+  blocks, and PreCompact never does: both PreCompact hooks always exit 0. When
+  Claude Code compacts on its own in the middle of a turn, `compact-gate.mjs`
+  writes the handoff and the turn's in-flight note into `handoff.md` in one
+  write, at any context size. At the end of a turn it writes nothing, because
+  the Stop has already saved it. A private conversation gets neither, and a
+  helper's compaction writes no handoff. A `.nudge/<tag>.defer` mark left by
+  1.8.x is never read; the weekly clean-up of that folder removes it.
+- **A keep list for the summary.** Both PreCompact hooks (a manual `/compact`
+  after its save, and the automatic one) print instructions that steer the
+  summary, so these stay in it: your active ask word for word (500 characters);
+  the open tasks (10, 150 characters each); the last 5 finished tasks, so they
+  are not redone (100 each); the last 5 distinct commands word for word, failed
+  ones marked (300 each); helpers and background tasks still running, with
+  their output files; the files edited (15, newest first); and the git branch
+  with the number of uncommitted files. A short lead tells the summary to keep
+  these sections word for word. The whole is held to 4,000 characters, cut from
+  the bottom section up, and an empty section is left out. A private turn's
+  words never enter it, and a private or switched-off conversation prints
+  nothing.
+- **A recovery note.** After a compaction, the briefing gives Claude the open
+  tasks, then what it had in flight (what you asked, its last words, background
+  tasks still running with their output files, and the names of the files it
+  had edited), then the conversation's own latest exchanges. The note comes
+  back whenever the conversation has one, not only after a cut turn. A task counts as running from the result
   of the Bash or Agent call that started it until its end is reported;
   nothing else in the conversation adds one.
 
@@ -816,7 +952,7 @@ is kept in Claude Code's settings, and the plugin reads `autoCompactWindow` ther
 With a gateway or a model that is not a Claude model, the real window is often
 between 200,000 and 900,000 tokens, and the plugin still assumes 1,000,000.
 Set `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to the real window and `ANTHROPIC_MODEL` to its id (also under `env`), so
-the reminder and the wait come at the right time.
+the reminder comes at the right time.
 
 ### If your model holds 200,000 tokens
 
@@ -824,8 +960,7 @@ The reminder to save notes never comes, because project-memory assumes a
 window of 1,000,000 tokens. Ask Claude: *"Is my context window 200,000
 tokens?"* If it is, ask: *"Add CLAUDE_CODE_AUTO_COMPACT_WINDOW set to 200k
 under env in my Claude Code settings,"* then restart Claude Code. With a
-window of 200,000, the reminder comes at about 54% (107,000 tokens; 60,000 stay free before the compaction point),
-and the gate can wait only if the compaction window is set below the model's.
+window of 200,000, the reminder comes at about 54% (107,000 tokens; 60,000 stay free before the compaction point).
 
 ## Turning it off
 
@@ -1435,6 +1570,12 @@ node "$HOME/.claude/plugins/cache/project-memory/project-memory/<version>/src/me
 | `enforce unblock <note>` | takes the allowance back |
 | `lessons` | the lesson notes with how often each was shown, followed and broken |
 | `lessons replay` | `--days N` (31 by default), `--all`, `--except <folder>`, `--show`; what each lesson trigger would have done over the journal, counts only unless `--show`; writes one line to `.replay-history` |
+| `measure` | `--days N` (30 by default, up to 365), `--all` (every project, never the shared notebook), `--baseline`; the numbers beside the baseline, and a `not checked:` line for each one it cannot compute; writes one line to `.measure-history` (see [Measuring it](#measuring-it)) |
+| `ruling list` | every ruling card, with its status |
+| `ruling add` | `--key K --quote "<words>"`, `--question "<words>"`, `--supersedes <id>`; refused unless the quote is word for word in a prompt you typed in that exchange |
+| `ruling supersede <old> <new>`, `ruling drop <id>` | change a card's status |
+| `ruling scan` | `--days N` (30 by default), `--yes`; the rulings found in earlier conversations, written only with `--yes` |
+| `adopt <store folder>` | `--yes` (without it, a dry run); copies another store's memory into this one, nothing overwritten (see [A moved or re-cloned project](#a-moved-or-re-cloned-project)) |
 | `preview` | `--prompt "<text>"`, `--file P`, `--command "<command>"`; the startup briefing, or the lessons Claude would see before that edit or command, and why each matched; writes nothing |
 | `incognito` | needs `--session <id>` (see [Turning it off](#turning-it-off)) |
 | `off`, `on` | turn this project off or back on (see [Turning it off](#turning-it-off)) |
@@ -1495,11 +1636,12 @@ one line that says what was left behind.
 ### Room
 
 Each conversation starts with a short briefing for Claude. The last
-conversation's exchanges fill it up to 3,500 characters (at most 3,499 on 13
-real projects), and when the shared lessons already take that, the newest
-exchanges still get about 1,500 characters of their own. A long list of shared
-lessons or warnings can pass 3,500, but never 9,500. After a compaction it is larger: 8,481 characters at the median
-and 9,366 at most on 8 projects, never over 9,500. The journal is not loaded,
+conversation's exchanges fill it, and the whole briefing, at a start or after a
+compaction, is held to 3,500 characters. Each part has a share, in rank order
+(warnings first, then open work, the exchanges, the journal's pointer, the shared index, and
+the rest); a part that uses less hands its room down, and when the briefing is
+still too long the lowest part is cut first. What is left out is named in a last
+line, with where to find it. The journal is not loaded,
 only searched when needed. What the hooks do after each reply runs outside the
 conversation and uses none of its room. See also
 [The startup briefing](#the-startup-briefing).
@@ -1532,6 +1674,9 @@ they were made on, and do not sync. Do not sync the memory folder yourself
 (Dropbox, OneDrive): each computer would undo the other's *"forget"*.
 
 ### A moved memory folder
+
+A project folder that moved, or a fresh clone of the same repository, can bring its
+memory along: see [A moved or re-cloned project](#a-moved-or-re-cloned-project).
 
 The Claude Code setting `autoMemoryDirectory` is not followed: notes in the
 moved folder are not tidied, snapshotted or briefed. `doctor` warns when it is

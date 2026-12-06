@@ -101,13 +101,13 @@ export function typedMark(path, seg = 8 * 1024 * 1024) {
 }
 
 // The last prompt's line before a tail of `bytes` (fewer than the file has), the line the tail cut through included:
-// read back a megabyte at a time, up to 256 MB. null: none there. `ms`: the last one opened at or before that time, passing
+// read back a megabyte at a time, up to `mb` megabytes (256). null: none there. `ms`: the last one opened at or before that time, passing
 // later ones (a helper's start turn: the last prompt before the tail can be a later turn, and judged by it a private one's report
 // was saved, 1.8.8 F1).
 // With `ms`, the records from that prompt to the tail come too (its user and queued ones, a tool's result under 64 KB): a queued
 // <private> after the prompt froze its turn, and judged by the prompt's line alone a helper's report was saved (1.8.8 F1 review).
 // Past 8 MB of them, null: a turn not read whole is unknown.
-export function promptBefore(path, bytes, ms = Infinity) {
+export function promptBefore(path, bytes, ms = Infinity, mb = 256) {
   const fd = openSync(path, 'r'), keep = Number.isFinite(ms), kept = [];
   let held = 0;
   try {
@@ -119,7 +119,7 @@ export function promptBefore(path, bytes, ms = Infinity) {
       if (i !== -1) { pos += i + 1; break; }
       if (!n) break;
     }
-    for (let k = 0; k < 256 && pos; k++) {
+    for (let k = 0; k < mb && pos; k++) {
       const buf = Buffer.alloc(Math.min(1048576, pos));
       pos -= buf.length; readSync(fd, buf, 0, buf.length, pos);
       // Whole lines only: the piece before the first line break ends a line that started further back. (Every read but
@@ -139,6 +139,110 @@ export function promptBefore(path, bytes, ms = Infinity) {
     }
     return null;
   } finally { closeSync(fd); }
+}
+
+// What walk() must read before a tail of `bytes` (fewer than the file has) to be where it was when the tail starts, as text, oldest
+// first: from the prompt that opened a turn of its own at or before the cut, every record after it that can open, freeze or forget
+// a turn, or end one a nudge held. That is the user's records (a tool's result only with an answer, a rejected call's words or
+// words beside it in it, its output cut), queued messages, Claude's with text, a question, a forget or a turn's end, and the
+// nudge. Nothing else changes whether a record is private or which minute keys it. '' when the tail's first record is such a prompt.
+// A prompt that repeats a queued message's words may be that message's turn (walk()), which took its freeze from the turn before:
+// such a prompt is not where the reading can start, and the look goes on to the one before it.
+// null: not found within `mb` megabytes, or past 4 MB of such records (KEPT). Unknown, so the caller reads the tail as private.
+// Before that prompt, only a <private-session> could still count, and the conversation is marked by it (privacy.mjs QUIET).
+export function turnBefore(path, bytes, mb = 256) {
+  const fd = openSync(path, 'r');
+  try {
+    const size = fstatSync(fd).size, end = lineAt(fd, size - bytes, size), at = { pos: end };
+    // Newest first: a line; a result record with the user's words in it as { r }, its output cut once the questions are known; a
+    // result with none as { l }, kept to the end: it may answer a question read later.
+    const kept = [], asks = new Set();
+    let held = 0, open = firstOpening(fd, end, size), from = open ? 0 : -1;   // from: where in `kept` the prompt to start at is
+    const keep = (k, n = k.length) => (kept.push(k), (held += n) <= KEPT);
+    const answers = (l) => [...l.matchAll(/"tool_use_id":"([^"]*)"/g)].some((m) => asks.has(m[1]));
+    const lines = (n) => {
+      const s = kept.slice(0, n).map((k) => (typeof k === 'string' ? k : k.r ? cut(k.r, asks) : asks.size && answers(k.l) ? answered(k.l, asks) : '')).filter(Boolean).reverse().join('\n');
+      return s.length > KEPT ? null : s;
+    };
+    for (const l of linesBack(fd, end, mb, at)) {
+      if (!l.startsWith('{')) continue;
+      // A result with no text block and no rejection in its line has none of the user's words: not parsed (it can be megabytes). Any
+      // text block parses it: typed words sit before, between or after the results, in either key order, and a tool's own text looks the same.
+      if (l.slice(0, 4096).includes('"tool_result"') && !l.includes('"type":"text"') && !l.includes('User rejected tool use')) { kept.push({ l }); continue; }
+      const r = l.includes('"type":"user"') || l.includes('"queued_command"') ? parse(l) : null;
+      if (!r || r.type === 'assistant') {
+        if (l.includes('"type":"assistant"') ? /"type":"text"|AskUserQuestion|memory\.mjs|"end_turn"/.test(l) : l.includes('compaction gate')) {
+          if (l.includes('AskUserQuestion')) { const c = (r ?? parse(l))?.message?.content; if (Array.isArray(c)) for (const b of c) if (b?.type === 'tool_use' && b.name === 'AskUserQuestion') asks.add(b.id); }
+          if (!keep(l)) return null;
+        }
+        continue;
+      }
+      if (r.isSidechain === true || !(r.type === 'user' || (r.type === 'attachment' && r.attachment?.type === 'queued_command'))) continue;
+      const c = r.message?.content;
+      if (Array.isArray(c) && c.some((b) => b?.type === 'tool_result')) {
+        // Words beside the results (a text block of the record's own) are typed, and can be a prompt (walk()); a rejected call's
+        // words are typed too. Any size: a long paste is the user's as much as a short one.
+        if (r.toolUseResult !== REJECTED && !c.some((b) => b?.type === 'text')) { kept.push({ l }); continue; }
+        if (!keep({ r }, cut(r, NONE).length)) return null;
+      } else if (!keep(l)) return null;
+      const w = opening(r);
+      if (!w) continue;
+      // An earlier ask in other words: the prompt opened a turn of its own. In the same words: a typed one decides nothing, and
+      // after a queued one the prompt may only repeat it.
+      if (from !== -1 && w !== open) return lines(from);
+      if (r.type === 'user') { if (from === -1) { open = w; from = kept.length; } } else from = -1;
+    }
+    return at.pos > 0 ? null : lines(from === -1 ? kept.length : from);
+  } finally { closeSync(fd); }
+}
+// The most turnBefore() keeps: past it, the turn is unknown (7 MB of kept text took 87-128 ms to read).
+const KEPT = 4194304, NONE = new Set(), REJECTED = 'User rejected tool use';
+// A result record as walk() reads it (heard, refused): the user's words beside the results, a rejected call's words from "the user
+// said:" on, an answer to a question in `asks` by its picks (toolUseResult.answers; the result's own words only for a record without
+// them, as heard() reads it), a failure's output (its first 512 characters, which refused() anchors on, and the last 20000, of which walk() keeps the last 300
+// once redacted); none of the rest of the output, which can be megabytes.
+const cut = (r, asks) => JSON.stringify({ ...r,
+  toolUseResult: r.toolUseResult === REJECTED ? REJECTED : r.toolUseResult?.answers ? { answers: r.toolUseResult.answers } : undefined,
+  message: { ...r.message, content: r.message.content.map((b) => {
+    if (b?.type !== 'tool_result') return b;
+    const a = r.toolUseResult?.answers;
+    if (asks.has(b.tool_use_id)) return a && typeof a === 'object' ? { ...b, content: '' } : b;
+    const s = resultText(b), i = r.toolUseResult === REJECTED ? s.indexOf(SAID) : -1;
+    return { ...b, content: i !== -1 ? s.slice(i) : b.is_error === true ? (s.length > 20512 ? s.slice(0, 512) + s.slice(-20000) : s) : '' };
+  }) } });
+// A result line that answers a question, as walk() reads it: with the picks (toolUseResult.answers) its output is cut (cut()); a record
+// that does not parse or has none stays whole.
+const answered = (l, asks) => { const r = parse(l); return r?.toolUseResult?.answers && typeof r.toolUseResult.answers === 'object' && Array.isArray(r.message?.content) ? cut(r, asks) : l; };
+// A line as records() reads it, a record a crash cut glued on included; null when none parses.
+const parse = (l) => { try { return JSON.parse(l); } catch { return rejoined(l); } };
+// Where the text before a tail that starts at `pos` ends, at a line's start: past the line the tail cut through (the tail holds a
+// piece of it that no reader parses), or `pos` when the cut fell between two lines.
+function lineAt(fd, pos, size) {
+  if (pos <= 0) return 0;
+  const b = Buffer.alloc(1);
+  readSync(fd, b, 0, 1, pos - 1);
+  return b[0] === 10 ? pos : past(fd, pos, size);
+}
+// The words of the turn the record at `end` (a line's start) opens, or '': read 64 KB at most.
+function firstOpening(fd, end, size) {
+  if (end >= size) return '';
+  const buf = Buffer.alloc(Math.min(65536, size - end)), n = readSync(fd, buf, 0, buf.length, end), s = buf.toString('utf8', 0, n), i = s.indexOf('\n');
+  const l = i !== -1 ? s.slice(0, i) : end + n >= size ? s : '';
+  if (!l.startsWith('{') || l.slice(0, 4096).includes('"tool_result"') || !l.includes('"type":"user"')) return '';
+  const r = parse(l);
+  return r?.type === 'user' && r.isSidechain !== true ? opening(r) : '';
+}
+// The whole lines before `end` (a line's start), newest first, read back a megabyte at a time, `mb` at most. `at.pos`: where the
+// read got to, 0 at the file's start. A line that runs on past a read is joined to its rest (as promptBefore reads them).
+function* linesBack(fd, end, mb, at) {
+  let pos = end, carry = Buffer.alloc(0);
+  for (let k = 0; k < mb && pos; k++) {
+    const buf = Buffer.alloc(Math.min(1048576, pos));
+    pos -= buf.length; readSync(fd, buf, 0, buf.length, pos); at.pos = pos;
+    const all = Buffer.concat([buf, carry]), cut = pos && all.indexOf(10) + 1;
+    carry = all.subarray(0, cut);
+    yield* all.subarray(cut).toString('utf8').split('\n').reverse();
+  }
 }
 
 // The records in a text read from a transcript, in order: each line that starts with `{` and parses, a line the tail cut
@@ -400,6 +504,16 @@ export const editedFile = (b) => (b?.type === 'tool_use' && /^(Edit|Write|Notebo
 // What an assistant record asked: its AskUserQuestion questions as text.
 const questions = (r) => (Array.isArray(r.message?.content) ? r.message.content.filter((b) => b?.type === 'tool_use' && b.name === 'AskUserQuestion').map((b) => JSON.stringify(b.input?.questions ?? '')).join(' ') : '');
 
+// A message typed while Claude worked has no user record, only this attachment: it opens a turn too (1.3.2). A private one
+// keeps the older way (walk(): it freezes the turn it came into).
+// Not another session's or a subagent's message (origin.kind peer, isMeta): it is no ask of the user's.
+// One of images only opens a turn '[image]', as the same typed does: read as none, its answer went to the ask before (1.8.8 F16).
+// queuedWords: a queued message's words as walk() reads them, '' for any other record. opening: the ask a record opens a turn with,
+// '' for none. walk() and turnBefore() find a turn's start by these alone, so the two cannot part.
+const queuedWords = (r) => (r.type === 'attachment' && r.attachment?.type === 'queued_command' && !r.attachment.isMeta && r.attachment.origin?.kind !== 'peer'
+  ? queuedText(r).trim() || (Array.isArray(r.attachment.prompt) && r.attachment.prompt.some((b) => b?.type === 'image') ? '[image]' : '') : '');
+const opening = (r, t = text(r).trim(), q = queuedWords(r)) => (r.type === 'user' ? prompt(r, t) : q && !PRIVATE.test(norm(q)) && asked(r, q) ? own(q) : '');
+
 // The most of a turn's text kept while reading: the journal cuts it to its own cap from the start, so the end must be there.
 export const SAID_KEEP = 100000;
 // Redacted before it is cut: a cut inside a <private> block or a key would leave the rest of it unmarked.
@@ -410,7 +524,50 @@ export const tailOf = (s, keep = 2 * SAID_KEEP) => (s.length > keep ? clip(s, In
 export const BLOCK = '\u2063';
 export const joined = (said, t) => (said ? `${said}\n\n${BLOCK}${t}` : t);
 // sidechain: a helper's own conversation file, whose records are all marked isSidechain (journal.mjs's helper entries).
+// Not a record whose first key is a type nothing here reads (api-request-blob: 7 of 32 MB), and not a subagent's record
+// (isSidechain), as a Claude Code version wrote them into its conversation's transcript: neither the user's words nor the
+// conversation's reply, and a tag it quotes marks nothing (e2e audit, 2026-11-01).
 export function turns(tail, { sidechain = false } = {}) {
+  return walk(records(tail, { sidechain, types: ['user', 'assistant', 'attachment'] }));
+}
+
+// Whether each record is private as turns() reads it: one boolean a record, in order. True from a <private-session> on (hush),
+// in a turn turns() froze (a private message that opened no turn of its own, a message queued into an unanswered private turn),
+// and in a turn whose own words hold <private>: what the turn's readers (journal, handoff log, compaction note) keep out. The one
+// reading of the privacy rules, turns()'s own, for anything else that shows what a conversation did (todos.mjs: its open
+// tasks). Records already read, as objects; one turns() does not read (another type, a subagent's, not an object) takes the
+// state before it. If the reading throws midway, the rest are private.
+export function privacyStates(recs, opts) { return turnStates(recs, opts).quiet; }
+
+// privacyStates and, for each record, the minute of the turn it fell in (turn.at, as turns() and the journal key it: a queued
+// message's minute for the turn it opened), '' before any turn or past a reading that threw: { quiet, at }.
+export function turnStates(recs, { sidechain = false } = {}) {
+  const list = [];
+  try { for (const r of recs ?? []) list.push(r); } catch { /* a reader that failed midway: what it gave so far */ }
+  const quiet = new Array(list.length).fill(true);
+  const turnOf = new Array(list.length).fill(null);   // the turn each record fell in
+  let i = 0, now = false, turn = null;
+  const read = (r) => r !== null && typeof r === 'object' && ['user', 'assistant', 'attachment'].includes(r.type) && (sidechain || r.isSidechain !== true);
+  function* feed() { for (; i < list.length; i++) { if (read(list[i])) yield list[i]; quiet[i] = now; turnOf[i] = turn; } }
+  try { walk(feed(), (q, p) => { now = q; turn = p; }); } catch { /* the rest stay private */ }
+  // A turn that ran forget is saved [private] whole (journal.mjs entryOf): a record before the command is private too, so it is
+  // read once the turn is done. Only here: turns() returns the turn as it was.
+  const forgot = new Map();
+  for (let k = 0; k < list.length; k++) {
+    const p = turnOf[k];
+    if (!p) continue;
+    if (!forgot.has(p)) forgot.set(p, p.ran.some((c) => typeof c === 'string' && FORGETS.test(c)));
+    if (forgot.get(p)) quiet[k] = true;
+    // A turn a private message froze (frozen: true, set when the message arrives) is private whole, as the forget path above: a
+    // record before the freeze was read as it came, with the turn not yet frozen.
+    if (p.frozen === true) quiet[k] = true;
+  }
+  return { quiet, at: turnOf.map((p) => p?.at ?? '') };
+}
+
+// The turns of records already read. seen(quiet, turn), when given: called after each record, with whether the conversation is
+// private there (privacyStates).
+function walk(recs, seen = null) {
   const out = [];
   let pending = null;
   const opened = [];
@@ -425,10 +582,12 @@ export function turns(tail, { sidechain = false } = {}) {
   const look = new WeakMap(), slot = (p) => look.get(p) ?? look.set(p, { id: new Map(), cmd: new Map() }).get(p);
   // `failed`: the turn ended in an API error (1.8.3 G02), so it is kept with its ask though it ran and changed nothing.
   const keep = (p, failed = false) => { if (p && !p.frozen && (failed || p.changed.length || p.ran.some((c) => c !== null)) && out[out.length - 1] !== p) { p.did ||= '[stopped before a reply]'; out.push(p); } };
-  // Not a record whose first key is a type nothing here reads (api-request-blob: 7 of 32 MB), and not a subagent's record
-  // (isSidechain), as a Claude Code version wrote them into its conversation's transcript: neither the user's words nor the
-  // conversation's reply, and a tag it quotes marks nothing (e2e audit, 2026-11-01).
-  for (const r of records(tail, { sidechain, types: ['user', 'assistant', 'attachment'] })) {
+  // Private here: hush, a frozen turn, or a turn whose words hold <private> (tested once a turn: its words are set when it opens).
+  // Told after the loop's body for each record, whichever way it ended (the body has no break).
+  const tagged = new WeakMap(), quiet = () => out.hush === true || pending?.frozen === true
+    || (!!pending && (tagged.get(pending) ?? tagged.set(pending, PRIVATE.test(userText(pending))).get(pending)));
+  const each = seen ? (function* () { for (const r of recs) { yield r; seen(quiet(), pending); } })() : recs;
+  for (const r of each) {
     // A turn's edits are tool calls with no text: taken before the text test skips them.
     // Once a nudge or a private message froze the turn, what follows is the
     // memory update, or the private part: only a forget of it is kept, below.
@@ -469,14 +628,9 @@ export function turns(tail, { sidechain = false } = {}) {
     if (r.type === 'assistant' && r.message?.model === '<synthetic>') { keep(pending, r.isApiErrorMessage === true || /^API Error/.test(text(r).trim())); continue; }
     const t = text(r).trim(), n = r.type === 'user' ? norm(t) : '', told = heard(r);   // n only for a user record: nothing else reads it
     // A pick answering a question that asks for a secret is redacted like a typed answer (BARE); `said` is still the question.
-    if (pending && !pending.frozen && heard.picks.length) pending.picked.push(...heard.picks.map(([q, p]) => (BARE(p, q) ? '[redacted]' : p)));
-    // A message typed while Claude worked has no user record, only this attachment: it opens a turn too (1.3.2). A private one
-    // keeps the older way below (it freezes the turn it came into).
-    // Not another session's or a subagent's message (origin.kind peer, isMeta): it is no ask of the user's.
-    // One of images only opens a turn '[image]', as the same typed does: read as none, its answer went to the ask before (1.8.8 F16).
-    const q = r.type === 'attachment' && r.attachment?.type === 'queued_command' && !r.attachment.isMeta && r.attachment.origin?.kind !== 'peer'
-      ? queuedText(r).trim() || (Array.isArray(r.attachment.prompt) && r.attachment.prompt.some((b) => b?.type === 'image') ? '[image]' : '') : '';
-    let ask = r.type === 'user' ? prompt(r, t) : q && !PRIVATE.test(norm(q)) && asked(r, q) ? own(q) : '';
+    if (pending && !pending.frozen && heard.picks.length) { const got = heard.picks.map(([q, p]) => [q, BARE(p, q) ? '[redacted]' : p]); pending.picked.push(...got.map((g) => g[1])); pending.picks.push(...got.map(([q, p]) => ({ q, a: p }))); }
+    const q = queuedWords(r);
+    let ask = opening(r, t, q);
     // A user record that repeats the queued message just opened is the same ask.
     if (ask && r.type === 'user' && pending?.queued && !pending.did && ask === pending.ask) continue;
     if (ask && PRIVATE.test(norm(ask))) ask = norm(ask);   // any private tag in any spelling: with a plain one too, a fullwidth one was saved
@@ -521,7 +675,7 @@ export function turns(tail, { sidechain = false } = {}) {
     if (ask) { pending = { at: local(r.timestamp), ms: Date.parse(r.timestamp), ask, raw: unwrap(n), queued: !!q, did: '', changed: [], ran: [], base: [], ids: [], edits: new Map(), said: '', picked: [],
       id: r.uuid || '', branch: r.gitBranch && r.gitBranch !== 'HEAD' ? r.gitBranch : '', cwd: r.cwd || '', ...(inherit && { frozen: true }),
       // A scripted session (`claude -p`): Claude Code writes entrypoint "sdk-cli" on its records, "cli" on a typed one (1.8.3 G42).
-      ...(r.entrypoint === 'sdk-cli' && { headless: true }) }; Object.defineProperty(pending, 'tools', { value: [], writable: true }); opened.push(pending); }
+      ...(r.entrypoint === 'sdk-cli' && { headless: true }) }; Object.defineProperties(pending, { tools: { value: [], writable: true }, picks: { value: [], writable: true } }); opened.push(pending); }
     // A nudge, or a private message that is no ask: the answer after it is not
     // this turn's, and it is not saved.
     // Not a skill's body (isMeta, opens "Base directory for this skill:"): it names <private> in its own text, and froze the turn

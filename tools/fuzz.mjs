@@ -14,7 +14,7 @@
 // sometimes two Stops at once; transcripts that open with 600 KB (read in
 // part), a last line half written, a broken line; <private> secrets, forget
 // turns in three spellings, <private-session> marks; replies of growing sizes
-// (up to past the compaction ceiling) and turns cut mid-way, some with
+// (up to 95% of the window) and turns cut mid-way, some with
 // background launches and their end notices; the compaction gate, after a cut
 // turn too; the CLI's status, search, show and forget, and a `forget --key ... --yes`.
 // Disk faults and kills: 15 % of the Stops, gates and CLI runs (never the forget by key,
@@ -37,17 +37,16 @@
 // value), built from pieces, 40 % of them with that wider blank, and near-misses
 // (process.env.API_KEY, user.password). 10 % of conversations are held with auto
 // memory off from some Stop on: a Stop with CLAUDE_CODE_DISABLE_AUTO_MEMORY set.
-// What must hold: every hook and command exits as it should (the gate with 2
-// exactly for an automatic compaction mid-turn between the floor and the
-// ceiling); no private or forgotten text is written, briefed or printed, a gate's
+// What must hold: every hook and command exits as it should (the gate always 0:
+// it never holds a compaction); no private or forgotten text is written, briefed or printed, a gate's
 // note included; a private conversation leaves nothing; every other exchange is
 // in handoff.md once and in the journal once (an older conversation's: in the
-// journal once; one held with auto memory off: in neither, nor briefed); a gate over
-// the ceiling leaves a cut-turn note naming the launches not yet done and no
+// journal once; one held with auto memory off: in neither, nor briefed); an
+// automatic compaction that cuts a turn, at any size, leaves a cut-turn note naming the launches not yet done and no
 // ended one, gone after the turn's Stop; the nudge comes once between dips under the trigger, never in
 // a private conversation, and at the first Stop of a plain turn past it; every
 // note keeps its text and one index line; repeating the last Stop settles within four.
-// Under faults or a kill: a hook exits 0 (the gate 0 or 2, a command 0 or 1; not a killed
+// Under faults or a kill: a hook exits 0 (the gate too, a command 0 or 1; not a killed
 // one), prints no stack trace (a frame line in stderr or stdout) and no private text, and
 // changes no note; after settling no .handoff-failed-* file and no journal failure, in journal/.failed or kept aside (but a
 // store whose conversations are all private or held with auto memory off keeps its
@@ -101,7 +100,7 @@ const homes = tempHome('fuzz-').home, kept = new Set();
 // compact-gate.mjs is loaded, which a static import would do first.
 for (const v of ['CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'CLAUDE_CODE_DISABLE_1M_CONTEXT', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE']) delete process.env[v];
 const { MODEL_WINDOW, WINDOW, TRIGGER } = await import('../src/compact-gate.mjs');
-// Reply sizes, in tokens: a small start, two under the trigger, one just past it, one past the ceiling.
+// Reply sizes, in tokens: a small start, two under the trigger, one just past it, one at 95% of the window.
 const SIZES = [1_000, 199_000, 500_000, Math.ceil(TRIGGER * WINDOW) + 1_000, Math.ceil(0.95 * MODEL_WINDOW)];
 const TIER = tool('src/memory-tier.mjs'), BRIEFING = tool('src/briefing.mjs'), GATE = tool('src/compact-gate.mjs'), CLI = tool('src/memory.mjs');
 
@@ -321,7 +320,7 @@ function generate(seed) {
     const i = s.n++, mark = `ASK${u}${s.id[1]}n${i}`;
     // 20 % are cut mid-way; after one the gate runs 70 % of the time, over 90 % of the window in 40 % of those.
     const isCut = r() < 0.2, gated = isCut && r() < 0.7, over = gated && r() < 0.4;
-    // The size never falls, but for the first turn after a compaction; a gate not over 90 % is not given the top size.
+    // The size never falls, but for the first turn after a compaction; only a gate "over" (40 % of the gates) is given the top size.
     const max = s.fell ? 2 : gated ? top - 1 : top;
     s.idx = over ? top : int(s.idx, Math.max(s.idx, max)); s.fell = false;
     if (kind >= 0.3) seen.push({ mark, at: clock, zone: tz, s: s.id });
@@ -361,15 +360,15 @@ function generate(seed) {
     steps.push(st);
     if (!gated) return null;
     const trigger = r() < 0.85 ? 'auto' : 'manual';
-    // Any compaction that is not deferred (a manual one, or auto under the floor or over the ceiling) brings the size down.
-    if (trigger === 'manual' || s.idx === top || SIZES[s.idx] < 200_000) { s.idx = 0; s.fell = true; }
+    // Every compaction goes through (the gate never holds one), so it brings the size down.
+    s.idx = 0; s.fell = true;
     return { type: 'gate', s: s.id, trigger };
   };
   for (let k = 0, n = int(1, 6); k < n; k++) {
     const tz = pick(zones);
     if (sessions.length === 2 && r() < 0.3) { const gs = sessions.map((s) => turn(s, tz)).filter(Boolean); steps.push(...gs.map((g) => ({ ...g, tz }))); steps.push({ type: 'stops', ss: sessions.map((s) => s.id), tz }); }
     else { const s = pick(sessions), g = turn(s, tz); if (g) steps.push({ ...g, tz }); steps.push({ type: 'stop', s: s.id, tz }); }
-    if (r() < 0.15) { const s = pick(sessions), trigger = pick(['auto', 'manual']); steps.push({ type: 'gate', s: s.id, trigger, tz }); s.idx = 0; s.fell = true; }   // after a Stop: a turn boundary, never deferred, so the compaction goes through
+    if (r() < 0.15) { const s = pick(sessions), trigger = pick(['auto', 'manual']); steps.push({ type: 'gate', s: s.id, trigger, tz }); s.idx = 0; s.fell = true; }   // after a Stop: a turn boundary, so the compaction goes through
     // Memory off from here on, for a conversation chosen to be (its Stop with the variable set tags it; a SessionStart would too).
     for (const s of sessions) if (s.off && !s.offDone && x() < 0.5) { s.offDone = true; steps.push({ type: 'off', s: s.id, tz }); }
   }
@@ -411,7 +410,7 @@ function generate(seed) {
   const hx = rng(seed ^ 0x1E55);
   steps.push({ type: 'lessons', notes: ['plain', ...Object.keys(HOSTILE_NOTES).filter((k) => k !== 'plain' && hx() < 0.4)], calls: Object.keys(HOSTILE_CALLS).filter(() => hx() < 0.15) });
   // big (10 %): a store whose health lines are so long and many that the briefing meets both limits (never late: the "last session"
-  // line is part of its size); late (30 %): the fresh startup is judged 32 days after the last entry, not 2. Streams of their own.
+  // line is part of its size); late (30 %): the fresh startup is judged 32 days after the last entry, not 2 (it still names it). Streams of their own.
   const bx = rng(seed ^ 0xB16B), big = bx() < 0.1, late = bx() < 0.3 && !big;
   return { steps, meta: { u, cwd, tz, big, late, briefing: { session: sessions[0].id, source: pick(['startup', 'resume', 'compact', 'clear']) } } };
 }
@@ -634,22 +633,19 @@ async function execute(steps, meta) {
       const marked = existsSync(file) && readFileSync(file, 'utf8').includes('<!-- auto:start -->');
       const g = await run(GATE, [], JSON.stringify({ cwd, transcript_path: c.t, session_id: s, hook_event_name: 'PreCompact', trigger }), tz, { fault: faultOf({ fault }) });
       if (fault) hurtRules(g, 'the compaction gate', { fault });
-      // 2 exactly for an automatic compaction in the middle of a turn, from the floor to the ceiling.
-      const want = trigger === 'auto' && c.mid && c.ctx >= 200_000 && c.ctx < 0.9 * MODEL_WINDOW ? 2 : 0;
-      if (g.status !== 0 && g.status !== 2) problems.push(`the compaction gate exited ${g.status ?? g.signal}: ${g.err.trim().split('\n').slice(-1)}`);
-      else if (g.status !== want && !fault) problems.push(`the compaction gate exited ${g.status}, not ${want} (${trigger}, ${c.mid ? 'mid-turn' : 'at a turn boundary'}, ${c.ctx} tokens)`);
+      if (g.status !== 0) problems.push(`the compaction gate exited ${g.status ?? g.signal}, not 0 (${trigger}, ${c.mid ? 'mid-turn' : 'at a turn boundary'}, ${c.ctx} tokens): ${g.err.trim().split('\n').slice(-1)}`);
       for (const sec of secrets) if ((g.out + g.err).includes(sec)) problems.push(`the compaction gate printed private text ${sec}`);
       // What it wrote, read now: the next Stop takes the note out again.
       const h = existsSync(file) ? readFileSync(file, 'utf8') : '';
       for (const sec of secrets) if (h.includes(sec)) problems.push(`private text ${sec} is in handoff.md after the compaction gate`);
       for (const [mark, m] of marks) if (m.kind === 'forget' && h.includes(mark)) problems.push(`a turn that ran forget: ${mark} is in handoff.md after the compaction gate`);
-      // A compaction let through over the ceiling, in a conversation that is not private, leaves a note
+      // An automatic compaction that cuts a turn, at any size, in a conversation that is not private, leaves a note
       // that names each of the turn's launches not yet done, and none whose notice has come, from this turn or an
       // earlier one (whether an earlier launch is named depends on how much of the file is read) -- when the file had its section to put it in.
       const turnCut = c.open?.st;
-      if (trigger === 'auto' && c.mid && c.ctx >= 0.9 * MODEL_WINDOW && turnCut?.kind === 'plain' && !turnCut.secret && !turnCut.queued?.secret && !c.private && !c.off && marked && !fault) {
+      if (trigger === 'auto' && c.mid && turnCut?.kind === 'plain' && !turnCut.secret && !turnCut.queued?.secret && !c.private && !c.off && marked && !fault) {
         const head = `**cut mid-turn** [${s.slice(0, 8)}]`, i = h.indexOf(head), note = i === -1 ? '' : h.slice(i, h.indexOf('**edited this turn:**', i));
-        if (i === -1) problems.push(`no cut-turn note in handoff.md after the gate over 90% (${s}, ${c.ctx} tokens)`);
+        if (i === -1) problems.push(`no cut-turn note in handoff.md after the gate on a cut turn (${s}, ${c.ctx} tokens)`);
         else {
           for (const l of turnCut.launches) if (!l.done && !note.includes(l.id)) problems.push(`the cut-turn note does not name launch ${l.id}, not yet done`);
           for (const id of ended) if (note.includes(id)) problems.push(`the cut-turn note names launch ${id}, done`);
@@ -808,9 +804,9 @@ async function execute(steps, meta) {
   if (brief.out.length > SAY) problems.push(`the ${briefing.source} briefing is ${brief.out.length} characters, over ${SAY}`);
   if (['startup', 'clear'].includes(briefing.source) && brief.out.split('\n').some((l) => l.length > LINE)) problems.push(`a line of the ${briefing.source} briefing is over ${LINE} characters`);
   // A startup of a conversation the round does not hold: the briefing names where the last session ended, the ask of the
-  // newest exchange of the conversation handoff.md lists last -- when that is under 30 days old (RECENT, by the hook's own Date.now).
+  // newest exchange of the conversation handoff.md lists last -- (no age limit since G09: the line carries the date).
   // The rule must not expire with the calendar, and the round's clock is fixed in 2026: so the hook is given a Date.now of the
-  // round's own (o.now), 2 days after the last entry (30 % of rounds, meta.late: 32 days, when no line is due). Local minutes
+  // round's own (o.now), 2 days after the last entry (30 % of rounds, meta.late: 32 days, when the line is still named). Local minutes
   // are off UTC by at most 14 h, so the age it judges is 1.4-2.6 days, or 31.4-32.6, whatever day this runs. (The other option,
   // INSTANTS relative to the real clock, would move every round's daylight-saving shape.)
   const doc = existsSync(join(dir, 'handoff.md')) ? readFileSync(join(dir, 'handoff.md'), 'utf8') : '', { a, b } = sectionOf(doc);
@@ -821,7 +817,7 @@ async function execute(steps, meta) {
   if (fresh.out.length > SAY) problems.push(`the startup briefing of a new conversation is ${fresh.out.length} characters, over ${SAY}`);
   if (fresh.out.split('\n').some((l) => l.length > LINE)) problems.push(`a line of the startup briefing of a new conversation is over ${LINE} characters`);
   {
-    const due = last && !meta.late, notDue = !last || meta.late;
+    const due = last, notDue = !last; // no age limit (G09, 9d1871d): a late briefing still names the last entry, the line carries its date
     // The newest plain exchange of that conversation, as handoff.md lists it: the last entry. Entries carry the local minute only and are
     // ordered by it (byAt), so in the hour a clock goes back the real newest can be listed before an older one: the briefing follows the list.
     const mk = /ASK\d+n\d+/.exec(last?.ask ?? '')?.[0], want = mk && marks.get(mk)?.kind === 'plain' && !forgotten.has(mk) ? mk : null;
@@ -830,7 +826,7 @@ async function execute(steps, meta) {
       // A turn that ran forget is saved as `[private]` (PRIVACY.md) and is the last entry: the briefing names that, as the code does.
       if (due && last.ask === '[private]') { if (!said?.includes('on: [private] (log:')) problems.push(`the startup briefing does not name the last entry, [private]: ${(said ?? fresh.out).slice(0, 200)}`); }
       else if (due && want && !said?.includes(want)) problems.push(`the startup briefing does not name ${want}, the last plain exchange handoff.md lists (${last.s}): ${(said ?? fresh.out).slice(0, 200)}`);
-      else if (notDue && said) problems.push(`the startup briefing names a last session that handoff.md ${last ? 'lists 12 days old' : 'does not list'}:${said.slice(0, 200)}`);
+      else if (notDue && said) problems.push(`the startup briefing names a last session that handoff.md does not list:${said.slice(0, 200)}`);
     }
     // Nor does it list an exchange of a conversation held with auto memory off: what was typed while it was off reaches handoff.md when a
     // later Stop with it on reads the turn back. Only the lines that name a conversation (where it stopped, or that it is working) may.
@@ -850,7 +846,7 @@ async function execute(steps, meta) {
   // mistakes cache (the suites keep the Stop's tidy-up inline, so it is run once here); a file that is not there passes.
   await run(TIER, ['--tidy', dir], '', lastTz);
   const sdir = join(dirname(proj), '.sessions', basename(proj));
-  for (const f of [MISTAKES, '.lessons.json', '.enforce-log', '.enforce-block', '.replay-history']) if (existsSync(join(dir, f))) places.push([f, readFileSync(join(dir, f), 'utf8')]);
+  for (const f of [MISTAKES, '.lessons.json', '.enforce-log', '.enforce-block', '.replay-history', '.measure-history']) if (existsSync(join(dir, f))) places.push([f, readFileSync(join(dir, f), 'utf8')]);
   if (existsSync(sdir)) for (const f of readdirSync(sdir)) places.push([`.sessions/${f}`, readFileSync(join(sdir, f), 'utf8')]);
   const count = (hay, w) => hay.split(w).length - 1;
   for (const sec of secrets) for (const [f, body] of places) if (body.includes(sec)) problems.push(`private text ${sec} is in ${f}`);
@@ -975,7 +971,7 @@ let nextLone = 0;
 const lone = generate(12345), allShapes = shapesOf(rng(99));
 const oldOne = (how) => ({ type: 'old', id: 'oabcdef0-1234', how, exchanges: [{ mark: `OLD${how ?? 'plain'}n0`, ask: `${how === 'mark' ? '<private-session> ' : ''}OLD${how ?? 'plain'}n0 first`, did: 'done first' }, { mark: `OLD${how ?? 'plain'}n1`, ask: `OLD${how ?? 'plain'}n1 second`, did: 'done second' }] });
 const plain = lone.steps.find((x) => x.type === 'turn' && x.kind === 'plain' && !x.ask.startsWith('<private-session>'));
-// A turn cut mid-way (past the ceiling, one launch), a turn past the trigger, and a gate alone or after the cut turn.
+// A turn cut mid-way (at 95% of the window, one launch), a turn past the trigger, and a gate alone or after the cut turn.
 const cutTurn = { ...plain, cut: true, size: SIZES[4], launches: [{ id: 'bgx0', done: false }] }, gate = { type: 'gate', s: plain.s, trigger: 'auto', tz: 'UTC' };
 const oneNote = lone.steps.find((x) => x.type === 'note'), stopOf = { type: 'stop', s: plain.s, tz: 'UTC' };
 const LONE = [['turn', [plain]], ['note', [lone.steps.find((x) => x.type === 'note')]], ['cut turn', [cutTurn]], ['turn past the trigger', [{ ...plain, size: SIZES[3] }]], ['gate', [gate]], ['turn that collides', [{ ...plain, collides: 'ASK1' }]], ['cut turn, gate', [cutTurn, gate]],
@@ -987,7 +983,7 @@ const LONE = [['turn', [plain]], ['note', [lone.steps.find((x) => x.type === 'no
   ['auto memory off', [{ type: 'off', s: plain.s, tz: 'UTC' }]], ['turn, Stop, auto memory off', [plain, { type: 'stop', s: plain.s, tz: 'UTC' }, { type: 'off', s: plain.s, tz: 'UTC' }]],
   ['history (no such note: a failure path)', [{ type: 'history', name: 'no-such-note', tz: 'UTC', all: true, limit: 2 }]], ['restore (no such note)', [{ type: 'restore', name: 'no-such-note', tz: 'UTC', rev: true, force: true, pick: 0.5 }]],
   ['promote (no such note)', [{ type: 'promote', name: 'no-such-note', tz: 'UTC' }]], ['doctor', [{ type: 'doctor', tz: 'UTC' }]], ['hostile lessons and failures', [{ type: 'lessons', notes: Object.keys(HOSTILE_NOTES), calls: Object.keys(HOSTILE_CALLS) }]],
-  ['turn, Stop, the fresh briefing names it', [plain, stopOf]], ['turn, Stop, the fresh briefing 32 days on', [plain, stopOf], { late: true }], ['a big store: both limits of the briefing', [plain, stopOf], { big: true }],
+  ['turn, Stop, the fresh briefing names it', [plain, stopOf]], ['turn, Stop, the fresh briefing 32 days on, still names it', [plain, stopOf], { late: true }], ['a big store: both limits of the briefing', [plain, stopOf], { big: true }],
   ['note, edit, Stop, restore', [oneNote, { type: 'edit', name: oneNote.name, text: 'edited' }, plain, stopOf, { type: 'restore', name: oneNote.name, tz: 'UTC', rev: true, force: true, pick: 0 }, { type: 'history', name: oneNote.name, tz: 'UTC', all: false, limit: 1 }]],
   ['note, Stop, promote', [oneNote, plain, stopOf, { type: 'promote', name: oneNote.name, tz: 'UTC' }, { type: 'restore', name: oneNote.name, tz: 'UTC', rev: false, force: true, pick: 0 }]],
   ['half answer a private message froze, then forget by key', [{ ...plain, half: true, did: `${plain.did} ZQXQhalf`, queued: { blocks: false, secret: 'ZQXQhalf', text: '<private>ZQXQhalf</private> words' } }, stopOf,

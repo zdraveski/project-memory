@@ -221,9 +221,9 @@ only that part (`handWritten()`). `src/handoff-log.mjs` is the only writer of th
 section and the only module in `src/` that names the end marker.
 
 **In-flight note**: the `**cut mid-turn**` entry the compaction gate leaves in
-the handoff section when it lets a compaction cut a turn: the ask, the last words,
-tasks still running, files edited. `src/compact-gate.mjs` builds it and decides
-whether a conversation may have one; `handoff()` writes it with the turn's entry
+the handoff section when a compaction cuts a turn, at any context size (the gate never
+holds a compaction back): the ask, the last words, tasks still running, files edited.
+`src/compaction.mjs` builds it and decides whether a conversation may have one; `handoff()` writes it with the turn's entry
 in one locked write, and the next Stop drops it.
 
 **Safe printing**: cutting, clearing and fitting text so it is safe to print: `clip`,
@@ -247,6 +247,31 @@ a version whole, a cut or short English word by its forms, a long word as text,
 a two-letter word standing alone. Search scoring (`has`, `count`), search's
 highlight and the hooks' words matcher all use it.
 
+**Open block**: the first block of the startup and clear briefing: what is still
+open from the last substantial session (open tasks, the next one, an unanswered
+question, failures not fixed, red CI, commits since you left, and what could not
+be read). `src/open-work.mjs` builds it from the transcript and from the `.left`
+and `.ci` run records; a compaction's briefing holds only the open tasks.
+
+**Left-out line**: the last line of a briefing that did not fit its 3,500
+characters: "Left out to fit: <block names>; the memory skill finds them." One line of
+at most 100 characters, always reserved. `pack()` in `src/budget.mjs` writes it.
+
+**Keep list**: the instructions both PreCompact hooks print, which steer the
+compaction's summary: the ask, the open tasks, the last commands, helpers still
+running, files edited and the git branch, 4,000 characters at most.
+`keepList()` in `src/compaction.mjs` builds it.
+
+**Ruling**: what the user decided when Claude asked, kept in the user's own words
+with the question: a card in `rulings.md` with an id (`R-<date>-<4 hex>`) and a status
+(active, superseded or dropped). `src/rulings.mjs`; see
+`docs/adr/0007-ruling-record.md`.
+
+**Project id**: `git:` and 12 hex digits of the hash of a repository's normalized
+`origin` address, kept in a store's `.project-id`. A store with the same id as an
+empty new one is copied into it at the start (`memory adopt` does it by hand).
+`src/project-id.mjs`; see `docs/adr/0006-project-id.md`.
+
 ## Speaking up
 
 **Look-up**: a recall hook's search of the journal at one moment: after a
@@ -260,6 +285,16 @@ earlier exchange. Opt-in: shown only with `PROJECT_MEMORY_RECALL=1`, because
 they have not been measured on real sessions (`docs/adr/0004-recall-pointers-are-opt-in.md`).
 Doctor counts them as "pointers shown".
 _Avoid_: pointer alone, which is a line of the index.
+
+**Noise budget**: how much memory may say between two prompts the user typed: 3
+hints and 800 characters in all, none on a prompt the user did not type or one
+under 3 words, 2 lines before an edit or a command, and none repeated within 14
+days. `allow()` in `src/budget.mjs`; see
+`docs/adr/0008-noise-budget-and-hint-ledger.md`.
+
+**Hint ledger**: `.hints` in a store, one line for each hint: the time, its kind, 12
+hex characters of a hash of its key, its length, and `shown` or why it was dropped.
+No text. It is a capped log of 64 KB, and what `memory measure` reads.
 
 **Other-session note**: what a recall hook says when another live session works
 in the same project (1.6.0 headline 4). Shown without the opt-in;

@@ -1,6 +1,7 @@
 // Self-check for recall.mjs: the word splitter and the tests on a journal entry. Run: node recall.test.mjs
 import assert from 'node:assert';
-import { tame, about, whole, cleanPath, words, has, count, termRe, changedFile, isHelper, inConversation, changers, whoChanged } from '../src/recall.mjs';
+import { existsSync, symlinkSync } from 'node:fs';
+import { tame, about, whole, cleanPath, words, has, count, termRe, changedFile, isHelper, inConversation, changers, whoChanged, near } from '../src/recall.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -156,7 +157,7 @@ ok(hit('a free tree', 'free') && hit('the store', 'store') && hit('storing it', 
 // 1.8.6 (B31, B32) end to end: the prompt pointer's look-up finds the entry for an unspaced Chinese prompt and for a contraction
 const { mkdirSync, writeFileSync } = await import('node:fs');
 const { join } = await import('node:path');
-const { tempHome, storeFor, slug } = await import('./harness.mjs');
+const { tempHome, storeFor, slug, tempDir } = await import('./harness.mjs');
 const { render } = await import('../src/journal.mjs');
 const { byWords } = await import('../src/recall.mjs');
 const { home } = tempHome('recall-words-');
@@ -174,5 +175,55 @@ const got = await ask('支付回调又失败了');
 ok(got.length === 1 && got[0].asked === '修复支付回调', `an unspaced Chinese prompt finds its entry: ${JSON.stringify(got)}`);
 ok((await ask('支付回调又失败了', { test: true }))(es[0]), 'and the change hook test matches it');
 ok((await ask("the webhook isn't firing")).map((x) => x.asked).join() === 'the stripe webhook stopped, fix it', 'a contraction does not block the pointer');
+// near(): the cwd is cut off the front of a path, the case compared as the disk folds it, the kept part in its own case.
+// The disk is the one diskFolds probes: a projects folder holding one lettered name, asked in the other case.
+// diskFolds caches per projects folder, so each disk kind gets its own fresh config dir. The folding one is forced on every OS: on POSIX
+// projects/ABC is a link to projects/abc (same ino and dev, as on a case-insensitive disk); on Windows a plain folder already folds.
+const was = process.env.CLAUDE_CONFIG_DIR;
+const withDisk = (link, fn) => {
+  const cfg = tempDir('pm-near-'); mkdirSync(join(cfg, 'projects', 'abc'), { recursive: true });
+  if (link && !existsSync(join(cfg, 'projects', 'ABC'))) symlinkSync('abc', join(cfg, 'projects', 'ABC'), 'dir');   // macOS: the disk folds, ABC is abc already
+  process.env.CLAUDE_CONFIG_DIR = cfg;
+  try { fn(); } finally { if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = was; }
+};
+withDisk(process.platform !== 'win32', () => {
+  const cased = near('C:/Users/A/proj/src/x.mjs', 'c:\\users\\a\\proj');
+  ok(cased === 'src/x.mjs', `near shortens a differently cased path on a folding disk: ${cased}`);
+  ok(near('/h/u/proj/src/x.mjs', '/h/u/proj') === 'src/x.mjs', 'near shortens an equally cased path');
+  ok(near('/h/u/proj2/x.mjs', '/h/u/proj') === '/h/u/proj2/x.mjs', 'near never shortens a sibling folder');
+  ok(near('C:/Users/A/proj2/x', 'c:/users/a/proj') === 'C:/Users/A/proj2/x', 'near never shortens a sibling folder, other case');
+  ok(near('C:/U/P/Src/X.mjs', 'c:/u/p') === 'Src/X.mjs', 'near keeps the original case of the kept part');
+  ok(near('/h/İ/x/y', '/h/i̇/x') === '/h/İ/x/y', 'near leaves a path alone where the case change moves the length (İ)');
+});
+if (process.platform !== 'win32') {
+  withDisk(false, () => {
+    if (existsSync(join(process.env.CLAUDE_CONFIG_DIR, 'projects', 'ABC'))) return; // macOS: the disk folds after all
+    const cased = near('C:/Users/A/proj/src/x.mjs', 'c:\\users\\a\\proj');
+    ok(cased === 'C:/Users/A/proj/src/x.mjs', `near leaves case alone on a case-sensitive disk: ${cased}`);
+  });
+}
+
+// 1.9.0 H6c (M3 window bug): asked as of a past time, newer days whose bytes exceed the cap hid every earlier entry. With `upTo` the
+// days after now are passed over, so the earlier hit is found; the default is as before.
+{
+  const deep = storeFor(home, join(home, 'deep'));
+  mkdirSync(join(deep, 'journal'), { recursive: true });
+  const day = (k) => new Date(Date.now() - k * 864e5), ymdOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const put = (d, list) => writeFileSync(join(deep, 'journal', `${d}.md`), `# Journal ${d}\n\n${list.map(render).join('\n\n')}\n`);
+  const old = ymdOf(day(10));
+  put(old, [entry({ key: `aaaa1111 ${old}T09:00 hit`, at: `${old} 09:00`, asked: 'rotate the signing keys for the payment gateway', answered: 'Rotated.' })]);
+  for (let k = 1; k <= 3; k++) { const d = ymdOf(day(k)); put(d, Array.from({ length: 40 }, (_, i) => entry({ key: `bbbb2222 ${d}T10:00 f${i}`, at: `${d} 10:${String(i).padStart(2, '0')}`, s: 'bbbb2222', asked: `filler work number ${i} ${'x'.repeat(400)}`, answered: 'ok' }))); }
+  const then = day(9).getTime(), q = 'rotate the signing keys payment gateway', o = { deadline: performance.now() + 10_000, now: then, max: 4096 };
+  const before = await byWords(deep, q, SID, o);
+  ok(before.length === 0, `control: without upTo the newer days fill the cap and the hit is not seen (got ${before.length})`);
+  const after = await byWords(deep, q, SID, { ...o, upTo: true });
+  ok(after.length === 1 && after[0].key.endsWith(' hit'), `with upTo the days after now are skipped and the earlier hit is found (got ${JSON.stringify(after.map((x) => x.key))})`);
+  // `entries`: the window as the caller already read it (newest first); the store is not read again, and the matcher's own rules still hold.
+  const { recent } = await import('../src/journal.mjs');
+  const pool = recent(deep, { days: 90, bytes: 1e9, deadline: performance.now() + 10_000, now: Date.now() }, () => true);
+  const given = await byWords(join(home, 'no-such-store'), q, SID, { deadline: performance.now() + 10_000, entries: pool });
+  ok(given.length === 1 && given[0].key.endsWith(' hit'), `given entries are matched without reading the store (got ${JSON.stringify(given.map((x) => x.key))})`);
+  ok((await byWords(join(home, 'no-such-store'), q, SID, { deadline: performance.now() + 10_000, entries: pool, told: new Set([given[0].key]) })).length === 0, 'and told still leaves an entry out');
+}
 
 console.log(`recall.test.mjs: ${checks} checks passed`);
