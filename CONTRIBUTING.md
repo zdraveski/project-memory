@@ -288,11 +288,9 @@ A release, patch or minor or major, is one pull request, and merging it is the r
    is fixed, never re-run; either way it stops with no deploy line. If it is
    green, it checks the release has its three files and prints the deploy command.
 
-A check bound by wall-clock time (a hook within 400 ms, code that must stay
-linear) goes in a `test/*-timed.test.mjs` file, named under its source in
-`sourceSuites` in `tools/suites.mjs`: the suites run side by side, a core left free, and the
-timed files after them, one at a time, so a limit measures the code and not
-the other suites. The limit is not raised for it.
+Tests check behavior only: one case per behavior that matters, no wall-clock
+limits, no multi-MB stress inputs. Hook speed is `tools/bench.mjs --check`'s job
+in CI. Each suite should run in under 15 s alone.
 
 Before any release, look at the last
 run of the `test` workflow on `master`; a failure there is fixed first.
