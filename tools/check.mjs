@@ -151,9 +151,12 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
     return { calls, errs, outs, io: { run: call, show: call, sleep() {}, err: (m) => errs.push(m), out: (m) => outs.push(m) } };
   };
   const good = '# Changelog\n\n## 1.8.9 (2026-12-05)\n\nA bug-fix release.\n\n- **One fix.** It works now.\n\n## 1.8.8 (2026-12-04)\n\nold\n';
-  const readyRoutes = (changelog, draft = 'true') => {
+  const readyRoutes = (changelog, draft = 'true', { secrets = '0', codeql = '0' } = {}) => {
     let listed = 0;
     return [
+      [/^gh pr view patch-1\.8\.9 --json number/, '77'],
+      [/^gh api repos\/\{owner\}\/\{repo\}\/secret-scanning\/alerts\?state=open/, secrets],
+      [/^gh api repos\/\{owner\}\/\{repo\}\/code-scanning\/alerts\?state=open&ref=refs\/pull\/77\/merge/, codeql],
       [/^gh pr view patch-1\.8\.9 --json isDraft/, draft],
       [/^gh pr view patch-1\.8\.9 --json headRefOid/, 'abc'],
       [/^gh api repos\/\{owner\}\/\{repo\}\/contents\/CHANGELOG\.md\?ref=abc/, changelog],
@@ -178,6 +181,14 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.ok(f.calls.some((c) => c.startsWith('gh run watch 9 ')) && !f.calls.some((c) => c.startsWith('gh pr ready')), 'a ready pull request is not made ready again, its existing run is watched');
   assert.ok(!f.calls.some((c) => c.startsWith('gh pr merge')), 'ready runs no merge itself');
   assert.match(f.outs.join('|'), /Merge it with:  gh pr merge patch-1.8.9 --merge --match-head-commit abc/);
+  // 2026-12-06: 1.9.1 nearly shipped with 4 open secret-scanning alerts nobody looked at. An open secret-scanning alert,
+  // or an open CodeQL alert on the pull request's merge result, stops ready before the merge line; one it cannot read does too.
+  for (const [o, why] of [[{ secrets: '4' }, /4 open secret-scanning alert/], [{ codeql: '1' }, /1 open CodeQL alert/], [{ secrets: new Error('403') }, /could not read/]]) {
+    f = fake(readyRoutes(good, 'true', o));
+    assert.equal(releaseReady('1.8.9', true, f.io), 1, JSON.stringify(o));
+    assert.match(f.errs.join('|'), why);
+    assert.ok(!f.outs.join('|').includes('Merge it with'), 'no merge line with an open alert');
+  }
   f = fake(readyRoutes(good));
   assert.equal(releaseReady('1.8.9', false, f.io), 1);   // --validated is still needed
   assert.ok(!f.calls.some((c) => /^gh pr (ready|merge)/.test(c)));

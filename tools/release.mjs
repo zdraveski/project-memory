@@ -149,6 +149,16 @@ export const releaseReady = (v, validated, io) => {
   }
   if (!started) { err(`${branch}: no test run started after leaving draft: see the Actions tab, then rerun`); return 1; }
   try { show('gh', 'run', 'watch', String(started.databaseId), '--exit-status'); show('gh', 'pr', 'checks', branch, '--watch', '--fail-fast'); } catch { err(`${branch}: a check failed: see above, fix and rerun`); return 1; }
+  // 2026-12-06: 1.9.1 nearly shipped with 4 open secret-scanning alerts nobody looked at, as green checks do not show them.
+  // Open secret-scanning alerts, and open CodeQL alerts on the pull request's merge result (what master will hold), stop here.
+  try {
+    const n = run('gh', 'pr', 'view', branch, '--json', 'number', '--jq', '.number').trim();
+    const secrets = Number(run('gh', 'api', 'repos/{owner}/{repo}/secret-scanning/alerts?state=open&per_page=100', '--jq', 'length'));
+    const codeql = Number(run('gh', 'api', `repos/{owner}/{repo}/code-scanning/alerts?state=open&ref=refs/pull/${n}/merge&tool_name=CodeQL&per_page=100`, '--jq', 'length'));
+    if (!Number.isInteger(secrets) || !Number.isInteger(codeql)) throw new Error('not a count');
+    const open = [secrets && `${secrets} open secret-scanning alert(s)`, codeql && `${codeql} open CodeQL alert(s) on the merge result`].filter(Boolean);
+    if (open.length) { err(`${branch}: ${open.join(' and ')}: fix them, or dismiss a test fixture's with a reason, then rerun (Security tab)`); return 1; }
+  } catch (e) { err(`${branch}: could not read the security alerts (${e.message}): check the Security tab, then rerun`); return 1; }
   // Printed, not run: the merge then goes through the same local merge check as every other one, which a merge run from
   // inside node never reaches.
   io.out(`${branch}: every check is green. Merge it with:  gh pr merge ${branch} --merge --match-head-commit ${head}`);
