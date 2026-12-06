@@ -249,7 +249,7 @@ A release, patch or minor or major, is one pull request, and merging it is the r
    `version` bumped in `.claude-plugin/plugin.json` and `## Unreleased` in
    `CHANGELOG.md` turned into `## X.Y.Z (date)` (or that heading added), and
    opens it as a draft pull request (CI's test matrix skips a draft; only `dco` runs) while the fixes
-   are built. Group branches (for example `X.Y.Z/caps`) get pull requests into `patch-X.Y.Z`, which run `dco`
+   are built. A `patch-X.Y.Z` already on `origin` is taken over: bumped on top, its pull request kept. Group branches (for example `X.Y.Z/caps`) get pull requests into `patch-X.Y.Z`, which run `dco`
    and the test matrix; merge each with `gh pr checks N --watch && gh pr merge N --merge` (`--auto` fails there: `patch-X.Y.Z`
    has no protection rules). `start` prints that command. One commit per fix (each bug fix with a test that failed first),
    and the changelog written for the people who use the plugin. A minor or

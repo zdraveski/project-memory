@@ -24,6 +24,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 export const isPatch = (v) => /^\d+\.\d+\.[1-9]\d*$/.test(v);
 export const isVersion = (v) => /^\d+\.\d+\.\d+$/.test(v);
+// A version as literal text inside a RegExp: every special character escaped, the backslash too, not only the dots.
+const lit = (v) => v.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&');
 // plugin.json with its version set, nothing else touched.
 export const bump = (json, v) => {
   const out = json.replace(/("version"\s*:\s*")[^"]*(")/, `$1${v}$2`);
@@ -35,7 +37,7 @@ export const bump = (json, v) => {
 // Twice is once.
 export const heading = (text, v, day, headline = '') => {
   if (/[\r\n]/.test(headline)) throw new Error('the headline must be one line');
-  if (new RegExp(`^## ${v.replace(/\./g, '\\.')}( |\\r?$)`, 'm').test(text)) return text;
+  if (new RegExp(`^## ${lit(v)}( |\\r?$)`, 'm').test(text)) return text;
   const line = `## ${v} (${day})${headline.trim() ? `: ${headline.trim()}` : ''}`;
   const open = /^## Unreleased[ \t]*(?=\r?$)/m;   // a CRLF checkout too
   if (open.test(text)) return text.replace(open, () => line);   // a function: a `$&` in the headline stays literal
@@ -45,7 +47,7 @@ export const heading = (text, v, day, headline = '') => {
 // The release's title: a patch is a bug fix unless its heading names its kind after the date (`## 1.8.8 (date):
 // improvements`, the maintainer 2026-12-05); a minor or major names the headline from its changelog heading.
 export const title = (v, text) => {
-  const m = text.match(new RegExp(`^## ${v.replace(/\./g, '\\.')} \\(\\d{4}-\\d\\d-\\d\\d\\): *(.*?)\\s*$`, 'm'));
+  const m = text.match(new RegExp(`^## ${lit(v)} \\(\\d{4}-\\d\\d-\\d\\d\\): *(.*?)\\s*$`, 'm'));
   if (isPatch(v)) return `project-memory ${v} (${m?.[1] || 'bug fix'})`;
   if (!m || !m[1]) throw new Error(`CHANGELOG.md: ## ${v} has no headline; a minor or major needs ## ${v} (date): Headline`);
   return `project-memory ${v}: ${m[1]}`;
@@ -88,6 +90,40 @@ export const annotationsOr = (read) => { try { return read(); } catch { return [
 export const pickRun = (runs, before) => runs.find((r) => !before.includes(r.databaseId) && r.conclusion !== 'skipped');
 // What `start` prints for group pull requests: auto-merge fails on patch-* (no protection rules there).
 export const groupMerge = (v) => `Group pull requests (into patch-${v}) run dco and the test matrix; merge each with:  gh pr checks N --watch && gh pr merge N --merge   (not --auto: patch-${v} has no protection rules)`;
+// start: the branch patch-X.Y.Z with the version bumped and the changelog heading made, pushed and opened as a draft pull
+// request into master. A patch branch already on origin (1.9.1's was made by hand, with gh api) is taken over: its commits
+// kept, bumped on top, its open pull request kept. Twice is once: nothing left to bump makes no commit.
+// files: { read(path), write(path, text) }, so a test can fake them. Returns the exit code.
+export const releaseStart = (v, headline, io, files) => {
+  const branch = `patch-${v}`;
+  // git switch carries uncommitted changes along, into the release: commit them first.
+  if (io.run('git', 'status', '--porcelain')) { io.err('the working tree has changes: commit them first'); return 1; }
+  io.run('git', 'fetch', 'origin', 'master');
+  // The title from master's changelog before the branch is touched: a heading made earlier without the headline stops
+  // here with nothing changed, so start can simply be run again once master is fixed.
+  let name;
+  try { name = title(v, heading(io.run('git', 'show', 'origin/master:CHANGELOG.md'), v, today(), headline)); } catch (e) { io.err(`${e.message}: fix it on master first`); return 1; }
+  const onOrigin = io.run('git', 'ls-remote', '--heads', 'origin', `refs/heads/${branch}`) !== '';
+  if (onOrigin) {
+    io.run('git', 'fetch', 'origin', branch);
+    let local = true; try { io.run('git', 'rev-parse', '--verify', '-q', `refs/heads/${branch}`); } catch { local = false; }
+    // A local copy only moves forward to origin's: one that went its own way stops the merge, and start with it.
+    if (local) {
+      io.run('git', 'switch', branch);
+      try { io.run('git', 'merge', '--ff-only', `origin/${branch}`); } catch { io.err(`local ${branch} has diverged from origin: bring it in line by hand (git log ${branch}...origin/${branch}), then rerun`); return 1; }
+    } else io.run('git', 'switch', '-c', branch, `origin/${branch}`);
+  } else io.run('git', 'switch', '-c', branch, 'origin/master');
+  const pj = join(repo, '.claude-plugin', 'plugin.json'), cl = join(repo, 'CHANGELOG.md');
+  files.write(pj, bump(files.read(pj), v));
+  files.write(cl, heading(files.read(cl), v, today(), headline));
+  if (io.run('git', 'status', '--porcelain')) { io.run('git', 'add', '.claude-plugin/plugin.json', 'CHANGELOG.md'); io.run('git', 'commit', '-s', '-m', `release: ${v}`); }
+  io.show('git', 'push', '-u', 'origin', branch);
+  const pr = onOrigin ? io.run('gh', 'pr', 'list', '--head', branch, '--base', 'master', '--state', 'open', '--json', 'number', '-q', '.[0].number') : '';
+  if (pr) io.out(`pull request #${pr} is already open for ${branch}: kept`);
+  else io.show('gh', 'pr', 'create', '--draft', '--base', 'master', '--head', branch, '--title', name, '--body', `${isPatch(v) ? 'Patch' : 'Release'} ${v}: the changes are listed under ## ${v} in CHANGELOG.md.`);
+  io.out(groupMerge(v));
+  return 0;
+};
 // `ready` and `after` take their gh and git calls in io ({ run, show, sleep, err, out }), so a test can fake them; each returns the exit code.
 // run returns a command's output, show lets it print; both throw when the command fails.
 export const releaseReady = (v, validated, io) => {
@@ -116,6 +152,16 @@ export const releaseReady = (v, validated, io) => {
   }
   if (!started) { err(`${branch}: no test run started after leaving draft: see the Actions tab, then rerun`); return 1; }
   try { show('gh', 'run', 'watch', String(started.databaseId), '--exit-status'); show('gh', 'pr', 'checks', branch, '--watch', '--fail-fast'); } catch { err(`${branch}: a check failed: see above, fix and rerun`); return 1; }
+  // 2026-12-06: 1.9.1 nearly shipped with 4 open secret-scanning alerts nobody looked at, as green checks do not show them.
+  // Open secret-scanning alerts, and open CodeQL alerts on the pull request's merge result (what master will hold), stop here.
+  try {
+    const n = run('gh', 'pr', 'view', branch, '--json', 'number', '--jq', '.number').trim();
+    const secrets = Number(run('gh', 'api', 'repos/{owner}/{repo}/secret-scanning/alerts?state=open&per_page=100', '--jq', 'length'));
+    const codeql = Number(run('gh', 'api', `repos/{owner}/{repo}/code-scanning/alerts?state=open&ref=refs/pull/${n}/merge&tool_name=CodeQL&per_page=100`, '--jq', 'length'));
+    if (!Number.isInteger(secrets) || !Number.isInteger(codeql)) throw new Error('not a count');
+    const open = [secrets && `${secrets} open secret-scanning alert(s)`, codeql && `${codeql} open CodeQL alert(s) on the merge result`].filter(Boolean);
+    if (open.length) { err(`${branch}: ${open.join(' and ')}: fix them, or dismiss a test fixture's with a reason, then rerun (Security tab)`); return 1; }
+  } catch (e) { err(`${branch}: could not read the security alerts (${e.message}): check the Security tab, then rerun`); return 1; }
   // Printed, not run: the merge then goes through the same local merge check as every other one, which a merge run from
   // inside node never reaches.
   io.out(`${branch}: every check is green. Merge it with:  gh pr merge ${branch} --merge --match-head-commit ${head}`);
@@ -193,23 +239,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   const show = (bin, ...a) => execFileSync(bin, a, { cwd: repo, stdio: 'inherit' });
   const branch = `patch-${v}`;
   if (cmd === 'start') {
-    // git switch -c carries uncommitted changes along, into the release: commit.
-    if (run('git', 'status', '--porcelain')) { console.error('the working tree has changes: commit or stash them first'); process.exit(1); }
-    run('git', 'fetch', 'origin', 'master');
-    // The title from master's changelog before the branch exists: a heading made earlier without the headline stops
-    // here with nothing changed, so start can simply be run again once master is fixed.
-    let name;
-    try { name = title(v, heading(run('git', 'show', 'origin/master:CHANGELOG.md'), v, today(), headline)); } catch (e) { console.error(`${e.message}: fix it on master first`); process.exit(1); }
-    run('git', 'switch', '-c', branch, 'origin/master');
-    const pj = join(repo, '.claude-plugin', 'plugin.json'), cl = join(repo, 'CHANGELOG.md');
-    const text = heading(readFileSync(cl, 'utf8'), v, today(), headline);
-    writeFileSync(pj, bump(readFileSync(pj, 'utf8'), v));
-    writeFileSync(cl, text);
-    run('git', 'add', '.claude-plugin/plugin.json', 'CHANGELOG.md');
-    run('git', 'commit', '-s', '-m', `release: ${v}`);
-    show('git', 'push', '-u', 'origin', branch);
-    show('gh', 'pr', 'create', '--draft', '--base', 'master', '--head', branch, '--title', name, '--body', `${isPatch(v) ? 'Patch' : 'Release'} ${v}: the changes are listed under ## ${v} in CHANGELOG.md.`);
-    console.log(groupMerge(v));
+    const io = { run, show, sleep() {}, err: (m) => console.error(m), out: (m) => console.log(m) };
+    process.exit(releaseStart(v, headline, io, { read: (p) => readFileSync(p, 'utf8'), write: (p, t) => writeFileSync(p, t) }));
   } else {
     const io = { run, show, sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), err: (m) => console.error(m), out: (m) => console.log(m) };
     process.exit(cmd === 'ready' ? releaseReady(v, process.argv.includes('--validated'), io) : releaseAfter(v, io));

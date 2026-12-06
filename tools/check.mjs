@@ -22,7 +22,7 @@ import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
 import { srcFiles, pluginFiles, plan, pool, sourceSuites, testsOf } from './suites.mjs';
 import { decide } from './pretested.mjs';
-import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter } from './release.mjs';
+import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter, releaseStart } from './release.mjs';
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
@@ -99,6 +99,12 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.equal(title('1.8.0', minor), 'project-memory 1.8.0: Notes you can trust');
   assert.equal(title('1.8.0', minor.replace(/\n/g, '\r\n')), 'project-memory 1.8.0: Notes you can trust');
   assert.throws(() => title('1.8.0', heading(cl, '1.8.0', '2026-12-03')), /no headline/);
+  // The version is read as text, every regex character in it escaped, not only the dots (CodeQL js/regex-injection,
+  // js/incomplete-sanitization): `1+.6.6` must not find `## 11.6.6`, nor `1\d.6.6` find `## 11.6.6`.
+  const eleven = '# Changelog\n\n## 11.6.6 (2026-11-27): Old\n\nold\n';
+  assert.equal(heading(eleven, '1+.6.6', '2026-11-28'), '# Changelog\n\n## 1+.6.6 (2026-11-28)\n\n## 11.6.6 (2026-11-27): Old\n\nold\n');
+  assert.ok(heading(eleven, '1\\d.6.6', '2026-11-28').startsWith('# Changelog\n\n## 1\\d.6.6 (2026-11-28)\n'));
+  assert.throws(() => title('1+.6.6', eleven), /has no headline/);
   assert.throws(() => title('1.8.0', cl), /no headline/);
   assert.throws(() => heading(cl, '1.8.0', '2026-12-03', 'two\nlines'), /one line/);
   // The command line: a missing headline never takes the next flag.
@@ -145,9 +151,12 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
     return { calls, errs, outs, io: { run: call, show: call, sleep() {}, err: (m) => errs.push(m), out: (m) => outs.push(m) } };
   };
   const good = '# Changelog\n\n## 1.8.9 (2026-12-05)\n\nA bug-fix release.\n\n- **One fix.** It works now.\n\n## 1.8.8 (2026-12-04)\n\nold\n';
-  const readyRoutes = (changelog, draft = 'true') => {
+  const readyRoutes = (changelog, draft = 'true', { secrets = '0', codeql = '0' } = {}) => {
     let listed = 0;
     return [
+      [/^gh pr view patch-1\.8\.9 --json number/, '77'],
+      [/^gh api repos\/\{owner\}\/\{repo\}\/secret-scanning\/alerts\?state=open/, secrets],
+      [/^gh api repos\/\{owner\}\/\{repo\}\/code-scanning\/alerts\?state=open&ref=refs\/pull\/77\/merge/, codeql],
       [/^gh pr view patch-1\.8\.9 --json isDraft/, draft],
       [/^gh pr view patch-1\.8\.9 --json headRefOid/, 'abc'],
       [/^gh api repos\/\{owner\}\/\{repo\}\/contents\/CHANGELOG\.md\?ref=abc/, changelog],
@@ -172,6 +181,14 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.ok(f.calls.some((c) => c.startsWith('gh run watch 9 ')) && !f.calls.some((c) => c.startsWith('gh pr ready')), 'a ready pull request is not made ready again, its existing run is watched');
   assert.ok(!f.calls.some((c) => c.startsWith('gh pr merge')), 'ready runs no merge itself');
   assert.match(f.outs.join('|'), /Merge it with:  gh pr merge patch-1.8.9 --merge --match-head-commit abc/);
+  // 2026-12-06: 1.9.1 nearly shipped with 4 open secret-scanning alerts nobody looked at. An open secret-scanning alert,
+  // or an open CodeQL alert on the pull request's merge result, stops ready before the merge line; one it cannot read does too.
+  for (const [o, why] of [[{ secrets: '4' }, /4 open secret-scanning alert/], [{ codeql: '1' }, /1 open CodeQL alert/], [{ secrets: new Error('403') }, /could not read/]]) {
+    f = fake(readyRoutes(good, 'true', o));
+    assert.equal(releaseReady('1.8.9', true, f.io), 1, JSON.stringify(o));
+    assert.match(f.errs.join('|'), why);
+    assert.ok(!f.outs.join('|').includes('Merge it with'), 'no merge line with an open alert');
+  }
   f = fake(readyRoutes(good));
   assert.equal(releaseReady('1.8.9', false, f.io), 1);   // --validated is still needed
   assert.ok(!f.calls.some((c) => /^gh pr (ready|merge)/.test(c)));
@@ -247,6 +264,47 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   f = fake([[/^gh pr view patch-1\.8\.9 --json mergeCommit,headRefOid/, '{"mergeCommit":null,"headRefOid":"h1"}']]);
   assert.equal(releaseAfter('1.8.9', f.io), 1);
   assert.match(f.errs.join('|'), /not merged yet/);
+  // start: a new branch from master, bumped, pushed, opened as a draft.
+  const files = (pj, cl) => { const m = { 'plugin.json': pj, 'CHANGELOG.md': cl }; return { m, read: (p) => m[p.replace(/^.*[\\/]/, '')], write: (p, t) => { m[p.replace(/^.*[\\/]/, '')] = t; } }; };
+  const PJ = '{\n  "version": "1.8.8"\n}\n', CL = '# Changelog\n\n## Unreleased\n\n- **One fix.** It works now.\n\n## 1.8.8 (2026-12-04)\n\nold\n';
+  let dirty = '';
+  const startRoutes = (remote, pr = '') => [
+    [/^git status --porcelain/, () => dirty], [/^git (fetch|add|commit|merge|push)/, ''], [/^git show origin\/master:CHANGELOG\.md/, CL],
+    [/^git ls-remote --heads origin refs\/heads\/patch-1\.8\.9$/, remote ? 'abc\trefs/heads/patch-1.8.9' : ''], [/^git rev-parse --verify -q refs\/heads\/patch-1\.8\.9/, new Error('none')],
+    [/^git switch/, () => { dirty = 'x'; return ''; }], [/^gh pr list --head patch-1\.8\.9/, pr], [/^gh pr create/, ''],
+  ];
+  let fs1 = files(PJ, CL); dirty = ''; f = fake(startRoutes(false));
+  assert.equal(releaseStart('1.8.9', '', f.io, fs1), 0, f.errs.join('|'));
+  assert.ok(f.calls.includes('git switch -c patch-1.8.9 origin/master') && f.calls.some((c) => /^git commit -s -m release: 1\.8\.9/.test(c)) && f.calls.some((c) => /^gh pr create --draft --base master --head patch-1\.8\.9/.test(c)), f.calls.join('|'));
+  assert.match(fs1.m['plugin.json'], /"version": "1\.8\.9"/); assert.match(fs1.m['CHANGELOG.md'], /^## 1\.8\.9 \(\d{4}-\d\d-\d\d\)$/m);
+  // start on a patch branch made by hand (1.9.1 was made with gh api): taken over, not refused; its open pull request is kept.
+  fs1 = files(PJ, CL); dirty = ''; f = fake(startRoutes(true, '512'));
+  assert.equal(releaseStart('1.8.9', '', f.io, fs1), 0, f.errs.join('|'));
+  assert.ok(f.calls.includes('git switch -c patch-1.8.9 origin/patch-1.8.9') && !f.calls.some((c) => /^gh pr create/.test(c)) && f.calls.some((c) => /^git push -u origin patch-1\.8\.9/.test(c)), f.calls.join('|'));
+  assert.match(f.outs.join('|'), /#512/);
+  // ... with no pull request yet: one is opened as a draft.
+  fs1 = files(PJ, CL); dirty = ''; f = fake(startRoutes(true, ''));
+  assert.equal(releaseStart('1.8.9', '', f.io, fs1), 0, f.errs.join('|'));
+  assert.ok(f.calls.some((c) => /^gh pr create --draft/.test(c)), f.calls.join('|'));
+  // ... already bumped: twice is once, no empty commit.
+  fs1 = files('{\n  "version": "1.8.9"\n}\n', heading(CL, '1.8.9', '2026-12-06')); dirty = ''; f = fake([...startRoutes(true, '512').filter(([re]) => !re.test('git switch')), [/^git switch/, '']]);
+  assert.equal(releaseStart('1.8.9', '', f.io, fs1), 0, f.errs.join('|'));
+  assert.ok(!f.calls.some((c) => /^git commit/.test(c)), f.calls.join('|'));
+  // a working tree with changes: refused before anything is made.
+  dirty = ' M x'; f = fake(startRoutes(false));
+  assert.equal(releaseStart('1.8.9', '', f.io, files(PJ, CL)), 1);
+  assert.ok(!f.calls.some((c) => /^git switch/.test(c)));
+  // Release review 1.9.1: a local copy of the branch fast-forwards to origin's; one that went its own way stops, said plainly.
+  const localRoutes = (merge) => [[/^git rev-parse --verify -q refs\/heads\/patch-1\.8\.9/, 'abc'], [/^git merge --ff-only/, merge], ...startRoutes(true, '512')];
+  fs1 = files(PJ, CL); dirty = ''; f = fake(localRoutes(''));
+  assert.equal(releaseStart('1.8.9', '', f.io, fs1), 0, f.errs.join('|'));
+  assert.ok(f.calls.includes('git switch patch-1.8.9') && f.calls.includes('git merge --ff-only origin/patch-1.8.9') && !f.calls.some((c) => /^git switch -c/.test(c)), f.calls.join('|'));
+  dirty = ''; f = fake(localRoutes(new Error('not possible to fast-forward')));
+  assert.equal(releaseStart('1.8.9', '', f.io, files(PJ, CL)), 1);
+  assert.match(f.errs.join('|'), /local patch-1\.8\.9 has diverged from origin/);
+  assert.ok(!f.calls.some((c) => /^git (commit|push)/.test(c)));
+  // only the branch itself counts on origin, not foo/patch-1.8.9: the full ref is asked for.
+  assert.ok(f.calls.includes('git ls-remote --heads origin refs/heads/patch-1.8.9'), f.calls.join('|'));
 }
 // The suites' order: biggest first in a pool a core narrower than the machine; never no pool at all.
 assert.deepEqual(plan([{ file: 'a.test.mjs', size: 1 }, { file: 'c.test.mjs', size: 5 }], 4), { width: 3, pool: ['c.test.mjs', 'a.test.mjs'] });
@@ -326,6 +384,19 @@ assert.deepEqual(markersOf('a\r\n<<<<<<< HEAD\r\nm\r\n=======\r\n>>>>>>> b\r\n||
   // The deploy copies pluginFiles(): the same set as the release, nothing missing and nothing untracked shipped.
   assert.deepEqual([...need].filter((f) => !pluginFiles().includes(f)), [], 'the deploy would leave out files the plugin needs');
   assert.deepEqual(pluginFiles().filter((f) => !tracked.has(f)), [], 'the deploy would ship files not in git');
+  // OpenSSF Scorecard reads the repository through GitHub's tarball, which leaves out what is export-ignore: with .github/ in it,
+  // Scorecard found no dependabot.yml and no workflow (Dependency-Update-Tool and SAST scored 0). So .github/ stays in the
+  // tarball, and the release's git archive leaves it out by a pathspec instead; archive.test.mjs builds the archive the same way.
+  // (check-attr can't show it: a `dir/` line matches no file under it, yet git archive drops the folder.)
+  const tarball = (...spec) => execFileSync('tar', ['-t'], { input: execFileSync('git', ['-C', repo, 'archive', '--worktree-attributes', '--format=tar', 'HEAD', ...spec], { maxBuffer: 1 << 28 }) })
+    .toString().split(/\r?\n/).filter(Boolean);
+  assert.ok(['.github/dependabot.yml', '.github/workflows/codeql.yml'].every((f) => tarball().includes(f)), 'Scorecard reads the tarball: .github/ must not be export-ignore');
+  assert.ok(!tarball('--', '.', ':(exclude).github').some((f) => f.startsWith('.github/')), "the release archive's pathspec leaves .github/ out");
+  const archives = readFileSync(join(repo, '.github/workflows/release.yml'), 'utf8').split('\n').filter((l) => /^\s*git archive\b/.test(l));
+  assert.ok(archives.length === 2 && archives.every((l) => l.trimEnd().endsWith("HEAD -- . ':(exclude).github'")), 'the release archive must leave out .github/ by pathspec');
+  assert.ok(readFileSync(join(repo, 'test/archive.test.mjs'), 'utf8').includes("'HEAD', '--', '.', ':(exclude).github'"), 'archive.test.mjs must build the archive as release.yml does');
+  // Scorecard's SAST counts the merged pull requests CodeQL checked: CodeQL runs on every pull request, not only weekly.
+  assert.match(readFileSync(join(repo, '.github/workflows/codeql.yml'), 'utf8').replace(/\r\n/g, '\n'), /^on:\n(?: {2,}.*\n)* {2}pull_request:/m, 'codeql.yml must run on pull_request');
 }
 
 const t0 = Date.now(), problems = [];

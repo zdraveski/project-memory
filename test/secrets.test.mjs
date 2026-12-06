@@ -15,6 +15,9 @@ const holds = (t, want = true) => ok(holdsSecret(t) === want, `holdsSecret(${JSO
 
 // Built from parts: no whole token sits in this file.
 const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
+// Telegram's own documentation example and a made-up one, and a legacy Vault token: GitHub's secret scanning flagged them whole.
+const TG = ['AAHdqTcvCH1vGWJxf', 'SeofSAs0K5PALDsaw'].join(''), TG2 = ['AAF_x-9Zq8Xk2Lm4N', 'v6Bt1Rw3Ys5Df7Gh9J'].join('');
+const VT = ['s', '.Zx9yW8vU7tS6rQ5pO4nM3lK2'].join('');
 const O = '<' + 'private>', C = '</' + 'private>';
 const V = 'Hunt3r!x9q', PW = 'S3cr3tpass1', FB = ['my-super-secret', '-key-123'].join('');
 
@@ -58,7 +61,7 @@ for (const [t, w] of [
   ["A 2.24.82.159 + AAAA 2a02:4780:75:aec3::1) is served", "A 2.24.82.159 + AAAA 2a02:4780:75:aec3::1) is served"], ["`2a02:4780:75:aec3::/64` host 1", "`2a02:4780:75:aec3::/64` host 1"],
   ["E2E verification PASS (2026-07-16, later session): headless", "E2E verification PASS (2026-07-16, later session): headless"],
   ["created-tokens (incl. per-token is_open/liquidity_less_4k/logo", "created-tokens (incl. per-token is_open/liquidity_less_4k/logo"],
-  ["use the access-token abcd1234efgh5678ijkl9012 for it", "use the access-token [redacted] for it"], ["X-Vault-Token s.Zx9yW8vU7tS6rQ5pO4nM3lK2", "X-Vault-Token [redacted]"],
+  ["use the access-token abcd1234efgh5678ijkl9012 for it", "use the access-token [redacted] for it"], [`X-Vault-Token ${VT}`, "X-Vault-Token [redacted]"],
   ["vhost, the password was replaced, and only then", "vhost, the password was replaced, and only then"], ["It signs the login tokens: restore", "It signs the login tokens: restore"],
   ["log in `reports/RESUME-1.6.0.md` \"1.5.4 build log\".", "log in `reports/RESUME-1.6.0.md` \"1.5.4 build log\"."], ["login bob/Sunny2day!x", "login bob/[redacted]"],
   ["Also from that pass: `CORE_JS_BUDGET` (16 KB)", "Also from that pass: `CORE_JS_BUDGET` (16 KB)"],
@@ -144,7 +147,7 @@ for (const t of [
   'token_ttl = <x> 3600s', 'passwordless is great', 'token-v2: 3f2a1b9', 'pin_code is 4-digit', 'password_reset_link is /reset/v2', 'token_path is /var/run/x',
   // Password changes and PINs with no value; Telegram look-alikes; a bare pass that is the verb or a version.
   'password changed to a new one', 'updated password policy to 12 chars', 'changed the password from 8 to 12 characters', 'password changed: yes',
-  'pin number of attempts is 10000', 'pin code: 123456789', 'at 12:30 on 10:45:12', `1234567:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw`, `x123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw`,
+  'pin number of attempts is 10000', 'pin code: 123456789', 'at 12:30 on 10:45:12', `1234567:${TG}`, `x123456789:${TG}`,
   `123456789:AHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw`, 'bot123456789:short', 'pass the test to CI', 'user bob pass Hunter2', 'compass is Hunt3r!x9q', 'The cold pass was 1500ms, the warm pass 200ms.',
   'e2e tests pass @types/node@22', 'tests pass lodash@4.17.21', 'The python pin was updated to 3.12.1', 'LED pin set to GPIO2', 'delivery pincode is 560034',
   'GPIO pin number 1000 is reserved', 'pin_number=1024 in config.h', 'pin #13', 'the pin no longer works', 'pw Hunter2', 'the pwd command',
@@ -223,8 +226,8 @@ for (const [t, ...vs] of [
   ['PIN code: 482193', '482193'], ['pincode is 4821', '4821'], ['pin-code = 4821', '4821'], ['chip and PIN number 4821', '4821'], ['set the pin to 4821', '4821'],
   ['pincode changed to 4821', '4821'], ['Pincode: 110001', '110001'], ['PIN no. 4821', '4821'], ['PIN #: 4821', '4821'], ['LED panel PIN 4821', '4821'], ['Arduino pin number 1000', '1000'],
   ['PIN_CODE=4821 in config.py', '4821'], ['PIN #4821', '4821'], ['PIN 4821', '4821'], ['pincode 560001 Bangalore', '560001'],
-  ['123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw', 'AAHdqTcv'], ['Telegram: 123456789:AAF_x-9Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9J', 'AAF_x'],
-  ['https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage', 'AAHdqTcv'],
+  [`123456789:${TG}`, 'AAHdqTcv'], [`Telegram: 123456789:${TG2}`, 'AAF_x'],
+  [`https://api.telegram.org/bot123456789:${TG}/sendMessage`, 'AAHdqTcv'],
   [`user bob pass ${V}`, V], [`wifi pass is ${V}`, V], ['make it pass Pa55w0rd!x', 'Pa55w0rd'], ['user bob pass Spring@2.0!', 'Spring@'], ['root pwd Hunt3r!x9q', V], ['pw Hunt3r!x9q', V],
   // A qualifier, a word or an adverb between label and value; a plural label's list; a dotted qualifier.
   [`Password (prod): ${V}`, V], [`passwords: [${V}, Summer24!]`, V, 'Summer24!'], [`Passwords are ${V} and Summer24!`, V, 'Summer24!'], [`the password is now ${V}`, V],
@@ -312,5 +315,15 @@ ok(!BARE('8192', 'How many max tokens should the summary use?') && !BARE('1,2,4'
 
 // A pathological input that once hung CI: the sshpass option walk read one `-fx` two ways and backtracked without end.
 same('sshpass ' + '-fx '.repeat(3000));
+// CodeQL js/redos: the backticked-folder guard after a login word took `_` as a letter and as a separator, so `A_A_…` split
+// every way and redact() doubled its time each two characters (66 characters: 2 s). Each would now run for days.
+for (const t of ['login `user/' + 'A_'.repeat(40) + 'A!', 'login `user/a/' + 'A_'.repeat(40) + 'A!']) ok(redact(t).includes('[redacted]'), `cut, no hang: ${t.slice(0, 30)}`);
+// Its neighbours: a folder whose words hold `_` still stays.
+for (const t of ['log in `reports/hunt_dir-1.6.4`', 'log in `a_b/c_d.e-2.0.1`', 'log in `x/_y_/z-1.2`']) same(t);
+// The same in secretish(), for a later item of a token list: letters around an optional `-`/`.` split every way, before and
+// after the digits (26 letters: 1.4 s, and an item may hold 200).
+for (const t of ['tokens: input, ' + 'a'.repeat(60) + '1~', 'tokens: input, 1' + 'a'.repeat(60) + '~']) exact(t, 'tokens: input, [redacted]');
+// Its neighbours: a word with a short number is still no secret.
+for (const t of ['tokens: input, ab-cd.ef2-gh', 'tokens: input, v1.2.3', 'tokens: input, build-12-final', 'tokens: input, -ab1']) same(t);
 
 console.log(`secrets.test.mjs:${checks} checks passed`);
