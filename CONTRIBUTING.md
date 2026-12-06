@@ -210,7 +210,7 @@ false test here.
 Open a pull request against `master`: nobody, the maintainer included, can
 push to it directly. Sign off every commit
 ([below](#developer-certificate-of-origin)). Run `node tools/check.mjs` first; CI runs
-the suites on every platform (once the pull request is out of draft and into `master`), and once more in New York time. When several people (or agents)
+the suites on every platform (once the pull request is out of draft and into `master`), and once more in New York time; a pull request into a patch branch runs the suites once on Ubuntu. When several people (or agents)
 build at once, each runs `node tools/check.mjs --base <ref>`: the suites of the files
 they changed, and every suite after a change to a shared file; CI and one full
 check before the merge run those. The pull request merges only when its required
