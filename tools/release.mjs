@@ -89,7 +89,7 @@ export const annotationsOr = (read) => { try { return read(); } catch { return [
 // commit, has every job skipped) and is not skipped itself. runs: gh run list's { databaseId, conclusion }; before: ids seen earlier.
 export const pickRun = (runs, before) => runs.find((r) => !before.includes(r.databaseId) && r.conclusion !== 'skipped');
 // What `start` prints for group pull requests: auto-merge fails on patch-* (no protection rules there).
-export const groupMerge = (v) => `Group pull requests (into patch-${v}) run dco and the test matrix; merge each with:  until gh pr checks N --json name -q length | grep -q '^[1-9]'; do sleep 10; done; gh pr checks N --watch --fail-fast && gh pr merge N --merge   (it waits for the checks to appear first: --watch alone exits at once before they do; not --auto: patch-${v} has no protection rules)`;
+export const groupMerge = (v) => `Group pull requests (into patch-${v}) run dco and the test matrix; merge each with:  until gh pr checks N --json name -q length | grep -q '^[1-9]'; do sleep 10; done; gh pr checks N --watch --fail-fast && gh pr merge N --merge --match-head-commit H   (H: the head sha the checks ran on, from gh pr view N --json headRefOid; GitHub refuses the merge if the head moved. It waits for the checks to appear first: --watch alone exits at once before they do; not --auto: patch-${v} has no protection rules)`;
 // start: the branch patch-X.Y.Z with the version bumped and the changelog heading made, pushed and opened as a draft pull
 // request into master. A patch branch already on origin (1.9.1's was made by hand, with gh api) is taken over: its commits
 // kept, bumped on top, its open pull request kept. Twice is once: nothing left to bump makes no commit.
