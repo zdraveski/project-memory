@@ -158,7 +158,8 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   // G117: ready reads the pull request head's changelog, not the local checkout's (which has no ## 1.8.9 here).
   let f = fake(readyRoutes(good));
   assert.equal(releaseReady('1.8.9', true, f.io), 0, f.errs.join('|'));
-  assert.ok(f.calls.includes('gh pr merge patch-1.8.9 --merge --match-head-commit abc'));
+  assert.ok(!f.calls.some((c) => c.startsWith('gh pr merge')), 'ready runs no merge itself');
+  assert.match(f.outs.join('|'), /Merge it with:  gh pr merge patch-1.8.9 --merge --match-head-commit abc/);
   f = fake(readyRoutes('# Changelog\n\n## 1.8.9 (2026-12-05)\n\n## 1.8.8 (2026-12-04)\n\nold\n'));
   assert.equal(releaseReady('1.8.9', true, f.io), 1);
   assert.match(f.errs.join('|'), /no text under ## 1\.8\.9/);
@@ -169,7 +170,8 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   f.io.run = ((run) => (...a) => (a.join(' ').startsWith('gh run list') ? '[{"databaseId":9,"conclusion":""},{"databaseId":3,"conclusion":"skipped"}]' : run(...a)))(f.io.run);
   assert.equal(releaseReady('1.8.9', true, f.io), 0, f.errs.join('|'));
   assert.ok(f.calls.some((c) => c.startsWith('gh run watch 9 ')) && !f.calls.some((c) => c.startsWith('gh pr ready')), 'a ready pull request is not made ready again, its existing run is watched');
-  assert.ok(f.calls.includes('gh pr merge patch-1.8.9 --merge --match-head-commit abc'));
+  assert.ok(!f.calls.some((c) => c.startsWith('gh pr merge')), 'ready runs no merge itself');
+  assert.match(f.outs.join('|'), /Merge it with:  gh pr merge patch-1.8.9 --merge --match-head-commit abc/);
   f = fake(readyRoutes(good));
   assert.equal(releaseReady('1.8.9', false, f.io), 1);   // --validated is still needed
   assert.ok(!f.calls.some((c) => /^gh pr (ready|merge)/.test(c)));

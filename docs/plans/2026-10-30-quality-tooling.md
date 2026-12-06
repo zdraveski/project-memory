@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Plain Node.js 22 and newer (KIRE raised the floor from 20 on 2026-10-30), no dependencies. Plugin code never goes online; workflows may use `gh` and GitHub's actions.
+- Plain Node.js 22 and newer (the maintainer raised the floor from 20 on 2026-10-30), no dependencies. Plugin code never goes online; workflows may use `gh` and GitHub's actions.
 - No hook changes behavior, except to fix a bug a new check finds: then a test, a mutant and its own commit.
 - The six suites stay the suites; new tools carry an inline self-check (as `check.mjs` checks `changedLines`).
 - GitHub runs use 17 machines; the limit is 20 jobs at once, 5 of them macOS. Start runs without asking.
@@ -313,7 +313,7 @@ From Task 7's run: `gh run view <id> --log | grep SURVIVED`, grouped by source f
 
 - [ ] **Step 2: Checkpoint**
 
-A file with more than 60 survivors: stop and report the counts per file to KIRE before triaging it.
+A file with more than 60 survivors: stop and report the counts per file to the maintainer before triaging it.
 
 - [ ] **Step 3: Triage one file**
 
@@ -469,7 +469,7 @@ Run: `node fuzz.mjs 5`. Expected: fails, `fuzz-faults.cjs` missing.
 - [ ] **Step 4: Run it**
 
 Run: `node fuzz.mjs 120`.
-Expected: holds. A failure is a finding: replay it, and decide with the spec's anti-goals whether it is a bug (fix it in its own commit) or a rule the design breaks (bring it to KIRE).
+Expected: holds. A failure is a finding: replay it, and decide with the spec's anti-goals whether it is a bug (fix it in its own commit) or a rule the design breaks (bring it to the maintainer).
 
 - [ ] **Step 5: Commit**
 
