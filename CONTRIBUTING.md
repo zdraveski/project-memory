@@ -214,7 +214,7 @@ the suites on every platform (once the pull request is out of draft and into `ma
 build at once, each runs `node tools/check.mjs --base <ref>`: the suites of the files
 they changed, and every suite after a change to a shared file; CI and one full
 check before the merge run those. The pull request merges only when its required
-checks pass: the Linux 22, Windows 24 and macOS 26 test jobs and the sign-off check (`dco`). Have the
+checks pass: the Linux 22 (UTC and New York), Windows 24 and macOS 26 test jobs and the sign-off check (`dco`). Have the
 change reviewed from its diff alone, by someone (or an agent) who has not heard why you made it. Leave the
 version number alone, and describe the change under an `## Unreleased`
 heading at the top of `CHANGELOG.md` (add the heading if it isn't there), in
