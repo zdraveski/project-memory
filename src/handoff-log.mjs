@@ -30,8 +30,8 @@ import { stopRan } from './run-records.mjs';
 const TURNS = 10;         // how many exchanges to keep, per session
 const SESSIONS = 3;       // how many sessions: parallel work keeps the depth one session had alone
 // The startup briefing prints these exchanges whole, a line each under fit()'s
-// 1,000 at startup: detail over tokens (KIRE, 2026-10-31; were 240 and 400).
-const ASK = 500;          // chars kept of what was asked
+// 1,000 at startup: detail over tokens (the maintainer, 2026-10-31; were 240 and 400).
+export const ASK = 500;   // chars kept of what was asked
 const DID = 900;          // chars kept of the answer
 const CHANGED = 8;        // files an entry names: the turn's last
 export const GRACE = 60000;   // the Stop hook runs seconds after a turn ends
@@ -67,6 +67,16 @@ const shown = (t) => {
   // As render writes it: an ask that quotes [private] has no answer either (I2, R36).
   return { ask, did: gone || ask.includes('[private]') ? '[private]' : answer(userText(t), t.did, DID) };
 };
+// The turns of a tail whose first queued message came into a turn not found: behind a private prompt frozen by a private
+// message, then that head turn taken out, from the list and from what the read says was opened and open.
+const HEAD = 'project-memory-unknown-head';
+const unknownHead = (tail, ms) => {
+  const at = new Date(Number.isFinite(ms) ? ms : 0).toISOString();
+  const all = turns(`${JSON.stringify({ type: 'user', uuid: HEAD, timestamp: at, message: { role: 'user', content: '<private></private>' } })}\n`
+    + `${JSON.stringify({ type: 'attachment', timestamp: at, attachment: { type: 'queued_command', prompt: '<private></private>' } })}\n${tail}`);
+  const out = all.filter((t) => t.id !== HEAD);
+  return Object.assign(out, { hush: all.hush, open: all.open?.id === HEAD ? null : all.open, opened: all.opened.filter((t) => t.id !== HEAD) });
+};
 // `all`: on to the whole file whatever the tail holds, for a hint that would not read (F21).
 function latest(path, since = null, all) {
   for (let bytes = TAIL; ; bytes *= 4) {
@@ -80,12 +90,21 @@ function latest(path, since = null, all) {
     // back: read in part, a long one listed each turn twice (fuzz, review,
     // 2026-10-30). Not at its own minute too: two identical exchanges are no move.
     const moved = since && !there && got.some(same);
-    const back = !moved && (!since || got[0]?.at < since.at || there);
+    // R7: a read is enough only once it reaches the newest entry's time. shortcut: after the clock moves west, every
+    // Stop reads on (0.5, 2, 8, 32 MB) until the clock passes that entry again: an hour a year for daylight saving,
+    // longer after travel west; in a transcript past 32 MB each of those Stops reads 32 MB.
+    const back = !moved && (!since || (got[0]?.at < since.at && got.at(-1).at >= since.at) || there);
     if ((got.length && back && !all) || whole || bytes >= 32e6) {
       // 32 MB read and no prompt in them: the turn's prompt is further back (a long browser task's screenshots), and its
       // own Stops never wrote it (audit H-F6). Found by a look back, and read with the tail: its tools are the tail's.
       const p = !whole && !got.open ? promptBefore(path, bytes) : null;
-      const out = p ? turns(`${p}\n${tail}`) : got;
+      // A read whose first turn a queued message opened holds that message but not the turn it came into: a private one froze
+      // it, and the answer to both, which repeated the secret, was saved (1.8.8 R1). That turn is looked back for, with every
+      // record from its prompt to the tail; one not found is unknown, so the queued turn is private.
+      const q = !whole && got.opened[0]?.queued ? got.opened[0] : null, pq = q ? promptBefore(path, bytes, q.ms) : null;
+      // Unknown: read again behind a private turn of its own, frozen as journal.mjs's `so` freezes one, so every message queued
+      // after the cut inherits the freeze, not the first only (a second one saved its answer, R1 review); that head is dropped.
+      const out = p ? turns(`${p}\n${tail}`) : pq ? turns(`${pq}\n${tail}`) : q ? unknownHead(tail, q.ms) : got;
       // Given up: 32 MB read, no turn in them and no prompt before. Thrown, so the Stop records the failure and the briefing says so.
       if (!whole && !out.length) throw new Error(`no turn found in the last ${Math.round(bytes / 1e6)} MB of ${path}`);
       out.whole = whole; return out;
@@ -103,6 +122,8 @@ export const render = (t) => {
   return `- **asked** ${t.at}${t.s ? ` [${t.s}]` : ''}: ${ask}\n  **did:** ${hid ? '[private]' : clip(t.did, DID)}`
     + (t.changed && !hid ? `\n  **changed:** ${clip(t.changed, DID)}` : '');
 };
+// The most off-shape bullets (see strays) one write carries on: the newest.
+const STRAYS = 20;
 // The newest n of a list, and how many older ones it leaves out.
 export const newest = (xs, n, older = 'more') => (xs.length > n ? `${xs.slice(-n).join(', ')}, and ${xs.length - n} ${older}` : xs.join(', '));
 // \r-tolerant: an editor that saves this file CRLF must not make every entry
@@ -111,6 +132,22 @@ export const newest = (xs, n, older = 'more') => (xs.length > n ? `${xs.slice(-n
 // greedy, it took the colon of an untagged "[word]: ..." ask, and the word read as a tag.
 const ENTRY = /^- \*\*asked\*\* (\S+ \S+?)(?: \[([\w-]+)\])?: (.*?)\r?\n  \*\*did:\*\* (.*?)\r?$(?:\n  \*\*changed:\*\* (.*?)\r?$)?/gm;
 export const parse = (section) => [...section.matchAll(ENTRY)].map((m) => ({ at: m[1], s: m[2] || '', ask: m[3], did: m[4], changed: m[5] || '' }));
+// What parse() leaves out: a bullet in the section that is not the entry shape (hand-edited inside the auto block, or
+// a shape of another version), with its indented lines. Kept at the next write instead of dropped (audit X-UC5).
+// `at` and `s` as far as the line says them, so a sweep of a private conversation still finds it. The compaction
+// gate's note is no entry: it is rewritten from its own state.
+export const strays = (section) => {
+  const out = []; let cur = null;
+  for (const l of section.replace(ENTRY, '').split(/\r?\n/)) {
+    if (l.startsWith('- ')) out.push(cur = [l]);
+    else if (cur && /^ {2}\S/.test(l)) cur.push(l);
+    else cur = null;
+  }
+  return out.filter((b) => !b[0].startsWith('- **cut mid-turn**')).map((b) => {
+    const raw = b.join('\n'), m = raw.match(/^- \*\*asked\*\* (\d{4}-\d\d-\d\d \d\d:\d\d)(?: \[([\w-]+)\])?/);
+    return { at: m?.[1] ?? '', s: m?.[2] ?? '', raw };
+  });
+};
 // The LAST START that has an END after it, and the first END after it.
 // Searching for the first START let a stray START -- one whose END was lost --
 // pair with the next run's END; taking the last END let one quoted below the
@@ -150,12 +187,16 @@ const byAt = (x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0);
 // The writing session's always, then the newest others: ranked by when its
 // last ask was made, a turn asked first and finished last lost to three
 // later asks, and its own Stop dropped it.
-function keep(all, me) {
+// And one more when none of those did real work (a file changed, or SUBSTANTIAL exchanges): the newest session that did, so that quick
+// check-ins do not push out the last real session the briefing names (G17). With a real one among them, the briefing names that one.
+export const SUBSTANTIAL = 3;
+export function keep(all, me) {
   const by = new Map();
   for (const t of [...all].sort(byAt)) { if (!by.has(t.s)) by.set(t.s, []); by.get(t.s).push(t); }
-  return [...by.values()]
-    .sort((x, y) => (y[0].s === me) - (x[0].s === me) || byAt(y[y.length - 1], x[x.length - 1]))
-    .slice(0, SESSIONS)
+  const ranked = [...by.values()].sort((x, y) => (y[0].s === me) - (x[0].s === me) || byAt(y[y.length - 1], x[x.length - 1]));
+  const did = (g) => g.length >= SUBSTANTIAL || g.some((t) => t.changed);
+  const real = ranked.slice(0, SESSIONS).some(did) ? null : ranked.slice(SESSIONS).find(did);
+  return [...ranked.slice(0, SESSIONS), ...(real ? [real] : [])]
     .flatMap((g) => g.slice(-TURNS))
     // Ties by session: in the order the writer came first, two sessions with
     // entries in one minute swapped places on every Stop, and the file was
@@ -177,6 +218,8 @@ function build(before, fresh, drop = null, me = fresh[0]?.s, whole = false, note
   const { a, b } = sectionOf(doc);
   const has = a !== -1;                       // a START before the last END
   const have = has ? parse(doc.slice(a, b)) : [];
+  // Off-shape entries ride along after the others, redacted and bounded as any text shown here, and the newest STRAYS of them: they are rewritten at every write, so a hand-edited block does not grow without end.
+  const stray = has ? strays(doc.slice(a, b)) : [], text = (t) => clip(t.raw, ASK + DID), odd = stray.filter((t) => !drop?.(t)).slice(-STRAYS).map(text);
   // Merge, keyed by session + time + ask: a turn seen again replaces its own
   // line, a new one is added, and two sessions on the same project interleave
   // by time. Without the session in the key, "continue" typed into two
@@ -209,7 +252,21 @@ function build(before, fresh, drop = null, me = fresh[0]?.s, whole = false, note
   // line of the key lost the first when only the second was read again.
   const uniq = have.filter((t) => last.get(whole1(t)) === t), left = new Map(), gone = new Set();
   for (const f of fresh) left.set(key(f), (left.get(key(f)) ?? 0) + 1);
-  for (const t of [...uniq].reverse()) { const n = left.get(key(t)); if (n) { gone.add(t); left.set(key(t), n - 1); } }
+  // Read in part, the read is the end of the transcript: the entries it reads again are the newest of the session, in the same order
+  // as the turns, the oldest of them first. An older entry of the same key is another turn: "continue" at 10:05 twice, the first
+  // beyond the tail, was taken for the second read again and dropped (R21). Aligned from the oldest fresh turn; none aligned, as before.
+  // A turn whose Stop was busy has no entry: then the entries are the turns in order with a gap. Aligned across a gap only when each
+  // entry's answer is its turn's too, so "continue", "yes" (no entry), "continue" in one minute is not the first "continue" twice
+  // (R21, release review), and a first "continue" beyond the tail, the turn read being another, is still not taken for it.
+  const again = new Set(), one = (t, f) => key(t) === key(f) && clip(t.did, DID) === clip(f.did, DID);
+  for (const s of new Set(fresh.map((f) => f.s))) {
+    const U = uniq.filter((t) => t.s === s), F = fresh.filter((f) => f.s === s);
+    // The oldest entry is the oldest fresh turn; each later one a later turn (j: the turn the last entry was).
+    const gap = (B) => { let j = -1; return B.every((t, i) => (j = i ? F.findIndex((f, k) => k > j && one(t, f)) : one(t, F[0]) ? 0 : -1) >= 0); };
+    let m = whole ? 0 : Math.min(U.length, F.length);
+    while (m > 0 && !U.slice(-m).every((t, i) => key(t) === key(F[i])) && !gap(U.slice(-m))) m--;    for (const t of m ? U.slice(-m) : U) again.add(t);
+  }
+  for (const t of [...uniq].reverse()) { const n = again.has(t) ? left.get(key(t)) : 0; if (n) { gone.add(t); left.set(key(t), n - 1); } }
   // Read whole, the writer's turns are all fresh: an entry of its own left over
   // is no turn now, as a clock moved to another time zone leaves every minute.
   // Kept, each turn was listed twice, and the old zone's later-sorting minutes
@@ -217,16 +274,16 @@ function build(before, fresh, drop = null, me = fresh[0]?.s, whole = false, note
   // with no session id is not every entry written before tags.
   const kept = uniq.filter((t) => !(whole && me && t.s === me) && !gone.has(t) && !(t.s === '' && seenBare.has(bare(t))) && !drop?.(t) && !fresh.some((f) => twin(f, t)));
   const merged = keep([...kept, ...fresh], me);
-  if (!merged.length && !((drop || note) && has)) return null;
+  if (!merged.length && !odd.length && !((drop || note) && has)) return null;
   // An entry kept from the file is rendered once, for the comparison and the
   // write: each render runs every secret pattern over it.
   const shown = new Map(), show = (t) => shown.get(t) ?? shown.set(t, render(t)).get(t);
-  const core = merged.map(show).join('\n');
+  const core = [...merged.map(show), ...odd].join('\n');
   // Compare the entries, not the stamp line, or the guard is dead code. A note
   // the compaction gate left lives until the next write: with one there, this
   // is a write.
   const notes = has && doc.slice(a, b).includes('**cut mid-turn**');
-  if (!note && !notes && have.map(show).join('\n') === core) return 'unchanged';
+  if (!note && !notes && [...have.map(show), ...stray.map(text)].join('\n') === core) return 'unchanged';
   const head = [START,
     `_Written after every turn by \`handoff-log.mjs\`, so an interrupted session still leaves this. Last: ${local()}._`,
     '', core].join('\n');
@@ -281,8 +338,9 @@ export function handoff(input, sink = null, keptUnder = null, note = null) {
     open.did = last.trim();
     if (!open.said.endsWith(open.did)) open.said = tailOf(joined(open.said, open.did));
     if (got.at(-1) !== open) got.push(open);
-  } else if (open && !open.frozen && input.hook_event_name === 'StopFailure' && (open.changed.length || open.ran.length) && got.at(-1) !== open) {
-    // The error record may not be in the transcript yet: save the open turn's edits and commands without waiting for it.
+  } else if (open && !open.frozen && input.hook_event_name === 'StopFailure' && got.at(-1) !== open) {
+    // The error record may not be in the transcript yet: save the open turn without waiting for it, its ask too when it ran
+    // nothing and changed nothing (1.8.3 G02).
     open.did ||= '[stopped before a reply]';
     got.push(open);
   }
@@ -290,7 +348,8 @@ export function handoff(input, sink = null, keptUnder = null, note = null) {
   // user typed as well as the ask made of it (userText): a wrapper own()
   // strips, or a command, hid the tag from the ask.
   const off = wasOff(dir);
-  const fresh = got.filter((t) => !off(t)).map((t) => ({ ...t, s, ...shown(t),
+  // A scripted `claude -p` turn (headless) is no work of the user's: kept out (1.8.3 G42), as the journal keeps it out.
+  const fresh = got.filter((t) => !off(t) && !t.headless).map((t) => ({ ...t, s, ...shown(t),
     changed: PRIVATE.test(userText(t)) ? '' : newest(t.changed.map((f) => f.split(/[\\/]/).pop()), CHANGED) }));
   const hush = got.hush === true;
   // Sessions of one project write this file at once, so they take turns: 8 at
@@ -394,6 +453,52 @@ function put(dir, fresh, drop, me, whole, note = null) {
 // import found marked private, as its own Stop's would have, or the exchanges
 // forget took out. Call under withLock(dir).
 export const unsay = (dir, gone) => put(dir, [], gone);
+
+// The handoff archive (1.9.0 H1c). Only a handoff.md over 16 KB is looked at. A `##` section a person wrote (never the one holding
+// the automatic block) moves, word for word, to handoff-archive.md when every date it names is 14+ days old, it names at least one,
+// and it holds no unchecked box and no open word. Each section is judged alone, by the dates in its own text: where it sits in the
+// file decides nothing (new blocks go at the top, older ones below). Nothing is deleted: the archive and the snapshots hold it.
+const ARCHIVE_FILE = 'handoff-archive.md', BIG = 16 * 1024, OLD = 14 * 86400000;
+const ARCHIVE_FRONT = '---\nname: handoff-archive\ndescription: "Sections moved out of handoff.md, word for word"\nmetadata:\n  node_type: memory\n  type: project\n  tier: archived\n---\n\n';
+const OPEN = /\b(?:todo|next|open|pending|blocked|waiting|in progress)\b|\[ \]/i;
+const closedAndOld = (text, now) => {
+  if (OPEN.test(text)) return false;
+  const days = [...text.matchAll(/(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g)].flatMap(([, y, m, d]) => {
+    const t = new Date(+y, +m - 1, +d);
+    return t.getMonth() === m - 1 && t.getDate() === +d ? [t.getTime()] : [];   // 2026-02-31 is no date
+  });
+  return days.length > 0 && days.every((t) => now - t >= OLD);
+};
+// Returns how many sections moved, null when the store stayed busy, 'changed' when another write landed first (nothing moved).
+export function archiveHandoff(store, { now = Date.now() } = {}) {
+  const file = join(store, 'handoff.md'), dest = join(store, ARCHIVE_FILE);
+  // Small, the usual case: no lock taken (a Stop with nothing to do must not try the store's lock); looked at again under it.
+  try { if (statSync(file).size <= BIG) return 0; } catch { return 0; }
+  return withLock(store, () => {
+    const before = raw(file);
+    if (before === null || Buffer.byteLength(before) <= BIG) return 0;
+    const bom = before.startsWith('﻿') ? '﻿' : '', doc = before.slice(bom.length);
+    const at = [...doc.matchAll(/^## /gm)].map((m) => m.index);
+    const chunks = at.map((s, i) => doc.slice(s, at[i + 1] ?? doc.length));
+    const gone = chunks.filter((c) => !c.includes(START) && !c.includes(END) && closedAndOld(c, now));
+    if (!gone.length) return 0;
+    const next = bom + doc.slice(0, at[0]) + chunks.filter((c) => !gone.includes(c)).join('');
+    const was = raw(dest), line = `moved from handoff.md on ${local(now).slice(0, 10)}\n\n`;
+    const held = was === null || was === '' ? ARCHIVE_FRONT : was.endsWith('\n') ? was : `${was}\n`;
+    // A section a crash left in both files is in the archive already: not filed twice.
+    // Whole sections only, in the form they are filed: a last section with no newline is no prefix match of a longer one.
+    const fresh = gone.filter((c) => !`\n${was ?? ''}`.includes(`\n${c.endsWith('\n') ? c : `${c}\n`}`));
+    const added = `${held}${line}${fresh.map((c) => (c.endsWith('\n') ? c : `${c}\n`)).join('')}`;
+    // The archive first: a crash between the two writes leaves a section in both files, never in neither.
+    if (fresh.length && replaceIfUnchanged(dest, was, added) === 'conflict') return 'changed';
+    if (replaceIfUnchanged(file, before, next) === 'conflict') {
+      // Put the archive back, so a retry does not file the section twice.
+      try { if (fresh.length) { if (was === null) rmSync(dest, { force: true }); else replaceIfUnchanged(dest, added, was); } } catch {}
+      return 'changed';
+    }
+    return gone.length;
+  });
+}
 
 
 

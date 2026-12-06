@@ -11,7 +11,7 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { isOff } from './privacy.mjs';
-import { raw, keyed, replaceIfUnchanged, appendCapped, projectsRoot, configDir, sharedStore, local, reason, isIndex } from './store.mjs';
+import { raw, keyed, replaceIfUnchanged, appendCapped, projectsRoot, configDir, sharedStore, local, reason, isIndex, isNoteFile } from './store.mjs';
 
 // What a Stop could not save, `<projects>/<this><project folder>`: memory-tier writes it, the briefing and status read it. One
 // name for the three: spelt in four places, a change to one would have left the warning silent (release review).
@@ -123,12 +123,13 @@ export function notes(dir) {
   // which is retried): only status said so, and every reply went unrecorded.
   // And one its folder would not take, kept beside the projects (JOURNAL_FAILED).
   for (const p of [join(dir, JOURNAL, FAILED), aside(dir)]) {
-    try {
-      for (const l of (readText(p) ?? '').split(/\r?\n/).filter(Boolean)) {
+    // A line that is no record is skipped alone: the try wrapped the loop, and one bad line hid every older record after it.
+    for (const l of (readText(p) ?? '').split(/\r?\n/).filter(Boolean)) {
+      try {
         const f = JSON.parse(l);
         if (!String(f.error).startsWith('backfill: ')) out.push(`Memory store needs attention (${dir}): the journal could not be written after the reply at ${local(f.at)}: ${f.error}`);
-      }
-    } catch {}
+      } catch {}
+    }
   }
   return out;
 }
@@ -150,7 +151,7 @@ export function moved(dir) {
       if (s === slug || s.startsWith('_') || !s.toLowerCase().endsWith(tail)) continue;
       const at = join(root, s, 'memory');
       if (isOff(at)) continue;   // memory turned off there: its notes are not offered
-      let extra = []; try { extra = readdirSync(at).filter((f) => f.endsWith('.md') && !isIndex(f) && !mine.has(f.toLowerCase())); } catch {}
+      let extra = []; try { extra = readdirSync(at).filter((f) => isNoteFile(f) && !isIndex(f) && !mine.has(f.toLowerCase())); } catch {}
       if (extra.length) out.push({ at, notes: extra.sort() });
     }
   } catch {}
@@ -162,7 +163,7 @@ export const movedText = (dir, { at, notes: n }) => {
   let k = 0, len = 0;
   while (k < Math.min(n.length, 5) && (k === 0 || len + n[k].length + 2 <= 300)) len += n[k++].length + 2;
   const names = n.slice(0, k).join(', ').slice(0, 300);
-  return `Notes may have been left behind when this project moved: ${at} holds ${n.length} note(s) this folder (${dir}) lacks: ${names}${n.length > k ? ` and ${n.length - k} more` : ''}. Nothing is merged for you; to merge by hand, copy the notes you want from there into this folder and add a line for each to this folder's MEMORY.md.`;
+  return `Notes may have been left behind when this project moved: ${at} holds ${n.length} note(s) this folder (${dir}) lacks: ${names}${n.length > k ? ` and ${n.length - k} more` : ''}. Nothing is merged for you; "memory adopt ${at}" shows what it would copy (add --yes to copy it; no file is overwritten); or to merge by hand, copy the notes you want from there into this folder and add a line for each to this folder's MEMORY.md.`;
 };
 // The startup line says it once: a marker in this folder holds the notes it named; a new note there is said again.
 export function movedOnce(dir) {

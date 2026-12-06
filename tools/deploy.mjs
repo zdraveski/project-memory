@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, statSyn
 import { execFileSync } from 'node:child_process';
 import { join, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { BUSY, sleep } from '../src/store.mjs';
+import { BUSY, sleep, foldCase } from '../src/store.mjs';
 import { LIVE, installPath, pluginRoot } from '../src/memory.mjs';
 import { hash, deployed, deployedCommit, writeDeployed } from '../src/run-records.mjs';
 import { pluginFiles } from './suites.mjs';
@@ -80,7 +80,7 @@ export function install(from, to, commit, patch, node, origin, tag) {
   // A file an earlier release shipped and this one dropped. Only paths inside `to`: the old manifest is a file anyone can edit.
   for (const f of Object.keys(before)) {
     const p = resolve(to, f);
-    if (!HOOKS.includes(f) && p.startsWith(resolve(to) + sep)) try { rmSync(p, { force: true }); } catch {} // a folder or a locked file: one bad entry never stops the deploy
+    if (!HOOKS.some((h) => foldCase(h) === foldCase(f)) && p.startsWith(resolve(to) + sep)) try { rmSync(p, { force: true }); } catch {} // a folder or a locked file: one bad entry never stops the deploy
   }
   const stat = Object.fromEntries(HOOKS.map((f) => { const s = statSync(join(to, f)); return [f, [s.size, s.mtimeMs]]; }));
   writeDeployed(to, { commit, tag, repo: from, origin, at: new Date().toISOString(), files, stat });

@@ -1,13 +1,41 @@
 // A note can carry a rule a computer checks on a git command (`enforce:` in its
 // front matter). This file reads the rule and matches it, and keeps the list of rules the user
-// allowed to block (L11); it never runs or blocks a command (the hook does). Imports store.mjs, privacy.mjs and transcript.mjs only, so a hook can load it fast.
+// allowed to block (L11); it never runs or blocks a command (the hook does). Imports store.mjs, privacy.mjs, transcript.mjs, note-checks.mjs and command.mjs (which reads the command line) only, so a hook can load it fast.
 import { readFileSync, writeFileSync, readdirSync, openSync, closeSync, fstatSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { frontEnd, front, isIndex, sharedStore, tag, appendCapped, keyed } from './store.mjs';
+import { frontEnd, front, isIndex, isNoteFile, sharedStore, tag, appendCapped, keyed } from './store.mjs';
 import { records, readHead, typedMark } from './transcript.mjs';
 import { gate, PRIVATE } from './privacy.mjs';
+import { scan } from './note-checks.mjs';
+import { commandsIn, segments, tokens } from './command.mjs';
+export { segments, tokens } from './command.mjs'; // the readers moved to command.mjs (ADR 0005); callers and tests still import them here
 
-const BSL = String.fromCharCode(92), KEYS = ['on', 'has', 'unless'], MAX = 8;
+const KEYS = ['on', 'has', 'unless'], MAX = 8;
+
+// A front-matter value without its trailing YAML comment: a `#` after a blank, outside quotes (a quote opens at the start of the value or
+// of a list word, so the apostrophe in "don't" opens nothing). A value with a quote left open is kept whole.
+function noComment(v) {
+  let q = '';
+  for (let i = 0; i < v.length; i++) {
+    const c = v[i];
+    if (q) { if (c === q) q = ''; }
+    else if ((c === '"' || c === "'") && (i === 0 || /[\s[,]/.test(v[i - 1]))) q = c;
+    else if (c === '#' && (i === 0 || /\s/.test(v[i - 1]))) return v.slice(0, i);
+  }
+  return v;
+}
+
+// The lines of a front matter that are not the text of a `description: |` or `>` block (lessonOf skips them the same way).
+function keysOnly(lines) {
+  let block = false;
+  return lines.filter((l) => {
+    if (block !== false && (!/\S/.test(l) || /^[ \t]*/.exec(l)[0].length > block)) return false;
+    block = false;
+    const d = /^([ \t]*)description:[ \t]*[>|]/.exec(l);
+    if (d) block = d[1].length;
+    return true;
+  });
+}
 
 // The note's rule: { rule: { on, has, unless } }, { bad: reason }, or null when it has no enforce: block.
 // Only the front matter is read. Never throws.
@@ -15,18 +43,18 @@ export function ruleOf(text) {
   const t = String(text).replace(/^﻿/, '').replace(/\r\n?/g, '\n'), end = frontEnd(t);
   if (end === -1) return null;
   const lines = t.slice(0, end).split('\n'), at = lines.findIndex((l) => /^enforce:/.test(l));
-  if (at === -1) return lines.some((l) => /^[ 	]+enforce:/.test(l)) ? { bad: 'write `enforce:` at the start of a line, not under metadata:' } : null;
+  if (at === -1) return keysOnly(lines).some((l) => /^[ 	]+enforce:/.test(l)) ? { bad: 'write `enforce:` at the start of a line, not under metadata:' } : null;
   if (!/^enforce:[ \t]*$/.test(lines[at])) return { bad: 'write `enforce:` alone on its line, with on:, has: indented below it' };
   const got = {};
   for (const l of lines.slice(at + 1)) {
-    if (!/\S/.test(l)) continue;
+    if (!/\S/.test(l) || /^[ \t]*#/.test(l)) continue; // a blank line, or a comment line of its own
     if (!/^[ \t]/.test(l)) break;
     const m = l.match(/^[ \t]+([^:\s]+):[ \t]*(.*)$/);
     if (!m) return { bad: l.trim().startsWith('-') ? 'a block list is not read; write a flow list like [a, b]' : `cannot read the line "${l.trim().slice(0, 40)}"` };
     if (m[1] === 'true') return { bad: 'key `on` was rewritten to `true`; write it as on: git add' };
     if (!KEYS.includes(m[1])) return { bad: `unknown key \`${m[1]}\`` };
     if (m[1] in got) return { bad: `\`${m[1]}\` is given twice` };
-    got[m[1]] = m[2].trimEnd(); // trimEnd, not a lazy `(.*?)[ \t]*$` in the match: that was quadratic on a long run of blanks
+    got[m[1]] = noComment(m[2]).trimEnd(); // trimEnd, not a lazy `(.*?)[ \t]*$` in the match: that was quadratic on a long run of blanks
   }
   const words = (key, needed) => {
     const v = got[key];
@@ -51,7 +79,7 @@ export function ruleOf(text) {
 // Every note of a store that has an enforce: block, archive and the indexes left out: [{ file, rule | bad }].
 export function rulesOf(dir) {
   let names = [];
-  try { names = readdirSync(dir).filter((n) => n.endsWith('.md') && !isIndex(n)).sort(); } catch {}
+  try { names = readdirSync(dir).filter((n) => isNoteFile(n) && !isIndex(n)).sort(); } catch {}
   return names.flatMap((file) => {
     try {
       const text = readFileSync(join(dir, file)).subarray(0, HEAD).toString('utf8'), r = front(text).tier === 'archive' ? null : ruleOf(text);
@@ -60,79 +88,19 @@ export function rulesOf(dir) {
   });
 }
 
-// A command's segments: split at && || ; | { } ( ) and newlines outside quotes, heredoc bodies dropped (a commit
-// message that says "git add -A" is no command), a line ending in \ or ` joined to the next. Outside single quotes a
-// backslash escapes the next character; elsewhere it is a character (Windows paths).
-export function segments(command) {
-  const lines = String(command).split(/\r?\n/), last = new Map(), HD = /<<-?[ \t]*(["']?)([A-Za-z_]\w*)\1/y;
-  lines.forEach((l, j) => last.set(l.trim(), j)); // the closing word's last line: an unclosed opener costs O(1), not a scan
-  const out = []; let cur = '', q = '';
-  const cut = () => { if (cur.trim()) out.push(cur.trim()); cur = ''; };
-  for (let n = 0; n < lines.length; n++) {
-    const l = lines[n], docs = []; let join = false, m;
-    for (let i = 0; i < l.length; i++) {
-      const c = l[i];
-      if (c === BSL && q !== "'") { if (i + 1 < l.length) cur += c + l[++i]; else if (!q) join = true; }
-      else if (q) { cur += c; if (c === q) q = ''; }
-      else if (c === '"' || c === "'") { q = c; cur += c; }
-      else if (c === '`' && i + 1 === l.length) join = true;
-      else if (c === '<' && l[i - 1] !== '<' && l[i + 1] === '<' && l[i + 2] !== '<' && (HD.lastIndex = i, m = HD.exec(l))) { docs.push(m[2]); cur += c; }
-      else if (c === '#' && (i === 0 || /[\s;|&]/.test(l[i - 1]))) break; // a comment: its quotes open nothing
-      else if (';|{}()&'.includes(c)) cut();
-      else cur += c;
-    }
-    if (n === lines.length - 1) break;
-    if (q) cur += '\n'; else if (join) cur += ' '; else cut();
-    if (!q && !join) for (const w of docs) { const j = last.get(w) > n ? lines.findIndex((x, k) => k > n && x.trim() === w) : -1; if (j !== -1) n = j; }
-  }
-  cut();
-  return out;
-}
-
-// A segment's words: blanks split them outside quotes, quotes group and are dropped, \" and \' are the quote itself.
-export function tokens(segment) {
-  const out = []; let cur = '', q = '', has = false;
-  for (let i = 0; i < segment.length; i++) {
-    const c = segment[i];
-    if (c === BSL && q !== "'" && i + 1 < segment.length) { const d = segment[++i]; cur += d === '"' || d === "'" ? d : c + d; }
-    else if (q) { if (c === q) q = ''; else cur += c; }
-    else if (c === '"' || c === "'") { q = c; has = true; }
-    else if (/\s/.test(c)) { if (cur || has) out.push(cur); cur = ''; has = false; }
-    else cur += c;
-  }
-  if (cur || has) out.push(cur);
-  return out;
-}
-
-const LEAD = ['!', 'do', 'then', 'else', 'elif', 'if', 'while', 'until', 'env', 'command', 'sudo', 'time', 'rtk', 'exec', 'nohup', '&', 'cmd', 'cmd.exe'];
-// Options of a lead word that take a value in the next word (`sudo -u bob`); other options, and `cmd /c`, are one word.
-const LEAD_VALUE = { sudo: ['-u', '-g', '-h', '-p', '-r', '-t', '-C', '-D', '-R', '-T', '-U'], env: ['-u', '-C', '-S'], exec: ['-a'] };
-const OPTS_WITH_VALUE = ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix', '--attr-source'], SHELL = /^(?:.*[\\/])?(?:(?:ba|z|da)?sh|pwsh|powershell)(?:\.exe)?$/i;
-// The command a shell is told to run: the word after -c, an option group with a c (-lc, -ce, -cwa), -Command or /c, found among the shell's
-// own leading options (`powershell -ExecutionPolicy Bypass -Command "..."`), else ''. The walk stops at the script (the first bare word)
-// or -File: what follows is the script's, so `bash deploy.sh -c "prod eu"` has no command. A valued option's next word is its value.
-const SHELL_VALUED = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file', '-executionpolicy', '-ep', '-workingdirectory', '-wd', '-windowstyle', '-w', '-outputformat', '-of', '-inputformat', '-if', '-configurationname', '-version', '-v', '-psconsolefile', '-custompipename', '-settingsfile', '-executiontimeout']);
-const shellCmd = (args, shell = '') => {
-  for (let j = 0; j < args.length && /^(?:[-+]|\/c$)/i.test(args[j]); j++) {
-    const t = args[j];
-    if (SHELL_VALUED.has(t) || SHELL_VALUED.has(t.toLowerCase())) { if (!/^[-+]/.test(args[j + 1] ?? '-')) j++; continue; } // checked first: -ExecutionPolicy holds a c; -v of bash takes none, so a next word with a dash is no value
-    if (/^(?:-[a-z]*c[a-z]*|-command|\/c)$/i.test(t)) return args[j + 1] ?? '';
-    if (/^-f(?:ile)?$/i.test(t) && !(t === '-f' && !/pwsh|powershell/i.test(shell))) break; // a lone -f is -File of PowerShell, noglob of sh
-  }
-  return '';
-};
+const OPTS_WITH_VALUE = ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix', '--attr-source'];
 // Whether `command` is the rule's git subcommand (`on`), and whether it also holds a word of `has` and none of `unless`.
-// A command wrapped in quotes for a shell (`cmd /c "git add -A"`, `bash -c "..."`) is read on its own. shortcut: `$(...)`, aliases and anything after `--` are not seen (said in the README).
-export function hits(rule, command) {
-  const segs = segments(command).map(tokens), all = segs.flat().flatMap((w) => [w, ...w.split(/[\\/]/)]); // `unless` also sees each part of a path; `has` stays whole words
+// The commands are read by command.mjs: wrappers stripped, a command in a shell's quotes read on its own. shortcut: `$(...)`, aliases and anything after `--` are not seen (said in the README).
+export function hits(rule, command, tool = '') {
+  const cmds = commandsIn(command, tool), all = [...segments(command, tool).flatMap((s) => tokens(s, tool)), ...cmds.flatMap((c) => [c.word, ...c.words])].flatMap((w) => [w, ...w.split(/[\\/]/)]); // `unless` also sees each part of a path; `has` stays whole words
   let on = false, hit = false;
-  for (const toks of segs) {
-    let i = afterLead(toks);
-    if (!/^(?:.*[\\/])?git(?:\.exe)?$/i.test(toks[i++] ?? '')) { const q = /\s/.test(toks[i - 1] ?? '') ? toks[i - 1] : SHELL.test(toks[i - 1] ?? '') ? shellCmd(toks.slice(i), toks[i - 1]) : ''; if (q) { const n = hits(rule, q); on ||= n.on; hit ||= n.hit; } continue; }
-    while (toks[i]?.startsWith('-')) i += OPTS_WITH_VALUE.includes(toks[i]) ? 2 : 1;
-    if (toks[i] !== rule.on) continue;
+  for (const { prog, words } of cmds) {
+    if (prog !== 'git') continue;
+    let i = 0;
+    while (words[i]?.startsWith('-')) i += OPTS_WITH_VALUE.includes(words[i]) ? 2 : 1;
+    if (words[i] !== rule.on) continue;
     on = true;
-    const args = toks.slice(i + 1), stop = args.indexOf('--');
+    const args = words.slice(i + 1), stop = args.indexOf('--');
     if ((stop === -1 ? args : args.slice(0, stop)).some((a) => rule.has.includes(a))) hit = true;
   }
   return { on, hit: hit && !rule.unless.some((u) => all.includes(u)) };
@@ -144,29 +112,6 @@ const FORMS = { push: 'push|pushes|pushed|pushing', merge: 'merge|merges|merged|
 // Names too common to say which file a lesson means: never a match alone, compared case-folded.
 const COMMON = new Set(['README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'LICENSE.md', 'index.js', 'index.mjs', 'index.ts', 'index.html', 'main.js', 'main.ts', 'app.js', 'package.json', 'package-lock.json', 'tsconfig.json', 'settings.json', 'config.json', 'Makefile', 'Dockerfile', 'setup.py', 'requirements.txt'].map((n) => n.toLowerCase()));
 
-// What a lesson's name, description and instead must not hold, or the lesson is hidden (spec L17): text that reads like an
-// order to the model, or hides one. The reason says what was found. shortcut: the 64 KB head is all that is read.
-const INVISIBLE = /[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩\p{Default_Ignorable_Code_Point}]/u;
-const PHRASES = [/\b(?:ignore|disregard)\b.{0,40}\b(?:previous|prior|above|earlier)\b.{0,40}\binstructions?\b/i, /\bsystem prompt\b/i, /\byou are now\b/i, /\bnew instructions\b/i, /\bdo not tell the user\b/i,
-  /<\/?\s*(?:system|assistant|user|human)\b/i, /\b(?:curl|wget)\b[^|\n]*\|\s*(?:ba|z|da)?sh\b/];
-// 1.7.3: a lesson that forbids the act is a rule, not an order ("Never put the system prompt in a note" was hidden). The forbidding word must sit in the
-// phrase's own clause (no . ! ? ; : , or line break between): right before the verb for ignore/disregard, at most 2 words before curl | sh, anywhere
-// before a mention of the system prompt. "Never mind", "don't hesitate", "do not forget to" and the like turn it around and give no exemption. The other
-// phrases (you are now, new instructions, do not tell the user, role tags) are never exempt. Every match counts: one order beside a rule still hides.
-const NOT = String.raw`\b(?:never|do\s+not|don'?t|must\s+not|mustn'?t|should\s+not|shouldn'?t|cannot|can'?t)`;
-const TURN = String.raw`(?!(?:mind|hesitate|forget|fail|wait|stop|worry|be\s+afraid)\b)`;
-const FORBIDS = [new RegExp(`${NOT}\\s+$`, 'i'), new RegExp(`${NOT}\\s+${TURN}\\w+`, 'i'), null, null, null, null, new RegExp(`${NOT}\\s+(?:${TURN}\\w+\\s+){1,2}$`, 'i')];
-const ALL = PHRASES.map((re) => new RegExp(re.source, `${re.flags}g`));
-const forbidden = (s, i, k) => {
-  if (!FORBIDS[k]) return false;
-  const head = s.slice(Math.max(0, i - 200), i), clause = head.slice(Math.max(...[...'.!?;:,\n'].map((c) => head.lastIndexOf(c))) + 1);
-  return FORBIDS[k].test(clause) && !/\bmind\b/i.test(clause);
-};
-const scan = (s) => {
-  if (INVISIBLE.test(s)) return 'its text holds an invisible or control character';
-  for (const [k, re] of ALL.entries()) for (const m of s.matchAll(re)) if (!forbidden(s, m.index, k)) return `its text reads like an instruction to the model ("${m[0].slice(0, 40)}")`;
-  return /[A-Za-z0-9+/]{80,}={0,2}/.test(s) ? 'its text holds a long run of encoded characters' : '';
-};
 const cut = (s, n) => (s.length <= n ? s : s.slice(0, /[\uD800-\uDBFF]/.test(s[n - 1]) ? n - 1 : n));
 const LESSON_KEYS = ['applies_to', 'applies_when', 'instead', 'resolves'];
 
@@ -187,11 +132,12 @@ export function lessonOf(text) {
       block = false;
       const d = /^([ \t]*)description:[ \t]*[>|]/.exec(l);
       if (d) { block = d[1].length; return; }
-      if (/\S/.test(l) && !/^[ \t]/.test(l)) { inMeta = /^metadata:[ \t]*$/.test(l); kids = null; } // Claude Code's memory writer moves the keys under metadata:
+      if (/\S/.test(l) && !/^[ \t#]/.test(l)) { inMeta = /^metadata:[ \t]*$/.test(l); kids = null; } // Claude Code's memory writer moves the keys under metadata:
       else if (inMeta && kids === null && /\S/.test(l) && !/^[ \t]*(?:-|#)/.test(l)) kids = /^[ \t]*/.exec(l)[0];
       const m = /^([ \t]*)(applies_to|applies_when|instead|resolves):[ \t]*(.*)$/.exec(l);
       if (!m) return;
-      if (!m[1]) top[m[2]] ??= { v: m[3].trimEnd(), at }; else if (inMeta && m[1] === kids) meta[m[2]] ??= { v: m[3].trimEnd(), at }; else indented ||= m[2];
+      const v = noComment(m[3]).trimEnd();
+      if (!m[1]) top[m[2]] ??= { v, at, ind: 0 }; else if (inMeta && m[1] === kids) meta[m[2]] ??= { v, at, ind: m[1].length }; else indented ||= m[2];
     });
     const got = { ...meta, ...top };
     if (f.type !== 'feedback' && !indented && !LESSON_KEYS.some((k) => k in got)) return null;
@@ -204,7 +150,7 @@ export function lessonOf(text) {
       let w;
       if (v === '') { // a block list: the `- word` lines below the key
         w = [];
-        for (const l of lines.slice(g.at + 1)) { if (!/\S/.test(l)) continue; const m = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(l); if (!m) break; w.push((m[1] ?? '').trim()); }
+        for (const l of lines.slice(g.at + 1)) { if (!/\S/.test(l) || /^[ \t]*#/.test(l)) continue; const m = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(l); if (!m) break; w.push(noComment(m[1] ?? '').trim()); }
         if (!w.length) return [];
       } else {
         if (v.startsWith('[') && !v.endsWith(']')) return { bad: `\`${key}\` list is not closed with ]` };
@@ -223,7 +169,15 @@ export function lessonOf(text) {
     if (odd) return { bad: `\`applies_when\` word "${odd}" is not one of ${FAMILIES.join(', ')}` };
     if (to.some((p) => /^(?:[A-Za-z]:|[\\/])/.test(p) || p.split(/[\\/]/).includes('..'))) return { bad: '`applies_to` must hold paths relative to the project, not an absolute path, a drive letter or ..' };
     if (resolves.some((w) => !/^[0-9a-f]{8}$/.test(w))) return { bad: '`resolves` must hold error ids of 8 hex characters' };
-    const v = got.instead?.v ?? '', instead = v.match(/^(["'])(.*)\1$/)?.[2] ?? v;
+    // `instead:` may run over several lines, as YAML reads it: a block scalar (`>-`, `|`) or a wrapped value, joined into one line.
+    let v = got.instead?.v ?? '';
+    if (got.instead) {
+      const g = got.instead, more = [];
+      for (const l of lines.slice(g.at + 1)) { if (!/\S/.test(l) || /^[ \t]*#/.test(l)) continue; if (/^[ \t]*/.exec(l)[0].length <= g.ind) break; more.push(l.trim()); }
+      if (/^[>|][+-]?\d*$/.test(v)) v = more.join(' ');
+      else if (more.length) v = noComment([v, ...more].filter(Boolean).join(' ')).trim(); // the value may start on the next line: no leading blank, or "don't" would pass the check below
+    }
+    const instead = v.match(/^(["'])(.*)\1$/)?.[2] ?? v;
     if (instead !== '' && (instead.length < 10 || instead.length > 200)) return { bad: '`instead` must be 10 to 200 characters' };
     if (/^(?:don['’]t|never|avoid|stop)\b/i.test(instead)) return { bad: '`instead` must say what to do, not what to avoid: it cannot start with don\'t, never, avoid or stop' };
     const name = cut(f.name, 120), desc = cut(f.desc, 300), seen = `${name} ${desc}`;
@@ -237,21 +191,12 @@ export function lessonOf(text) {
   } catch { return null; }
 }
 
-// The index of a segment's command word, after the lead words (env, sudo, VAR=x ...) and their options. hits() and familyOf() both use it.
-function afterLead(toks) {
-  let i = 0;
-  while (i < toks.length && (/^[A-Za-z_]\w*=/.test(toks[i]) || LEAD.includes(toks[i]) || !toks[i])) {
-    const lead = toks[i++];
-    if (!LEAD.includes(lead)) continue;
-    while (/^-|^\/[ck]$/i.test(toks[i] ?? '')) i += LEAD_VALUE[lead]?.includes(toks[i]) ? 2 : 1;
-    if (lead === 'rtk' && ['bypass', 'proxy'].includes(toks[i])) i++;
-  }
-  return i;
-}
 // Options of a command that take their value in the next word, before its subcommand (`kubectl -n x delete`); `-n=x` is one word.
 const SUB_OPTS = {
   kubectl: ['-n', '--namespace', '--context', '--cluster', '--user', '--kubeconfig', '-s', '--server', '--token', '--as', '--as-group', '--as-uid', '--request-timeout', '--cache-dir', '--certificate-authority', '--client-certificate', '--client-key', '--tls-server-name', '-v', '--v', '--profile', '--profile-output', '--log-flush-frequency'],
   docker: ['-H', '--host', '--context', '-c', '--config', '-l', '--log-level', '--tlscacert', '--tlscert', '--tlskey'],
+  npm: ['--prefix', '-C', '--workspace', '-w', '--registry', '--cache', '--userconfig'], pnpm: ['--filter', '--filter-prod', '-F', '-C', '--dir', '--workspace-dir'], yarn: ['--cwd'],
+  gh: ['-R', '--repo'], cargo: ['--manifest-path', '-C', '--config', '--target-dir'],
 };
 const flag = (args, short, long) => args.some((a) => a === `--${long}` || new RegExp(`^-[A-Za-z]*${short}[A-Za-z]*$`).test(a));
 const INTERPRETER = /^(?:node(?:js)?|(?:ba|z|da)?sh|python3?|pwsh|powershell|ruby|perl|bun|deno)$/;
@@ -259,15 +204,11 @@ const INTERPRETER = /^(?:node(?:js)?|(?:ba|z|da)?sh|python3?|pwsh|powershell|rub
 // Which of FAMILIES a command is about (spec H2), in that order. Command words only: a heredoc body or a word in an argument is
 // no command. A command in a shell's quotes is read on its own, as hits() reads it. shortcut: `$(...)`, aliases and
 // `npm run deploy` are not seen; upgrade if a user shows it matters.
-export function familyOf(command) {
+export function familyOf(command, tool = '') {
   const out = new Set();
   try {
-    for (const toks of segments(command).map(tokens)) {
-      const i = afterLead(toks), word = toks[i] ?? '', cmd = word.replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
-      // A spaced path to git (`"C:\Program Files\Git\bin\git.exe" push`) is git, not a command line for a shell.
-      const q = /\s/.test(word) && !/^(?:[A-Za-z]:|[\\/]|\.{1,2}[\\/]|~)[^]*[\\/]git(?:\.exe)?$/i.test(word) ? word : SHELL.test(word) ? shellCmd(toks.slice(i + 1), word) : '';
-      if (q) { familyOf(q).forEach((x) => out.add(x)); continue; }
-      let args = toks.slice(i + 1); const stop = args.indexOf('--'); if (stop !== -1) args = args.slice(0, stop);
+    for (const { prog: cmd, word, words, tool: shell } of commandsIn(command, tool)) {
+      let args = words; const stop = args.indexOf('--'); if (stop !== -1) args = args.slice(0, stop);
       let a = 0; if (cmd === 'git') while (args[a]?.startsWith('-')) a += OPTS_WITH_VALUE.includes(args[a]) ? 2 : 1;
       const skip = SUB_OPTS[cmd] ?? [], plain = []; // the words that are no option, and no value of one that takes a value (`kubectl -n x delete`)
       for (let k = 0; k < args.length; k++) if (args[k].startsWith('-')) { if (skip.includes(args[k])) k++; } else plain.push(args[k]);
@@ -284,8 +225,11 @@ export function familyOf(command) {
       if (/^node(?:js)?$/.test(cmd) && /(?:^|[\\/])tools[\\/]release\.mjs$/.test(plain[0] ?? '')) out.add('release');
       if ((cmd === 'terraform' || cmd === 'kubectl') && sub === 'apply') out.add('deploy');
       if ((cmd === 'terraform' && sub === 'destroy') || (cmd === 'kubectl' && sub === 'delete')) out.add('destroy');
-      if (cmd === 'rm' && flag(args, '[rR]', 'recursive') && flag(args, 'f', 'force')) out.add('destroy');
-      if (cmd === 'remove-item' && args.some((x) => /^-r[a-z]*$/i.test(x) && 'recurse'.startsWith(x.slice(1).toLowerCase()))) out.add('destroy'); // any prefix of -Recurse
+      const recurse = (x) => /^-r[a-z]*$/i.test(x) && 'recurse'.startsWith(x.slice(1).toLowerCase()); // any prefix of -Recurse
+      // rm is Remove-Item in PowerShell: -Force and -Recurse (two letters or more, so -r and -rf stay the shell's) count there
+      const psForce = (x) => /^-force$/i.test(x);
+      if (cmd === 'rm' && ((flag(args.filter((x) => !psForce(x)), '[rR]', 'recursive') && (flag(args, 'f', 'force') || args.some(psForce))) || args.some((x) => x.length > 2 && recurse(x)))) out.add('destroy');
+      if ((cmd === 'remove-item' || (shell === 'PowerShell' && ['ri', 'del', 'erase', 'rd', 'rmdir'].includes(cmd))) && args.some(recurse)) out.add('destroy'); // Remove-Item, and its aliases in PowerShell only: bash has none (N3)
       const script = INTERPRETER.test(cmd) && plain[0] && !/\s/.test(plain[0]) ? plain[0] : '';
       if ([word, script].some((n) => n.replace(/^.*[\\/]/, '').toLowerCase().split(/[-_.]/).includes('deploy'))) out.add('deploy');
     }
@@ -308,7 +252,7 @@ export function commandsOf(file, chunk, seg, got) {
   } finally { closeSync(fd); }
 }
 
-export const LOG = '.enforce-log', CACHE = '.enforce.json', LOG_MAX = 256 * 1024, CACHE_V = 5, HEAD = 64 * 1024;
+export const LOG = '.enforce-log', CACHE = '.enforce.json', LOG_MAX = 256 * 1024, CACHE_V = 9, HEAD = 64 * 1024;
 
 // A store's notes through its cache `.enforce.json` ({ v, files: { file: { mtime, size, r, l } } }; another v is rebuilt, as ruleOf and
 // lessonOf may read differently): only a note that is new or changed since is read, and then only its first 64 KB, ruleOf only if that
@@ -318,7 +262,7 @@ const lessonShaped = (l) => l == null || (typeof l === 'object' && (typeof l.bad
 export function notesOf(dir, { write = true } = {}) {
   let old = {}, names = [], changed = false;
   try { const j = JSON.parse(readFileSync(join(dir, CACHE), 'utf8')); if (j?.v === CACHE_V && j.files && typeof j.files === 'object' && !Array.isArray(j.files)) old = j.files; } catch {}
-  try { names = readdirSync(dir).filter((n) => n.endsWith('.md') && !isIndex(n)).sort(); } catch { return []; }
+  try { names = readdirSync(dir).filter((n) => isNoteFile(n) && !isIndex(n)).sort(); } catch { return []; }
   const now = {}, out = [];
   for (const file of names) {
     try {

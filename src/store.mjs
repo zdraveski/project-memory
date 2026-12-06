@@ -84,23 +84,29 @@ export function mistakesOwed(store, now) {
 // A keyed fingerprint of raw text for dedup keys and proof-of-life lines: an unsalted hash of a short prompt that is just a
 // password falls to a dictionary run. The salt is a random per-machine file in the projects folder (never snapshotted, 0600);
 // when it cannot be kept, a one-off salt: keys then differ between runs, and nothing else breaks.
+const SALT_GRACE = 5000;   // ms a short salt file must be old before it is replaced: a younger one may be a writer's work in progress
 export const keyed = (text, n) => {
   const f = join(projectsRoot(), '.hash-salt');
   let salt = ''; try { salt = readFileSync(f, 'utf8'); } catch {}
   if (salt.length < 32) { salt = randomBytes(32).toString('hex'); try { mkdirSync(projectsRoot(), { recursive: true, mode: 0o700 }); writeFileSync(f, salt, { mode: 0o600, flag: 'wx' }); } catch {
-    let there = ''; try { there = readFileSync(f, 'utf8'); } catch {}
-    // 'wx' never repairs an empty or cut-short file (a crash between create and write): replace it, atomically.
+    // A file another session made and has not written yet reads empty: wait for it (5 reads, 10 ms apart) before taking it for a
+    // cut-short one, so the first writer's salt is the one kept. Only while the read returns a short string: a read that throws (a folder
+    // in the file's place) waits for nothing.
+    let there = ''; for (let i = 0; i < 5 && there.length < 32; i++) { if (i) sleep(10); try { there = readFileSync(f, 'utf8'); } catch { break; } }
     if (there.length >= 32) salt = there;
-    else { const tmp = `${f}.tmp${process.pid}`; try { writeFileSync(tmp, salt, { mode: 0o600 }); renameSync(tmp, f); } catch { try { unlinkSync(tmp); } catch {} } }
+    else {
+      // 'wx' never repairs an empty or cut-short file (a crash between create and write): replace it, atomically, once it is past the
+      // grace period. A younger one is used as it is for this call (a salt of this call's own), and left for its writer.
+      let old = false; try { old = Date.now() - statSync(f).mtimeMs > SALT_GRACE; } catch {}
+      if (old) { const tmp = `${f}.tmp${process.pid}`; try { writeFileSync(tmp, salt, { mode: 0o600 }); renameSync(tmp, f); } catch { try { unlinkSync(tmp); } catch {} } }
+    }
   } }
   return createHmac('sha256', salt).update(String(text)).digest('hex').slice(0, n);
 };
 // A transcript where Claude Code keeps them, `<projects>/<folder>/<id>.jsonl`.
 // Resolved: `<projects>/../history.jsonl` passed, and was read as a session's.
 export const inProjects = (t) => same(dirname(dirname(resolve(t))), projectsRoot());
-export const same = (a, b) => (process.platform === 'win32'
-  ? resolve(a).toLowerCase() === resolve(b).toLowerCase()
-  : resolve(a) === resolve(b));
+export const same = (a, b) => foldCase(resolve(a)) === foldCase(resolve(b)); // win32 and darwin fold case, as foldCase does
 // Auto memory turned off: the hooks do nothing. Claude Code reads it from CLAUDE_CODE_DISABLE_AUTO_MEMORY (1 off, 0 on, over any
 // file) and else from the first autoMemoryEnabled in managed, project-local, project, then user settings. Only a boolean counts;
 // a file that is not valid JSON is skipped. Not seen: --settings, --bare, safe mode, the registry, a plist, server-managed settings.
@@ -127,8 +133,33 @@ export function setting(key, ok, managed = MANAGED, cwd = process.env.CLAUDE_PRO
 export const memoryOff = (o) => autoMemory(o).off;
 
 // NFC first, as Claude Code: a decomposed accent (macOS) was two characters, `cafe-` for its `caf-` (item 52).
-// shortcut: a slug over 200 characters is not cut as Claude Code cuts it (its scheme unknown here); only reached with no transcript_path.
+// shortcut: a slug over 200 characters is not cut as Claude Code cuts it (the first 200 and a hash of the path, its runtime's: a hash made here
+// would be a guess); only reached with no transcript_path. folderOf below finds the folder it made instead.
 const slugOf = (p) => String(p).normalize('NFC').replace(/[^A-Za-z0-9]/g, '-');
+// The project folder a path has when no transcript names it. Up to 200 characters, its slug. Past that: a store already under the whole name
+// stays; else the one folder whose name starts with the first 200 and whose conversation (a transcript's first cwd, as startCwd reads it) started in
+// this very path, so a neighbour with the same start is never taken; else the whole name, as before.
+const CC_NAME = 200;
+function folderOf(path) {
+  const s = slugOf(path);
+  if (s.length <= CC_NAME) return s;
+  const root = projectsRoot(), start = `${s.slice(0, CC_NAME)}-`;
+  try {
+    if (existsSync(join(root, s))) return s;
+    const found = readdirSync(root).filter((d) => d.startsWith(start) && (() => {
+      // A stray file, or a folder that cannot be listed, is no match: it must not end the search for the others.
+      try {
+        return readdirSync(join(root, d)).some((f) => {
+          if (!f.endsWith('.jsonl')) return false;
+          const cwd = startCwd(join(root, d, f));
+          return cwd && slugOf(cwd) === s;
+        });
+      } catch { return false; }
+    })());
+    if (found.length === 1) return found[0];
+  } catch {}
+  return s;
+}
 
 // The git repository a folder is in, as Claude Code finds it for memory: the
 // nearest folder up with a `.git`, and for a worktree (whose `.git` is a file)
@@ -213,15 +244,17 @@ export function startCwd(t) {
 // journal. Under the whole long name, past the 255 characters a folder name
 // can have, a session in a subfolder saved nothing, and the record of that
 // failure, named after it, failed too (audit H-F11).
-const CC_NAME = 200;
 const repoFolder = (repo, t) => join(slugOf(repo).length > CC_NAME ? dirname(t) : join(projectsRoot(), slugOf(repo)), 'memory');
-export function storeOf(payload = {}) {
-  // As Claude Code takes it: a plain name of up to 64 letters, digits, - and
-  // _, used as it is; any other is ignored. Slugged, `my_proj` named a folder
-  // Claude Code never made, and nothing was saved.
+// The folder name CLAUDE_CODE_PROJECT_DIR_NAME gives the store, as Claude Code takes it (CLAUDE_CONFIG_DIR also set): a plain name of up
+// to 64 letters, digits, - and _, used as it is; any other is ignored. Slugged, `my_proj` named a folder Claude Code never made, and
+// nothing was saved. Not `_shared`: that is every project's store, not one project's. null: none. The project id is none where this is set.
+export function namedStore() {
   const named = process.env.CLAUDE_CONFIG_DIR && process.env.CLAUDE_CODE_PROJECT_DIR_NAME;
-  // Not `_shared`: that is every project's store, not one project's.
-  if (named && /^[A-Za-z0-9_-]{1,64}$/.test(named) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|_shared)$/i.test(named)) return join(projectsRoot(), named, 'memory');
+  return named && /^[A-Za-z0-9_-]{1,64}$/.test(named) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|_shared)$/i.test(named) ? named : null;
+}
+export function storeOf(payload = {}) {
+  const named = namedStore();
+  if (named) return join(projectsRoot(), named, 'memory');
   const t = typeof payload.transcript_path === 'string' && resolve(payload.transcript_path);
   if (t && inProjects(t)) {
     // No cwd recorded yet (a session just started, or just cleared): the
@@ -231,7 +264,7 @@ export function storeOf(payload = {}) {
     return repo && !same(repo, cwd) ? repoFolder(repo, t) : join(dirname(t), 'memory');
   }
   const cwd = String(payload.cwd || process.cwd());
-  return join(projectsRoot(), slugOf(repoRoot(cwd) || cwd), 'memory');
+  return join(projectsRoot(), folderOf(repoRoot(cwd) || cwd), 'memory');
 }
 
 // Lessons that hold in every project. `_` is in no project's slug -- storeOf
@@ -256,13 +289,15 @@ export const POINTER = /^- \[(?:[^[\]]|\[[^[\]]*\])*\]\(([^)/\\:]+)\)/;
 export const ARCHIVE = 'MEMORY-archive.md';
 // The two index files the plugin writes; any other MEMORY-*.md is a note.
 export const isIndex = (f) => f === 'MEMORY.md' || f === ARCHIVE;
+// Whether a file name is a note's: .md in any case (Foo.MD is one), as notes-health, tiering, the store listing and the snapshots all read it.
+export const isNoteFile = (f) => /\.md$/i.test(f);
 // A line for a memory no index names, from its file name and description. One
 // builder for tiering and promote: promote's kept the brackets of
 // `[draft] plan.md`, and POINTER never read its line back. The hook is the
 // description's first 140 characters, each one billed at every session start,
 // and never half an emoji: a cut through one wrote U+FFFD into the index.
 export const pointerLine = (file, desc) =>
-  `- [${redact(file).replace(/\.md$/, '').replace(/-/g, ' ').replace(/[[\]]/g, '')}](${file}) — ${redact(desc).slice(0, 140).replace(/[\uD800-\uDBFF]$/, '')}`;
+  `- [${redact(file).replace(/\.md$/i, '').replace(/-/g, ' ').replace(/[[\]]/g, '')}](${file}) — ${redact(desc).slice(0, 140).replace(/[\uD800-\uDBFF]$/, '')}`;
 
 // The rest of the index format, for tiering, restore, promote and the briefing alike: two copies had drifted, and
 // promote wrote a CRLF index back LF for good.
@@ -290,13 +325,15 @@ export const overflowWaiting = (dir) => { try { return readFileSync(join(dir, AR
 // opens that very file: NTFS keeps the Kelvin sign and k apart, and a plain
 // fold let one note's line replace another's.
 export function opener(dir, listed) {
+  // Grouped by name folded in case and in Unicode form: macOS lists a file written decomposed (NFD) that an index line spells composed (NFC).
+  const fold = (s) => s.normalize('NFC').toLowerCase();
   const names = new Set(listed), low = new Map();
-  for (const n of listed) low.set(n.toLowerCase(), [...(low.get(n.toLowerCase()) ?? []), n]);
+  for (const n of listed) low.set(fold(n), [...(low.get(fold(n)) ?? []), n]);
   const id = (t) => { const s = statSync(join(dir, t), { bigint: true }); return `${s.dev}:${s.ino}`; };
   return (t) => {
-    if (names.has(t) || !low.has(t.toLowerCase())) return t;
+    if (names.has(t) || !low.has(fold(t))) return t;
     let me; try { me = id(t); } catch { return t; }
-    for (const n of low.get(t.toLowerCase()) ?? []) { try { if (id(n) === me) return n; } catch {} }
+    for (const n of low.get(fold(t)) ?? []) { try { if (id(n) === me) return n; } catch {} }
     return t;
   };
 }
@@ -304,20 +341,45 @@ export function opener(dir, listed) {
 // Every store once: one reached by two paths (a junction back to another
 // project's store) is one brain, tiered and reported once; a junction whose
 // target is gone is none.
-// A real path as a key: Windows spells one folder in any case.
-export const pathKey = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
-// A path's case folded where the disk ignores case (Windows, macOS): on Linux /home/USER is not /home/user.
-export const foldCase = (p) => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p);
+// A path's case folded where the disk ignores case: on Linux /home/USER is not /home/user. The disk is asked, once a process, with one of
+// the projects folder's own names in the other case (a case-sensitive APFS volume, a case-insensitive mount on Linux); only when it
+// cannot say (no folder, no name with a letter, none that stats) is the platform's habit used (Windows and macOS fold). Only ever compared
+// in memory, so no store moves: where the disk is as the platform's habit has it, nothing changes.
+const folding = new Map();
+function diskFolds() {
+  const root = projectsRoot();
+  if (!folding.has(root)) {
+    folding.set(root, null);   // "cannot tell" is an answer too: kept, so the folder is not listed again on every call
+    try {
+      for (const n of readdirSync(root)) {
+        const o = n === n.toLowerCase() ? n.toUpperCase() : n.toLowerCase();
+        if (o === n || o.length !== n.length) continue; // no letter to try, or straße's STRASSE
+        let a; try { a = statSync(join(root, n), { bigint: true }); } catch { continue; } // a dangling link
+        let same = false; try { const b = statSync(join(root, o), { bigint: true }); same = a.ino === b.ino && a.dev === b.dev; } catch {}
+        folding.set(root, same);
+        break;
+      }
+    } catch {}
+  }
+  return folding.get(root);
+}
+export const foldCase = (p) => ((diskFolds() ?? (process.platform === 'win32' || process.platform === 'darwin')) ? p.toLowerCase() : p);
+// A real path as a key: Windows and macOS spell one folder in any case. Only ever compared in memory, never written to disk.
+export const pathKey = (p) => foldCase(p);
 // A transcript as .forgotten, .imported and .checked name it: `<folder>/<session>`.
 // Compared through pathKey: a payload spelt the folder `c--x`, the disk `C--x`.
 export const transcriptKey = (p) => `${basename(dirname(p))}/${basename(p, '.jsonl')}`;
 // The local date a project was turned off, for what is said to the user.
 export const offSince = (o) => (o.since ? local(o.since).slice(0, 10) : 'an unknown date');
+// A folder's real path, the native one: on Windows a junction spelt with an 8.3 name is the long one, which the JS one keeps short.
+// The JS one where the native one throws (a volume it cannot read), as worktreeMain does: a store there was otherwise dropped.
+// Throws when both do. allStores(), gitignore() and the snapshot's missed-store check all use it: one spelling, or a store read as two.
+export const realPath = (x) => { try { return realpathSync.native(x); } catch { return realpathSync(x); } };
 export function allStores() {
   const root = projectsRoot(), seen = new Set();
   let all = []; try { all = readdirSync(root); } catch {}
   return all.map((p) => join(root, p, 'memory')).filter((d) => {
-    let real; try { real = realpathSync(d); } catch { return false; }
+    let real; try { real = realPath(d); } catch { return false; }
     if (seen.has(pathKey(real)) || !existsSync(join(d, 'MEMORY.md'))) return false;
     seen.add(pathKey(real));
     return true;
@@ -542,7 +604,8 @@ export function appendCapped(file, text, max, keep, stat = statSync) {
 export function replaceIfUnchanged(path, expected, next) {
   const read = () => raw(path);
   if (read() === next) return false;
-  utf8Only(path, expected);
+  // Only text is written back from a decoded read; bytes (restore's snapshot) were never decoded, and the old ones are already kept.
+  if (typeof next === 'string') utf8Only(path, expected);
   const tmp = `${path}.tmp${process.pid}`;
   try {
     // Inside the try: a write cut short (a full disk) left its half-copy of

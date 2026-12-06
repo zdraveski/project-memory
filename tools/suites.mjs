@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Every suite in test/*.test.mjs, side by side (a core free), then the timed ones alone: one after another they were
+// Every suite in test/*.test.mjs, side by side (a core free): one after another they were
 // minutes of every CI run and of the gate. A suite gets no HOME of its own here: each one that touches a store calls
 // tempHome() (test/harness.mjs) for its own throwaway HOME. Prints each
 // suite's seconds, and the last lines of each one that fails. CI's test workflow and
@@ -24,49 +24,56 @@ export const pluginFiles = () => [...srcFiles(), ...PLUGIN_DIRS.flatMap(filesUnd
 
 // The suites a changed file needs: a test file, or a list of them (memory.mjs is checked by three). check.mjs reads it.
 export const testsOf = (t) => [].concat(t);
+// test/upgrade-1.8.8.test.mjs (U1) runs every hook over a 1.8.8 store: the sources that run in those hooks name it.
 const MEMORY = ['test/memory-cli.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-switch.test.mjs'];
 
 export const sourceSuites = {
   'src/store.mjs': ['test/store.test.mjs', 'test/lessons.test.mjs', 'test/mistakes.test.mjs'],
+  'src/command.mjs': ['test/command.test.mjs', 'test/enforce.test.mjs', 'test/mistakes.test.mjs', 'test/lessons.test.mjs', 'test/enforce-hook.test.mjs', 'test/golden.test.mjs'],
   'src/mistakes.mjs': ['test/mistakes.test.mjs', 'test/briefing.test.mjs'],
   // Most of the detector's corpus still lives in handoff-log.test.mjs.
-  'src/secrets.mjs': ['test/secrets.test.mjs', 'test/secrets-matrix.test.mjs', 'test/secrets-external.test.mjs', 'test/handoff-log.test.mjs', 'test/golden.test.mjs'],
-  'src/compact-gate.mjs': 'test/compact-gate.test.mjs',
-  'src/handoff-log.mjs': 'test/handoff-log.test.mjs',
-  'src/memory-tier.mjs': 'test/memory-tier.test.mjs',
-  'src/memory.mjs': [...MEMORY, 'test/sessions.test.mjs'],
+  'src/secrets.mjs': ['test/secrets.test.mjs', 'test/handoff-log.test.mjs', 'test/golden.test.mjs'],
+  'src/compact-gate.mjs': ['test/compact-gate.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
+  'src/compaction.mjs': ['test/compaction.test.mjs', 'test/compact-gate.test.mjs', 'test/recall-compact.test.mjs', 'test/memory-switch.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-tier.test.mjs'],
+  'src/handoff-log.mjs': ['test/handoff-log.test.mjs', 'test/briefing.test.mjs'],
+  'src/memory-tier.mjs': ['test/memory-tier.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
+  'src/project-id.mjs': ['test/project-id.test.mjs', 'test/memory-tier.test.mjs', 'test/briefing.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-cli.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
+  'src/memory.mjs': [...MEMORY, 'test/sessions.test.mjs', 'test/measure.test.mjs'],
   'hooks/hooks.json': MEMORY,
   'src/journal.mjs': 'test/journal.test.mjs',
   'src/recall.mjs': ['test/recall.test.mjs', 'test/recall-hook.test.mjs', 'test/recall-compact.test.mjs', 'test/sessions.test.mjs'],
   'src/sessions.mjs': ['test/recall-hook.test.mjs', 'test/sessions.test.mjs'],
   'tools/deploy.mjs': 'test/handoff-log.test.mjs',
   'src/brief.mjs': 'test/handoff-log.test.mjs',
-  'src/briefing.mjs': ['test/handoff-log.test.mjs', 'test/briefing.test.mjs', 'test/compact-gate.test.mjs', 'test/recall-compact.test.mjs', 'test/journal.test.mjs', 'test/memory-switch.test.mjs', 'test/memory-tier.test.mjs', 'test/sessions.test.mjs'],
-  'src/enforce.mjs': ['test/enforce.test.mjs', 'test/enforce-timed.test.mjs', 'test/lessons.test.mjs', 'test/golden.test.mjs'],
+  'src/briefing.mjs': ['test/handoff-log.test.mjs', 'test/briefing.test.mjs', 'test/compact-gate.test.mjs', 'test/recall-compact.test.mjs', 'test/journal.test.mjs', 'test/memory-switch.test.mjs', 'test/memory-tier.test.mjs', 'test/sessions.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
+  'src/enforce.mjs': ['test/enforce.test.mjs', 'test/lessons.test.mjs', 'test/golden.test.mjs'],
+  'src/note-checks.mjs': ['test/note-checks.test.mjs', 'test/enforce.test.mjs', 'test/lessons.test.mjs', 'test/notes-health.test.mjs', 'test/enforce-hook.test.mjs', 'test/memory-cli.test.mjs', 'test/memory-doctor.test.mjs'],
   'src/lessons.mjs': ['test/lessons.test.mjs', 'test/briefing.test.mjs', 'test/recall-hook.test.mjs'],
-  'src/switches.mjs': 'test/lessons.test.mjs',
-  'src/enforce-hook.mjs': 'test/enforce-hook.test.mjs',
-  'src/recall-hook.mjs': ['test/recall-hook.test.mjs', 'test/sessions.test.mjs'],
-  'src/timing.mjs': 'test/timing.test.mjs',
+  'src/switches.mjs': ['test/lessons.test.mjs', 'test/memory-switch.test.mjs'],
+  'src/enforce-hook.mjs': ['test/enforce-hook.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
+  'src/recall-hook.mjs': ['test/recall-hook.test.mjs', 'test/sessions.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
+  'src/timing.mjs': ['test/timing.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
+  'src/budget.mjs': ['test/budget.test.mjs'],
   'src/page.mjs': 'test/page.test.mjs',
   'src/text.mjs': ['test/text.test.mjs', 'test/handoff-log.test.mjs'],
   'src/privacy.mjs': ['test/privacy.test.mjs', 'test/store.test.mjs', 'test/handoff-log.test.mjs'],
-  'src/transcript.mjs': ['test/transcript.test.mjs', 'test/handoff-log.test.mjs', 'test/compact-gate.test.mjs', 'test/journal.test.mjs', 'test/enforce.test.mjs'],
+  'src/transcript.mjs': ['test/transcript.test.mjs', 'test/todos.test.mjs', 'test/open-work.test.mjs', 'test/handoff-log.test.mjs', 'test/compact-gate.test.mjs', 'test/journal.test.mjs', 'test/enforce.test.mjs'],
   'src/snapshot.mjs': ['test/snapshot.test.mjs', 'test/memory-tier.test.mjs', 'test/store.test.mjs', 'test/enforce-hook.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-cli.test.mjs', 'test/memory-switch.test.mjs', 'test/handoff-log.test.mjs'],
   'src/correction.mjs': 'test/correction.test.mjs',
+  'src/rulings.mjs': ['test/rulings.test.mjs', 'test/measure.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
   'src/notes-health.mjs': ['test/notes-health.test.mjs', 'test/memory-doctor.test.mjs'],
   'src/replay.mjs': 'test/replay.test.mjs',
+  'src/measure.mjs': ['test/measure.test.mjs'],
+  'src/todos.mjs': ['test/todos.test.mjs', 'test/open-work.test.mjs'],
+  'src/open-work.mjs': ['test/open-work.test.mjs'],
   'src/run-records.mjs': ['test/run-records.test.mjs', 'test/handoff-log.test.mjs', 'test/journal.test.mjs', 'test/memory-tier.test.mjs', 'test/memory-cli.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-switch.test.mjs'],
 };
 
 // The order the suites run in, from [{ file, size }]: a pool `width` wide (a core left free; all 31 at once
-// broke the 90% CPU cap and starved the timing checks), biggest first so the longest do not start last; then the
-// *-timed.test.mjs files, one at a time on a quiet machine: their wall-clock limits measure the code, not the load.
-export const isTimed = (file) => file.endsWith('-timed.test.mjs');
+// broke the 90% CPU cap), biggest first so the longest do not start last.
 export const plan = (files, cores) => ({
   width: Math.max(1, cores - 1),
-  pool: files.filter((f) => !isTimed(f.file)).sort((a, b) => b.size - a.size).map((f) => f.file),
-  timed: files.filter((f) => isTimed(f.file)).map((f) => f.file),
+  pool: [...files].sort((a, b) => b.size - a.size).map((f) => f.file),
 });
 // Runs fn on each item, `width` at a time; the results in the items' order.
 export const pool = async (items, width, fn) => {
@@ -88,8 +95,8 @@ export const runOne = (file, dir = join(repo, 'test'), limitS = LIMIT_S) => new 
 });
 // Resolves to [{ file, seconds, failure }], failure being the end of a failing suite's output.
 export const runSuites = async () => {
-  const { width, pool: first, timed } = plan(suiteFiles().map((file) => ({ file, size: statSync(join(repo, 'test', file)).size })), availableParallelism());
-  return [...await pool(first, width, runOne), ...await pool(timed, 1, runOne)];
+  const { width, pool: first } = plan(suiteFiles().map((file) => ({ file, size: statSync(join(repo, 'test', file)).size })), availableParallelism());
+  return pool(first, width, runOne);
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {

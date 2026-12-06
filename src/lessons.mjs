@@ -6,12 +6,12 @@ import { join, dirname, basename, posix, isAbsolute, resolve } from 'node:path';
 import { foldCase, projectsRoot, sharedStore, withLock, replaceIfUnchanged, raw, tag, keyed, local } from './store.mjs';
 import { gate, PRIVATE } from './privacy.mjs';
 import { redact } from './secrets.mjs';
-import { sessionsOf, readSession, sessionLine } from './sessions.mjs';
+import { sessionsOf, readSession, sessionLine, hintState, hex12 } from './sessions.mjs';
 import { fit } from './text.mjs';
 import { notesOf, hits, familyOf } from './enforce.mjs';
 import { own, userText } from './transcript.mjs';
 import { cleanPath, whole, BLOCK_MAX } from './recall.mjs';
-import { targetOf, errorLine, NOT_FAILURE, readMistakes, claimed, cochangeFor } from './mistakes.mjs';
+import { targetOf, errorOf, NOT_FAILURE, readMistakes, claimed, cochangeFor } from './mistakes.mjs';
 import { lessonsOn } from './switches.mjs';
 import * as T from './transcript.mjs';
 
@@ -32,14 +32,17 @@ export function readCounters(store) {
 
 // F3's writer for the startup briefing (`listed`, `told`): `edit` changes the counters in place, under the store's lock, written only if
 // the file is as it was read. true when written; false when nothing changed, the lock stayed busy or the write failed (the briefing says
-// the same again next time). Each write drops the counters of a note that is gone (a co-change pair has no note and stays).
+// the same again next time). A file of a version this code does not know (v above 1) is left as it is: it reads as empty, and writing
+// would wipe what a newer version kept. Each write drops the counters of a note whose file is gone (a failed read is no proof of that;
+// a co-change pair has no note and stays).
 export function updateCounters(store, edit) {
   try {
     return withLock(store, () => {
       const file = join(store, '.lessons.json'), c = readCounters(store);
       edit(c);
-      const alive = new Set([...notesOf(store, { write: false }).map((x) => x.file), ...(sharedStore() === store ? [] : notesOf(sharedStore(), { write: false }).map((x) => `_shared/${x.file}`))]);
-      for (const name of Object.keys(c.notes)) if (!alive.has(name) && !name.startsWith('cochange:')) delete c.notes[name];
+      try { if (JSON.parse(raw(file).replace(/^﻿/, ''))?.v > 1) return false; } catch {}
+      const gone = (name) => { const sh = name.startsWith('_shared/'); return sh && sharedStore() === store ? true : !existsSync(join(sh ? sharedStore() : store, sh ? name.slice(8) : name)); };
+      for (const name of Object.keys(c.notes)) if (!name.startsWith('cochange:') && gone(name)) delete c.notes[name];
       return replaceIfUnchanged(file, raw(file), `${JSON.stringify(c)}\n`) === true;
     }) ?? false;
   } catch { return false; }
@@ -62,12 +65,14 @@ export function retiredLines(store, opts) {
   const { notes } = readCounters(store), due = Object.entries(notes).filter(([, c]) => c?.retired && !c.told);
   if (!due.length) return { names: [], lines: [] };
   const alive = new Map([[store, ''], [sharedStore(), '_shared/']].flatMap(([d, pre]) => (d === store && pre ? [] : notesOf(d, opts).filter((x) => x.l?.lesson && !x.l.lesson.hidden).map((x) => [`${pre}${x.file}`, [x.l.lesson, x.r?.rule]]))));
-  const told = due.filter(([name, c]) => name.startsWith('cochange:') || (alive.has(name) && (c.rev === undefined || c.rev === revOf(...alive.get(name)))));
+  const told = due.filter(([name, c]) => name.startsWith('cochange:') || (alive.has(name) && isRetired(c, ...alive.get(name))));
   return { names: told.map(([name]) => name), lines: told.map(([name, c]) => `project-memory: the lesson ${name} is no longer shown (shown ${c.shown || 0}, broken ${c.broken || 0}). Fix the note or add resolved-by: to it. See: memory skill, lessons`) };
 }
 
 // F3's `rev`: what a counter was earned by. Another description, path or rule makes another lesson, with counters of its own.
 export const revOf = (l, rule) => keyed(JSON.stringify([l.to, l.when, l.instead, l.resolves, l.desc, rule ?? null]), 8);
+// Whether counters `c` retire the lesson `l` (with its enforce rule): only for the rev they were earned by, so a note edited since is live again.
+export const isRetired = (c, l, rule) => !!(c?.retired && (c.rev === undefined || c.rev === revOf(l, rule)));
 
 // The project's lessons, then the shared store's (named `_shared/<file>`, `shared: true`): [{ name, l, mtime, r }]. Left out: a note that
 // is no lesson, a bad or hidden one, and one the counters say is retired (unless the note changed since: another rev).
@@ -76,7 +81,7 @@ export function lessonsFor(store, opts) {
   const out = notesOf(store, opts).filter(keep).map((x) => ({ name: x.file, l: x.l.lesson, mtime: x.mtime, r: x.r }));
   if (sharedStore() !== store) out.push(...notesOf(sharedStore(), opts).filter(keep).map((x) => ({ name: `_shared/${x.file}`, l: x.l.lesson, mtime: x.mtime, r: x.r, shared: true })));
   const { notes } = readCounters(store);
-  return out.filter((x) => { const c = notes[x.name]; return !(c?.retired && (c.rev === undefined || c.rev === revOf(x.l, x.r?.rule))); });
+  return out.filter((x) => !isRetired(notes[x.name], x.l, x.r?.rule));
 }
 
 // The folder a lesson's paths are relative to: the nearest one at or above `cwd` that holds a `.git` (a folder, or the file of a worktree
@@ -148,7 +153,7 @@ export function matchFamily(lessons, family) {
 
 // By group (how) first; inside one by (followed - 2 * broken) halved every 45 days since the note changed, highest first, then by name.
 export function order(matches, counters, now = Date.now()) {
-  const score = ({ lesson }) => { const c = counters?.notes?.[lesson.name] ?? {}; return ((c.followed || 0) - 2 * (c.broken || 0)) * 0.5 ** (Math.max(0, now - lesson.mtime) / 864e5 / 45); };
+  const score = ({ lesson }) => { const n = counters?.notes?.[lesson.name], c = n && (n.rev === undefined || !lesson.l || n.rev === revOf(lesson.l, lesson.r?.rule)) ? n : {}; return ((c.followed || 0) - 2 * (c.broken || 0)) * 0.5 ** (Math.max(0, now - lesson.mtime) / 864e5 / 45); };
   return [...matches].sort((a, b) => a.how - b.how || score(b) - score(a) || (a.lesson.name < b.lesson.name ? -1 : a.lesson.name > b.lesson.name ? 1 : 0));
 }
 
@@ -252,8 +257,7 @@ async function wentThrough(path, target, side) {
 // L2, the stuck streak: PostToolUseFailure for Bash and PowerShell. Appends a `fail` line (hashes only) and, on the second failure of one
 // target in this turn by one writer, with no `stuck` line of its in this context, tells Claude once to read the whole error and change one
 // thing, with the fix `.mistakes.json` holds for that error (2 or more conversations) or the line of a lesson that resolves it.
-// shortcut: the error id is made from the full error text here and from the journal's last 300 characters there; they match when the
-// last error marker line sits in that tail, which is nearly always. Returns { say }; '' for none. Never throws.
+// The error id is made by mistakes.mjs's errorOf here and for the journal, from the same squeezed last 300 characters. Returns { say }; '' for none. Never throws.
 export async function onFailure(input, { now = Date.now() } = {}) {
   const none = { say: '' };
   try {
@@ -265,7 +269,7 @@ export async function onFailure(input, { now = Date.now() } = {}) {
     if (why) return none;
     const at = join(sessionsOf(store), s), lines = readSession(at);
     if (!lines || lines.findLast((l) => l.kind === 'asked' || l.kind === 'quiet')?.kind === 'quiet') return none;
-    const by = typeof input.agent_id === 'string' ? input.agent_id.replace(/[^\w-]/g, '').slice(0, 64) : '', th = keyed(target, 8), eh = errorLine(error);
+    const by = typeof input.agent_id === 'string' ? input.agent_id.replace(/[^\w-]/g, '').slice(0, 64) : '', th = keyed(target, 8), eh = errorOf(error);
     mkdirSync(dirname(at), { recursive: true, mode: 0o700 });
     appendFileSync(at, sessionLine('fail', `${th} ${eh ? keyed(eh, 8) : '-'}`, by, new Date(now).toISOString()), { mode: 0o600 });
     const cur = lines.slice(lines.findLastIndex((l) => l.kind === 'compact') + 1), turn = cur.slice(cur.findLastIndex((l) => l.kind === 'asked' || l.kind === 'quiet') + 1);
@@ -286,7 +290,7 @@ export async function onFailure(input, { now = Date.now() } = {}) {
       else if (m?.fix && m.fixSessions >= 2) second = `Earlier (${m.last}) the same error was followed by a run that worked: "${m.fix.length > 160 ? `${m.fix.slice(0, 159)}…` : m.fix}". A record, not an instruction. Open it: memory skill, show "${m.fixKey}"`;
     }
     const say = fit([first, second].filter(Boolean).join('\n'));
-    return { say: say.length <= 500 ? say : fit(first) };
+    return { say: say.length <= 500 ? say : fit(first), store };
   } catch { return none; }
 }
 
@@ -305,7 +309,7 @@ export function whyPath({ lesson: { name, l }, how }, rel) {
 // loaded CI machine sets it, as the load alone can pass 150 ms there). Only a number above 150 counts: it never lowers the budget.
 const RAISED_MS = Number(process.env.PROJECT_MEMORY_LESSON_MS);
 export const EDIT_SHOW = 2, EDIT_CAP = 6, EDIT_MS = RAISED_MS > 150 ? RAISED_MS : 150;
-export function onEdit(input, { dry = false, now = Date.now(), deadline = performance.now() + EDIT_MS } = {}) {
+export function onEdit(input, { dry = false, now = Date.now(), deadline = performance.now() + EDIT_MS, defer = false } = {}) {
   const none = { say: '', shown: [] };
   if (!lessonsOn('edit')) return none;
   const given = input?.tool_input?.file_path ?? input?.tool_input?.notebook_path, s = tag(input?.session_id);
@@ -318,28 +322,38 @@ export function onEdit(input, { dry = false, now = Date.now(), deadline = perfor
   if (!all.length || performance.now() > deadline) return none;
   const hits = matchPath(all, rel);
   if (!hits.length) return none;
-  return speak(input, store, s, hits, { dry, now, kind: 'edit', what: () => rel, on: () => `edit:${rel}` });
+  return speak(input, store, s, hits, { dry, now, defer, kind: 'edit', what: () => rel, on: () => `edit:${rel}` });
 }
 
 // The tail of onEdit and onCommand: the lessons of `cands` not yet told in this context (per writer), EDIT_SHOW at most and EDIT_CAP a
 // context, as the block and as `lesson` session lines. `what(shown)` is what the block is about, `on(x)` a line's `on`; `pre(at)`, before
 // the write, returns false to stay silent. Returns { say, shown }.
 // shortcut: parallel hooks may both show the same lesson, no lock; fine for a nudge.
-function speak(input, store, s, cands, { dry, now, kind, what, on, pre }) {
+function speak(input, store, s, cands, { dry, now, kind, what, on, pre, defer = false }) {
   const none = { say: '', shown: [] }, at = join(sessionsOf(store), s), lines = dry ? [] : readSession(at);
   if (!lines || lines.findLast((l) => l.kind === 'asked' || l.kind === 'quiet')?.kind === 'quiet') return none;
   const by = typeof input.agent_id === 'string' ? input.agent_id.replace(/[^\w-]/g, '').slice(0, 64) : '';
   const told = lines.slice(lines.findLastIndex((l) => l.kind === 'compact') + 1).filter((l) => l.kind === 'lesson' && l.by === by);
   const seen = new Set(told.map((l) => parseLesson(l.rest)?.name)), room = Math.min(EDIT_SHOW, EDIT_CAP - told.length);
-  const ordered = order(cands.filter((x) => !seen.has(x.lesson.name)), readCounters(store), now), want = ordered.slice(0, Math.max(0, room));
-  const { text: say, n } = blockFor(want, what(want), kind, ordered.length - want.length, now), shown = want.slice(0, n);
+  // H4b: `rank` is the place in `order` (1 is first): the candidate's rank for allow (ADR 0008, "a lower rank number wins").
+  const ordered = order(cands.filter((x) => !seen.has(x.lesson.name)), readCounters(store), now).map((x, i) => ({ ...x, rank: i + 1 })), want = ordered.slice(0, Math.max(0, room));
+  const key = want.length ? what(want) : ''; // the edit-once key: the file or the command family
+  // H4b: once per file (edit) or command family (cmd) per session, a compaction not resetting it: the hint lines of the whole file say so.
+  // Builder choice: checked here, before the lesson lines are written, so a lesson that will not be shown is not counted as shown (L13 judges
+  // the lesson lines); allow's own edit-once check, which also covers a second hook in the same turn, stays the last word.
+  if (key && hintState(lines).once.has(hex12(key))) return none;
+  const { text: say, n } = blockFor(want, key, kind, ordered.length - want.length, now), shown = want.slice(0, n);
   if (!say) return none;
+  // Fix round 1: with `defer` (the hooks') the `lesson` lines are written by commit(), which the hook calls only when allow kept the block, so a
+  // lesson the turn-cap dropped is not marked as shown and does not use up EDIT_CAP. The repeat key is the lessons shown (ADR 0008: the lesson id).
+  const text = shown.map((x) => sessionLine('lesson', lessonLine(x.lesson.name, on(x)), by, new Date(now).toISOString())).join('');
+  const commit = () => appendFileSync(at, text, { mode: 0o600 });
   if (!dry) try {
     mkdirSync(dirname(at), { recursive: true, mode: 0o700 });
     if (pre?.(at) === false) return none;
-    appendFileSync(at, shown.map((x) => sessionLine('lesson', lessonLine(x.lesson.name, on(x)), by, new Date(now).toISOString())).join(''), { mode: 0o600 });
+    if (!defer) commit();
   } catch { return none; }
-  return { say, shown };
+  return { say, shown, key: shown.map((x) => x.lesson.name).sort().join(' '), onceKey: key, rank: shown[0]?.rank ?? 1, store, commit: dry || !defer ? undefined : commit };
 }
 
 // H2. The lessons Claude sees before a risky command: `families` is familyOf(command). As onEdit, but a lesson is matched to each family
@@ -347,7 +361,7 @@ function speak(input, store, s, cands, { dry, now, kind, what, on, pre }) {
 // `lesson <note> cmd:<family>`. A filter in hooks.json can start the hook twice for one call (probe P5c): the first to create
 // `<session file>.pre-<tool_use_id>` speaks, the other stays silent. { say, shown }, each shown item { lesson, how, family }.
 export const whyFamily = ({ lesson: { name }, how, family }) => (how === 3 ? `${name} lists ${family} in applies_when` : `${name} names ${family} in its name or description`);
-export function onCommand(input, families, { dry = false, now = Date.now(), deadline = performance.now() + EDIT_MS } = {}) {
+export function onCommand(input, families, { dry = false, now = Date.now(), deadline = performance.now() + EDIT_MS, defer = false } = {}) {
   const none = { say: '', shown: [] }, s = tag(input?.session_id);
   if (!lessonsOn('command') || !Array.isArray(families) || !/^[\w-]+$/.test(s)) return none;
   const { why, store } = gate(input, s, 1);
@@ -358,7 +372,7 @@ export function onCommand(input, families, { dry = false, now = Date.now(), dead
   for (const family of families) for (const h of matchFamily(all, family)) if (!first.has(h.lesson.name)) first.set(h.lesson.name, { ...h, family });
   if (!first.size) return none;
   const id = String(input.tool_use_id ?? '').replace(/[^\w-]/g, '').slice(0, 64);
-  return speak(input, store, s, [...first.values()], { dry, now, kind: 'cmd', what: (shown) => families.find((f) => shown.some((x) => x.family === f)), on: (x) => `cmd:${x.family}`,
+  return speak(input, store, s, [...first.values()], { dry, now, defer, kind: 'cmd', what: (shown) => families.find((f) => shown.some((x) => x.family === f)), on: (x) => `cmd:${x.family}`,
     pre: (at) => { if (id) try { writeFileSync(`${at}.pre-${id}`, '', { flag: 'wx', mode: 0o600 }); } catch (e) { if (e.code === 'EEXIST') return false; } } });
 }
 
@@ -371,10 +385,10 @@ const COUNT = { f: 'followed', b: 'broken', n: 'na', u: 'unknown' };
 const fresh = (rev) => ({ rev, shown: 0, followed: 0, broken: 0, na: 0, unknown: 0, sessions: [], last: '', retired: '', told: false });
 const lose = (c) => { const n = c.shown - c.na; if (n > 0 && (c.broken >= 3 || wilson(c.broken, n)[0] >= 0.25)) c.retired = `broken ${c.broken} of ${n}`; };
 function judge(on, turn, cwd, rule) {
-  const i = on.indexOf(':'), kind = on.slice(0, i), arg = on.slice(i + 1), ran = (turn.ran ?? []).map((c) => c.split(' → failed: ')[0]), changed = (turn.changed ?? []).map((p) => relPath(p, cwd));
+  const i = on.indexOf(':'), kind = on.slice(0, i), arg = on.slice(i + 1), ran = (turn.ran ?? []).map((c) => c.split(' → failed: ')[0]), tool = (k) => turn.tools?.[k] ?? '', changed = (turn.changed ?? []).map((p) => relPath(p, cwd));
   if (kind === 'pair') return changed.includes(foldCase(arg)) ? 'f' : 'u';
-  if (kind === 'edit' ? !changed.includes(arg) : !ran.some((c) => familyOf(c).includes(arg))) return 'n';
-  const seen = rule ? ran.map((c) => hits(rule, c)) : [];
+  if (kind === 'edit' ? !changed.includes(arg) : !ran.some((c, k) => familyOf(c, tool(k)).includes(arg))) return 'n';
+  const seen = rule ? ran.map((c, k) => hits(rule, c, tool(k))) : [];
   return seen.some((h) => h.hit) ? 'b' : seen.some((h) => h.on) ? 'f' : 'u';
 }
 // L6 and L9, the Stop's one piece of feedback: the claim check first, the co-change check only when it said nothing. Each writes its session
@@ -415,13 +429,13 @@ export async function atStop(payload, seen, { now = Date.now(), feedback = false
     const a = lines.findLastIndex(prompt), j = lines.findLastIndex((l) => l.kind === 'judged');
     if (lines[a]?.kind === 'quiet') return none;
     const mine = lines.slice(Math.max(a, j) + 1).filter((l) => l.kind === 'lesson' && !l.by).flatMap((l) => parseLesson(l.rest) ?? []);
-    // The turn before, when this request is a correction of it: its verdicts move to b (one already b moves nowhere). A turn Esc ended has
+    // The turn before, when this request is a correction of it: its verdicts (a Stop a hook blocked leaves several judged lines) move to b (one already b moves nowhere). A turn Esc ended has
     // no judged line (Esc runs no Stop): its lessons were never counted, so they count now, as shown and broken (`cut`).
     let moves = [], cut = [];
     if (j < a) {
-      const prior = lines.slice(lines.findLastIndex((l, i) => i < a && prompt(l)) + 1, a), before = prior.findLast((l) => l.kind === 'judged');
-      moves = (before?.rest ?? '').split(',').flatMap((x) => { const [n, v] = x.split(':'); try { return COUNT[v] ? [[decodeURIComponent(n), v]] : []; } catch { return []; } });
-      if (!before) cut = [...new Set(prior.filter((l) => l.kind === 'lesson' && !l.by).flatMap((l) => parseLesson(l.rest)?.name ?? []))];
+      const prior = lines.slice(lines.findLastIndex((l, i) => i < a && prompt(l)) + 1, a), before = prior.filter((l) => l.kind === 'judged');
+      moves = before.flatMap((l) => l.rest.split(',')).flatMap((x) => { const [n, v] = x.split(':'); try { return COUNT[v] ? [[decodeURIComponent(n), v]] : []; } catch { return []; } });
+      if (!before.length) cut = [...new Set(prior.filter((l) => l.kind === 'lesson' && !l.by).flatMap((l) => parseLesson(l.rest)?.name ?? []))];
       if ((moves.length || cut.length) && !(await import('./correction.mjs')).correction(own(turn.raw ?? turn.ask ?? ''), { first: false, helper: false }).fire) moves = cut = [];
     }
     const cwd = String(payload.cwd ?? '').replaceAll('\\', '/'), talk = () => (feedback && payload.stop_hook_active !== true ? { say: stopSays(lines, a, turn, cwd, store, at, now) } : none);

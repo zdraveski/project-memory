@@ -1,0 +1,134 @@
+// openWork({ store, cwd, now, io }): the Open block's lines (Gap, Next, Open tasks, Unanswered, Open failures, CI, Since you left)
+// for the session the last start should pick up, with `missing` naming what could not be read. Seam: io fakes.
+// Run: node test/open-work.test.mjs
+import assert from 'node:assert';
+import { writeFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { openWork } from '../src/open-work.mjs';
+import { tempDir } from './harness.mjs';
+
+let n = 0;
+const ok = (cond, msg) => { assert(cond, msg); n++; };
+const eq = (a, b, msg) => { assert.deepStrictEqual(a, b, msg); n++; };
+
+let seq = 0;
+const ts = () => new Date(Date.UTC(2026, 11, 1, 10, ++seq)).toISOString();
+const user = (text) => ({ type: 'user', uuid: `u${seq}`, timestamp: ts(), message: { role: 'user', content: text } });
+const say = (text, stop = 'end_turn') => ({ type: 'assistant', uuid: `a${seq}`, timestamp: ts(), message: { role: 'assistant', stop_reason: stop, usage: { output_tokens: 1 }, content: [{ type: 'text', text }] } });
+const call = (name, input, id = `t${++seq}`) => ({ type: 'assistant', uuid: `c${seq}`, timestamp: ts(), message: { role: 'assistant', stop_reason: 'tool_use', usage: { output_tokens: 1 }, content: [{ type: 'tool_use', id, name, input }] } });
+const result = (id, content, is_error) => ({ type: 'user', uuid: `r${seq}`, timestamp: ts(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, ...(is_error && { is_error: true }) }] } });
+const todo = (...items) => call('TodoWrite', { todos: items.map(([content, status]) => ({ content, status, activeForm: content })) });
+const bash = (command, out, err = false) => { const c = call('Bash', { command }, `b${++seq}`); return [c, result(c.message.content[0].id, out, err)]; };
+const text = (recs) => recs.flat().map((r) => JSON.stringify(r)).join('\n') + '\n';
+
+const NOW = Date.UTC(2026, 11, 4, 20, 0);
+process.env.TZ = 'UTC';
+const entry = (s, at, changed = '') => ({ at, s, ask: 'ask', did: 'did', changed });
+const world = (sessions, entries, extra = {}) => ({
+  entries: () => entries,
+  transcripts: () => Object.keys(sessions).map((s, k) => ({ s, p: `/t/${s}.jsonl`, m: NOW - k * 1000 })),
+  read: (p) => { const s = /\/t\/(\w+)\.jsonl/.exec(p)[1]; if (sessions[s] === null) throw new Error('ENOENT'); return text(sessions[s]); },
+  handoff: () => '',
+  quiet: () => false,
+  ...extra,
+});
+const run = (io, o = {}) => openWork({ store: '/store', cwd: '/proj', now: NOW, io, ...o });
+const solid = (s) => [entry(s, '2026-12-01 10:00'), entry(s, '2026-12-01 10:05'), entry(s, '2026-12-01 10:10', 'a.js')];
+const lines1 = (recs, extra) => run(world({ s1: recs }, solid('s1'), extra)).lines;
+
+// Open tasks and Next; a handoff open line joins them.
+{
+  const lines = lines1([user('go'), todo(['a', 'pending'], ['b', 'in_progress'], ['c', 'completed']), say('done')], { handoff: () => '## NEXT\n- ship the page\n' });
+  const at = lines.findIndex((l) => /^Open tasks/.test(l));
+  ok(at !== -1 && lines[at + 1] === '- a' && lines[at + 2] === '- b' && lines.includes('- ship the page') && !lines.includes('- c'), `open tasks and the handoff line (got ${JSON.stringify(lines)})`);
+  ok(lines.includes('Next: b'), 'Next is the in-progress task');
+}
+// Unanswered: the last message ends in a question and no prompt follows.
+{
+  const asked = [user('plan it'), say('Two ways to go. Which one, A or B?')];
+  ok(lines1(asked).includes('Unanswered: Two ways to go. Which one, A or B?'), 'a last question gives Unanswered');
+  ok(!lines1([...asked, user('A please'), say('Done.')]).some((l) => /^Unanswered/.test(l)), 'with a prompt after, no Unanswered');
+}
+// Open failures: a failure fixed later is none; one not fixed is listed; a grep with no match is none.
+{
+  ok(!lines1([user('go'), ...bash('npm test', 'Exit code 1\nnot ok 3', true), ...bash('npm test', 'ok'), say('green')]).some((l) => /^Open failures/.test(l)), 'a failed npm test then a passing one is no open failure');
+  const lines = lines1([user('go'), ...bash('git push origin main', 'Exit code 1\nfatal: unable to access remote', true), say('push failed')]);
+  const at = lines.findIndex((l) => /^Open failures/.test(l));
+  ok(at !== -1 && /^- git push origin main.*fatal/.test(lines[at + 1]), `a failed git push with no later push is one (got ${JSON.stringify(lines)})`);
+  ok(!lines1([user('go'), ...bash('grep -r nothing src', 'Exit code 1', true), say('none')]).some((l) => /^Open failures/.test(l)), 'a grep with no match is not a failure');
+}
+// Gap: mid-task after a cut; "after finishing" otherwise.
+{
+  const gap = (recs) => lines1(recs).find((l) => /^Last session/.test(l));
+  ok(gap([user('go'), say('All done.')]) === 'Last session [s1] ended 3 days ago after finishing', 'finished gives "after finishing"');
+  ok(gap([user('go'), call('Bash', { command: 'ls' })]) === 'Last session [s1] ended 3 days ago, mid-task', 'a tool call with no result is mid-task');
+}
+// Which session: a substantial one over a newer trivial one; the starting session is skipped.
+{
+  const quick = [user('hi'), say('hello')];
+  ok(run(world({ new: quick, old: [user('x'), say('Q?')] }, [...solid('old'), entry('new', '2026-12-02 09:00')])).lines.some((l) => /^Last session \[old\]/.test(l)), 'the substantial session is picked over a newer trivial one');
+  ok(run(world({ s1: quick, mine: quick }, [...solid('s1'), ...solid('mine')]), { skip: ['mine'] }).lines.some((l) => /^Last session \[s1\]/.test(l)), 'the starting session is not picked');
+}
+
+// Privacy: a private or forget turn's words never appear; a quiet conversation gives nothing; keys are redacted.
+{
+  const recs = [user('plan <private>my taxes</private>'), todo(['SECRET task', 'pending']), ...bash('npm run SECRETSCRIPT', 'Exit code 1\nSECRET', true), say('SECRET question?'), user('now plain'), todo(['open task', 'pending']), say('fine')];
+  const out = JSON.stringify(run(world({ s1: recs }, solid('s1'))));
+  ok(!out.includes('SECRET') && out.includes('open task'), 'a private turn adds nothing, the plain turn after it shows');
+  const forgot = [user('forget it'), todo(['SECRET task', 'pending']), ...bash('node "/p/memory.mjs" forget "x"', 'removed'), say('SECRET?')];
+  ok(!JSON.stringify(run(world({ s1: forgot }, solid('s1')))).includes('SECRET'), 'a forget turn adds nothing');
+  eq(run(world({ s1: [user('go'), say('Q?')] }, solid('s1'), { quiet: (_, s) => s === 's1' })), { lines: [], missing: [] }, 'a quiet conversation gives nothing');
+  const key = 'sk-ant-api03-' + 'a1B2c3D4e5F6g7H8i9J0'.repeat(3);
+  ok(!JSON.stringify(lines1([user('go'), ...bash(`curl -H "x-api-key: ${key}" https://x.test`, `Exit code 7\n${key}`, true), say('x')])).includes(key), 'a key in a failed command is redacted');
+}
+// A private turn whose <private> prompt is before the 512 KB tail adds nothing.
+{
+  const dir = tempDir('open-work-tail-'), p = join(dir, 'p1.jsonl');
+  const recs = [user('hello'), say('hi'), user('<private> plan'), ...bash('cat big', 'x'.repeat(700_000)), call('Agent', { description: 'SECRET-HELPER', prompt: 'p' }), say('Shall I wire SECRET-QUESTION?')];
+  writeFileSync(p, text(recs));
+  ok(statSync(p).size > 513_000, 'the fixture is longer than the tail');
+  const io = { entries: () => [], transcripts: () => [{ s: 'p1', p, m: NOW }], handoff: () => '', quiet: () => false };
+  ok(!JSON.stringify(run(io).lines).includes('SECRET'), `a private turn read from mid-turn shows nothing of it (got ${JSON.stringify(run(io).lines)})`);
+  writeFileSync(p, text(recs.map((x, k) => (k === 2 ? user('go on') : x))));
+  ok(run(io).lines.join('\n').includes('SECRET-QUESTION'), 'the same turn, not private, shows its question');
+}
+// Unreadable input costs the line, not the call.
+{
+  const r = run(world({ s1: null }, solid('s1')));
+  ok(r.lines.length === 1 && r.missing.join() === 'open tasks, question and failures (transcript gone)', 'a cleaned-away transcript: only the Gap line, named in missing');
+  eq(run(world({ s1: [user('go')] }, solid('s1'), { entries: () => { throw new Error('boom'); }, transcripts: () => { throw new Error('boom'); } })), { lines: [], missing: [] }, 'io that throws gives nothing, no throw');
+}
+
+// .ci and .left: a recent red run on the current branch shows; commits since you left are counted; HEAD unchanged starts no process.
+const A = 'a'.repeat(40), B = 'b'.repeat(40);
+const solid1 = world({ s1: [user('go'), say('done')] }, solid('s1'));
+const at = (io) => run({ ...solid1, ...io });
+{
+  const ci = (conclusion, ago, branch = 'main') => () => ({ checked: NOW - 60000, branch, conclusion, name: 'test', url: 'https://github.com/o/r/actions/runs/9', sha: B, at: NOW - ago });
+  const head = () => ({ sha: B, branch: 'main' }), red = (c) => at({ head, left: () => null, ci: c }).lines.some((l) => /^CI red on main: test/.test(l));
+  ok(red(ci('failure', 10 * 60000)) && red(ci('cancelled', 60000)), 'a failure or cancel 10 minutes old shows');
+  ok(!red(ci('failure', 25 * 3600000)) && !red(ci('success', 60000)) && !red(ci('failure', 60000, 'other')), 'not when old, green or on another branch');
+  const r = at({ head, left: () => null, ci: () => ({ checked: NOW - 1000, why: 'gh not found' }) });
+  ok(r.lines.includes('Not checked: CI (gh not found)') && r.missing.includes('CI (gh not found)'), 'gh absent: one Not checked line');
+}
+{
+  let procs = 0;
+  const r = at({ head: () => ({ sha: B, branch: 'main' }), left: () => ({ sha: A, branch: 'feat', at: 1 }), ci: () => null, log: (cwd, from) => { procs++; ok(from === A, 'the log starts at the old sha'); return ['fix four', 'fix three', 'fix two', 'fix one']; } }).lines;
+  ok(r.includes('4 commits since you left:') && r.includes('- fix two') && !r.includes('- fix one') && r.includes('Since you left: branch changed from feat'), `count, 3 subjects, the old branch (got ${JSON.stringify(r)})`);
+  ok(!at({ head: () => ({ sha: B, branch: 'main' }), left: () => ({ sha: A, branch: 'main', at: 1 }), ci: () => null, log: () => { throw new Error('git: timeout'); } }).lines.some((l) => /since you left/.test(l)), 'a log that fails gives no line, no throw');
+  procs = 0;
+  at({ head: () => ({ sha: A, branch: 'main' }), left: () => ({ sha: A, branch: 'main', at: 1 }), ci: () => null, log: () => { procs++; return []; }, run: () => { procs++; return ''; } });
+  ok(procs === 0, 'HEAD equals .left: no process started');
+}
+// Through the real readers: no .left or .ci gives no line for them; with both present the lines come.
+{
+  const store = tempDir('ow-up-'), head = () => ({ sha: B, branch: 'main' });
+  const r = openWork({ store, cwd: '/proj', now: NOW, io: { ...solid1, head } });
+  ok(!r.lines.some((l) => /ince you left|Not checked|^CI /.test(l)) && r.missing.length === 0, 'no .left, no .ci: only the old lines');
+  writeFileSync(join(store, '.left'), JSON.stringify({ sha: A, branch: 'feat', at: 1 }) + '\n');
+  writeFileSync(join(store, '.ci'), JSON.stringify({ checked: NOW, branch: 'main', conclusion: 'failure', name: 'test', url: '', sha: B, at: NOW - 60000 }) + '\n');
+  const full = openWork({ store, cwd: '/proj', now: NOW, io: { ...solid1, head, log: () => ['one'] } }).lines;
+  ok(full.some((l) => /^CI red on main/.test(l)) && full.includes('1 commit since you left:'), `the real readers give the lines (got ${JSON.stringify(full)})`);
+}
+
+console.log(`open-work.test.mjs: ${n} checks passed`);

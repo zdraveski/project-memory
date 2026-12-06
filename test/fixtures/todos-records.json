@@ -1,0 +1,17 @@
+[
+  { "type": "assistant", "message": { "role": "assistant", "content": [
+    { "type": "tool_use", "id": "toolu_FIXTURE_1", "name": "TodoWrite", "input": { "todos": [
+      { "content": "task one", "status": "pending", "activeForm": "Doing task one" },
+      { "content": "task two", "status": "in_progress", "activeForm": "Doing task two" }
+    ] } }
+  ] } },
+  { "type": "assistant", "message": { "role": "assistant", "content": [
+    { "type": "tool_use", "id": "toolu_FIXTURE_2", "name": "TaskCreate", "input": { "subject": "task three", "description": "scrubbed", "activeForm": "Doing task three" } }
+  ] } },
+  { "type": "user", "message": { "role": "user", "content": [
+    { "type": "tool_result", "tool_use_id": "toolu_FIXTURE_2", "content": "Task #3 created successfully: task three" }
+  ] }, "toolUseResult": { "task": { "id": "3", "subject": "task three" } } },
+  { "type": "assistant", "message": { "role": "assistant", "content": [
+    { "type": "tool_use", "id": "toolu_FIXTURE_3", "name": "TaskUpdate", "input": { "taskId": "3", "status": "in_progress" } }
+  ] } }
+]

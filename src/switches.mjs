@@ -7,6 +7,12 @@
 // `applies_to:` and `instead:`.
 export const TRIGGERS = ['edit', 'command', 'deadend', 'recurring', 'nudge', 'stuck', 'claim', 'cochange'];
 export const DEFAULTS = { edit: false, command: true, deadend: false, recurring: false, nudge: false, stuck: false, claim: false, cochange: false };
+// 1.8.0. PROJECT_MEMORY_BARRIER, the write barrier on notes (enforce-hook.mjs): unset or empty `deny`, `watch` says what it would refuse and
+// lets the write go on, `0` is off. Anything else is `deny`: a mistyped switch fails to the safe side.
+export function barrierMode(env = process.env.PROJECT_MEMORY_BARRIER) {
+  const v = String(env ?? '').trim().toLowerCase();
+  return v === 'watch' ? 'watch' : v === '0' ? 'off' : 'deny';
+}
 export function lessonsOn(name, env = process.env.PROJECT_MEMORY_LESSONS) {
   if (!TRIGGERS.includes(name)) return false;
   const v = String(env ?? '').trim();

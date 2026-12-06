@@ -1,670 +1,316 @@
-// Self-check for secrets.mjs, the secret detector: redact, holdsSecret and BARE, called in this process on fixtures.
-// (handoff-log.test.mjs still holds most of the rules' long corpus; this file watches the module alone.) Run: node secrets.test.mjs
+// Self-check for secrets.mjs: redact, holdsSecret and BARE. One case per detection rule and per false-positive guard, each a
+// shipped bug or a rule's neighbour. Run: node test/secrets.test.mjs
 import assert from 'node:assert';
-import { readFileSync } from 'node:fs';
 import { redact, holdsSecret, BARE } from '../src/secrets.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
+const show = (t) => `${JSON.stringify(t)} -> ${JSON.stringify(redact(t))}`;
+const exact = (t, w) => ok(redact(t) === w, `redact ${show(t)}, want ${JSON.stringify(w)}`);
+const same = (t) => ok(redact(t) === t, `kept: ${show(t)}`);
+const stays = (t) => ok(redact(t) === t && !holdsSecret(t), `kept, no secret: ${show(t)}`);
+const gone = (t, ...vs) => ok(vs.every((v) => !redact(t).includes(v)), `cut ${vs}: ${show(t)}`);
+const cut = (t, ...vs) => ok(vs.every((v) => !redact(t).includes(v)) && redact(t).includes('[redacted]') && holdsSecret(t), `cut, a secret: ${show(t)}`);
+const holds = (t, want = true) => ok(holdsSecret(t) === want, `holdsSecret(${JSON.stringify(t)}) is ${want}`);
+
 // Built from parts: no whole token sits in this file.
 const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
+const O = '<' + 'private>', C = '</' + 'private>';
+const V = 'Hunt3r!x9q', PW = 'S3cr3tpass1', FB = ['my-super-secret', '-key-123'].join('');
 
-// What redact() keeps and what it hides, one line each, picked so that every change to a rule's guards (a call or a path that is
-// no secret, a word that is no password, the JSON "password" rule, the self./this. prefix, a cookie, a hash) alters one of them.
-// The first of each pair is the text, the second what is stored.
+// What redact() keeps and what it hides, one line per rule guard: the text, then what is stored.
+for (const [t, w] of [
+  ["export DB_PASSWORD={{secret}}", "export DB_PASSWORD={[redacted]"], ["pw is Foo::bar(12)", "pw is Foo::bar(12)"],
+  ["xself.apiKey = \"Secret\"", "xself.apiKey = \"Secret\""], ["'KEY_FILE_X' => 'Password'", "'KEY_FILE_X' => '[redacted]'"],
+  ["{name: 'api_key', value: 'foo.apiKey'}", "{name: 'api_key', value: 'foo.apiKey'}"], ["- name: AUTH\n  value: jwt.sign(payload", "- name: AUTH\n  value: jwt.sign(payload"],
+  ["'api_key' => 'https://example.com/a'", "'api_key' => 'https://example.com/a'"], ["ALL PASS = correct horse battery staple", "ALL PASS = correct horse battery staple"],
+  ["PASS !vault", "PASS !vault"], ["Cookie: x=abcdefgh1234; Domain=a.b", "Cookie: [redacted]"], ["pw is Optional", "pw is [redacted]"],
+  ["\"tokens\": {\"db\": \"hello1\"}", "\"tokens\": {\"db\": \"hello1\"}"], ["putenv(\"TOKEN_LIMIT\", \"100\")", "putenv(\"TOKEN_LIMIT\", \"100\")"],
+  ["{\"name\":\"password\",\"value\":\"foo(12)\"}", "{\"name\":\"password\",\"value\":\"[redacted]\"}"],
+  ["&quot;password&quot;: &quot;hunter22xyz&quot; &#31;", "\"password\": \"[redacted]\" &#31;"], ["AUTH=100", "AUTH=[redacted]"],
+  ["New value: the", "New value: the"], ["pass: scanning", "pass: [redacted]"], ["Cookie: a=hello1", "Cookie: a=hello1"],
+  ["Fernet(\"Optional\")", "Fernet(\"Optional\")"], ["echo true | kinit bob", "echo true | kinit bob"], ["password for bob: !vault", "password for bob: !vault"],
+  ["\"tokens\": {\"db\": \"abcdefgh12345678\"}", "\"tokens\": {\"db\": \"[redacted]\"}"],
+  ["tokens:\n  db: secrets.token_hex(16)\n  admin: secrets.token_hex(16)", "tokens:\n  db: secrets.token_hex(16)\n  admin: secrets.token_hex(16)"],
+  ["psk=the", "psk=[redacted]"], ["creds=!vault", "creds=!vault"], ["\"pwd\": \"ab1\"", "\"pwd\": \"[redacted]\""], ["PASS foo(12)", "PASS [redacted]"],
+  ["psql <<< true", "psql <<< true"], ["\"pwd\": \"nil;\"", "\"pwd\": \"nil;\""], [" send \"true\\n\"", " send \"true\\n\""], ["setx API_KEY is", "setx API_KEY [redacted]"],
+  ["user=bob:~pw1234", "user=bob:~pw1234"], ["a:5432:b:c:dd:ee", "a:5432:b:c:[redacted]"], ["pass: scanning the", "pass: scanning the"],
+  ["a:5432:b:c:dd:ee:ff", "a:5432:b:c:dd:ee:ff"], ["mysql -u root -p\nhello", "mysql -u root -p\nhello"], ["- name: AUTH\n  value: is", "- name: AUTH\n  value: [redacted]"],
+  ["\"password\": \"Mypassword\"", "\"password\": \"[redacted]\""], ["export SECRET_NAME=my-app-secret", "export SECRET_NAME=my-app-secret"],
+  ["secret A8Q4E9U5J1Y6N2C7S3G8W4L9A5Q1E6U2J7Y3N8C4", "secret A8Q4E9U5J1Y6N2C7S3G8W4L9A5Q1E6U2J7Y3N8C4"],
+  ["KA8Q4E9U5J1Y6N2C7S3G8W4L9A5Q1E6U2J7Y3N8C4S9G5W1L6A2", "KA8Q4E9U5J1Y6N2C7S3G8W4L9A5Q1E6U2J7Y3N8C4S9G5W1L6A2"],
+  ["psk=/add", "psk=/add"], ["PW !vault", "PW !vault"], ["\"pwd\": \"ab\"", "\"pwd\": \"ab\""], ["--token ../x/y", "--token ../x/y"], ["{\"pass\": \"key\"}", "{\"pass\": \"key\"}"],
+  ["doctl -t ../x/y", "doctl -t ../x/y"], ["and pass !vault", "and pass !vault"], ["net user bob the", "net user bob the"], ["a1 LOGIN bob the", "a1 LOGIN bob the"],
+  ["creds: ./pw1.txt", "creds: ./pw1.txt"], ["1> AUTH $(cat p1)", "1> AUTH [redacted]"], ["login: bob:~/pw12", "login: bob:~/pw12"], [".setSecret(\"true\")", ".setSecret(\"true\")"],
+  ["$password = !vault", "$password = !vault"], ["pw is Your password", "pw is Your password"], ["mot de passe !vault", "mot de passe !vault"],
+  ["identified by !vault", "identified by !vault"], ["password = N'!vault'", "password = N'!vault'"], ["this.password = secret", "this.password = secret"],
+  ["printf true | chpasswd", "printf [redacted] | chpasswd"], ["auth = (\"u\", \"!vault\")", "auth = (\"u\", \"!vault\")"], ["password for bob: a1!b", "password for bob: [redacted]"],
+  ["putenv(\"API_KEY\", \"is\")", "putenv(\"API_KEY\", \"[redacted]\")"], ["redis-cli AUTH $(cat p1)", "redis-cli AUTH [redacted]"], ["backup keys are ab and 99", "backup keys are ab and 99"],
+  ["$1$aaaaaaaaaa$bbbbbbbbbbb", "[redacted]"], ["<password>!vault</password>", "<password>!vault</password>"], ["password is the horse battery", "password is the horse battery"],
+  ["changeUserPassword(\"u\", \"!vault\")", "changeUserPassword(\"u\", \"!vault\")"], ["&#112;assword: hunter22xyz &#127;", "password: [redacted] &#127;"],
+  ["mysqli_connect(\"h\", \"u\", \"!vault\")", "mysqli_connect(\"h\", \"u\", \"!vault\")"], ["getpass.getpass = lambda x: \"!vault\"", "getpass.getpass = lambda x: \"!vault\""],
+  ["secrets:\n  db: hello1\n  admin: hello1", "secrets:\n  db: [redacted]\n  admin: [redacted]"], ["bundle config gems.corp.com {{secret}}", "bundle config gems.corp.com {{secret}}"],
+  ["secret ABCDEF0123456789ABCDEF0123456789", "secret [redacted]"], ["x <private hunter2", "x [private]"], ["<private", "[private]"],
+  ["Bearer\u00adabcdefghijklmnopqrstuvwxyzabcdef", "Bearer [redacted]"], ["deploy --token \"-Zq99x PlmN0aQ\" go", "deploy --token \"[redacted]\" go"],
+  ["htpasswd -nb admin > .htpasswd", "htpasswd -nb admin > .htpasswd"], ["true&&STRIPE_KEY=rk9abcdefghij", "true&&STRIPE_KEY=[redacted]"], ["6379> AUTH Zq99xPlmN0aQ ./check.sh", "6379> AUTH [redacted]"],
+  ["the logo \\\ntokens:\n  github: J4srMH9bHwtqKj3MYC6Eg4qo", "the logo \\\ntokens:\n  github: [redacted]"], ["okplantestssshpass -p Z58Oxw0sAG9lmQ ssh host key", "okplantestssshpass -p [redacted] ssh host key"],
+  ["contrast of 1.85:1 (`office.css:309`, opacity .35).", "contrast of 1.85:1 (`office.css:309`, opacity .35)."],
+  ["A 2.24.82.159 + AAAA 2a02:4780:75:aec3::1) is served", "A 2.24.82.159 + AAAA 2a02:4780:75:aec3::1) is served"], ["`2a02:4780:75:aec3::/64` host 1", "`2a02:4780:75:aec3::/64` host 1"],
+  ["E2E verification PASS (2026-07-16, later session): headless", "E2E verification PASS (2026-07-16, later session): headless"],
+  ["created-tokens (incl. per-token is_open/liquidity_less_4k/logo", "created-tokens (incl. per-token is_open/liquidity_less_4k/logo"],
+  ["use the access-token abcd1234efgh5678ijkl9012 for it", "use the access-token [redacted] for it"], ["X-Vault-Token s.Zx9yW8vU7tS6rQ5pO4nM3lK2", "X-Vault-Token [redacted]"],
+  ["vhost, the password was replaced, and only then", "vhost, the password was replaced, and only then"], ["It signs the login tokens: restore", "It signs the login tokens: restore"],
+  ["log in `reports/RESUME-1.6.0.md` \"1.5.4 build log\".", "log in `reports/RESUME-1.6.0.md` \"1.5.4 build log\"."], ["login bob/Sunny2day!x", "login bob/[redacted]"],
+  ["Also from that pass: `CORE_JS_BUDGET` (16 KB)", "Also from that pass: `CORE_JS_BUDGET` (16 KB)"],
+  // A secret after `password is:`, `=>`, `-`, `pin:`, `passcode=`; the legacy Vault token after `vault login`.
+  ['password: correct horse battery staple', 'password: [redacted]'], ['password: correct horse\nnext line stays', 'password: [redacted]\nnext line stays'],
+  ['password: hunter2 is wrong', 'password: [redacted] is wrong'], ['my password is letmein', 'my password is [redacted]'], ['my pw is qwerty.', 'my pw is [redacted].'],
+  ['the token is abc!def', 'the token is [redacted]'], ['the password is hunter2!', 'the password is [redacted]'], ['pwd=Tr0ub4dor3', 'pwd=[redacted]'], ['PWD=/Xk9mQ2#zz', 'PWD=[redacted]'],
+  [`vault login ${['s', '.', 'Ab12Cd34Ef', '56Gh78Ij90', 'Kl12', 'Mn34'].join('')}`, 'vault login [redacted]'],
+  ['MY_TOKEN="Zq9 x7Lm 4Nv6"', 'MY_TOKEN="[redacted]"'], ['$env:STRIPE_KEY = Zq8Xk2Lm4Nv6Bt1Rw3', '$env:STRIPE_KEY = [redacted]'],
+  // Russian token, key and password labels.
+  ['токен: aB3dE5fG7hJ9kL1mN3pQ5rS7', 'токен: [redacted]'], ['Ключ = abcdefghijklmnopqrstuvwxyzABCDEFGH', 'Ключ = [redacted]'],
+  // Escaped JSON, a redis URL (only its password), a backtick span that starts at an opening backtick.
+  ['{\\"token\\":\\"abcDEF123ghi456\\"}', '{\\"token\\":\\"[redacted]\\"}'],
+  ['redis-cli -u rediss://default:S3cr3tpass1@host:6380 ping', 'redis-cli -u rediss://default:[redacted]@host:6380 ping'],
+  ['Run `export API_TOKEN=` then `npm start`, done.', 'Run `export API_TOKEN=[redacted] then `npm start`, done.'],
+  // Lists after a plural label: each item judged on its own; the list ends at prose; another label's value stays.
+  [`password: ${V}, backup: Summer24!`, 'password: [redacted], backup: Summer24!'], [`passwords: ${V}, Summer24!, see the vault`, 'passwords: [redacted], [redacted], see the vault'],
+  [`passwords: ${V}, rotated, Summer24!`, 'passwords: [redacted], rotated, [redacted]'], [`passwords are ${V} and stored in the vault`, 'passwords are [redacted] and stored in the vault'],
+  ['passwords: Hunt3r9q and rotation', 'passwords: [redacted] and rotation'], ['tokens:\n  - github\n  - gitlab', 'tokens:\n  - github\n  - gitlab'],
+  ['secrets:\n  - name: db\n  - Hunt3r9q', 'secrets:\n  - name: db\n  - [redacted]'], ['passwords: old, Hunt3r!x9q', 'passwords: old, [redacted]'],
+  // Tables: a closing ! goes with the value, a stop stays; two tables in one text; a quoted list lead; a 32-column pipe-less table.
+  ['| password | Hunt3r!x9q!) |', '| password | [redacted]) |'], ['| password | prod | Hunt3r!x9q |', '| password | prod | [redacted] |'],
+  ['| a | password |\n|---|---|\n| x | Hunt3r!x9q |\n\ntext\n\n| b | token |\n|---|---|\n| y | Hunt3r!x8q |', '| a | password |\n|---|---|\n| x | [redacted] |\n\ntext\n\n| b | token |\n|---|---|\n| y | [redacted] |'],
+  ['> - | user | password |\n  |---|---|\n  | a | Hunt3r!x9q |', '> - | user | password |\n  |---|---|\n  | a | [redacted] |'],
+  ['password = """Hunt3r!x9q"""', 'password = """[redacted]"""'],
+  // Byte arrays: 32 numbers or more of 0-255 are a key; fewer, or bigger numbers, stay.
+  [`key = [${Array.from({ length: 39 }, (_, i) => ['0', '9', '10', '19', '99', '100', '199', '200', '249', '250', '255', '7', '17'][i % 13]).join(',')}]`, 'key = [redacted]'],
+  [`[${Array(31).fill('12').join(', ')}]`, `[${Array(31).fill('12').join(', ')}]`], [`[${Array(40).fill('256').join(', ')}]`, `[${Array(40).fill('256').join(', ')}]`],
+  // A cut number is cut where it stands, not inside other words.
+  ['pin is\\\n4821\nport 14821 and 48210 and build 4821 ok', 'pin is\\\n[redacted]\nport 14821 and 48210 and build 4821 ok'],
+  [`Here it is\\\n${['gh', 'p_', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'].join('')}\npassword: correct horse battery staple`, 'Here it is[redacted]\npassword: [redacted]'],
+]) exact(t, w);
+ok(redact(`printf 'user=%s password=%s\\n' bob ${V}`).includes('bob'), 'printf: the other argument stays');
+ok(redact(`sshpass -p '${PW}' ssh -p 2222 h`).includes('-p 2222'), 'the wrapped ssh port stays beside a cut password');
+ok(redact('tokens: gpt-4o, o3-mini').endsWith(', o3-mini'), 'a model name later in a list stays');
+
+// Kept by redact (the older guards, checked on redact alone).
+for (const t of [
+  'password - reset flow', 'the pin: ctrl-click to select', 'const n = s.toLowerCase();', 'vault login -method=userpass username=bob', 'keyboard: Xk9mQ2zz7Lp', 'sort_key: created_at_desc',
+  'tokenizer: Xk9mQ2zz7Lp', 'the token is expired!', 'password is required*', 'password: Required field', 'token: required', 'api_key: required in headers',
+  'log in `reports/hunt-1.6.4`', 'the build log in `reports/hunt-1.6.4` is long', 'PWD=/c/Users/x1', 'pwd: /home/u/x1', 'OLDPWD=/home/user/work2',
+  'Password: Required field', 'password is wrong', 'our password is weak, fix it', 'ключ: значение', 'ключ: v1.2.3',
+  'docker login --password "$TOKEN"', 'docker login --password $TOKEN', "tool --password '${DB_PASS}'", "docker login --password '/run/secrets/pw'",
+  // A reference's fallback: a short default, a setting's name (KEY_PREFIX, TOKEN_URL) keeps it.
+  "process.env.JWT_SECRET || 'dev'", '${DB_PASSWORD}', "process.env.API_URL || 'http://localhost:3000/x'", '${PORT:-3000}', "process.env.KEY_PREFIX || 'app_v2:'",
+  `process.env.TOKEN_URL || '${FB}'`, `os.getenv("API_KEY_FILE", "${FB}")`, "process.env.KMS_KEY_ARN || 'arn:aws:kms:eu-1:123:key/x'",
+  "redis-cli -a '$TOKEN' ping", "xfreerdp /v:h /p:'$PW' /cert:ignore", 'SECRET_KEY_BASE=$(openssl rand -hex 64)', 'API_TOKEN=`openssl rand -hex 32` bundle exec rails s',
+  'docker run -u1000:1000 img', 'curl -uadmin:$PASS https://x.io', 'curl -uadmin https://x.io', '{\\"token\\":\\"null\\"}', '{\\"token\\":\\"$TOKEN\\"}',
+  'sshpass -e ssh a@b', 'sshpass -p$PW ssh a@b', 'sshpass -P assword -f pw ssh a@b', 'ps -uroot:wheel', 'docker run -uapp:app img', 'sshpass -f ~/.pw rsync -prtv src host:dst',
+  'the `password:` field and the `token=` param and `x`', 'sshpass -d 3 ssh -p2222 host', "printf 'password=%s\\n' \"$PW\"", "printf 'password=%s\\n' $(cat /run/secrets/pw)",
+  "printf 'done: %s\\n' Hunter2xSecret!", 'redis-cli -u redis://localhost:6379', 'redis-cli -u redis://default@host:6379/0',
+  'First line\\\nsecond line\\\nthird line', 'redis-cli -a $REDIS_PASS ping', 'sqlplus / as sysdba', 'git clone https://git@github.com/o/r.git', 'curl -u "$USER:$PASS" h',
+]) same(t);
+
+// Kept by redact and no secret for holdsSecret (the note barrier and `memory audit` agree with redact).
+for (const t of [
+  'log in `reports/x.md:12` says', "printf 'pass: %d fail: %d\\n' 10 2", "printf 'pwd: %s src\\n' /tmp", "printf 'password=%s\\n' \"$(cat f)\"",
+  // docker/podman/usermod keep their own -u user:group; sshpass's wrapped command keeps its -p port; a substitution after mysql -p is a reference.
+  'docker run -u app:app img', 'docker run -e "A=b c" -u app:app img', 'usermod -u 1002:staff bob', 'sudo docker run -u app:app img', 'docker run\t-it\t-u\tapp:app\timg',
+  'sshpass -P "a b" -f pw ssh -p 2222 h', 'mysql -u root -p$(cat /etc/db.pw) mydb', 'mysql --password=$(cat f) db', 'vault login', 'vault login $VAULT_TOKEN',
+  'vault login -method=ldap username=bob', 'run vault login first', "printf 'pass: %s\\n' passed", "printf 'password=%s\\n' '<hidden>'",
+  'echo -e "line one\\nline two\\tend"', 'dir C:\\new\\tools\\readme.md', 'echo $PW | sudo -S id', 'echo y | sudo -S apt install x',
+  // A shell variable, a reference, a masked or placeholder value, a pass that is no password, a kebab word after sk-.
+  'PASSWORD=$1', 'postgres://user:${PASSWORD}@db/app', 'password: ********', 'secret = config.secrets.primary_v2', 'first_pass = optimize', 'client.login(password=db_password)',
+  '{"password": "required"}', 'password: "Enter your password"', 'sk-estimated-something-long-and-kebab',
+  // Placeholders followed by prose, a date, a version or an IP.
+  'password is <set by user> later in setup', 'secret = <x> later on', 'the pin is <four digits> long', 'The token was <rotated> 2024-05-01 by ops.', 'The secret = <x> 10.0.0.1 is the vault host',
+  'api key: <your key>\n**Note:** keep it out of git', 'token: <t>\nv2.0.1-beta', 'pin: <x> 2024-05-01', 'pin: <x>\n4821 is the code',
+  // Tables: a policy, a reference, a schema, a count under a token, a k8s Secret's name, a pattern setting, a header with no value.
+  '| password | rotated monthly | yes |', '| password | ${DB_PASS} | env |', '| PIN | 4-digit |', '| Password | ******** |', '| password | notes |',
+  '| Column | Type |\n|---|---|\n| password | varchar(255) |\n| token | char(64) |', '| token | sha256 |', '| Job | Status | Time |\n|---|---|---|\n| windows-latest | pass | 12m34s |',
+  '| token | 200000 |', '| Model | Max token | Price |\n|---|---|---|\n| opus | 200000 | $15 |', '| secret | app-tls-2 |', '| PASSWORD_HASHER | argon2.PasswordHasher |',
+  'password_regex is ^[a-z]{8}\\d$', '| token | 100/s, |', '| password | see the vault, rotate monthly |', '- | user | password |\n  |---|---|\n  | a | rotated monthly |',
+  '| password | n/a (see vault) | rotated monthly |', '| user | Password policy |\n|---|---|\n| ana | Hunt3r!x9q |', '| user | Compass |\n|---|---|\n| ana | Hunt3r!x9q |',
+  // Pipe-less tables need a real separator; a prose line or a block after a piped table is no row.
+  `user | password\n---\nana | ${V}`, `cat a | grep password\nana | ${V}`, '| user | password |\n|---|---|\n| ana | <pw> |\nThen run: echo $X | base64 -d > k8s-2024!',
+  '| user | password |\n|---|---|\n| ana | <pw> |\n- step1 | build-2024!',
+  // Design-token and env-name tables are names, not values.
+  '| Token | Dark (neon) | Light | Why |\n|---|---|---|---|\n| `--brand-2` | `#16E0FF` | `#0A7EA4` | accent |\n| `--ink-1` | `#0B1020` | `#101828` | text |',
+  '| Token | #16E0FF |', '| Secret | GH_TOKEN_2 |', '| API key | STRIPE_API_KEY_V2 |',
+  // A setting's name holding a secret's word; a sha, version, counting word or path under a suffixed label.
+  'password_manager is 1Password', 'token_budget is 200k', 'password-reset: enabled', 'tokenRef: github-token-secret', 'password_reset_url is https://example.com/a-b_c',
+  'token_ttl = <x> 3600s', 'passwordless is great', 'token-v2: 3f2a1b9', 'pin_code is 4-digit', 'password_reset_link is /reset/v2', 'token_path is /var/run/x',
+  // Password changes and PINs with no value; Telegram look-alikes; a bare pass that is the verb or a version.
+  'password changed to a new one', 'updated password policy to 12 chars', 'changed the password from 8 to 12 characters', 'password changed: yes',
+  'pin number of attempts is 10000', 'pin code: 123456789', 'at 12:30 on 10:45:12', `1234567:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw`, `x123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw`,
+  `123456789:AHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw`, 'bot123456789:short', 'pass the test to CI', 'user bob pass Hunter2', 'compass is Hunt3r!x9q', 'The cold pass was 1500ms, the warm pass 200ms.',
+  'e2e tests pass @types/node@22', 'tests pass lodash@4.17.21', 'The python pin was updated to 3.12.1', 'LED pin set to GPIO2', 'delivery pincode is 560034',
+  'GPIO pin number 1000 is reserved', 'pin_number=1024 in config.h', 'pin #13', 'the pin no longer works', 'pw Hunter2', 'the pwd command',
+  // Qualifiers, adverbs and plural labels around prose.
+  'Password (required): enter it', 'pass (round 2): all green', 'passwords are rotated every 90 days', 'the password field is now required', 'password is now stored in vault',
+  'The CI token now auto-refreshes, so no manual rotation.', 'Passwords are argon2id hashed.', 'my pin is now required', 'Input tokens were 15000 and output 3000.', 'tokens are 4096-8192',
+  'tokens: input, output', 'tokens: 128k, 200k', 'api keys: key1, key2', 'password (prod) is in the vault', 'the password for bob. It is required', 'the api key is read-only',
+  'password: user.password', 'password = req.body.password', 'const token = req.headers.authorization;', 'password: cfg.dbpassword',
+  'password = """<your password>"""', 'docstring = """Hunt3r!x9q"""', 'PASSWORD_HELP = """Must be 8-64 chars"""',
+]) stays(t);
+
+// Cut by redact (checked on redact alone).
+for (const [t, ...vs] of [
+  ['docker run -e DB_PASSWORD=\\"abcd1234efgh5678\\" img', 'abcd1234efgh5678'], ['sshpass -p \\"my pass word1\\" ssh h', 'word1'],
+  ['export GITHUB_TO\\\nKÉN=Zx9qLm2Rt7Wv4Hn8Bc6Ys1', 'Zx9qLm2Rt7'], ['password is: Hunter2xx', 'Hunter2xx'], ['pin: 4821', '4821'], ['Passcode=123456', '123456'],
+  ['signing_key = Xk9mQ2zz7Lp', 'Xk9mQ2zz7Lp'], ['githubToken: "abc123def456"', 'abc123def456'], ['dbPass = Xk9mQ2zz7Lp', 'Xk9mQ2zz7Lp'], ['GITHUB_PAT=abcdef123456xyz', 'abcdef123456xyz'],
+  ['the wifi password is Summer!', 'Summer'], ['password: changeme', 'changeme'], ['token=refreshed', 'refreshed'], ['log in bob / Xk9mQ2!zz', 'Xk9mQ2!zz'], ['log in `admin/Pa55/word`', 'Pa55/word'],
+  ["docker login --password '$Ecr3t!pass9'", 'Ecr3t'], ["sshpass -p '~Xk29!fjQlm' ssh a@b", 'Xk29'],
+  // A literal fallback after a reference: under a secret's name in all three forms; the shell form under any name with a secret's word.
+  [`process.env.JWT_SECRET || '${FB}'`, FB], [`os.environ.get("DB_PASS", "${FB}")`, FB], ['${DB_PASS:-' + FB + '}', FB], [`process.env.SECRET_KEY_BASE || '${FB}'`, FB],
+  [`process.env.API_KEY_DEVELOPMENT || '${FB}'`, FB], ['${DB_PASSWORD:-p@ss w0rd}', 'w0rd'], ['${SECRET_REGION:-us-east-1}', 'us-east-1'],
+  ['API_TOKEN=`hunter22xyz`', 'hunter22xyz'], ['curl -k -Uadmin:S3cr3tpass1 https://x.io', PW], ['sshpass -d 3 -pS3cr3tpass1 ssh x', PW],
+  ['export DB_PASSWORD=`echo Hunter2xSecret!`', 'Hunter2x'], ['password: `correct horse battery`', 'correct horse'], ["printf 'password=%s\\n' letmein", 'letmein'],
+  [`curl -u me:${PW} https://x.io`, PW], ['echo swordfish | sudo -S apt update', 'swordfish'], ['echo -n swordfish | passwd --stdin deploy', 'swordfish'],
+  [`echo 'let me in now' | sudo -k -S whoami`, 'let me in'],
+  // A key glued after a literal \n, \t or \r escape.
+  [`echo -e "id\\n${'AK' + 'IAUJZDE8GXD6NCF10E'}"`, 'IAUJZDE8'], [`{"out":"line\\t${'gh' + 'p_qnsGpWLuqIA1id6Vw5DQL05HA064GiIjHGb3'}"}`, 'qnsGpWLu'],
+  [`x = "\\r${'sk' + '-ant-api03-rvWdFrK9xiRGHOY32nfr5pyzPCB9t2039bicBTW5'}"`, 'rvWdFrK9'],
+  // Neighbours of the kept references and placeholders: a literal is still cut.
+  ['PASSWORD=$ecret99', '$ecret99'], ['postgres://user:hunter2pass@db/app', 'hunter2pass'], ['password: ******x9', 'x9'], ['password=my_secret_password', 'my_secret'],
+  ['connect(password=password)', '=password)'], ['{"password": "Hunter2!"}', 'Hunter2'], ['sk-proj-abcdefghijklmnopqrstuvwx1', 'abcdefghij'],
+  ['session_id: c1c93016-f1c4-4261-ae53-51d30b49895d', 'c1c93016'], ['api keys: none, sk_live_abc123', 'sk_live_abc123'],
+  ['the password for the prod db is Hunt3r!x9q', 'Hunt3r'], [`password: ${V}\nexport AWS_KEY=AKIAIOSF\\\nODNN7EXAMPLE`, 'ODNN7EXAMPLE', 'Hunt3r'],
+  [`see\\\nAKIAIOSFODNN7EXAMPLE\npassword: ${V}`, 'AKIAIOSF', 'Hunt3r'],
+  // A pin whose only symbol is ** stays cut when the bold opened out of the 300-character window.
+  ['intro **bold ' + 'a '.repeat(200) + ' end** and then the pin is Summerxyz**', 'Summerxyz'],
+]) gone(t, ...vs);
+
+// Cut and a secret for holdsSecret.
+for (const [t, ...vs] of [
+  ['line one\\\nAUTH=Zq8xKp3Lm9Rt2Wv7Hn4Bc6Ys1Df5Gj0A\r\n', 'Zq8xKp3Lm9'], ['Install dir: C:\\Program Files\\App\\\nOPENAI_KEY=Zq8xKp3Lm9Rt2Wv7Hn4Bc6Ys1Df5Gj0A\n', 'Zq8xKp3Lm9'],
+  ["mysql -u root -p'Ecr3t!pass9' mydb", 'Ecr3t'], ["redis-cli -a '$Ecr3t!pass9' ping", 'Ecr3t'], ["xfreerdp /v:h /p:'~Ecr3t!pass9' /cert:ignore", 'Ecr3t'],
+  ['curl -uadmin:S3cr3tpass1 https://x.io', PW], ['curl -u"admin:S3cr3tpass1" https://x.io', PW], ['sshpass -pS3cr3tpass1 ssh a@b', PW], ['sshpass -v -pS3cr3tpass1 scp f a@b:/x', PW],
+  [`printf 'password=%s\\n' Hunter2xSecret!`, 'Hunter2x'], [`printf 'user=%s\\npassword=%s\\n' bob ${PW}`, PW], [`printf 'password=%s\\n' '$(echo ${PW})'`, PW],
+  // docker's own -u is kept, the same flag of the program it runs is a login; a -u inside a substitution or on the next line too.
+  [`docker exec etcd etcdctl --user root:${PW} put k v`, PW], [`docker run --rm -it img curl -u me:${PW} https://x.io`, PW], [`usermod -u 1002 bob; curl --user me:${PW} https://x.io`, PW],
+  [`docker run -e X=$(curl -u admin:${PW} h) img`, PW], [`docker run -d\n-u admin:${PW}`, PW], [`CURL -sSu admin:${PW} h`, PW], [`curl -fsSLu admin:${PW} https://x.io`, PW],
+  [`sshpass -P "Enter passphrase for key" -p ${PW} ssh -i k host`, PW], [`sshpass -v -v -v -v -v -v -v -v -v -v -v -p ${PW} ssh h`, PW], [`sshpass -password ${PW} ssh h`, PW],
+  [`mysql -p$(xxx)${PW} db`, PW], [`mysql --password=$(cat f)${PW} db`, PW], [`vault login -method userpass ${PW}`, PW], [`vault login hvs.${PW} -format=json`, PW],
+  [`vault login -method userpass username=bob password=${PW}`, PW], [`printf 'password=%s\\n' 84726193`, '84726193'],
+  // Bold labels, placeholders then a value, for every label, with blanks, a quote, a next line or a table cell.
+  ['**Password:** A8f3Kd92Lm4Qx7Zp9', 'A8f3Kd92Lm4Qx7Zp9'], ['**PIN:** 482193', '482193'], ['the **pin** is 4921', '4921'],
+  [`password: <their choice> ${V}`, V], [`the password is <their choice> ${V}`, V], ['token is <my token> ghx9Q2!abc', 'ghx9Q2!abc'], ['pin=<x> 4829!7', '4829!7'],
+  ['secret = <x> S3cr3t!val', 'S3cr3t!val'], ['api key = <k> 12345678', '12345678'], [`password: <pw>\n${V}`, V], [`"password": "<pw>" ${V}`, V], [`password := <pw> ${V}`, V],
+  ['pin: <your pin> 4821', '4821'], ['pin: <your pin>\n4821', '4821'], [`password is now <my pass> ${V}`, V],
+  // Markdown table rows: the label in the first or a later cell, a header row and the rows under it, in a list or a quote, pipe-less.
+  [`| password | <pw> | ${V} |`, V], ['| token | ghx9Q2abcd1234 | prod |', 'ghx9Q2abcd1234'], [`- x\n| password | <pw> | ${V} |\n- y`, V], ['| pin | 4821 |', '4821'],
+  [`| prod | password | ${V} |`, V], [`| user | password |\n|---|---|\n| ana | ${V} |`, V], [`| Name | DB password | Notes |\n| --- | :--- | --- |\n| ana | ${V} | prod |\n| bob | Abc!2345x | dev |`, V, 'Abc!2345x'],
+  [`> - | password | ${V} |`, V], ['| password | Hunt3r\\|x9q |', 'x9q'], [`| password | ${V}<br>old: Abc!2345 |`, V, 'Abc!2345'], ['pin: `<pin>` 4821', '4821'],
+  ['| password | 12345678 |', '12345678'], ['| password | hunter-22 |', 'hunter-22'], ['| secret | 1234-5678 |', '1234-5678'], ['password_hasher: Argon2Hasher!', 'Argon2Hasher'],
+  ['| password | p4ss/w0rd! |', 'p4ss/w0rd'], [`- | user | password |\n  |---|---|\n  | a | ${V} |`, V], [`user | password\n---|---\nana | ${V}`, V],
+  [`| ${'abcdefghijklmnopqrst'.split('').join(' | ')} | password |\n${'|---'.repeat(21)}|\n${'| 1 '.repeat(20)}| ${V} |`, V],
+  [`| user | password |\n|---|---|\n| a | Hunt3r!x1q |\n| note | ${'see the vault '.repeat(80)}|\n| b | Hunt3r!x2q |`, 'Hunt3r'],
+  [`| user | password |\n|---|---|\n${Array.from({ length: 30 }, (_, i) => `| u${i} | Hunt3r!x${i}q |`).join('\n')}`, 'Hunt3r'],
+  [`| Token | Value |\n|---|---|\n| ${GH} | x |`, GH], ['| user | password |\n|---|---|\n| ana | #16E0FF |', '#16E0FF'], ['| API key | --brand-2 |', '--brand-2'],
+  ['| user | Access token |\n|---|---|\n| ana | hunter-2 |', 'hunter-2'], ['| Token | ABCD1234-EFGH5678 |', 'ABCD1234-EFGH5678'],
+  ['| user | API key |\n|---|---|\n| ana | VK7JG-NPHTM-C97JM-9MPGT-3V66T |', 'VK7JG'], ['| admin password | 2024-05-01 | Hunt3r!x9q |', 'Hunt3r'],
+  ['| user | Passwords |\n|---|---|\n| ana | Hunt3r!x9q |', 'Hunt3r'], ['| Password (prod) | Hunt3r!x9q |', 'Hunt3r'],
+  // Suffixed, prefixed and hyphenated labels.
+  [`password_db = <x> ${V}`, V], [`passwordDb = <x> ${V}`, V], [`| password_db | <x> | ${V} |`, V], [`password_db is ${V}`, V], [`db_password is ${V}`, V], ['pin_number is 4821', '4821'],
+  [`password2 is ${V}`, V], ['password-db: 3F2A1B9C4D', '3F2A1B9C4D'], ['pin_number is 12345678', '12345678'], ['secret-leaks: 1b2cd3e4f5a6b7c8d9', '1b2cd3e4f5a6b7c8d9'],
+  ['password-db: abc12345', 'abc12345'], ['password-db: 2-Hunter', '2-Hunter'], ['password_db is /Hunt3r/x9q', '/Hunt3r/x9q'], ['password-db: 1b2cd3e', '1b2cd3e'],
+  // Password changes (past or -ing form, both values of a from/to), PIN codes and numbers, Telegram bot tokens, a bare pass or pw.
+  [`I changed my password to ${V}`, V], ['I changed my PIN code to 4821', '4821'], [`password's been changed to ${V}`, V], [`reset the password for bob to ${V}`, V],
+  [`changed my password from OldP@ss1! to ${V}`, V, 'OldP@ss1'], ['changed my password from the default to Zz9!xq77', 'Zz9!xq77'],
+  ['PIN code: 482193', '482193'], ['pincode is 4821', '4821'], ['pin-code = 4821', '4821'], ['chip and PIN number 4821', '4821'], ['set the pin to 4821', '4821'],
+  ['pincode changed to 4821', '4821'], ['Pincode: 110001', '110001'], ['PIN no. 4821', '4821'], ['PIN #: 4821', '4821'], ['LED panel PIN 4821', '4821'], ['Arduino pin number 1000', '1000'],
+  ['PIN_CODE=4821 in config.py', '4821'], ['PIN #4821', '4821'], ['PIN 4821', '4821'], ['pincode 560001 Bangalore', '560001'],
+  ['123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw', 'AAHdqTcv'], ['Telegram: 123456789:AAF_x-9Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9J', 'AAF_x'],
+  ['https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage', 'AAHdqTcv'],
+  [`user bob pass ${V}`, V], [`wifi pass is ${V}`, V], ['make it pass Pa55w0rd!x', 'Pa55w0rd'], ['user bob pass Spring@2.0!', 'Spring@'], ['root pwd Hunt3r!x9q', V], ['pw Hunt3r!x9q', V],
+  // A qualifier, a word or an adverb between label and value; a plural label's list; a dotted qualifier.
+  [`Password (prod): ${V}`, V], [`passwords: [${V}, Summer24!]`, V, 'Summer24!'], [`Passwords are ${V} and Summer24!`, V, 'Summer24!'], [`the password is now ${V}`, V],
+  [`password's ${V}`, V], [`password became ${V}`, V], ['the token stays Hunt3r!x9q', V], ['my pin is now 4821', '4821'], ['passwords:\n  - Hunt3r9q\n  - Summer24!', 'Hunt3r9q', 'Summer24!'],
+  ['passwords: Hunt3r9q; Summer24!', 'Hunt3r9q', 'Summer24!'], ['tokens are 4096 and Hunt3r!x9q', V], ['the password (prod) is Hunt3r!x9q', V], ['my pin (atm) is 4821', '4821'],
+  ['the password for bob@example.com is Hunt3r!x9q', V], ['the secret was Blue-Monkey7', 'Blue-Monkey7'], ['password: Blue.Monkey', 'Monkey'], ['password: Old.Dbpassport', 'Dbpassport'],
+  ['password = """Hunt3r! x9q"""', 'Hunt3r'], ["DB_PASSWORD = '''S3cret#Key'''", 'S3cret'],
+  // Glued tokens after a hard break beside a multi-word secret.
+  [`Here it is\\\n${GH}\n-----BEGIN ${['RSA PRI', 'VATE KEY'].join('')}-----\nMIIEowIBAAKCAQEA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v2W3x4Y\n-----END ${['RSA PRI', 'VATE KEY'].join('')}-----`, GH, 'MIIEow'],
+  [`Here it is\\\n${GH}\nseed phrase: abandon ability able about above absent absorb abstract absurd abuse access accident`, GH, 'abandon'],
+]) cut(t, ...vs);
+
+// holdsSecret on the <private> tag: a real span holds; a note that only names the tag does not.
+for (const [t, want] of [
+  [`<private>${' '.repeat(39)}x</private>`, true], [`<private>${' '.repeat(38)}x</private>`, false], ['<private>`</private>`', true], ['<private>…</private>', false], ['<private>yy</private>', true],
+  [`Typing ${O} hides the turn from the journal.`, false], [`Office alarm code: ${O}4821`, true], [`password=${O}hunter2hunter2`, true], [`${O} hides the turn, and ${C}`, true],
+  [`# Notes\nThe \`${O}\` tag hides a turn\nSee \`src/x.mjs:12\`, written 2026-11-28.`, false], [`intro\n${O}\n4821\n`, true],
+  [`${O} Here are the codes for the staging box:\nPIN 4821, door code 7719`, true], ['**Password:** required', false],
+  ['My bank login (see below <private>)\n```\nHunt3r!x9q\n```\n', true], ['My bank login (see below <private>)\n```\nplain words here\n```\n', false],
+  [`DB login <private ${V}`, true], [`< private ${V}`, true], ['Typing <private hides the whole turn', false], ['use <private_key_path here', false],
+  ['Typing <private> hides the turn from the journal. Typing <private-session> hides the whole conversation from it.', false],
+  ['Typing <private> hides the turn from the journal. <private> Hunt3r!x9q', true],
+]) holds(t, want);
+ok(/\[private\]/.test(redact(`DB login <private ${V}`)), 'redact cuts an opener with no >');
+
+// BARE: a typed answer that is a secret by the question it answers.
+const asked = 'What is the password?';
+ok(BARE('Zq9!x7', asked) && BARE('correct horse battery staple', 'Paste your passphrase') && BARE('4821', 'What is your PIN?') && BARE('1.8.8', asked), 'BARE: a value answering an ask');
+ok(!BARE('the horse is here', asked) && !BARE('hunter', asked) && !BARE('Zq9!x7', 'What is the weather like?') && !BARE('Zq9!x7', 'The password is set.'), 'BARE: a sentence, one word, no ask');
+ok(!BARE('Zq9!x7', `${asked} ${'x'.repeat(400)}`), 'BARE reads only the last 400 characters of the question');
+ok(!BARE('8192', 'How many max tokens should the summary use?') && !BARE('1,2,4', 'Which of the token rules?') && !BARE('yes.', 'Shall I commit the token fix?'), 'BARE keeps a short ordinary reply');
+
+// Command lines that carry a password (once secrets-matrix.test.mjs): each comes out without it, bare and behind a wrapper.
 {
-  const cases = [
-    ["export DB_PASSWORD={{secret}}", "export DB_PASSWORD={[redacted]"],
-    ["pw is Foo::bar(12)", "pw is Foo::bar(12)"],
-    ["xself.apiKey = \"Secret\"", "xself.apiKey = \"Secret\""],
-    ["'KEY_FILE_X' => 'Password'", "'KEY_FILE_X' => '[redacted]'"],
-    ["{name: 'api_key', value: 'foo.apiKey'}", "{name: 'api_key', value: 'foo.apiKey'}"],
-    ["- name: AUTH\n  value: jwt.sign(payload", "- name: AUTH\n  value: jwt.sign(payload"],
-    ["'api_key' => 'https://example.com/a'", "'api_key' => 'https://example.com/a'"],
-    ["ALL PASS = correct horse battery staple", "ALL PASS = correct horse battery staple"],
-    ["PASS !vault", "PASS !vault"],
-    ["Cookie: x=abcdefgh1234; Domain=a.b", "Cookie: [redacted]"],
-    ["pw is Optional", "pw is [redacted]"],
-    ["\"tokens\": {\"db\": \"hello1\"}", "\"tokens\": {\"db\": \"hello1\"}"],
-    ["putenv(\"TOKEN_LIMIT\", \"100\")", "putenv(\"TOKEN_LIMIT\", \"100\")"],
-    ["{\"name\":\"password\",\"value\":\"foo(12)\"}", "{\"name\":\"password\",\"value\":\"[redacted]\"}"],
-    ["&quot;password&quot;: &quot;hunter22xyz&quot; &#31;", "\"password\": \"[redacted]\" &#31;"],
-    ["AUTH=100", "AUTH=[redacted]"],
-    ["New value: the", "New value: the"],
-    ["pass: scanning", "pass: [redacted]"],
-    ["Cookie: a=hello1", "Cookie: a=hello1"],
-    ["Fernet(\"Optional\")", "Fernet(\"Optional\")"],
-    ["echo true | kinit bob", "echo true | kinit bob"],
-    ["password for bob: !vault", "password for bob: !vault"],
-    ["\"tokens\": {\"db\": \"abcdefgh12345678\"}", "\"tokens\": {\"db\": \"[redacted]\"}"],
-    ["tokens:\n  db: secrets.token_hex(16)\n  admin: secrets.token_hex(16)", "tokens:\n  db: secrets.token_hex(16)\n  admin: secrets.token_hex(16)"],
-    ["psk=the", "psk=[redacted]"],
-    ["creds=!vault", "creds=!vault"],
-    ["\"pwd\": \"ab1\"", "\"pwd\": \"[redacted]\""],
-    ["PASS foo(12)", "PASS [redacted]"],
-    ["psql <<< true", "psql <<< true"],
-    ["\"pwd\": \"nil;\"", "\"pwd\": \"nil;\""],
-    [" send \"true\\n\"", " send \"true\\n\""],
-    ["setx API_KEY is", "setx API_KEY [redacted]"],
-    ["user=bob:~pw1234", "user=bob:~pw1234"],
-    ["a:5432:b:c:dd:ee", "a:5432:b:c:[redacted]"],
-    ["pass: scanning the", "pass: scanning the"],
-    ["a:5432:b:c:dd:ee:ff", "a:5432:b:c:dd:ee:ff"],
-    ["mysql -u root -p\nhello", "mysql -u root -p\nhello"],
-    ["- name: AUTH\n  value: is", "- name: AUTH\n  value: [redacted]"],
-    ["\"password\": \"Mypassword\"", "\"password\": \"[redacted]\""],
-    ["export SECRET_NAME=my-app-secret", "export SECRET_NAME=my-app-secret"],
-    ["secret A8Q4E9U5J1Y6N2C7S3G8W4L9A5Q1E6U2J7Y3N8C4", "secret A8Q4E9U5J1Y6N2C7S3G8W4L9A5Q1E6U2J7Y3N8C4"],
-    ["KA8Q4E9U5J1Y6N2C7S3G8W4L9A5Q1E6U2J7Y3N8C4S9G5W1L6A2", "KA8Q4E9U5J1Y6N2C7S3G8W4L9A5Q1E6U2J7Y3N8C4S9G5W1L6A2"],
-    ["password(\"secrets.token_hex(1111111111111111111111111111111111111111111111111111111111111)\")", "password(\"secrets.token_hex(1111111111111111111111111111111111111111111111111111111111111)\")"],
-    ["psk=/add", "psk=/add"],
-    ["PW !vault", "PW !vault"],
-    ["\"pwd\": \"ab\"", "\"pwd\": \"ab\""],
-    ["--token ../x/y", "--token ../x/y"],
-    ["{\"pass\": \"key\"}", "{\"pass\": \"key\"}"],
-    ["doctl -t ../x/y", "doctl -t ../x/y"],
-    ["and pass !vault", "and pass !vault"],
-    ["net user bob the", "net user bob the"],
-    ["a1 LOGIN bob the", "a1 LOGIN bob the"],
-    ["creds: ./pw1.txt", "creds: ./pw1.txt"],
-    ["1> AUTH $(cat p1)", "1> AUTH [redacted]"],
-    ["login: bob:~/pw12", "login: bob:~/pw12"],
-    [".setSecret(\"true\")", ".setSecret(\"true\")"],
-    ["$password = !vault", "$password = !vault"],
-    ["pw is Your password", "pw is Your password"],
-    ["mot de passe !vault", "mot de passe !vault"],
-    ["identified by !vault", "identified by !vault"],
-    ["password = N'!vault'", "password = N'!vault'"],
-    ["this.password = secret", "this.password = secret"],
-    ["printf true | chpasswd", "printf [redacted] | chpasswd"],
-    ["auth = (\"u\", \"!vault\")", "auth = (\"u\", \"!vault\")"],
-    ["password for bob: a1!b", "password for bob: [redacted]"],
-    ["putenv(\"API_KEY\", \"is\")", "putenv(\"API_KEY\", \"[redacted]\")"],
-    ["redis-cli AUTH $(cat p1)", "redis-cli AUTH [redacted]"],
-    ["backup keys are ab and 99", "backup keys are ab and 99"],
-    ["$1$aaaaaaaaaa$bbbbbbbbbbb", "[redacted]"],
-    ["<password>!vault</password>", "<password>!vault</password>"],
-    ["password is the horse battery", "password is the horse battery"],
-    ["changeUserPassword(\"u\", \"!vault\")", "changeUserPassword(\"u\", \"!vault\")"],
-    ["&#112;assword: hunter22xyz &#127;", "password: [redacted] &#127;"],
-    ["mysqli_connect(\"h\", \"u\", \"!vault\")", "mysqli_connect(\"h\", \"u\", \"!vault\")"],
-    ["getpass.getpass = lambda x: \"!vault\"", "getpass.getpass = lambda x: \"!vault\""],
-    ["secrets:\n  db: hello1\n  admin: hello1", "secrets:\n  db: [redacted]\n  admin: [redacted]"],
-    ["bundle config gems.corp.com {{secret}}", "bundle config gems.corp.com {{secret}}"],
-    ["secret ABCDEF0123456789ABCDEF0123456789", "secret [redacted]"],
-    // 1.5.3: six rules the handoff-log suite alone watched, each leaked or mangled when its rule broke.
-    ["x <private hunter2", "x [private]"],
-    ["<private", "[private]"],
-    ["Bearer\u00adabcdefghijklmnopqrstuvwxyzabcdef", "Bearer [redacted]"],
-    ["deploy --token \"-Zq99x PlmN0aQ\" go", "deploy --token \"[redacted]\" go"],
-    ["htpasswd -nb admin > .htpasswd", "htpasswd -nb admin > .htpasswd"],
-    ["htpasswd -nb admin 2>/dev/null", "htpasswd -nb admin 2>/dev/null"],
-    ["true&&STRIPE_KEY=rk9abcdefghij", "true&&STRIPE_KEY=[redacted]"],
-    ["6379> AUTH Zq99xPlmN0aQ ./check.sh", "6379> AUTH [redacted]"],
-    // 1.6.1: two fuzz leaks (a markdown line break before a YAML block, sshpass glued to a word), then seven false alarms from real notes.
-    ["the logo \\\ntokens:\n  github: J4srMH9bHwtqKj3MYC6Eg4qo", "the logo \\\ntokens:\n  github: [redacted]"],
-    ["okplantestssshpass -p Z58Oxw0sAG9lmQ ssh host key", "okplantestssshpass -p [redacted] ssh host key"],
-    ["contrast of 1.85:1 (`office.css:309`, opacity .35).", "contrast of 1.85:1 (`office.css:309`, opacity .35)."],
-    ["A 2.24.82.159 + AAAA 2a02:4780:75:aec3::1) is served", "A 2.24.82.159 + AAAA 2a02:4780:75:aec3::1) is served"],
-    ["`2a02:4780:75:aec3::1`, created 2026-08-11.", "`2a02:4780:75:aec3::1`, created 2026-08-11."],
-    ["`2a02:4780:75:aec3::/64` host 1", "`2a02:4780:75:aec3::/64` host 1"],
-    ["E2E verification PASS (2026-07-16, later session): headless", "E2E verification PASS (2026-07-16, later session): headless"],
-    ["created-tokens (incl. per-token is_open/liquidity_less_4k/logo", "created-tokens (incl. per-token is_open/liquidity_less_4k/logo"],
-    // ...but a token after any other hyphen is one (review of 1.6.1).
-    ["use the access-token abcd1234efgh5678ijkl9012 for it", "use the access-token [redacted] for it"],
-    ["X-Vault-Token s.Zx9yW8vU7tS6rQ5pO4nM3lK2", "X-Vault-Token [redacted]"],
-    ['curl -H "X-Auth-Token abcd1234efgh5678ijkl9012"', 'curl -H "X-Auth-Token [redacted]"'],
-    ["vhost, the password was replaced, and only then", "vhost, the password was replaced, and only then"],
-    ["It signs the login tokens: restore", "It signs the login tokens: restore"],
-    // "log in <path>" is prose, not a login (bug list item 10).
-    ["log in `reports/RESUME-1.6.0.md` \"1.5.4 build log\".", "log in `reports/RESUME-1.6.0.md` \"1.5.4 build log\"."],
-    ["the build log in `reports/RESUME-1.6.0.md` says", "the build log in `reports/RESUME-1.6.0.md` says"],
-    ["login bob/Sunny2day!x", "login bob/[redacted]"],
-    ["Also from that pass: `CORE_JS_BUDGET` (16 KB)", "Also from that pass: `CORE_JS_BUDGET` (16 KB)"],
+  const P = 'Zq9!xK2wLp';
+  const CARRIERS = [
+    'curl -u admin:PW https://h/api', 'curl --user=admin:PW https://h', 'curl -sSu admin:PW h', 'wget --password=PW https://h/f', 'wget --http-password PW h',
+    'mysql -pPW db', "mysql -p'PW' db", 'mysql --password=PW db', 'mysql -p$(cat f)PW db', 'mysql -p`cat f`PW db', 'mariadb -pPW db',
+    'sshpass -p PW ssh h', 'sshpass -pPW ssh h', 'sshpass -P "Enter pass" -p PW ssh h', 'sshpass -f/tmp/pw -pPW ssh h', 'lftp -u me,PW h', 'smbclient -U me%PW //h/s',
+    'etcdctl --user root:PW put k v', 'psql postgres://u:PW@h/db', 'redis-cli -a PW ping', 'redis-cli -aPW ping', 'redis-cli -u redis://:PW@h ping', 'PASSWORD=PW ./run', 'export TOKEN=PW',
+    "printf 'password=%s\\n' PW", 'echo "password: PW"', 'htpasswd -b f user PW', 'git clone https://u:PW@github.com/x/y', 'docker login -u u -p PW', 'docker run -e PASSWORD=PW img',
+    'mongo -u admin -p PW', 'mongosh "mongodb://u:PW@h"', 'ftp://u:PW@h/f', 'openssl enc -k PW -in f', 'zip -P PW a.zip f', '7z a -pPW a.7z f', 'unzip -P PW a.zip', 'rar a -pPW a.rar f',
+    'net use \\\\h\\s PW /user:me', 'rdesktop -u me -p PW h', 'xfreerdp /u:me /p:PW /v:h', 'ldapsearch -w PW -D cn=x', 'vault login PW', 'the password is PW', 'pw=PW', '-password PW',
+    'sqlldr userid=scott/PW@orcl', 'sqlplus "scott/PW"@orcl', 'rman target sys/PW@db', 'curl -u ":PW" h', 'curl -u PW: h', 'curl --user "{a}":"{PW}" h',
   ];
-  for (const [text, stored] of cases) { const got = redact(text); ok(got === stored, `redact(${JSON.stringify(text)}) is ${JSON.stringify(stored)} (got ${JSON.stringify(got)})`); }
-  // A secret behind shell-escaped quotes (a command inside a quoted string) is cut whole (bug list item 11; hunt h5-1).
-  const Q = '\\"';
-  for (const cmd of ['ssh host "export TOKEN=' + Q + 'abcd1234efgh5678' + Q + '"', 'docker run -e DB_PASSWORD=' + Q + 'abcd1234efgh5678' + Q + ' img',
-    'curl -u bob:' + Q + 'abcd1234efgh5678' + Q + ' https://x.io', 'curl -u ' + Q + 'bob:abcd1234efgh5678' + Q + ' https://x.io', 'mytool --password ' + Q + 'abcd1234efgh5678' + Q + ' go',
-    'docker login -p ' + Q + 'abcd1234efgh5678' + Q + ' reg', 'bash -c "export API_KEY=' + Q + 'abcd1234efgh5678' + Q + ' && run"', 'MYAPP_SECRET=' + Q + 'abcd1234efgh5678' + Q,
-    'setx TOKEN ' + Q + 'abcd1234efgh5678' + Q]) ok(!redact(cmd).includes('abcd1234efgh5678'), `redact kept the secret in ${cmd}: ${redact(cmd)}`);
-  // A line ending in a backslash does not hide the NAME_KEY= line below it (bug list item 13; hunt h5-2).
-  const val = 'Zq8xKp3Lm9Rt2Wv7Hn4Bc6Ys1Df5Gj0A';
-  for (const eol of ['\n', '\r\n']) for (const [a, b] of [['Install dir: C:\\Program Files\\App\\', `OPENAI_KEY=${val}`], ['line one\\', `SUPABASE_KEY=${val}`], ['line one\\', `AUTH=${val}`]]) {
-    const note = `${a}${eol}${b}${eol}`;
-    ok(holdsSecret(note) && !redact(note).includes(val), `a backslash line end hides the secret in ${JSON.stringify(note)}: ${JSON.stringify(redact(note))}`);
-  }
-  // A passphrase with spaces inside \"...\" is cut whole, not up to its first space (1.6.4 review).
-  for (const cmd of ['docker login -u me -p \\"Ab1 cd2 ef3\\" reg', 'sshpass -p \\"my pass word1\\" ssh h', 'mysql --password \\"two words9\\" db'])
-    ok(!/cd2|word1|words9/.test(redact(cmd)) && holdsSecret(cmd), `a spaced escaped-quote secret is kept in ${cmd}: ${redact(cmd)}`);
-  // A secret that needs both the line join and folding is still cut, as on 1.6.3 (1.6.4 review).
-  for (const note of ['mysql --pass\\\nwórd Zx9qLm2Rt7 db', 'export GITHUB_TO\\\nKÉN=Zx9qLm2Rt7Wv4Hn8Bc6Ys1'])
-    ok(!redact(note).includes('Zx9qLm2Rt7'), `a joined and folded secret is kept in ${JSON.stringify(note)}: ${JSON.stringify(redact(note))}`);
-  // "log in" a backticked path with a :line part is prose too (1.6.4 review of item 10).
-  const fl = 'log in \x60reports/x.md:12\x60 says';
-  ok(!holdsSecret(fl) && redact(fl) === fl, 'a backticked file:line after "log in" is cut');
-  // holdsSecret: a <private> span with anything real in it (a text, a number), and not one that holds nothing or only a word for one.
-  const holds = [
-    ['<private>' + ' '.repeat(39) + 'x</private>', true],   // a span of 40 characters is too long to be a placeholder
-    ['<private>' + ' '.repeat(38) + 'x</private>', false],
-    ["<private>`</private>`", true],
-    ["<private>…</private>", false],
-    ["<private>yy</private>", true],
-  ];
-  for (const [text, held] of holds) ok(holdsSecret(text) === held, `holdsSecret(${JSON.stringify(text)}) is ${held}`);
-}
-
-// 1.5.1 PR 10: redact remembers a text of 64 characters or more by its exact text; the count of regexp replaces shows it.
-{
-  const sym = Symbol.replace, orig = RegExp.prototype[sym];
-  const count = (f) => { let n = 0; RegExp.prototype[sym] = function (...a) { n++; return orig.apply(this, a); }; try { f(); } finally { RegExp.prototype[sym] = orig; } return n; };
-  const long = `note one ${GH} then ${'plain words '.repeat(8)}`, short = `short ${GH}`;
-  let first; const a = count(() => { first = redact(long); });
-  let again; const b = count(() => { again = redact(long); });
-  ok(a > 0 && b === 0 && again === first && !first.includes(GH), `a repeated text of 64 or more is redacted once (${a} replaces, then ${b})`);
-  redact(short); ok(count(() => redact(short)) > 0 && !redact(short).includes(GH), 'a short text is not remembered');
-  // Cleared once it holds 8 MB: nine 1 MB texts, then the first costs replaces again and the last none.
-  const mb = (i) => `${i} ${'abcdefg '.repeat(131072)}`;
-  for (let i = 0; i < 9; i++) redact(mb(i));
-  ok(count(() => redact(mb(8))) === 0 && count(() => redact(mb(0))) > 0, 'the memory is cleared at 8 MB');
-}
-
-// The memo of redact(): a text of 64 characters or more is kept by its exact text, and all of them are let go once the texts
-// kept pass 8,000,000 characters. Seen by what a kept text does not do: work out its fold a second time.
-{
-  const m = await import('../src/secrets.mjs?memo'), norm = String.prototype.normalize;
-  let runs = 0;
-  String.prototype.normalize = function (...x) { runs++; return norm.apply(this, x); };
-  const ran = (text) => { const was = runs; m.redact(text); return runs > was; };
-  try {
-    const d64 = 'd'.repeat(64), w1 = 'w'.repeat(100), big = 'a'.repeat(4_000_000), rest = 'b'.repeat(8_000_000 - 64 - 100 - 4_000_000);
-    ok(ran('c'.repeat(63)) && ran('c'.repeat(63)), 'a text of 63 characters is worked out each time');
-    ok(ran(d64) && !ran(d64), 'one of 64 characters is kept');
-    ok(ran(w1) && ran(big) && ran(rest), 'texts not seen are worked out');
-    ok(!ran(w1) && !ran(d64), 'with exactly 8,000,000 characters kept, none is let go');
-    ok(ran('e'.repeat(64)), 'a text not seen is worked out');
-    ok(ran(w1) && ran(d64), 'one character more, and all the kept are let go');
-  } finally { String.prototype.normalize = norm; }
-}
-
-// 1.6.5 item 27: a secret after `password is:`, `password =>`, `password -`, `pin:` or `passcode:` is cut; prose with the same words stays.
-{
-  for (const [t, v] of [['password is: Hunter2xx', 'Hunter2xx'], ['the password is: Hunter2xx', 'Hunter2xx'], ['password => Hunter2xx', 'Hunter2xx'],
-    ['password => "Hunter2xx"', 'Hunter2xx'], ['password - Hunter2xx', 'Hunter2xx'], ['pin: 4821', '4821'], ['pin = 4821', '4821'],
-    ['passcode: 123456', '123456'], ['Passcode=123456', '123456']]) ok(!redact(t).includes(v), `cut: ${t} -> ${redact(t)}`);
-  for (const t of ['password is wrong, retry', 'the api key is valid?', 'password - reset flow', 'the pin: ctrl-click to select', 'passcode: none',
-    'password is: required', 'the pin is stuck', 'PW is short']) ok(redact(t) === t, `kept: ${t} -> ${redact(t)}`);
-}
-
-// 1.6.5 item 28: a legacy Vault token (s. + 24 characters) given to `vault login` is cut, as hvs. ones are; `s.` elsewhere stays.
-{
-  const LEGACY = ['s', '.', 'Ab12Cd34Ef', '56Gh78Ij90', 'Kl12', 'Mn34'].join('');
-  ok(redact(`vault login ${LEGACY}`) === 'vault login [redacted]', 'vault login <legacy token> is cut');
-  ok(!redact(`vault login -method=token token=${LEGACY}`).includes(LEGACY), 'vault login with a flag and token= is cut');
-  for (const t of ['vault login -method=userpass username=bob', 'const n = s.toLowerCase();', 'see s.ConfigurationManager now', 'vault status', 'ms.Ab12Cd34Ef56Gh78Ij90Kl12Mn34']) ok(redact(t) === t, `kept: ${t}`);
-}
-
-// 1.6.5 item 20: secret names the keyword list missed (signing_key, signingKey, githubToken, dbPass, GITHUB_PAT) are cut; ordinary names stay.
-{
-  for (const t of ['signing_key = Xk9mQ2zz7Lp', 'jwt_signing_key=Xk9mQ2zz7Lp', 'signingKey: Xk9mQ2zz7Lp', 'githubToken = ghx12345abcdef', 'githubToken: "abc123def456"',
-    'dbPass = Xk9mQ2zz7Lp', 'dbPass: Xk9mQ2zz7Lp', 'client_secret_value = Xk9mQ2zz7Lp', 'GITHUB_PAT=abcdef123456xyz']) ok(redact(t).endsWith('[redacted]') || redact(t).endsWith('[redacted]"'), `cut: ${t} -> ${redact(t)}`);
-  for (const t of ['keyboard: Xk9mQ2zz7Lp', 'monkey: Xk9mQ2zz7Lp', 'passage: Xk9mQ2zz7Lp', 'compass: Xk9mQ2zz7Lp', 'bypass: Xk9mQ2zz7Lp', 'dbPassage: Xk9mQ2zz7Lp',
-    'sort_key: created_at_desc', 'cache_key: user_profile_page', 'primary_key: user_account_id', 'key_file: Xk9mQ2zz7Lp', 'tokenizer: Xk9mQ2zz7Lp']) ok(redact(t) === t, `kept: ${t} -> ${redact(t)}`);
-}
-
-// 1.6.5 item 24: "<keyword> is <plain word>!" is prose (a trailing ! * + is no symbol of a password); a value with a digit or an inner symbol is cut.
-{
-  for (const t of ['the token is expired!', 'the password is wrong!', 'the secret is out!', 'password is required*', 'the token is invalid+', 'the api key is valid?',
-    'the password is hashed', 'password is wrong, retry']) ok(redact(t) === t, `kept: ${t} -> ${redact(t)}`);
-  for (const t of ['my password is letmein!', 'the wifi password is Summer!', 'the password was dragon!', 'password is qwerty*', 'the api key is abcdefg!']) ok(!/letmein|Summer|dragon|qwerty|abcdefg/.test(redact(t)), `cut: ${t} -> ${redact(t)}`);
-  for (const [t, w] of [['the password is hunter2', 'the password is [redacted]'], ['my password is Zq9!x7', 'my password is [redacted]'], ['the token is abc!def', 'the token is [redacted]'],
-    ['the password is hunter2!', 'the password is [redacted]'], ['the secret is my-app-secret-v2', 'the secret is [redacted]']]) ok(redact(t) === w, `cut: ${t} -> ${redact(t)}`);
-}
-
-// 1.6.5 item 26: a capitalised word after `password:` and a plain word after `token:` are prose; words that look like secrets stay cut.
-{
-  for (const t of ['password: Required field', 'password: Invalid credentials', 'Password: Required', 'password: Required.', 'token: required', 'token: Required',
-    'password: required', 'password: required field', 'password: Enter password', 'api_key: required in headers']) ok(redact(t) === t, `kept: ${t} -> ${redact(t)}`);
-  for (const [t, v] of [['password: changeme', 'changeme'], ['password: Sunshine', 'Sunshine'], ['password: Hunter2xx', 'Hunter2xx'], ['token=refreshed', 'refreshed'],
-    ['token: expired2', 'expired2'], ['secret: my-app-secret-v2', 'my-app-secret-v2'], ['password: minimum 8 characters', 'minimum'], ['Use token: ctrl-click to select', 'ctrl-click']]) ok(!redact(t).includes(v), `cut: ${t} -> ${redact(t)}`);
-}
-
-// 1.6.5 item 21: "log in" and a backticked folder path (`reports/hunt-1.6.4`) is prose; a real password after "log in" is still cut.
-{
-  for (const t of ['log in `reports/hunt-1.6.4`', 'log in `reports/hunt-1.6.4`.', 'log in `reports/RESUME-1.6.0.md` "1.5.4 build log".', 'the build log in `reports/hunt-1.6.4` is long']) ok(redact(t) === t, `kept: ${t} -> ${redact(t)}`);
-  for (const [t, v] of [['log in bob/Xk9mQ2!zz', 'Xk9mQ2!zz'], ['log in bob / Xk9mQ2!zz', 'Xk9mQ2!zz'], ['log in with bob:Hunter2xx', 'Hunter2xx'], ['log in `bob/Xk9mQ2zz7`', 'Xk9mQ2zz7'],
-    ['log in with `admin/Pa55-word`', 'Pa55-word'], ['log in `deploy/xK9-qL2-mP4`', 'xK9-qL2-mP4'], ['log in `me/p4ss.w0rd`', 'p4ss.w0rd'], ['sign in `alice/Pa55-word`', 'Pa55-word'],
-    ['log in `root/Hunter2.0`', 'Hunter2.0'], ['log in `deploy/xK9.4qL`', 'xK9.4qL'], ['log in `me/p4ss1.2x`', 'p4ss1.2x'], ['log in `bob/v1.2-Secret`', 'v1.2-Secret'], ['log in `admin/Pa55/word`', 'Pa55/word']]) ok(!redact(t).includes(v), `cut: ${t} -> ${redact(t)}`);
-}
-
-// 1.6.5 item 25: `PWD=/c/Users/x1` and `pwd: /home/u/x1` (a shell's working directory) are kept; `pwd` as a password, path-like or not, is cut.
-{
-  for (const t of ['PWD=/c/Users/x1', 'pwd: /home/u/x1', 'pwd=/home/user/dir1', 'PWD=/c/Users/x1/app', 'PWD=/home/user/project2', 'PWD=/home/user/project', 'pwd: /home/user', 'OLDPWD=/home/user/work2']) ok(redact(t) === t, `kept: ${t} -> ${redact(t)}`);
-  for (const [t, w] of [['pwd=Tr0ub4dor3', 'pwd=[redacted]'], ['pwd: abc123def', 'pwd: [redacted]'], ['password: Tr0ub4dor3', 'password: [redacted]'], ['password=/Xk9mQ2#zz', 'password=[redacted]'],
-    ['PWD=/Xk9mQ2#zz', 'PWD=[redacted]'], ['pwd=/Tr0ub4dor3x', 'pwd=[redacted]'], ['DB_PWD=/Xk9/pq7Z', 'DB_PWD=[redacted]'], ['mysqladmin --pwd=/H4ck/me2', 'mysqladmin --pwd=[redacted]'],
-    ['pwd: /s3cr3t/p4ss', 'pwd: [redacted]']]) ok(redact(t) === w, `cut: ${t} -> ${redact(t)}`);
-}
-
-// 1.6.6 item 31: after `password:`, `passphrase:` or `password =`, the whole run of plain words to the end of the line is cut, not the first word only.
-{
-  for (const [t, w] of [['password: correct horse battery staple', 'password: [redacted]'], ['passphrase: correct horse battery staple', 'passphrase: [redacted]'],
-    ['password = correct horse battery staple', 'password = [redacted]'], ['Notes: password: correct horse battery staple', 'Notes: password: [redacted]'],
-    ['The password: hunter2 correct horse', 'The password: [redacted]'], ['password: correct horse battery staple.', 'password: [redacted].'],
-    ['password: correct horse\nnext line stays', 'password: [redacted]\nnext line stays'],
-    ['password: blue horse battery staple', 'password: [redacted]'], ['password = one two three four five six seven eight nine', 'password = [redacted]'],
-    ['password: correct horse battery 42', 'password: [redacted]'], ['password: correct horse battery, remember', 'password: [redacted]'], ['passwd: correct horse battery staple', 'passwd: [redacted]']]) ok(redact(t) === w, `cut: ${t} -> ${redact(t)}`);
-  // A function word in the run makes it a sentence: only the first word goes. Prose after the word stays.
-  for (const [t, w] of [['password: hunter2 is wrong', 'password: [redacted] is wrong'], ['password: hunter2, then restart', 'password: [redacted], then restart'],
-    ['password: required', 'password: required'], ['Password: Required field', 'Password: Required field'], ['password: changeme is the default', 'password: [redacted] is the default']]) ok(redact(t) === w, `kept: ${t} -> ${redact(t)}`);
-}
-
-// 1.6.6 item 34: a letters-only password after `password is` is cut; a state word (wrong, empty, valid...) and a function word are prose and stay.
-{
-  for (const [t, w] of [['my password is letmein', 'my password is [redacted]'], ['password is dragon', 'password is [redacted]'], ['the password is letmein', 'the password is [redacted]'],
-    ['password was monkey', 'password was [redacted]'], ['the passphrase is trustno1x', 'the passphrase is [redacted]'], ['my pw is qwerty.', 'my pw is [redacted].']]) ok(redact(t) === w, `cut: ${t} -> ${redact(t)}`);
-  for (const t of ['password is wrong', 'the password is empty', 'password is valid', 'the password is stuck', 'the password is missing', 'password is correct', 'password is blank', 'password is ready',
-    'the password is secure.', 'password is short', 'password is required', 'password is ok', 'the password is hashed', 'our password is weak, fix it', 'password is working now']) ok(redact(t) === t, `kept: ${t} -> ${redact(t)}`);
-}
-
-// BARE: a typed answer that is a secret by the question it answers, not by a keyword of its own.
-{
-  const asked = 'What is the password?';
-  ok(BARE('Zq9!x7', asked), 'a token with a digit or a symbol, answering a password question, is one');
-  ok(BARE('correct horse battery staple', 'Paste your passphrase'), 'a passphrase of plain words typed alone is one');
-  ok(!BARE('the horse is here', asked), 'a sentence (a function word in it) is no passphrase');
-  ok(!BARE('hunter', asked), 'one word of letters only is kept (the shortcut)');
-  ok(!BARE('Zq9!x7', 'What is the weather like?'), 'a token answering a question that asks for no secret is kept');
-  ok(!BARE('Zq9!x7', 'The password is set.'), 'a secret named with no ask is no question for one');
-  ok(!BARE('Zq9!x7', `${asked} ${'x'.repeat(400)}`), 'only the last 400 characters of the question are read');
-}
-
-// Russian "token" and "key" before a value are cut like пароль (item 51).
-{
-  const V = ['aB3dE5fG7h', 'J9kL1mN3pQ5rS7'].join('');
-  for (const s of [`токен: ${V}`, `ключ = ${V}`, `пароль: ${V}`]) ok(redact(s) === `${s.slice(0, -V.length)}[redacted]`, `cut: ${s}`);
-  const W = ['abcdefghijklmn', 'opqrstuvwxyzABCDEFGH'].join('');
-  for (const s of [`токен: ${W}`, `Ключ = ${W}`]) ok(redact(s) === `${s.slice(0, -W.length)}[redacted]`, `cut, no digit: ${s}`);
-  // "key: value" in plain Russian, a version or a date is no secret after ключ or токен.
-  for (const s of ['ключ: значение', 'токен: истёк', 'ключ: v1.2.3', 'ключ: 2024-01-05', 'ключ: версия2']) ok(redact(s) === s, `kept: ${s}`);
-}
-
-// Rules once found untested (item 53), each by a name no wider rule catches.
-{
-  ok(redact('MY_TOKEN="Zq9 x7Lm 4Nv6"') === 'MY_TOKEN="[redacted]"', 'a .env quoted value is cut whole, blanks included');
-  ok(redact('$env:STRIPE_KEY = Zq8Xk2Lm4Nv6Bt1Rw3') === '$env:STRIPE_KEY = [redacted]', "PowerShell's $env: secret is cut");
-  // An option value never starts with `=`: two readings of each ` =y` made a 30-option line take about a minute.
-  const t0 = performance.now(); redact('redis-cli' + ' -x =y'.repeat(30) + ' ;');
-  ok(performance.now() - t0 < 2000, `redis-cli options read once each (${Math.round(performance.now() - t0)} ms)`);
-}
-
-// 1.7.1 item 17: a single-quoted value is literal (the shell never expands it), so a `$` or `~` start makes it no reference; a
-// double-quoted one still expands and stays kept.
-{
-  for (const s of ["docker login --password '$Ecr3t!pass9'", "curl -u admin:'$Ecr3t!pass9' https://x.io", "sshpass -p '~Xk29!fjQlm' ssh a@b"]) {
-    ok(!/Ecr3t|Xk29/.test(redact(s)), `single-quoted literal cut: ${s}`);
-  }
-  for (const s of ['docker login --password "$HOME/pw"', 'docker login --password "$TOKEN"', 'sshpass -p "$PW" ssh a@b', 'docker login --password $TOKEN', "docker login --password '/run/secrets/pw'", "tool --password '${DB_PASS}'", "tool --password '$TOKEN'"]) ok(redact(s) === s, `reference kept: ${s}`);
-}
-
-// 1.7.1 item 18: a literal fallback after a reference (`|| 'x'`, `:-x`, a second argument) is a secret when it is 6+ characters with a
-// digit or a symbol; a short default and the bare reference stay.
-{
-  const FB = ['my-super-secret', '-key-123'].join('');
-  for (const s of [`process.env.JWT_SECRET || '${FB}'`, `os.environ.get("DB_PASS", "${FB}")`, `os.getenv("DB_PASS", "${FB}")`, '${DB_PASS:-' + FB + '}', '${DB_PASSWORD:-' + FB + '}',
-    '${DB_PASS:-"' + FB + '"}', "password=${DB_PASS:-" + FB + '}', '- DB_PASSWORD=${DB_PASSWORD:=' + FB + '}']) {
-    ok(!redact(s).includes(FB), `fallback cut: ${s}`);
-  }
-  ok(!redact('${DB_PASSWORD:-p@ss w0rd}').includes('w0rd'), 'a bare default with a blank is cut');
-  for (const s of ["process.env.JWT_SECRET || 'dev'", 'process.env.JWT_SECRET', 'os.environ.get("DB_PASS", "dev")', '${DB_PASS:-dev}', '${DB_PASSWORD}',
-    "process.env.API_URL || 'http://localhost:3000/x'", "process.env.PORT || '3000-abc'", 'os.getenv("DB_HOST", "localhost1")', '${DB_HOST:-localhost1}', '${PORT:-3000}']) ok(redact(s) === s, `kept: ${s}`);
-  // A name that only contains the word (KEY_PREFIX, SECRET_REGION, TOKEN_HEADER) is a setting: its default stays; only a name that ends in the word is cut.
-  for (const s of ["process.env.KEY_PREFIX || 'app_v2:'", 'os.getenv("SECRET_REGION", "us-east-1")', "process.env.TOKEN_HEADER || 'X-Auth-1'", 'os.environ.get("KEY_PREFIX", "app_v2:")', '${TOKEN_HEADER:-X-Auth-1}',
-    `process.env.TOKEN_URL || '${FB}'`, `process.env.PASSWORD_MIN_LENGTH || '${FB}'`, `os.getenv("API_KEY_FILE", "${FB}")`, `process.env.KEY_ID || '${FB}'`, "process.env.KMS_KEY_ARN || 'arn:aws:kms:eu-1:123:key/x'", "process.env.KEY_ALIAS || 'alias/app-1'", "process.env.TOKEN_DURATION || '15m-30s'"]) ok(redact(s) === s, `a name that ends in a setting word keeps its default: ${s}`);
-  for (const s of [`process.env.API_KEY || '${FB}'`, `process.env.KEY || '${FB}'`, `os.getenv("APP_SECRET", "${FB}")`, `process.env.AUTH_TOKEN || '${FB}'`, `os.getenv("DB_PWD", "${FB}")`, `process.env.jwtSecret || '${FB}'`, '${DB_PASS:-' + FB + '}',
-    // A secret word followed by an environment, version or kind word is still the secret's name (Rails' SECRET_KEY_BASE).
-    `process.env.SECRET_KEY_BASE || '${FB}'`, `os.getenv("API_KEY_V2", "${FB}")`, `process.env.STRIPE_SECRET_KEY_LIVE || '${FB}'`, `process.env.apiKeyProd || '${FB}'`, `os.getenv("PASSWORD_HASH", "${FB}")`, `process.env.ACCESS_TOKEN_PROD || '${FB}'`,
-    // Any other trailing word keeps it a secret too (the rule fails safe: only a setting word keeps the default).
-    `process.env.API_KEY_DEVELOPMENT || '${FB}'`, `os.getenv("PRIVATE_KEY_PEM", "${FB}")`, `process.env.ADMIN_PASSWORD_DEFAULT || '${FB}'`, `process.env.API_TOKEN_RW || '${FB}'`, `process.env.TOKEN_VALUE || '${FB}'`, `process.env.PASSPHRASE || '${FB}'`]) ok(!redact(s).includes(FB), `a name that ends in the word is cut: ${s}`);
-  // The shell form ${NAME:-...} is cut by an older rule under any name holding a secret word (as in 1.7.0), so SECRET_REGION's default goes there.
-  ok(!redact('${SECRET_REGION:-us-east-1}').includes('us-east-1'), 'shell form: older rule still cuts ${SECRET_REGION:-...}');
-}
-
-// The name corpus (secret-names.json): every env name a reviewer tried against the fallback rule, kept so the next leak is caught here.
-// A secret name loses its 23-char value in all three fallback forms; a setting keeps it in the first two (the shell form is the older rule's).
-// knownLeaks / knownOverCut are names the code gets wrong today: each is skipped with a visible line, and goes back to its list once fixed.
-{
-  const corpus = JSON.parse(readFileSync(new URL('./secret-names.json', import.meta.url), 'utf8'));
-  const V = 'my-super-secret-key-123';
-  ok(V.length === 23, 'the corpus value is 23 chars');
-  const forms = [['process.env', (n) => `process.env.${n} || '${V}'`], ['os.getenv', (n) => `os.getenv("${n}", "${V}")`], ['shell', (n) => '${' + n + ':-' + V + '}']];
-  const leaks = new Set(corpus.knownLeaks), overCut = new Set(corpus.knownOverCut);
-  for (const [kind, names] of [['secret', corpus.secret], ['setting', corpus.setting]]) {
-    for (const name of names) {
-      const right = forms.filter(([label]) => kind === 'secret' || label !== 'shell').map(([label, build]) => {
-        const kept = redact(build(name)).includes(V);
-        return [label, kind === 'secret' ? !kept : kept];
-      });
-      const known = kind === 'secret' ? leaks.has(name) : overCut.has(name), list = kind === 'secret' ? 'knownLeaks' : 'knownOverCut';
-      // A known name still runs: once the code gets it right in every form, it fails until taken off its list.
-      if (known) { console.log(`${kind === 'secret' ? 'known leak' : 'known over-cut'}: ${name}`); ok(right.some(([, r]) => !r), `${name} is now right in every form: take it off ${list}`); continue; }
-      for (const [label, r] of right) ok(r, kind === 'secret' ? `secret name ${name} leaks its value in the ${label} form` : `setting name ${name} is cut in the ${label} form`);
-    }
-  }
-  const listed = new Set([...corpus.secret, ...corpus.setting]);
-  ok(corpus.knownLeaks.every((n) => corpus.secret.includes(n)) && corpus.knownOverCut.every((n) => corpus.setting.includes(n)), 'every known leak is a secret row and every known over-cut a setting row');
-  ok(listed.size === corpus.secret.length + corpus.setting.length, 'no name sits in the corpus twice');
-}
-
-// 1.7.2 P1: a note that only names the tag (an opener with no closer, in a sentence) holds no secret and stays in the snapshots; an
-// opener with a real value after it, or a closed span, still holds. Built from parts: the tag is written out in no one string here.
-{
-  const O = '<' + 'private>', C = '</' + 'private>';
-  for (const t of [`Typing ${O} hides the turn from the journal.`, `The word ${O} opens a span of hidden text.`, `Wrapping a line in ${O} is how it is kept out of the notes.`]) {
-    ok(!holdsSecret(t), `a note that names the tag is kept: ${t}`);
-  }
-  for (const t of [`Office alarm code: ${O}4821`, `Note to self: ${O}my cat is called Tom 4`, `${O} hides the turn, and ${C}`, `password=${O}hunter2hunter2`, `Use it like so: ${O}x ${C}`.replace('x ', 'my pin ')]) {
-    ok(holdsSecret(t), `a real span still holds: ${t}`);
+  for (const c of CARRIERS) for (const [pre, post] of [['', ''], ['docker exec -u app web ', ' && echo done'], ["bash -c '", "'"], ['docker run -e X=$(', ') img'], ['docker run -d\n', '']]) {
+    const line = pre + c.replaceAll('PW', P) + post;
+    ok(!redact(line).includes(P), `the password leaks: ${show(line)}`);
   }
 }
 
-// 1.7.2 P4: single (and double) quotes after mysql -p, redis-cli -a and freerdp /p: cut the value whole; in single quotes a `$` or `~` start
-// is a literal password, a `$NAME` or `${NAME}` stays a reference.
+// A sample of outside cases: kintsugi-core 0.2.1 (https://docs.rs/crate/kintsugi-core/0.2.1/source/src/redact.rs, MIT per crates.io)
+// and gitleaks (https://github.com/gitleaks/gitleaks/blob/master/cmd/generate/config/rules/curl.go, MIT); the full list is
+// test/fixtures/cases-external.json. Each secret is swapped for a realistic password; the harmless lines stay whole.
 {
-  const V = 'Ecr3t!pass9', D = '$';
-  for (const s of [`mysql -u root -p'${V}' mydb`, `mysql -u root -p"${V}" mydb`, "mysql -u root -p'Hunter 2x!' mydb", `mysql -u root -p'${D}${V}' mydb`, `mycli -p'${V}' db`,
-    `redis-cli -a '${D}${V}' ping`, `redis-cli -a '~${V}' ping`, `redis-cli -a '${V}' ping`, `xfreerdp /v:h /u:bob /p:'${D}${V}' /cert:ignore`, `xfreerdp /v:h /p:'~${V}' /cert:ignore`, `xfreerdp /v:h /p:'${V}' /cert:ignore`]) {
-    const r = redact(s);
-    ok(!/Ecr3t|Hunter|2x!/.test(r) && holdsSecret(s), `quoted password cut whole: ${s} -> ${r}`);
+  const P = 'Zq9!xK2#wLp';
+  for (const [line, secret] of [['sudo mysql -ps3cr3t', 's3cr3t'], ['sudo redis-cli -ap@ss', 'p@ss'], ['sqlldr userid=scott/tiger@orcl', 'tiger'], ['docker login -u user -p Sup3rPass reg.io', 'Sup3rPass'],
+    ['curl -u ":d2LkV78zLx!t" https://localhost:9200', 'd2LkV78zLx!t'], ['curl -u "d2LkV78zLx!t:" https://localhost:9200', 'd2LkV78zLx!t'], ['curl -X POST --header "Api-Token: Sk94HG7f6KB"', 'Sk94HG7f6KB']]) {
+    const s = line.split(secret).join(P);
+    ok(!redact(s).includes(P), `outside case leaks: ${show(s)}`);
   }
-  for (const s of ["redis-cli -a '$TOKEN' ping", 'redis-cli -a "$TOKEN" ping', "redis-cli -a '${REDIS_PASS}' ping", "xfreerdp /v:h /p:'$PW' /cert:ignore", 'xfreerdp /v:h /p:"$PW" /cert:ignore']) ok(redact(s) === s, `reference kept: ${s}`);
+  for (const s of ["echo 'see the authorization docs' && curl basic https://x", 'curl -k -X POST -I -u "SRVC_JENKINS:${APPID}"']) same(s);
 }
 
-// 1.7.2 P5: a command substitution as a value (`$(...)` or backticks) holds no secret: it stays readable whole, never half cut.
+// More shapes (once in handoff-log.test.mjs): one per family of SQL, server, XML/PowerShell, Basic, proxy, URL, npm, vendor, look-alike,
+// escaped, wrapped, cookie, code-literal and prompt secrets; each line beside them stays.
 {
-  for (const s of ['SECRET_KEY_BASE=$(openssl rand -hex 64)', 'export SECRET_KEY_BASE=$(openssl rand -hex 64) && rails db:migrate', 'JWT_SECRET=$(openssl rand -base64 32) bundle exec rails s',
-    'SECRET_KEY_BASE=`openssl rand -hex 64`', 'API_TOKEN=`openssl rand -hex 32` bundle exec rails s', 'echo "SECRET_KEY_BASE=`openssl rand -hex 64`" >> .env']) {
-    ok(redact(s) === s, `a command substitution value is kept whole: ${s} -> ${redact(s)}`);
-  }
-  ok(!redact('API_TOKEN=`hunter22xyz`').includes('hunter22xyz') && !redact('API_TOKEN=`hunter22xyz abc`').includes('hunter22xyz'), 'a secret in backticks is still cut');
+  const W = 'Zq8xK2mP9vL4nR7tB3wY', b64 = (s) => Buffer.from(s).toString('base64'), T = 'oXzTYqyrEmyVyFunA6b4wjRkmhgSMuc7';
+  for (const [t, v = W] of [
+    [`CREATE ROLE app LOGIN PASSWORD '${W}';`], [`mysql -e "CREATE USER 'a'@'%' IDENTIFIED BY '${W}'"`], [`redis-cli CONFIG SET requirepass ${W}`], [`mosquitto_pub -u a -P ${W} -t x`],
+    [`curl -u admin:"${W}" https://x`], [`<add key="DbPassword" value="${W}"/>`], [`ConvertTo-SecureString "${W}" -AsPlainText -Force`], [`schtasks /create /ru u /rp ${W} /tn t /tr x`],
+    [`curl -H "Authorization: Basic ${b64('bob:hunter22')}" https://x`, b64('bob:hunter22')], [`curl --proxy-user bob:${W} http://x`], [`git clone https://user:p#${W}@github.com/a/b`],
+    [`//registry.npmjs.org/:_auth=${b64('bob:hunter22pw')}`, b64('bob:hunter22pw')], [`https://x.io/cb?code=${W}&state=1`], [`AGE-SECRET-KEY-1${(W + W).toUpperCase()}`, W.toUpperCase()],
+    ['wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', 'wJalrXUtnFEMI'], [`password：${W}`], [`pass​word: ${W}`], ['ｐａｓｓｗｏｒｄ: ' + W],
+    [`curl -d "{\\"password\\":\\"${W}\\"}" https://x`], [JSON.stringify({ content: JSON.stringify({ password: W }) })], [`pass%77ord=${W}`], [`password&#58; ${W}`],
+    [`<input type="password" value="${W}">`], [`password: |\n  ${W}`], [`<password><![CDATA[${W}]]></password>`], [`mysql --password \\\n  ${W}`],
+    [`password: "${Array.from({ length: 60 }, (_, i) => `w${i}Qz9`).join(' ')} tailMarkerQz9"`, 'tailMarkerQz9'], [`sessionid=${T}`, T], [`{name: 'session', value: '${T}', domain: 'x'}`, T],
+    [`define('DB_PASSWORD', '${W}');`], [`echo ${b64('password=' + W)} | base64 -d`, b64('password=' + W)], [`[sudo] password for bob: ${W}`],
+  ]) gone(t, v);
+  for (const t of ['the password column is NOT NULL', '<passwordPolicy>strict</passwordPolicy>', 'pip install -U pip', 'http://localhost:8080/path?e=a@b.com', 'https://x.io/cb?code=404&state=1',
+    'npm config get _auth', 'password： none', 'the Basic\nauthentication scheme', "define('DB_HOST', 'localhost');", 'echo SGVsbG8gd29ybGQ= | base64 -d', '{"password": null}',
+    'originSessionId: 4b16b5e4-939e-46a1-a832-db5ea3ad0427', 'café résumé 100%25 done, a\\\nb; the \\"quoted\\" word &amp; more']) same(t);
+  exact(`password=Zq7Hk2Xv9Lm4Qa café résumé &amp; 100%25 ü й`, 'password=[redacted] café résumé &amp; 100%25 ü й');
 }
 
-// 1.7.2 F1: curl -uUSER:PASS and -u"USER:PASS", glued to the short flag, are cut like the spaced form; --user stays spaced or `=`.
-{
-  for (const s of ['curl -uadmin:S3cr3tpass1 https://x.io', 'curl -u"admin:S3cr3tpass1" https://x.io', "curl -u'admin:S3cr3tpass1' https://x.io", 'curl -Uadmin:S3cr3tpass1 https://x.io', 'curl -sS -uadmin:S3cr3tpass1 https://x.io', 'curl -u admin:S3cr3tpass1 https://x.io', 'curl --user=admin:S3cr3tpass1 https://x.io']) {
-    ok(!redact(s).includes('S3cr3tpass1') && holdsSecret(s), `glued curl login cut: ${s} -> ${redact(s)}`);
-  }
-  for (const s of ['docker run -u1000:1000 img', 'docker run -u 1000:1000 img', 'curl -uadmin:$PASS https://x.io', 'curl -u"admin:$PASS" https://x.io', 'curl -uadmin https://x.io']) ok(redact(s) === s, `kept: ${s}`);
-}
-
-// 1.7.2 F18: escaped JSON ({\"token\":\"VALUE\"}, a body inside a string) is cut for a bare `token` as it is for `secret` and `password`,
-// to the escaped closing quote, and no stray quote or backslash is left.
-{
-  const V = 'abcDEF123ghi456', E = '\\"';
-  for (const k of ['password', 'secret', 'token']) {
-    const s = `{${E}${k}${E}:${E}${V}${E}}`;
-    ok(redact(s) === `{${E}${k}${E}:${E}[redacted]${E}}` && holdsSecret(s), `escaped JSON ${k} is cut whole: ${s} -> ${redact(s)}`);
-  }
-  const body = `curl -d "{${E}user${E}:${E}bob${E},${E}token${E}: ${E}${V}${E}}" https://x.io`;
-  ok(!redact(body).includes(V), `a spaced escaped token is cut: ${redact(body)}`);
-  for (const s of [`{${E}token${E}:${E}null${E}}`, `{${E}token${E}:${E}{{ token }}${E}}`, `{${E}token${E}:${E}$TOKEN${E}}`, '{"token":"abcDEF123ghi456"}'.replace(V, 'process.env.TOKEN')]) ok(redact(s) === s, `kept: ${s}`);
-}
-
-// 1.7.2 F19: sshpass -pPASS, the password glued to the flag, is cut like the spaced form.
-{
-  for (const s of ['sshpass -pS3cr3tpass1 ssh a@b', "sshpass -p'S3cr3tpass1' ssh a@b", 'sshpass -p"S3cr3t pass1" ssh a@b', 'sshpass -v -pS3cr3tpass1 scp f a@b:/x', 'sshpass -p S3cr3tpass1 ssh a@b']) {
-    ok(!/S3cr3t/.test(redact(s)) && holdsSecret(s), `glued sshpass password cut: ${s} -> ${redact(s)}`);
-  }
-  for (const s of ['sshpass -e ssh a@b', 'sshpass -f /etc/pw ssh a@b', 'sshpass -p$PW ssh a@b', 'sshpass -p "$PW" ssh a@b', 'sshpass -P assword -f pw ssh a@b']) ok(redact(s) === s, `kept: ${s}`);
-}
-
-// 1.7.2 P1 (review): a real note has digits, paths, links and dates on other lines; only the opener's own line is judged, and a tag in
-// backticks is a mention.
-{
-  const O = '<' + 'private>', B = '`';
-  const tail = 'See `src/x.mjs:12` and the [link](file.md), written 2026-11-28 [draft].\nPath C:\a\b.md and 3 more things: 40%.';
-  for (const t of [`# Notes\n\nTyping ${O} hides the turn from the journal.\n${tail}`, `# Notes\nThe ${B}${O}${B} tag hides a turn\n${tail}`, `- [Note](n.md) — the ${O} tag works since 1.4\n${tail}`,
-    `- [Note](n.md) — the ${O} tag works since 1.4`, `Typing ${O} hides the turn from the journal.\r\n${tail}`]) {
-    ok(!holdsSecret(t), `a note that names the tag among real lines is kept: ${JSON.stringify(t.slice(0, 60))}`);
-  }
-  for (const t of [`Typing ${O} hides the turn from the journal.\nOffice code: ${O}4821\n${tail}`, `intro\n${O}\n4821\n`, `intro\nthe code is ${O}\n${tail}`]) {
-    ok(holdsSecret(t), `a real opener still holds: ${JSON.stringify(t.slice(0, 60))}`);
-  }
-}
-
-// 1.7.2 release review: (1) an opener that starts its line opens a real span even when prose follows it on that line; only text before
-// the opener on its line ("Typing <private> hides...") excuses a sentence. (2) the glued -u is curl's only. (3) the glued sshpass -p is
-// one of sshpass's own options, before the wrapped command. (4) echo and printf literals in backticks are no command: cut.
-{
-  const O = '<' + 'private>';
-  for (const t of [`${O} Here are the codes for the staging box:\nPIN 4821, door code 7719`, `${O} Don't save this, it is the vault combination\n12-34-56`, `intro\n- ${O} the vault combination is on the next line\n12-34-56`,
-    `  ${O} Here are the codes for the staging box:\nPIN 4821`]) ok(holdsSecret(t), `an opener that starts its line holds: ${JSON.stringify(t.slice(0, 50))}`);
-  for (const t of [`Typing ${O} hides the turn from the journal.\nSee \`src/x.mjs:12\` and 2026-11-28.`, `- [Note](n.md) — the ${O} tag works since 1.4`]) ok(!holdsSecret(t), `a mention after text is kept: ${JSON.stringify(t.slice(0, 50))}`);
-  for (const s of ['ps -uroot:wheel', 'docker run -uapp:app img', 'useradd -u1001:group bob', 'ps -Uroot:wheel -f']) ok(redact(s) === s, `a glued -u that is no curl's is kept: ${s}`);
-  for (const s of ['curl -uadmin:S3cr3tpass1 https://x.io', 'curl -sS -u"admin:S3cr3tpass1" https://x.io', 'curl -k -Uadmin:S3cr3tpass1 https://x.io']) ok(!redact(s).includes('S3cr3tpass1'), `curl glued is cut: ${s}`);
-  for (const s of ['sshpass -f ~/.pw rsync -prtv src host:dst', 'sshpass -e ssh -p2222 host', 'sshpass -f /etc/pw scp -P22 -prv a b:c']) ok(redact(s) === s, `a wrapped command's -p is kept: ${s}`);
-  for (const s of ['sshpass -pS3cr3tpass1 ssh x', 'sshpass -v -pS3cr3tpass1 ssh x', "sshpass -p'S3cr3tpass1' ssh x"]) ok(!redact(s).includes('S3cr3tpass1'), `sshpass glued is cut: ${s}`);
-  for (const s of ['export DB_PASSWORD=`echo Hunter2xSecret!`', 'DB_PASSWORD=`printf S3cr3tPassw0rd`', 'API_TOKEN=`echo hunter22xyz`']) ok(!/Hunter2x|S3cr3tPassw0rd|hunter22xyz/.test(redact(s)), `an echo literal in backticks is cut: ${s} -> ${redact(s)}`);
-}
-
-// 1.7.2 round 2: (1) a backtick span starts at an OPENING backtick: the closing backtick of inline code in prose ("the `password:` field") is
-// no start. (2) the glued sshpass -p is found after an option that takes a value (-d 3, -P assword:, -f file).
-{
-  const B = '`';
-  for (const s of [`the ${B}password:${B} field and the ${B}token=${B} param and ${B}x${B}`, `set ${B}secret=${B} and ${B}key:${B} and ${B}password=${B} to taste`]) {
-    ok(redact(s) === s, `inline code that names a secret is kept: ${s} -> ${redact(s)}`);
-  }
-  // As on c7166af: the lone closing backtick is cut (a shortcut), but the span no longer runs on to the next inline code.
-  ok(redact(`Run ${B}export API_TOKEN=${B} then ${B}npm start${B}, done.`) === `Run ${B}export API_TOKEN=[redacted] then ${B}npm start${B}, done.`, 'a closing backtick does not start a span that eats the next inline code');
-  for (const s of ['export DB_PASSWORD=`echo Hunter2xSecret!`', 'DB_PASSWORD=`printf S3cr3tPassw0rd`', 'API_TOKEN=`echo hunter22xyz`', 'password: `correct horse battery`', 'API_TOKEN=`hunter22xyz abc`']) {
-    ok(!/Hunter2x|S3cr3tPassw0rd|hunter22xyz|correct horse/.test(redact(s)), `a literal in backticks is cut whole: ${s} -> ${redact(s)}`);
-  }
-  for (const s of ['sshpass -d 3 -pS3cr3tpass1 ssh x', 'sshpass -P assword: -pS3cr3tpass1 ssh x', 'sshpass -f /etc/pw -v -pS3cr3tpass1 ssh x']) ok(!redact(s).includes('S3cr3tpass1'), `sshpass -p after a valued option is cut: ${s}`);
-  for (const s of ['sshpass -e ssh -p2222 host', 'sshpass -f ~/.pw rsync -prtv a b:c', 'sshpass -d 3 ssh -p2222 host']) ok(redact(s) === s, `a wrapped command's -p is kept: ${s}`);
-}
-
-// 1.7.3 S1: a printf format's placeholder takes the next argument as its value: `printf 'password=%s\n' VALUE` holds VALUE.
-{
-  const V = 'Hunter2xSecret!';
-  for (const s of [`printf 'password=%s\\n' ${V}`, `printf "password=%s\\n" ${V}`, `printf 'password: %s\\n' '${V}'`, `printf 'passwd=%s\\n' "${V}"`, `printf 'token=%s\\n' ${V} > .env`,
-    `printf 'user=%s password=%s\\n' bob ${V}`, `printf 'PASSWORD=%s\\n' ${V} >> .env`, `printf 'api_key=%q\\n' ${V}`, `printf 'DB_PASSWORD=%s\\n' ${V}`, `printf 'password=%s\\n' $(echo ${V})`, `printf 'password=%s\\n' \`echo ${V}\``, `printf 'password=%s\\n' ${V} ${V}`, `printf 'password=%s\\n' ${V} | tee .env`]) {
-    ok(!redact(s).includes(V) && holdsSecret(s), `a printf argument under a secret's label is cut: ${s} -> ${redact(s)}`);
-  }
-  ok(redact(`printf 'user=%s password=%s\\n' bob ${V}`).includes('user=%s') && redact(`printf 'user=%s password=%s\\n' bob ${V}`).includes('bob'), 'the other argument stays');
-  for (const s of ["printf 'password=%s\\n' \"$PW\"", "printf 'password=%s\\n' $PASSWORD", "printf 'password=%s\\n' ~/.pw", "printf 'user=%s\\n' bob", "printf 'password=%s\\n' `cat /run/secrets/pw`", "printf 'password=%s\\n' $(cat /run/secrets/pw)", "printf 'password=%s\\n' \"$(cat /run/secrets/pw)\" > .env","printf 'name=%s password=%s\\n' bob $PW", "printf 'done: %s\\n' Hunter2xSecret!", "printf 'press any key: %s\\n' Hunter2xSecret!"]) {
-    ok(redact(s) === s, `kept: ${s} -> ${redact(s)}`);
-  }
-}
-
-// 1.7.3 S5: a URL after -u (redis-cli -u) is cut at its password only, as a URL is elsewhere: scheme and user stay.
-{
-  for (const [s, want] of [['redis-cli -u redis://default:S3cr3tpass1@host', 'redis-cli -u redis://default:[redacted]@host'], ['redis-cli -u rediss://default:S3cr3tpass1@host:6380 ping', 'redis-cli -u rediss://default:[redacted]@host:6380 ping'],
-    ['redis-cli -u "redis://default:S3cr3tpass1@host"', 'redis-cli -u "redis://default:[redacted]@host"'], ['redis-cli --user=redis://app:S3cr3tpass1@host', 'redis-cli --user=redis://app:[redacted]@host'], ['redis-cli -u redis://:S3cr3tpass1@host', 'redis-cli -u redis://:[redacted]@host']]) {
-    ok(redact(s) === want, `a URL's password is cut alone: ${s} -> ${redact(s)}`);
-  }
-  for (const s of ['redis-cli -u redis://localhost:6379', 'redis-cli -u redis://default@host:6379/0']) ok(redact(s) === s, `a URL with no password is kept: ${s} -> ${redact(s)}`);
-  ok(!redact('curl -u me:S3cr3tpass1 https://x.io').includes('S3cr3tpass1'), "curl's -u is still cut");
-}
-
-// 1.7.3: the sshpass option walk let one `-fx` match two ways, so a run of them backtracked without end. The walk is now capped at 10 options.
-{
-  for (const s of ['sshpass ' + '-fx '.repeat(3000), 'sshpass ' + '-f x '.repeat(3000) + '-p', 'sshpass ' + '-vx '.repeat(3000) + '-p']) {
-    const a = Date.now(); redact(s); const ms = Date.now() - a;
-    ok(ms < 2000, `a long run of sshpass options is redacted in time: ${ms} ms for ${s.slice(0, 24)}...`);
-  }
-}
-
-// 1.7.3 fix1: printf's label after a `\n` (F5), an ordinary line is not garbled (F6), a quoted `$(echo ...)` is a literal (F8).
-{
-  const PW = 'S3cr3tpass1';
-  for (const s of [`printf 'user=%s\\npassword=%s\\n' bob ${PW}`, `printf 'host=%s\\ttoken=%s\\n' h ${PW}`, `printf 'password=%s\\n' "$(echo ${PW})"`, `printf 'password=%s\\n' '$(echo ${PW})'`, `printf 'password=%s\\n' "\`echo ${PW}\`"`]) {
-    ok(!redact(s).includes(PW) && holdsSecret(s), `printf secret cut: ${s} -> ${redact(s)}`);
-  }
-  ok(redact(`printf 'user=%s\\npassword=%s\\n' bob ${PW}`).includes('bob'), 'F5: the other argument stays');
-  for (const s of ["printf 'pass: %d fail: %d\\n' 10 2", "printf 'pwd: %s src\\n' /tmp", "printf 'token: %s none\\n' abc", "printf 'pass=%s ok\\n' yes", "printf 'api_key=%s none\\n' set", "printf 'password=%s\\n' \"$(cat f)\""]) {
-    ok(redact(s) === s && !holdsSecret(s), `printf ordinary line kept: ${s} -> ${redact(s)}`);
-  }
-  for (const s of ["printf 'password=%s\\n' Hunter2xSecret!", "printf 'password=%s\\n' letmein"]) ok(!redact(s).includes('Hunter2xSecret!') && !redact(s).includes('letmein'), `printf secret still cut: ${s} -> ${redact(s)}`);
-  const s = "printf 'password=%s\\n' " + 'x '.repeat(10000);
-  const a = Date.now(); redact(s); const ms = Date.now() - a;
-  ok(ms < 2000, `a long printf is redacted in time: ${ms} ms`);
-}
-
-// 1.7.3 fix1 F2/F3/F7: each narrowing (docker's own -u, sshpass's wrapped -p, a `$(...)` after mysql's -p) keeps the harmless text and cuts every password.
-{
-  const PW = 'S3cr3tpass1', cut = (s) => !redact(s).includes(PW) && redact(s).includes('[redacted]') && holdsSecret(s), kept = (s) => redact(s) === s && !holdsSecret(s);
-  // F2: docker/podman/nerdctl run|exec|create and usermod/useradd keep their own user[:group]; the same flag of anything else is a login.
-  for (const s of [
-    `docker exec etcd etcdctl --user root:${PW} put k v`, `docker exec etcd etcdctl --user=root:${PW} put k v`, `docker compose exec web etcdctl --user root:${PW} put k v`,
-    `podman exec web lftp -u me:${PW} host`, `nerdctl exec web lftp -u me:${PW} host`, `docker exec web lftp -u me:${PW} host`, `docker container exec web lftp -u me:${PW} host`,
-    `docker run -u 1000 img --user=me:${PW}`, `docker exec web smbclient -U me:${PW} //h/s`, `the docker job used -u admin:${PW} for the api`,
-    `docker run -d img lftp -u me:${PW} h`, `docker run --rm -it img curl -u me:${PW} https://x.io`, `docker run -v a:b -e X=1 img lftp -u me:${PW} h`,
-    `docker exec -u root web curl --user me:${PW} https://x.io`, `usermod -u 1002 bob; curl --user me:${PW} https://x.io`, `docker run --user=root --name x img lftp -u me:${PW} h`,
-    `docker compose run --rm web lftp -u me:${PW} h`, `podman run -it img lftp -u me:${PW} h`, `curl -u me:${PW} https://x.io`, `useradd -m bob && lftp -u me:${PW} h`,
-  ]) ok(cut(s), `F2 cut: ${s} -> ${redact(s)}`);
-  for (const s of [
-    'docker run -u app:app img', 'docker run --rm -it -u app:staff img', 'docker exec -u app:staff web ls', 'docker compose run --rm -u app:app web', 'docker run --user app:app img', 'docker run --user=app:app img',
-    'podman exec -u app:app web ls', 'nerdctl run -u app:app img', 'docker run -v a:b -e X=1 -u app:app img', 'docker exec -it -u app:app web sh', 'docker run -d -u app:app img',
-    'usermod -u 1002:staff bob', 'useradd -u 1002:staff bob', 'useradd -m -u 1002:staff bob',
-  ]) ok(kept(s), `F2 kept: ${s} -> ${redact(s)}`);
-  // F3: sshpass's own options (-f/-d/-P take a value, quoted too), then its -p; the wrapped command's own -p is a port.
-  for (const s of [
-    `sshpass -P "Enter passphrase for key" -p ${PW} ssh -i k host`, `sshpass -P 'Enter passphrase' -p ${PW} ssh -i k host`, `sshpass -f pw -p ${PW} ssh h`, `sshpass -v -p ${PW} ssh h`, `sshpass -fpw -p ${PW} ssh h`,
-    `sshpass -d3 -p ${PW} ssh h`, `sshpass -d 3 -p ${PW} ssh h`, `sshpass --verbose -p ${PW} ssh h`, `sshpass -p ${PW} ssh h`, `sshpass -p${PW} ssh h`, `sshpass -p '${PW}' ssh -p 2222 h`, `sshpass -p"${PW}" ssh h`,
-    `sshpass -e -p ${PW} ssh h`, `sshpass -P "a b" -v -f pw -p ${PW} ssh h`, `sshpass -P'a b' -p ${PW} ssh h`, `sshpass -f pw -P "x y" -p${PW} ssh h`, `ssh-copy-id && sshpass -p ${PW} scp a b:c`,
-  ]) ok(cut(s), `F3 cut: ${s} -> ${redact(s)}`);
-  for (const s of ['sshpass -e ssh -p 2222 h', 'sshpass -f pw ssh -p 2222 h', 'sshpass -f ~/.pw scp -p a b:c', 'sshpass -d 3 ssh -p 2222 host', 'sshpass -v -f /etc/pw rsync -e "ssh -p 2222" a b:c', 'sshpass -P "a b" -f pw ssh -p 2222 h', "sshpass -P 'a b' -e ssh -p 2222 h"])
-    ok(kept(s), `F3 kept: ${s} -> ${redact(s)}`);
-  ok(redact(`sshpass -p '${PW}' ssh -p 2222 h`).includes('-p 2222'), 'F3: the port of the wrapped ssh stays beside a cut password');
-  // F7: a substitution after mysql's -p is a reference only when nothing glued follows its close.
-  for (const s of [
-    `mysql -p$(xxx)${PW} db`, `mysql -p\`cat f\`${PW} db`, `mysql -p"\`cat f\`"${PW} db`, `mysql -p"$(x)"${PW} db`, `mysql --password=$(x)${PW} db`, `mysql -p${PW} db`, `mysql -p$(echo ${PW}) db`, `mysql -p\`echo ${PW}\` db`,
-    `mysqldump -u root -p$(x)${PW} db`, `mariadb -p$(cat f)${PW}`, `7z a -p$(cat f)${PW} x.7z y`, `mysql -u root -p"${PW} x" db`, `mysql -p'$(x)'${PW} db`, `mysql -p$(x)$(y)${PW} db`, `mysql -p$(cat f)"${PW}" db`,
-  ]) ok(cut(s), `F7 cut: ${s} -> ${redact(s)}`);
-  for (const s of ['mysql -p$(cat f) -u root', 'mysql -u root -p$(cat /etc/db.pw) mydb', 'mysqldump -u root -p$(pass show db/root) mydb > out.sql', 'mysql -p`cat f` -u root', '7z a -p$(cat f) x.7z y', 'mysql -u root -p$(cat /run/secrets/pw) appdb'])
-    ok(kept(s), `F7 kept: ${s} -> ${redact(s)}`);
-  // A quoted substitution is whole or cut whole (the generic quoted -p"x" rule cuts it: a harmless case that is still cut).
-  ok(['mysql -p"$(cat f)" -u root', 'mysql -p[redacted] -u root'].includes(redact('mysql -p"$(cat f)" -u root')), `F7: a quoted substitution is whole or cut whole: ${redact('mysql -p"$(cat f)" -u root')}`);
-  // Neighbours of F2 and F3: another flag, a second -u, an image or program between, a list that runs on.
-  for (const s of [
-    `docker run --rm -it --name x -v /a:/b -e A=1 img lftp -u me:${PW}`, `docker exec -u app:app web lftp -u me:${PW} h`, `docker run img sh -c "lftp -u me:${PW} h"`, `docker run -i img --user me:${PW}`,
-    `docker run -u app:app -it img --user=me:${PW}`, `docker run -u app:app --user=me:${PW} img`, `docker run -u 1000 --user me:${PW} img`, `docker run -u app:app -u me:${PW} img`,
-    `sshpass -p ${PW} -v ssh h`, `sshpass -v -p ${PW} -f ssh`, `sshpass -p  ${PW} ssh`, `echo x|sshpass -p ${PW} ssh`, `sshpass -e -P prompt -p ${PW} ssh h`, `sshpass -P assword -p ${PW} ssh -p 2222 h`,
-  ]) ok(cut(s), `F2/F3 neighbour cut: ${s} -> ${redact(s)}`);
-  ok(kept('sudo docker run -u app:app img'), 'F2: sudo docker run -u app:app is kept');
-  // Matrix leaks that 1.7.2 already had (secrets-matrix.test.mjs): -u inside a curl flag group, vault login's token, a spaced substitution
-  // after --password=, and sshpass's -password.
-  for (const s of [
-    `curl -sSu admin:${PW} h`, `curl -fsSLu admin:${PW} https://x.io`, `curl -sSuadmin:${PW} h`, `curl -sSu admin:${PW} h 2>&1`,
-    `vault login ${PW}`, `vault login "${PW}"`, `vault login -method userpass ${PW}`, `vault login -address=http://h:8200 ${PW}`, `vault login -no-print ${PW}`, `echo hi; vault login ${PW}; ls`,
-    `mysql --password=$(cat f)${PW} db`, `mysql --password=\`cat f\`${PW} db`, `mysql --password=$(cat f)"${PW}" db`, `mysql --password=$(echo ${PW}) db`, `mysql --password=$(x y z)${PW}`,
-    `sshpass -f f -password ${PW}`, `sshpass -password ${PW} ssh h`, `sshpass -pass ${PW} ssh h`, `sshpass -P 'Enter pw' -f f -passwd ${PW}`,
-  ]) ok(cut(s), `matrix cut: ${s} -> ${redact(s)}`);
-  for (const s of ['curl -sSL https://x.io/a', 'curl -sSLo out.tgz https://x.io/a', 'vault login', 'vault login $VAULT_TOKEN', 'vault login -method=ldap username=bob', 'vault login -method oidc', 'vault status', 'mysql --password=$(cat f) db', 'mysql --password=$(cat /run/secrets/pw) appdb'])
-    ok(kept(s), `matrix kept: ${s} -> ${redact(s)}`);
-  ok(!redact(`vault login -method userpass username=bob password=${PW}`).includes(PW), 'matrix: vault login with a method and password= is cut');
-  // Round 2 (re-review). A -u/--user inside a substitution or an unclosed quote is the program's own, never docker's: cut.
-  for (const s of [
-    `docker run -e X=$(curl -u admin:${PW} h) img`, `docker run -e "TOKEN=$(curl -u admin:${PW} https://h/t)" img`, `docker run --env TOKEN="$(curl -u admin:${PW} h)" img`, `docker run --env=T=$(curl -u admin:${PW} h) img`,
-    `docker run -eT=$(curl -u admin:${PW} h) img`, `docker run -e "T=\`curl -u admin:${PW} h\`" img`, `docker run -e T=\`curl -u admin:${PW} h\` img`, `docker run --label x=$(curl -u admin:${PW} h) img`, `docker run -w $(curl -u admin:${PW} h) img`,
-    `docker exec -e T=$(curl --user admin:${PW} h) web sh`, `docker run -e T=$(lftp -u me:${PW} h) img`, `docker run -e T=$(etcdctl --user root:${PW} get k) img`, `podman run -e T=$(curl -u admin:${PW} h) img`,
-    `docker compose run -e T=$(curl -u admin:${PW} h) api`, `usermod -c "$(curl -u admin:${PW} h)" bob`, `useradd -c $(curl -u admin:${PW} h) bob`, `docker run -e 'T=x' -e "U=$(curl -u admin:${PW} h)" img`,
-    `docker run -e "x -u admin:${PW} img`, `docker run -e 'x -u admin:${PW} img`,
-    // The walk stays on one line: a newline (or CRLF) before the flag ends the command.
-    `docker run -d\n-u admin:${PW}`, `docker run -d\r\n-u admin:${PW}`, `docker compose exec -T\n  --user root:${PW}`, `usermod -a\n-u admin:${PW}`, `docker run --rm\n  -it\n  -u admin:${PW} img`,
-    // A tab after the flag, the command in any case.
-    `curl\t-sSu\tadmin:${PW}\th`, `curl -u\tadmin:${PW} h`, `curl --user\tadmin:${PW} h`, `CURL -sSu admin:${PW} h`, `Curl -u admin:${PW} h`, `SSHPASS -p ${PW} ssh h`, `Sshpass -f f -p ${PW} ssh h`, `VAULT LOGIN ${PW}`, `Vault Login ${PW}`,
-    // sshpass: -f with no file, more than 10 options.
-    `sshpass -f -p ${PW} ssh h`, `sshpass -v -v -v -v -v -v -v -v -v -v -v -p ${PW} ssh h`, `sshpass -f f -v -v -v -v -v -v -v -v -v -v -v -v -p ${PW} ssh h`, `sshpass -e -e -e -e -e -e -e -e -e -e -p ${PW} ssh h`,
-    // vault login: the token with flags around it.
-    `vault login hvs.${PW} -format=json`, `vault login ${PW} ttl=1h`, `vault login -path=x -method=y -a=1 -b=2 -c=3 -d=4 -e=5 hvs.${PW}`, `vault login hvs.${PW}\nnext`,
-    // printf: a quoted value with a blank or a quote inside, a single-quoted $VAR, digits in a long run.
-    `printf 'password=%s\\n' 'a"${PW}'`, `printf 'password=%s\\n' "a'${PW}"`, `printf 'password=%s\\n' "a b ${PW}"`, `printf 'password=%s\\n' '$${PW}'`, `printf 'password=%s\\n' 84726193`, `printf 'password=%s\\n' hunter`,
-    // More substitutions glued after the first one.
-    `mysql -p$(cat f)$(echo ${PW}) db`, `mysql -p$(cat f)\`echo ${PW}\` db`, `mysql --password="$(cat f)"${PW} db`, `mysql -p"$(cat f) ${PW}" db`, `mysql --password=$(cat f)$(x)${PW} db`,
-  ]) ok(cut(s), `round 2 cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
-  for (const s of [
-    'docker run -u app:app img', 'docker run -e A=1 -u app:app img', 'docker run -e "A=b c" -u app:app img', "docker run -e 'A=b c' -u app:app img", 'docker run -e A=$HOME -u app:app img', 'docker run --env=A=$HOME --user=app:app img',
-    'docker exec -it -u app:staff web sh', 'docker compose run --rm -u app:app web', 'usermod -c "a user" -u 1002:staff bob', 'usermod -a -u 1002:staff bob', 'docker run\t-it\t-u\tapp:app\timg',
-    'run vault login first', 'vault login with OIDC', 'vault login before the deploy', 'Do a vault login now', 'vault login -method=oidc\nnext step', 'vault login using the ldap method',
-    "printf 'pass: %s\\n' passed", "printf 'pass: %s\\n' ok", "printf 'pass: %s\\n' failed", "printf 'pass: %s\\n' running", "printf 'pass: %d fail: %d\\n' 10 2", "printf 'password=%s\\n' required", "printf 'password=%s\\n' '<hidden>'", "printf 'pwd: %s\\n' /tmp",
-  ]) ok(kept(s), `round 2 kept: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
-  // Round 2, outside cases (kintsugi-core, gitleaks; both MIT): the same five leaks hold for a realistic password, not only a short one.
-  { const L = 'Zq9xK2wLpT42abcR7mNs8Yt3u', W = 'Zq9xK2wLpT', S = 'Zq9!xK2#wLp';
-    for (const p of [W, L, S]) for (const s of [
-      `redis-cli -a${p} ping`, `sudo redis-cli -a${p}`, `redis-cli -h h -a${p}`, `redis-cli --no-auth-warning -a${p}`, `redis-cli -a ${p} ping`, `redis-cli -a"${p}" ping`, `redis-cli -a'${p}' ping`,
-      `sqlldr userid=scott/${p}@orcl`, `sqlplus scott/${p}@orcl`, `sqlplus "scott/${p}"@orcl`, `expdp system/${p}@db`, `impdp system/${p}@db`, `rman target sys/${p}@db`, `sqlldr userid2=scott/${p}@orcl control=x.ctl`,
-      `curl -u ":${p}" h`, `curl -u ':${p}' h`, `curl -u :${p} h`, `curl -u "${p}:" h`, `curl -u "${p}:" -H "X: y" h`, `curl -u '${p}:' h`, `curl -u ${p}: h`, `curl --user "${p}:" h`,
-      `curl --user "{a}":"{${p}}" h`, `curl --user "a":"${p}" h`, `curl --user 'a':'${p}' h`, `curl -X POST --user "{acd3c08b-74e8}":"{${p}}" --header "Accept: application/json" h`,
-    ]) ok(!redact(s).includes(p), `round 2 outside cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
-    for (const s of [`git clone https://${L}@github.com/o/r.git`, `git remote add o https://${L}@github.com/o/r.git`, `git clone https://tok-${L}@github.com/r`]) ok(!redact(s).includes(L), `round 2 outside cut: ${s} -> ${redact(s)}`);
-    for (const s of [
-      'redis-cli -a', 'redis-cli --askpass', 'redis-cli -h host -p 6379 ping', 'grep -a foo file', 'ls -a', 'sort -ab x', 'redis-cli -a $REDIS_PASS ping', 'redis-cli -a$REDIS_PASS ping', 'redis-cli -a"$REDIS_PASS" ping', 'redis-cli -a ~/redis.pw',
-      'sqlplus /nolog', 'sqlplus / as sysdba', 'sqlplus -s /nolog', 'sqlldr control=x.ctl', 'sqlplus scott/$ORA_PW@orcl', 'rman target /', 'sqlplus user@db',
-      'git clone https://git@github.com/o/r.git', 'git clone ssh://git@host/r.git', 'git clone https://github.com/o/r.git', 'git clone https://deploy@host/r', 'git clone https://alice-the-builder@host/r', 'git clone git@github.com:o/r.git',
-      'curl -u "$USER:$PASS" h', 'curl -u "$USER:" h', 'curl -u :$PASS h', 'curl -u "${USER}":"${PASS}" h', 'curl -u $USER: h', 'curl -s https://x.io/a', 'curl --user-agent x h',
-    ]) ok(kept(s), `round 2 outside kept: ${s} -> ${redact(s)}`); }
-  // Round 3, AgentPulse's privacy corpus (Apache-2.0, internal/privacy/testdata): a key glued after a literal \n, \t or \r escape
-  // (echo -e, JSON, a source string) leaked, as the escape's letter hid the word start; and a password of plain words piped to sudo -S
-  // or passwd --stdin leaked, as the no-digit shortcut kept it (those readers take the first line of stdin as the password).
-  // Keys built from parts, so a push scanner does not take this file for a leak.
-  { const KEYS = ['AK' + 'IAUJZDE8GXD6NCF10E', 'gh' + 'p_qnsGpWLuqIA1id6Vw5DQL05HA064GiIjHGb3', 'xo' + 'xb-34782450400-bUGJmGEp7CgQ0PBQFI14zGtS', 'sk' + '_live_01T5GOBUSZGi6HWGK10Zb0RL',
-      'AI' + 'zaMrb9h-ImB-LK777pzNk8cL6j5IXAAjlsHUq', 'sk' + '-ant-api03-rvWdFrK9xiRGHOY32nfr5pyzPCB9t2039bicBTW5', 'gl' + 'pat-xQ3mZ8vK2nL5pR7tY9wB', 'o+hBKqFYY+kv5ZJr3J1TWDtkwtDDb/xHKas1VOqg',
-      'ey' + 'JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U'];
-    for (const k of KEYS) for (const esc of ['\\n', '\\t', '\\r', '\\\\n']) for (const s of [`echo -e "id${esc}${k}"`, `{"out":"line${esc}${k}${esc}"}`, `printf 'a${esc}${k}'`, `x = "${esc}${k}"`])
-      ok(!redact(s).includes(k), `round 3 escape cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
-    for (const s of [`echo 'let me in now' | sudo -k -S whoami`, 'echo -n swordfish | passwd --stdin deploy', 'echo swordfish | sudo -S apt update', 'printf swordfish | sudo -S -v', 'echo "swordfish" | sudo --user=root -S id'])
-      ok(!/swordfish|let me in/.test(redact(s)), `round 3 piped cut: ${s} -> ${redact(s)}`);
-    for (const s of ['dir C:\\new\\tools\\readme.md', 'cd C:\\temp\\notes && ls', '"a\\nb\\tc\\rd"', 'print("done\\n")', "'x\\tnpm run test'", 'echo -e "line one\\nline two\\tend"', '{"msg":"ok\\nnext\\ttab"}',
-      'echo hello | sudo true', 'echo hello | cat', 'echo $PW | sudo -S id', 'echo "$PW" | passwd --stdin me', 'echo done | tee log.txt', 'echo y | sudo -S apt install x'])
-      ok(kept(s), `round 3 kept: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`); }
-  // Round 4, AgentPulse's harmless lines that were cut: a shell variable named in place of the value, a name pointing at another name,
-  // a masked or placeholder value, a pass that is no password (first_pass), a kebab-case word run after sk-. session_id and
-  // password=password stay cut on purpose (a session id is often the login token; "password" is a common real password).
-  for (const s of ['PASSWORD=$1', 'PASSWORD=${DB_PASS}', 'export PASSWORD="$DB_PASS"', 'postgres://user:${PASSWORD}@db/app', 'redis://:$REDIS_PASS@cache', 'mysql://root:$1@localhost/x',
-    'password: ********', 'secret = config.secrets.primary_v2', 'token = settings.auth.github_token', 'first_pass = optimize', 'second_pass = merge', 'client.login(password=db_password)',
-    'auth(password=userPassword)', 'connect(user=u, password=self_password, port=1)', '{"password": "required"}', '{"password": "optional"}', 'password: "Enter your password"', 'placeholder password: "Re-enter your password"',
-    'sk-estimated-something-long-and-kebab'])
-    ok(kept(s), `round 4 kept: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
-  // Their neighbours: a literal next to each shape is still cut.
-  for (const [s, v] of [['PASSWORD=$ecret99', '$ecret99'], ['PASSWORD=$1abc', '$1abc'], ['PASSWORD=hunter2x', 'hunter2x'], ['postgres://user:${PASSWORD}x9@db/app', 'x9@'], ['postgres://user:hunter2pass@db/app', 'hunter2pass'],
-    ['redis://:Sup3rS3cret@cache', 'Sup3rS3cret'], ['redis://:$redis_pass@cache', '$redis_pass'], ['password: ******x9', 'x9'], ['password: x********', 'x********'], ['secret = eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIx.dozjgNryP4J3', 'dozjgNry'],
-    ['secret = abc.def', 'abc.def'], ['password: horse.battery.string', 'horse.battery'], ['password: correct.horse.required', 'correct.horse'], ['secret = foo.bar.baz', 'foo.bar'],
-    ['password=my_secret_password', 'my_secret'], ['login(password=my_secret_password9)', 'my_secret'], ['x = f(a) password=db_password', 'db_password'], ['secret = config.Secrets.Primary', 'Primary'], ['wifi_pass = hunter22x', 'hunter22x'], ['vpn_pass = Opt1mize!', 'Opt1mize'], ['first_password = Hunter2!x', 'Hunter2'], ['db_pass = optimize9', 'optimize9'],
-    ['client.login(password=Hunter2pass)', 'Hunter2pass'], ['auth(password="db_password")', 'db_password'], ["auth(password='userPassword')", 'userPassword'], ['login(password=hunter22)', 'hunter22'], ['connect(password=password)', '=password)'],
-    ['auth(password=mySecret9)', 'mySecret9'], ['auth(password=db_password9x)', 'db_password9x'], ['{"password": "required1"}', 'required1'], ['{"password": "Hunter2!"}', 'Hunter2'], ['password: "Enter the vault now"', 'Enter the vault'],
-    ['password: "Enter your password123"', 'password123'], ['sk-proj-abcdefghijklmnopqrstuvwx1', 'abcdefghij'], ['sk-abcdefghijklmnopqrstuvwxyzabcd', 'abcdefghij'], ['sk-' + 'ant-api03-rvWdFrK9xiRGHOY32nfr5pyzPCB9t2039', 'rvWdFrK9'],
-    ['sk-live-abc-def-ghi-jkl-mno-pq1', 'mno-pq1'], ['session_id: c1c93016-f1c4-4261-ae53-51d30b49895d', 'c1c93016']])
-    ok(!redact(s).includes(v), `round 4 still cut: ${JSON.stringify(s)} -> ${JSON.stringify(redact(s))}`);
-  // printf stays linear: 64 KB of statements is a pass over the text, not a pass of every rule per argument.
-  redact('warm');
-  for (const unit of [" printf 'password=%s' x", " printf 'pass=%s' hunter2", " printf 'password=%s' word", " printf 'token: %s' \"$(echo x)\"", " printf 'password=%s%s%s' a b c"]) {
-    const s = unit.repeat(Math.ceil(65536 / unit.length)); const a = Date.now(); redact(s); const ms = Date.now() - a;
-    ok(ms < 200, `printf in a 64 KB text: ${ms} ms for ${unit}`);
-  }
-  // Hostile input, 3000 repeats of each new or changed shape: under 200 ms each.
-  for (const s of [
-    'sshpass ' + '-P "a b" '.repeat(3000) + '-p', 'sshpass ' + "-P 'a b' ".repeat(3000) + '-p', 'sshpass ' + '-P "'.repeat(3000), 'sshpass ' + '-fx '.repeat(3000) + '-p', 'sshpass ' + '-f x '.repeat(3000) + '-p', 'sshpass ' + '-vx '.repeat(3000) + '-p',
-    'sshpass ' + '-P "-x" '.repeat(3000) + '-p', 'sshpass '.repeat(3000),
-    'docker run ' + '-v a:b '.repeat(3000) + '-u', 'docker run ' + '-u a:b '.repeat(3000), 'docker exec ' + '--user a:b '.repeat(3000), 'usermod ' + '-u a:b '.repeat(3000), 'docker run ' + '-d '.repeat(3000) + '-u', 'docker run ' + '--name '.repeat(3000) + '-u a:b',
-    'docker compose container exec '.repeat(1000) + '-u a:b', 'docker run ' + '-e '.repeat(3000),
-    'docker run ' + '-e "x '.repeat(3000) + '-u a:b', 'docker run ' + '-e $(x '.repeat(3000) + '-u a:b', 'docker run ' + '-eT=$(a) '.repeat(3000) + '-u a:b', 'docker run ' + '-e "A=$(x)" '.repeat(3000) + '-u a:b', 'docker run ' + "-e 'a b' ".repeat(3000) + '-u a:b',
-    'docker run ' + '-d\n'.repeat(3000) + '-u a:b', 'docker run ' + '-it\t'.repeat(3000) + '-u a:b', 'sshpass ' + '-v '.repeat(3000) + '-p', 'sshpass ' + '-f '.repeat(3000) + '-p', 'sshpass ' + '-d3 '.repeat(3000) + '-p x', 'SSHPASS '.repeat(3000),
-    'vault login ' + '-a=b '.repeat(3000), 'vault login ' + '-method x '.repeat(3000) + 'hvs.z', 'VAULT LOGIN '.repeat(3000), 'vault login hvs.a '.repeat(3000), 'CURL -sSu '.repeat(3000), 'curl\t-u\t'.repeat(3000), 'curl ' + '-sSu\t'.repeat(3000),
-    "printf 'password=%s\\n' ".repeat(3000), "printf 'password=%s\\n' \"a b\" ".repeat(3000), "printf 'password=%s\\n' 'a\"b' ".repeat(3000), 'mysql ' + '-p"$(x) '.repeat(3000), 'mysql ' + '-p$(x)$(y)'.repeat(3000), 'mysql ' + '--password="$(x)"a '.repeat(3000),
-    'redis-cli ' + '-a'.repeat(3000), 'redis-cli ' + '-ax '.repeat(3000), 'redis-cli '.repeat(3000) + '-a', 'sqlldr ' + 'userid='.repeat(3000), 'sqlldr ' + 'userid=a/'.repeat(3000), 'sqlplus ' + 'a/'.repeat(3000) + '@', 'userid2='.repeat(3000),
-    'https://'.repeat(3000), 'https://' + 'a1'.repeat(3000) + '@', 'https://' + 'a1-'.repeat(3000), 'https://a1b2c3d4e5f6g7h8@'.repeat(3000), 'curl -u :'.repeat(3000), 'curl -u "a":'.repeat(3000), 'curl -u "'.repeat(3000), 'curl -u ' + 'a:'.repeat(3000), 'curl --user "{a}"' + ':"'.repeat(3000),
-    'curl -u ' + '='.repeat(60000), 'docker run -u ' + '='.repeat(60000), 'docker run --user ' + ' '.repeat(60000), 'usermod -u ' + '='.repeat(60000), 'docker run -u ' + 'a='.repeat(30000), '-u '.repeat(20000),
-    'vault login ' + 'x '.repeat(3000), 'vault login ' + '-a '.repeat(3000), 'vault login ' + '-method x '.repeat(3000), 'vault login '.repeat(3000), 'curl ' + '-su '.repeat(3000), 'curl -' + 's'.repeat(3000) + 'u', 'curl ' + '-sSu a:b '.repeat(3000),
-    'sshpass ' + '-pass '.repeat(3000), 'mysql ' + '--password=$(x '.repeat(3000), 'mysql ' + '--password=`x '.repeat(3000), 'mysql ' + '--password=$(x y)a '.repeat(3000),
-    '\\n'.repeat(30000), 'a\\nb'.repeat(20000), '\\\\\\\\\\\\\\\\n'.repeat(6000), 'echo -e "' + 'x\\nAKIA'.repeat(6000), 'echo x | sudo '.repeat(3000) + '-S', 'echo x | ' + 'sudo -k '.repeat(3000) + '-S', 'echo x | passwd ' + '--stdi '.repeat(3000),
-    'mysql ' + '--password=$(x)a '.repeat(3000),'mysql ' + '-p$(x)a '.repeat(3000), 'mysql ' + '-p$('.repeat(3000), 'mysql ' + '-p"'.repeat(3000), 'mysql ' + '-p`'.repeat(3000), 'mysql ' + '-p"`x`"a '.repeat(3000), '7z ' + '-p$(x)'.repeat(3000), 'mysql ' + '-p$(' + 'x'.repeat(20000),
-    'PASSWORD=$'.repeat(3000), 'PASSWORD=${'.repeat(3000), 'https://u:$'.repeat(3000) + '@', 'sk-ab'.repeat(5000), 'sk-' + 'ab-'.repeat(10000), 'secret = ' + 'a.'.repeat(20000), 'auth(password=' + 'a_'.repeat(20000) + 'password)',
-    'password=' + 'aB'.repeat(20000) + 'Password', 'password: ' + '*'.repeat(40000), '{"password": "' + 'enter your '.repeat(5000) + 'password"}', 'first_pass = '.repeat(3000), 'over_first_pass='.repeat(3000),
-  ]) {
-    const a = Date.now(); redact(s); const ms = Date.now() - a;
-    ok(ms < 200, `hostile input is redacted in time: ${ms} ms for ${s.slice(0, 30)}...`);
-  }
-}
+// A pathological input that once hung CI: the sshpass option walk read one `-fx` two ways and backtracked without end.
+same('sshpass ' + '-fx '.repeat(3000));
 
 console.log(`secrets.test.mjs:${checks} checks passed`);

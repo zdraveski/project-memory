@@ -8,14 +8,14 @@
 // As the Stop hook (and before a manual /compact) it runs with `--stop`, the
 // payload on stdin, and tiers that session's own store (a Stop hands that to a `--tidy` process of its own); a manual run walks them all.
 
-import { mkdirSync, readFileSync, writeFileSync, writeSync, unlinkSync, readdirSync, existsSync, statSync, realpathSync, openSync, readSync, closeSync } from 'node:fs';
-import { join, dirname, basename } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync, writeSync, unlinkSync, readdirSync, existsSync, statSync, realpathSync, openSync, readSync, closeSync, renameSync } from 'node:fs';
+import { join, dirname, basename, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import * as T from './timing.mjs';
 import { isOff } from './privacy.mjs';
 import { snapshot, owed, GIT_TIMEOUT, BATCH } from './snapshot.mjs';
-import { storeOf, withLock, lockBudget, sweepTemps, replaceIfUnchanged, projectsRoot, opener, sleep, same, BUSY, sharedStore, isShared, budgetOf, POINTER, ARCHIVE, isIndex, pointerLine, indexLines, eolOf, wraps, archiveLine, mark, unmark, allStores, front, raw, memoryOff, reason, tagOf, mistakesOwed } from './store.mjs';
+import { storeOf, withLock, lockBudget, sweepTemps, replaceIfUnchanged, projectsRoot, opener, sleep, same, BUSY, sharedStore, isShared, budgetOf, POINTER, ARCHIVE, isIndex, isNoteFile, pointerLine, indexLines, eolOf, wraps, archiveLine, mark, unmark, allStores, front, raw, memoryOff, reason, tagOf, mistakesOwed, startCwd } from './store.mjs';
 import { redact } from './secrets.mjs';
 import { handoffFailed, handoffSaved, health, stopRecord, stopRan, plugins } from './run-records.mjs';
 
@@ -44,6 +44,96 @@ const ORPHAN_GRACE = 2 * 60000;
 const RULE_SHARE = 0.5;
 const LINES = 200;   // of MEMORY.md, all Claude Code loads at a session's start
 const DAY = 86400000;
+
+// --- H1b: `.left` and `.ci`, the run records the Open block reads (open-work.mjs). Each is one JSON line, overwritten whole by rename
+// (last writer wins). They hold shas, branch names, workflow names, URLs and times, never conversation text.
+const SHA = /^[0-9a-f]{40,64}$/;
+// A .git file is small: one over 1 MB (a packed-refs of a huge repository, a planted file) reads as missing, never slurped into a Stop.
+const GIT_FILE_MAX = 1 << 20;
+const gitText = (p) => { try { if (statSync(p).size > GIT_FILE_MAX) return null; return readFileSync(p, 'utf8').replace(/^﻿/, ''); } catch { return null; } };
+// The repository `cwd` is in, from `.git` files alone: `dir` holds this checkout's own HEAD (a worktree's `.git` is a file that names it),
+// `common` the refs and config every worktree shares (its `commondir`). Not through store.mjs's worktreeMain, which names the main
+// repository only and is not exported; the read here costs a name and a sha, so no .git file is trusted for more.
+function gitOf(cwd) {
+  try {
+    if (typeof cwd !== 'string' || !isAbsolute(cwd)) return null;
+    for (let d = resolve(cwd); ; d = dirname(d)) {
+      let st = null; try { st = statSync(join(d, '.git')); } catch {}
+      if (st?.isDirectory()) return { dir: join(d, '.git'), common: join(d, '.git') };
+      if (st?.isFile()) {
+        const m = /^gitdir:\s*(.+?)\s*$/m.exec(gitText(join(d, '.git')) ?? '');
+        if (!m) return null;
+        const dir = resolve(d, m[1]), c = (gitText(join(dir, 'commondir')) ?? '').trim();
+        return { dir, common: c ? resolve(dir, c) : dir };
+      }
+      if (dirname(d) === d) return null;
+    }
+  } catch { return null; }
+}
+// { sha, branch } of HEAD (branch '' when detached), or null: no repository, an unborn branch, a file that does not read. The packed refs
+// are read only when the loose ref is not there.
+function headIn(g) {
+  try {
+    const head = g && gitText(join(g.dir, 'HEAD'));
+    if (!head) return null;
+    const ref = /^ref:\s*refs\/heads\/(\S+)\s*$/m.exec(head);
+    if (!ref) { const sha = head.trim(); return SHA.test(sha) ? { sha, branch: '' } : null; }
+    const branch = ref[1];
+    if (branch.split('/').includes('..')) return null;
+    let sha = (gitText(join(g.common, 'refs', 'heads', ...branch.split('/'))) ?? '').trim();
+    if (!SHA.test(sha)) sha = (gitText(join(g.common, 'packed-refs')) ?? '').split(/\r?\n/).map((l) => l.split(' ')).find((p) => p[1] === `refs/heads/${branch}`)?.[0];
+    return SHA.test(sha ?? '') ? { sha, branch } : null;
+  } catch { return null; }
+}
+export const headOf = (cwd) => headIn(gitOf(cwd));
+// What a Stop needs of the checkout, read once: HEAD, and whether a remote on github.com is set (the only place `gh run list` is asked).
+export function lookAt(cwd) {
+  const g = gitOf(cwd), head = headIn(g);
+  const config = head?.branch ? gitText(join(g.common, 'config')) ?? '' : '';
+  const github = /^\s*\[remote\s+"/m.test(config) && /^\s*url\s*=\s*\S*github\.com[:/]/im.test(config);
+  return { head, github };
+}
+// One line, written beside its target and renamed over it (the temp name is the sweeper's, store.mjs: `<name>.tmp<pid>`). Any failure
+// leaves the old record. True when the record is in place.
+function putRecord(store, name, rec) {
+  const to = join(store, name), tmp = `${to}.tmp${process.pid}`;
+  try { writeFileSync(tmp, `${JSON.stringify(rec)}\n`, { mode: 0o600 }); renameSync(tmp, to); return true; } catch { try { unlinkSync(tmp); } catch {} return false; }
+}
+const recordOf = (store, name) => { try { const r = JSON.parse(gitText(join(store, name))); return r && typeof r === 'object' ? r : null; } catch { return null; } };
+// At each Stop: where the repository stood as the session ended, for the next start's "Since you left". `look`: lookAt(cwd), when the
+// caller has it already.
+export function recordLeft(store, cwd, { now = Date.now(), look = lookAt(cwd) } = {}) {
+  const h = look.head;
+  if (h) putRecord(store, '.left', { sha: h.sha, branch: h.branch, at: now });
+}
+const CI_EVERY = 10 * 60000, CI_TIMEOUT = 3000;
+// Whether refreshCi would ask gh: a branch, a github.com remote, and the last check over ten minutes ago.
+export function ciDue(store, cwd, now = Date.now(), look = lookAt(cwd)) {
+  if (!look.head?.branch || !look.github) return false;
+  const last = recordOf(store, '.ci')?.checked;
+  return !(Number.isFinite(last) && now - last < CI_EVERY && now >= last);
+}
+// The attempt, written before the child that makes it is started: `.ci` keeps what it held and takes the time, so the ten minutes count
+// from the attempt and a store that cannot be written is never asked again at every Stop. True when it is in place.
+export function touchCi(store, now = Date.now()) {
+  return putRecord(store, '.ci', { ...recordOf(store, '.ci'), checked: now });
+}
+// The newest run on the current branch, from one `gh run list`. gh missing or failing is recorded in words (`why`), so the Open block
+// can say what it did not check and the next ten minutes do not ask again. `io.run(file, args, opts)` gives stdout or throws. `force`:
+// the Stop that started this process has just touched `.ci` and found the check due.
+export function refreshCi(store, cwd, { io = {}, now = Date.now(), force = false, look = lookAt(cwd) } = {}) {
+  try {
+    if (!look.head?.branch || !look.github || !(force || ciDue(store, cwd, now, look))) return;
+    const { branch } = look.head, run = io.run ?? execFileSync;
+    let rec;
+    try {
+      const out = run('gh', ['run', 'list', `--branch=${branch}`, '--limit', '1', '--json', 'conclusion,name,url,headSha,updatedAt'], { cwd, timeout: CI_TIMEOUT, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GH_PROMPT_DISABLED: '1' } });
+      const r = JSON.parse(String(out))[0];
+      rec = r ? { checked: now, branch, conclusion: String(r.conclusion ?? ''), name: String(r.name ?? ''), url: String(r.url ?? ''), sha: String(r.headSha ?? ''), at: Date.parse(r.updatedAt) } : { checked: now, branch };
+    } catch (e) { rec = { checked: now, branch, why: e?.code === 'ENOENT' ? 'gh not found' : 'gh failed' }; }
+    putRecord(store, '.ci', rec);
+  } catch {}
+}
 
 // A line Claude Code's own backfill of the index adds for a journal day; the journal is searched, never listed.
 const DEBRIS = /^- \[[^\]]*\]\(journal\/\d{4}-\d\d-\d\d\.md\)\s*$/;
@@ -211,11 +301,11 @@ function tier(dir, now, seen = null, { dry = false, pause = 0 } = {}) {
   // still on disk with nothing to recall them by. Give each one a pointer built
   // from its own `description:`, hot or archived by the note's age.
   for (const f of readdirSync(dir)) {
-    if (!f.endsWith('.md') || isIndex(f) || placed.has(key(f))) continue;
+    if (!isNoteFile(f) || isIndex(f) || placed.has(key(f))) continue;
     // Its writer is about to point at it. A recovered line placed now would
     // beat the hand-written one to the index. Not handoff.md: this same Stop
-    // just rewrote it, and its writer never adds a pointer. Nor journal.md's.
-    if (f !== 'handoff.md' && f !== 'journal.md') {
+    // just rewrote it, and its writer never adds a pointer. Nor journal.md's, nor rulings.md's (rulings.mjs, 1.9.0).
+    if (f !== 'handoff.md' && f !== 'journal.md' && f !== 'rulings.md') {
       let at; try { at = statSync(join(dir, f)).mtimeMs; } catch (e) { if (BUSY.includes(e.code)) throw e; continue; }   // a dangling link, or deleted since the listing: no note; a held file fails the pass, as in factsFor
       if (Math.abs(now - at) < ORPHAN_GRACE) { waiting = true; continue; }
     }
@@ -224,7 +314,8 @@ function tier(dir, now, seen = null, { dry = false, pause = 0 } = {}) {
     // Nor one whose name holds a secret: the pointer links the real name, so it would reach MEMORY.md (named redacted here).
     if ((`- [x](${f})`.match(POINTER) || [])[1] !== f || redact(f) !== f) { odd.push(redact(f)); continue; }
     const facts = factsFor(dir, f);
-    if (!facts) continue;
+    // `tier: archived` (handoff-archive.md, 1.9.0): a note kept out of the index altogether, so it takes no index space.
+    if (!facts || facts.tier === 'archived') continue;
     // Filed by its age like any line, so a note written today is not hidden from the next session; the ceiling evicts it
     // like any other (a pin the archive would promote anyway, and the shared store's lessons are hot unless archived).
     place({ line: pointerLine(f, facts.desc || 'recovered: no description'), target: f, f: facts }, isHot(facts, now, shared) ? hot : cold);
@@ -408,7 +499,16 @@ async function save(input, dry) {
     // the journal, never the handoff.
     let sink = null, kept = null;
     try { ({ write: sink, keptUnder: kept } = await import(new URL('./journal.mjs', import.meta.url))); } catch {}
-    const tap = sink && ((d, t, got, o) => { seen.got = got; seen.quiet = o?.quiet; return sink(d, t, got, o); });
+    // The rulings (rulings.mjs, H3a), in a try of their own as the journal is: the turns the journal just took, never in a quiet conversation.
+    // They share the handoff's lock, and a failure costs the capture only.
+    let capture = null;
+    try { ({ captureRulings: capture } = await import(new URL('./rulings.mjs', import.meta.url))); } catch {}
+    const tap = (sink || capture) && ((d, t, got, o) => {
+      if (sink) { seen.got = got; seen.quiet = o?.quiet; }   // as before: set only where the journal ran
+      const r = sink?.(d, t, got, o);
+      if (capture) try { capture(d, t, got, o); } catch {}
+      return r;
+    });
     T.mark('load');
     // A store still held after one wait (twenty Stops at once) gets one more, after a pause and with a fresh wait: the session's
     // last Stop has no later one to redo the turn (defect hunt 1.3.2, C5).
@@ -423,6 +523,15 @@ async function save(input, dry) {
     }
     catch (e) { handoffFailed(store, e); }
     T.mark('handoff');
+    // The project marker (H12a, ADR 0006): the id of this store's repository, once, and again when its remote changes. A check of two
+    // small files, no git process; the shared store has none. A failure here costs only the marker.
+    try {
+      if (payload && !dry && !isShared(store)) {
+        const t = typeof payload.transcript_path === 'string' && payload.transcript_path;
+        const cwd = (t && startCwd(t)) || (typeof payload.cwd === 'string' && payload.cwd) || null;
+        if (cwd) (await import(new URL('./project-id.mjs', import.meta.url))).stampMarker(store, cwd);
+      }
+    } catch {}
     // The index of a store the plugin writes to, in the same Stop that wrote its handoff; the nudge below must not skip it.
     if (payload && !dry) ensureIndex(storeOf(payload));
     // The temp copies a killed Stop left here (store.mjs).
@@ -447,7 +556,8 @@ async function save(input, dry) {
     // once so memory is written first (compact-gate.mjs). Printed alone --
     // a Stop hook's output is JSON on stdout, and the tiering lines below would
     // break it; tiering waits for the next turn, which redoes it anyway.
-    let notice = null; try { notice = payload && reloadNotice(payload); } catch {}
+    // Not a PreCompact's: its stdout becomes the compaction's instructions, and the mark would be spent unseen. Nor a StopFailure's: Claude Code ignores its output.
+    let notice = null; try { notice = payload && !['PreCompact', 'StopFailure'].includes(payload.hook_event_name) && reloadNotice(payload); } catch {}
     const nudge = payload && (await import(new URL('./compact-gate.mjs', import.meta.url))).nudge(payload);
     T.mark('notice');
     // The lessons of the turn judged (L13, L4); a failure here costs only that. Its words, if any, are the Stop's feedback when nothing else is.
@@ -465,7 +575,7 @@ async function save(input, dry) {
 // `gated` (a Stop's or --tidy's): only a store changed since its stamp, and the stamps written; `handTo`: the store a Stop
 // hands the work to, in a `--tidy` process of its own; `snap`: snapshots too (not for --dir); `say`: where its lines go.
 // `batch` and `gitWait` (test-only, as `--batch <files>` and `--git-timeout <ms>`): a part of a first snapshot, and git's timeout.
-function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap, say }) {
+function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap, say, cwd, ci, undoCi }) {
   // Then only do the rest when a memory in the store changed. handoff.md changes
   // every turn and is left out; every other file's name, size and mtime is the
   // fingerprint. The pass plus git cost a median 600 ms under load, and on most
@@ -475,16 +585,16 @@ function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap
   const stampOf = (d) => join(d, '.tiered');
   // Each note is stat'ed once a Stop: the gate, the pass and its stamp each did it, three stats of every note (audit H-F2).
   // One that cannot be stat'ed (a dangling link) is left out, or the store was never stamped and re-tiered on every turn.
-  const scan = (d) => new Map(readdirSync(d).filter((f) => f.endsWith('.md') && f !== 'handoff.md')
+  const scan = (d) => new Map(readdirSync(d).filter((f) => isNoteFile(f) && f !== 'handoff.md')
     .flatMap((f) => { try { return [[f, statSync(join(d, f))]]; } catch { return []; } }));
-  const fingerprint = (s) => new Date().toDateString() + JSON.stringify([...s].map(([f, st]) => [f, st.size, st.mtimeMs]));
+  const fingerprint = (s) => new Date().toDateString() + JSON.stringify([...s].map(([f, st]) => [f, st.size, st.mtimeMs]).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
   const seen = new Map();
   // The stamp: what the pass saw, with the index and archive as it left them. A note written while it ran is not in it, and
   // the next turn takes it up. An archive it made is a new name: the folder listed again, in its own order.
-  const stampAfter = (d) => {
+  // `idx`: the two as the pass left them, taken inside its lock; a stat after the lock is let go took in another session's edit.
+  const stampAfter = (d, idx) => {
     const s = new Map(seen.get(d));
-    if (!s.has('MEMORY.md') || !s.has(ARCHIVE)) return fingerprint(scan(d));
-    for (const f of ['MEMORY.md', ARCHIVE]) s.set(f, statSync(join(d, f)));
+    for (const f of ['MEMORY.md', ARCHIVE]) idx?.[f] ? s.set(f, idx[f]) : s.delete(f);
     return fingerprint(s);
   };
   const todo = gated ? dirs.filter((d) => { try { seen.set(d, scan(d)); return readFileSync(stampOf(d), 'utf8') !== fingerprint(seen.get(d)); } catch { return true; } }) : dirs;
@@ -499,10 +609,13 @@ function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap
     // One child at a time: the stamp lands only after git, so every Stop meanwhile saw work owed and spawned another. The marker
     // is the child's, removed when it ends; one older than two snapshots (twice git's timeout, and a margin for lock waits) is a killed child's.
     const running = join(handTo, '.tidy-running');
-    try { if (Date.now() - statSync(running).mtimeMs < 2 * gitWait + 10_000) return 0; } catch {}
+    // Created with `wx`, so of two Stops at the same moment one wins; a stale one is removed first. The child gets the marker's
+    // id and removes only a marker that holds it: one that ended first left the marker of the child still running.
+    try { if (Math.abs(Date.now() - statSync(running).mtimeMs) < 2 * gitWait + 10_000) { undoCi?.(); return 0; } else unlinkSync(running); } catch {}
+    const id = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
+    try { writeFileSync(running, id, { flag: 'wx' }); } catch (e) { if (e.code === 'EEXIST') { undoCi?.(); return 0; } }
     try {
-      writeFileSync(running, String(process.pid));
-      spawn(process.execPath, [fileURLToPath(import.meta.url), '--tidy', handTo], { detached: true, stdio: 'ignore', windowsHide: true })
+      spawn(process.execPath, [fileURLToPath(import.meta.url), '--tidy', handTo, ...(cwd ? ['--cwd', cwd] : []), ...(ci ? ['--ci'] : [])], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, PROJECT_MEMORY_TIDY_ID: id } })
         .on('error', () => {}).unref();
       T.mark('spawn');
       return 0;
@@ -519,7 +632,13 @@ function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap
     // One unreadable store must not stop the others. This runs as a Stop hook,
     // where a thrown error is a stack trace nobody reads.
     let r;
-    try { r = withLock(dir, () => tier(dir, now, seen.get(dir), { dry, pause })); }
+    try {
+      r = withLock(dir, () => {
+        const t = tier(dir, now, seen.get(dir), { dry, pause });
+        const idx = {}; if (gated && t) for (const f of ['MEMORY.md', ARCHIVE]) try { idx[f] = statSync(join(dir, f)); } catch {}
+        return t && { ...t, idx };
+      });
+    }
     catch (e) { say(`${dir}: skipped — ${reason(e)}`); if (!dry) try { health(dir, [`a pass failed: ${reason(e)}`]); } catch {} continue; }
     if (r === null) { say(`${dir}: busy — another hook holds this store; the next turn redoes it`); continue; }
     if (r.conflict) { say(`${dir}: changed during the pass — the edit wins; the next turn redoes it`); continue; }
@@ -537,7 +656,7 @@ function tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap
     // takes it up. Taken after the snapshot, it skipped that memory for a day.
     // A waiting store drops its old stamp: a young note deleted before the grace ran out leaves the folder matching it again,
     // and the gate skipped the deletion's snapshot.
-    if (gated) try { if (r.waiting) unlinkSync(stampOf(dir)); else clean.push([dir, stampAfter(dir)]); } catch {}
+    if (gated) try { if (r.waiting) unlinkSync(stampOf(dir)); else clean.push([dir, stampAfter(dir, r.idx)]); } catch {}
     if (!dry && !r.wrote && !r.recovered.length && !r.dupes.length && !r.missing.length) continue;
     const saved = Math.round((r.before - r.after) / 4);
     say(`${dry ? '[dry] ' : ''}${r.dir}: ${r.hot} hot / ${r.cold} archived, ` +
@@ -590,7 +709,7 @@ export async function main(argv, input) {
   lockBudget(stop);
   let payload = null;
   if (stop) { const saved = await save(input, dry); if (!saved) return 0; ({ payload } = saved); }
-  // PreCompact's stdout becomes the compaction's instructions, so its run reports nothing.
+  // PreCompact's stdout becomes the compaction's instructions, so its run reports nothing (the keep list, printed at the end, is all it says).
   const say = (m) => { if (payload?.hook_event_name !== 'PreCompact') console.log(m); };
 
   const dirAt = argv.indexOf('--dir'), tidyAt = argv.indexOf('--tidy');
@@ -617,13 +736,40 @@ export async function main(argv, input) {
   // it only sees (one small file read) that today is not yet tried, which keeps the child from being skipped when nothing else changed.
   const mine = !dry && own && dirs.includes(own);
   const m = mine && tidyAt !== -1 ? await import('./mistakes.mjs') : null;
-  const owes = !!(mine && handTo === own && mistakesOwed(handTo, now));
+  // The checkout the session was in (a Stop's payload; the tidy-up child is handed it): where .left and .ci are read.
+  const cwdAt = argv.indexOf('--cwd'), here = cwdAt !== -1 ? argv[cwdAt + 1] : payload?.cwd, cwd = typeof here === 'string' && isAbsolute(here) ? here : null;
+  // Read once for the Stop: .left, the CI check and the child's due-ness all work from it. A due CI check is recorded as tried (touchCi)
+  // before the child is started for it: the child is told (--ci), and a store that cannot take the record starts no child at every Stop.
+  const look = mine && cwd ? lookAt(cwd) : null;
+  // The Stop that finds a child already running spawns nothing: tidy() puts `.ci` back (undoCi), the check is still due next time.
+  const prevCi = look ? recordOf(own, '.ci') : null;
+  const ci = !!(look && handTo === own && ciDue(own, cwd, now, look) && touchCi(own, now));
+  const undoCi = ci ? () => { if (prevCi) putRecord(own, '.ci', prevCi); else try { unlinkSync(join(own, '.ci')); } catch {} } : null;
+  const owes = !!(mine && handTo === own && (mistakesOwed(handTo, now) || ci));
   try {
-    const code = tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap: dirAt === -1, say });
+    // Over 16 KB, the closed old sections of handoff.md go to handoff-archive.md. In the background --tidy child (or the hook itself under PROJECT_MEMORY_TIDY=inline), never in the Stop the user waits for; a failure costs the move only.
+    // Before tidy(): the same pass snapshots the archive and stamps it, so a move costs no second tidy-up.
+    if (mine && !handTo) try { (await import(new URL('./handoff-log.mjs', import.meta.url))).archiveHandoff(own); } catch {}
+    // H1b: a Stop records where the repository stands (a few small file reads); the one that tidies asks gh for the CI state, once in ten minutes.
+    if (mine && cwd && stop && ['Stop', 'StopFailure'].includes(payload?.hook_event_name)) recordLeft(own, cwd, { now, look });
+    // Not a manual PreCompact: the tidy-up child, or the Stop that tidies in its own process (PROJECT_MEMORY_TIDY=inline).
+    if (look && !handTo && (tidyAt !== -1 || (stop && ['Stop', 'StopFailure'].includes(payload?.hook_event_name) && process.env.PROJECT_MEMORY_TIDY === 'inline'))) refreshCi(own, cwd, { now, look, force: argv.includes('--ci') });
+    const code = tidy(dirs, { now, dry, pause, batch, gitWait, gated, handTo, owes, snap: dirAt === -1, say, cwd, ci, undoCi });
     if (m && tidyAt !== -1 && !dry) await m.buildMistakes(own, now);
+    // H2c: a manual /compact prints the keep list, after the save and the tidy-up: its stdout joins the user's own instructions (P3).
+    // Nothing for a private conversation; one that fails prints nothing and is named on stderr, and the compaction runs as before.
+    if (!dry && payload?.hook_event_name === 'PreCompact' && payload.trigger === 'manual') {
+      try { const list = (await import(new URL('./compaction.mjs', import.meta.url))).keepList(payload); if (list) console.log(list); }
+      catch (e) { process.stderr.write(`keep list failed: ${redact(String(e?.message))}\n`); }
+    }
     return code;
   }
-  finally { if (tidyAt !== -1) try { unlinkSync(join(argv[tidyAt + 1], '.tidy-running')); } catch {} }
+  finally {
+    if (tidyAt !== -1) try {
+      const mark = join(argv[tidyAt + 1], '.tidy-running'), id = process.env.PROJECT_MEMORY_TIDY_ID;
+      if (!id || readFileSync(mark, 'utf8') === id) unlinkSync(mark);
+    } catch {}
+  }
 }
 
 // Node names the script by its real path: compared with the path it was

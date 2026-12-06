@@ -1,14 +1,21 @@
 #!/usr/bin/env node
-// A patch release's steps (CONTRIBUTING "Releasing"), so none is done by hand or forgotten:
-//   start X.Y.Z   patch-X.Y.Z from origin/master with the version
-//                 bumped and the changelog heading, signed off, pushed, and a draft pull request: CI runs under the build.
+// A release's steps (CONTRIBUTING "Releasing"), so none is done by hand or forgotten:
+//   start X.Y.Z [--headline "..."]
+//                 patch-X.Y.Z from origin/master with the version
+//                 bumped and the changelog heading, signed off, pushed, and a draft pull request. The test matrix skips a draft;
+//                 a group pull request into patch-X.Y.Z runs it too, and the release one when `ready` takes it out of draft.
+//                 Prints the merge command for group pull requests into patch-X.Y.Z.
+//                 A minor or major (Z is 0) needs --headline: it goes into the heading, `## X.Y.0 (date): Headline`,
+//                 and from there into the release's title (title(), which publish.yml calls too).
 //   ready X.Y.Z --validated
-//                 the version's changelog section has text; once every check of the pull request passed (not only the
-//                 required ones), it leaves draft and merges. `claude plugin validate . --strict` is run by hand first (--validated says so):
+//                 the version's changelog section (the pull request head's, not the local file's) has text; it leaves draft (which starts the one full test run), waits for
+//                 every check of the pull request (not only the required ones), and prints the merge command to run. `claude plugin validate . --strict` is run by hand first (--validated says so):
 //                 nothing in this repository runs the claude command (CONTRIBUTING).
-//   after X.Y.Z   waits for master's test run; red: re-runs a failed publish or assets job, names a failed test or lint,
-//                 and stops. Green: checks the release has its three files and prints the deploy command.
-// Run: node tools/release.mjs start|ready|after X.Y.Z [--validated]
+//   after X.Y.Z   waits for master's test run; red: a job that never started ("not acquired by Runner") is re-run once and
+//                 watched, a failed publish or assets job is re-run, a failed test or lint is named, and it stops; a newer green
+//                 master run (a fix pull request's) passes the old red one. No master run: the pull request's green run counts when
+//                 master's tree is the head's tree. Green: checks the release has its three files and prints the deploy command.
+// Run: node tools/release.mjs start|ready|after X.Y.Z [--headline "..."] [--validated]
 import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -16,6 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 export const isPatch = (v) => /^\d+\.\d+\.[1-9]\d*$/.test(v);
+export const isVersion = (v) => /^\d+\.\d+\.\d+$/.test(v);
 // plugin.json with its version set, nothing else touched.
 export const bump = (json, v) => {
   const out = json.replace(/("version"\s*:\s*")[^"]*(")/, `$1${v}$2`);
@@ -23,13 +31,24 @@ export const bump = (json, v) => {
   return out;
 };
 // The changelog with `## Unreleased` turned into `## X.Y.Z (date)`, or that heading added on top when there is none
-// (the builders write under it). Twice is once.
-export const heading = (text, v, day) => {
+// (the builders write under it). A headline, for a minor or major, follows the date: `## 1.8.0 (date): Headline`.
+// Twice is once.
+export const heading = (text, v, day, headline = '') => {
+  if (/[\r\n]/.test(headline)) throw new Error('the headline must be one line');
   if (new RegExp(`^## ${v.replace(/\./g, '\\.')}( |\\r?$)`, 'm').test(text)) return text;
+  const line = `## ${v} (${day})${headline.trim() ? `: ${headline.trim()}` : ''}`;
   const open = /^## Unreleased[ \t]*(?=\r?$)/m;   // a CRLF checkout too
-  if (open.test(text)) return text.replace(open, `## ${v} (${day})`);
+  if (open.test(text)) return text.replace(open, () => line);   // a function: a `$&` in the headline stays literal
   const at = text.search(/^## /m);
-  return at === -1 ? `${text.trimEnd()}\n\n## ${v} (${day})\n` : `${text.slice(0, at)}## ${v} (${day})\n\n${text.slice(at)}`;
+  return at === -1 ? `${text.trimEnd()}\n\n${line}\n` : `${text.slice(0, at)}${line}\n\n${text.slice(at)}`;
+};
+// The release's title: a patch is a bug fix unless its heading names its kind after the date (`## 1.8.8 (date):
+// improvements`, the maintainer 2026-12-05); a minor or major names the headline from its changelog heading.
+export const title = (v, text) => {
+  const m = text.match(new RegExp(`^## ${v.replace(/\./g, '\\.')} \\(\\d{4}-\\d\\d-\\d\\d\\): *(.*?)\\s*$`, 'm'));
+  if (isPatch(v)) return `project-memory ${v} (${m?.[1] || 'bug fix'})`;
+  if (!m || !m[1]) throw new Error(`CHANGELOG.md: ## ${v} has no headline; a minor or major needs ## ${v} (date): Headline`);
+  return `project-memory ${v}: ${m[1]}`;
 };
 // The text under `## X.Y.Z`, as publish.yml's awk reads it: up to the next `## `.
 export const section = (text, v) => {
@@ -53,57 +72,146 @@ export const missingAssets = (names, tag) => [`project-memory-${tag}.tar.gz`, `p
 // A red master run's failed jobs: the publish and assets ones may be re-run (re-running finds the tag and skips it);
 // any other is a red test or lint, named and never re-run until a flake passes.
 const FAILED = ['failure', 'cancelled', 'timed_out', 'startup_failure'];
-export const toRerun = (jobs) => {
+// A job cancelled with GitHub's annotation "not acquired by Runner" never started: no test failed, a re-run of the
+// failed jobs is the answer. notStarted: the ids of the cancelled jobs that carry it (notAcquired(annotations)).
+export const notAcquired = (annotations) => (annotations ?? []).some((a) => /not acquired by Runner/i.test(a?.message ?? ''));
+export const toRerun = (jobs, notStarted = []) => {
   const failed = jobs.filter((j) => FAILED.includes(j.conclusion));
   const ours = (j) => /^(publish|assets)/.test(j.name);
-  return { rerun: failed.filter(ours), red: failed.filter((j) => !ours(j)).map((j) => j.name) };
+  const lost = (j) => !ours(j) && j.conclusion === 'cancelled' && notStarted.includes(j.databaseId);
+  return { rerun: failed.filter(ours), red: failed.filter((j) => !ours(j) && !lost(j)).map((j) => j.name), lost: failed.filter(lost).map((j) => j.name) };
+};
+// A job's annotations, [] when they cannot be read: the job then counts as red, never as lost.
+export const annotationsOr = (read) => { try { return read(); } catch { return []; } };
+// The test run `ready` waits for: one that was not there before the pull request left draft (the draft's own run, on the same
+// commit, has every job skipped) and is not skipped itself. runs: gh run list's { databaseId, conclusion }; before: ids seen earlier.
+export const pickRun = (runs, before) => runs.find((r) => !before.includes(r.databaseId) && r.conclusion !== 'skipped');
+// What `start` prints for group pull requests: auto-merge fails on patch-* (no protection rules there).
+export const groupMerge = (v) => `Group pull requests (into patch-${v}) run dco and the test matrix; merge each with:  gh pr checks N --watch && gh pr merge N --merge   (not --auto: patch-${v} has no protection rules)`;
+// `ready` and `after` take their gh and git calls in io ({ run, show, sleep, err, out }), so a test can fake them; each returns the exit code.
+// run returns a command's output, show lets it print; both throw when the command fails.
+export const releaseReady = (v, validated, io) => {
+  const { run, show, sleep, err } = io, branch = `patch-${v}`;
+  // The changelog of the pull request head, which is what merges: the local checkout may be another branch, or unpushed text.
+  const head = run('gh', 'pr', 'view', branch, '--json', 'headRefOid', '--jq', '.headRefOid');
+  const changelog = run('gh', 'api', `repos/{owner}/{repo}/contents/CHANGELOG.md?ref=${head}`, '-H', 'Accept: application/vnd.github.raw'), notes = section(changelog, v);
+  if (!notes) { err(`CHANGELOG.md has no text under ## ${v}`); return 1; }
+  // publish.yml titles the release the same way after the merge: a lost headline stops here, not on master.
+  try { title(v, changelog); } catch (e) { err(e.message); return 1; }
+  const lacks = unedited(notes);
+  if (lacks.length) { err(`CHANGELOG.md ## ${v} is not edited for users yet (see ## 1.6.5): it lacks ${lacks.join(', ')}`); return 1; }
+  if (!validated) { err('run `claude plugin validate . --strict` (it should exit 0), then: node tools/release.mjs ready ' + v + ' --validated'); return 1; }
+  // The test matrix skips a draft: leaving draft starts the release's one full run. Then every check, not only the
+  // required ones (auto-merge waits for those alone); a red one stops here, the pull request left open and out of draft.
+  const runsOf = () => JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--commit', head, '--event', 'pull_request', '--json', 'databaseId,conclusion') || '[]');
+  // Already out of draft (a rerun on the same head, or a fix push whose run began): `gh pr ready` starts nothing, so the run
+  // already there is the one to watch, not only a new one.
+  const draft = run('gh', 'pr', 'view', branch, '--json', 'isDraft', '--jq', '.isDraft').trim() === 'true';
+  const before = draft ? runsOf().map((r) => r.databaseId) : [];
+  if (draft) show('gh', 'pr', 'ready', branch);
+  let started;
+  for (let i = 0; i < 18 && !started; i++) {
+    started = pickRun(runsOf(), before);
+    if (!started) sleep(5000);
+  }
+  if (!started) { err(`${branch}: no test run started after leaving draft: see the Actions tab, then rerun`); return 1; }
+  try { show('gh', 'run', 'watch', String(started.databaseId), '--exit-status'); show('gh', 'pr', 'checks', branch, '--watch', '--fail-fast'); } catch { err(`${branch}: a check failed: see above, fix and rerun`); return 1; }
+  // Printed, not run: the merge then goes through the same local merge check as every other one, which a merge run from
+  // inside node never reaches.
+  io.out(`${branch}: every check is green. Merge it with:  gh pr merge ${branch} --merge --match-head-commit ${head}`);
+  return 0;
+};
+export const releaseAfter = (v, io) => {
+  const { run, show, sleep, err, out } = io, branch = `patch-${v}`, tag = `v${v}`;
+  const pr = JSON.parse(run('gh', 'pr', 'view', branch, '--json', 'mergeCommit,headRefOid')), sha = pr.mergeCommit?.oid;
+  if (!sha) { err(`${branch} is not merged yet`); return 1; }
+  const files = () => { try { return JSON.parse(run('gh', 'release', 'view', tag, '--json', 'assets')).assets.map((a) => a.name); } catch { return []; } };
+  // Master's test runs, newest first: the merge commit's own, and those after it (a fix pull request's, G118).
+  const masterRuns = () => JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--branch', 'master', '--event', 'push', '--limit', '30', '--json', 'databaseId,conclusion,headSha') || '[]');
+  const own = masterRuns().find((r) => r.headSha === sha);
+  // The commit whose green test run is relied on, and whether that run is the release pull request's (R2): the merge may not have a master run yet.
+  let tested = sha, viaPr = false;
+  if (!own) {
+    // No run on master (R2): the release pull request's own green run stands in when master's tree is the head's tree, so the same files were tested.
+    const green = JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--commit', pr.headRefOid, '--event', 'pull_request', '--json', 'databaseId,conclusion') || '[]').some((r) => r.conclusion === 'success');
+    const treeOf = (c) => run('gh', 'api', `repos/{owner}/{repo}/commits/${c}`, '--jq', '.commit.tree.sha');
+    if (!green || treeOf(sha) !== treeOf(pr.headRefOid)) { err(`no test run on master for ${sha} yet: try again in a minute`); return 1; }
+    viaPr = true;
+    err(`no test run on master: the release pull request's green run tested the same tree, accepting it`);
+  } else {
+    let reran = false;
+    for (;;) {
+      try { show('gh', 'run', 'watch', String(own.databaseId), '--exit-status'); break; } catch {
+        const jobs = JSON.parse(run('gh', 'run', 'view', String(own.databaseId), '--json', 'jobs')).jobs;
+        const notStarted = jobs.filter((j) => j.conclusion === 'cancelled' && notAcquired(annotationsOr(() => JSON.parse(run('gh', 'api', `repos/{owner}/{repo}/check-runs/${j.databaseId}/annotations`) || '[]')))).map((j) => j.databaseId);
+        const { rerun, red, lost } = toRerun(jobs, notStarted);
+        // G118: a newer green run stands in only for a red test; a failed publish or assets job is re-run, since the newer run's publish finds the tag taken and skips.
+        const newer = masterRuns(); newer.splice(newer.findIndex((r) => r.headSha === sha));
+        const fixed = red.length ? newer.find((r) => r.conclusion === 'success') : undefined;
+        if (fixed) { tested = fixed.headSha; err(`the master run for ${sha.slice(0, 7)} is red, but a newer one (${fixed.databaseId}, ${fixed.headSha.slice(0, 7)}) is green: carrying on`); break; }
+        if (red.length) err(`the master run failed in ${red.join(', ')}: fix it in a new pull request (never re-run a red test)`);
+        if (!red.length && lost.length && !reran) {
+          // R1: those jobs never started, so no test failed: re-run them once and watch the re-run.
+          reran = true;
+          err(`${lost.join(', ')} never started (cancelled: "not acquired by Runner"), not a red test; re-running once`);
+          show('gh', 'run', 'rerun', String(own.databaseId), '--failed');
+          for (let i = 0; i < 12 && JSON.parse(run('gh', 'run', 'view', String(own.databaseId), '--json', 'status')).status === 'completed'; i++) sleep(5000);
+          continue;
+        }
+        if (lost.length) err(`${lost.join(', ')} never started again after the re-run: run: gh run rerun ${own.databaseId} --failed`);
+        if (!red.length && !lost.length) for (const j of rerun) { err(`re-running ${j.name}`); show('gh', 'run', 'rerun', '--job', String(j.databaseId)); }
+        err('no deploy while master is red'); return 1;
+      }
+    }
+  }
+  const missing = missingAssets(files(), tag);
+  if (missing.length && viaPr) { err(`no master run yet, so the publish has not run yet: try again in a minute (${tag} lacks ${missing.join(', ')})`); return 1; }
+  if (missing.length) { err(`${tag} lacks ${missing.join(', ')}, though master is green`); return 1; }
+  out(`${tag} has its three files. Deploy: claude plugin update project-memory@project-memory, then check the installed commit is ${tested.slice(0, 7)}`);
+  return 0;
 };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
+// The command line read and checked: { cmd, v, headline } or { error }. A missing value never takes the next flag
+// (a review probe once made a real branch and pull request titled "project-memory 1.8.0: --validated").
+export const options = (args) => {
+  const [cmd, v] = args;
+  if (!['start', 'ready', 'after'].includes(cmd) || !isVersion(v ?? '')) return { error: 'usage: node tools/release.mjs start|ready|after X.Y.Z [--headline "..."] [--validated]  (--headline for a minor or major)' };
+  const h = args.indexOf('--headline'), headline = h === -1 ? '' : (args[h + 1] ?? '').trim();
+  if (h !== -1 && (!headline || headline.startsWith('--'))) return { error: '--headline needs a value: --headline "Notes you can trust"' };
+  if (/[\r\n]/.test(headline)) return { error: 'the headline must be one line' };
+  if (h !== -1 && cmd !== 'start') return { error: `--headline belongs to start; ${cmd} reads it from CHANGELOG.md` };
+  if (cmd === 'start' && !isPatch(v) && !headline) return { error: `${v} is a minor or major: name its headline, node tools/release.mjs start ${v} --headline "..."` };
+  if (cmd === 'start' && isPatch(v) && headline) return { error: 'a patch is a bug fix: it takes no --headline' };
+  return { cmd, v, headline };
+};
+
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  const [cmd, v] = process.argv.slice(2);
-  if (!['start', 'ready', 'after'].includes(cmd) || !isPatch(v ?? '')) { console.error('usage: node tools/release.mjs start|ready|after X.Y.Z [--validated]  (a patch: Z above 0)'); process.exit(2); }
+  const { cmd, v, headline, error } = options(process.argv.slice(2));
+  if (error) { console.error(error); process.exit(2); }
   const run = (bin, ...a) => execFileSync(bin, a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
   const show = (bin, ...a) => execFileSync(bin, a, { cwd: repo, stdio: 'inherit' });
-  const branch = `patch-${v}`, tag = `v${v}`;
+  const branch = `patch-${v}`;
   if (cmd === 'start') {
     // git switch -c carries uncommitted changes along, into the release: commit.
     if (run('git', 'status', '--porcelain')) { console.error('the working tree has changes: commit or stash them first'); process.exit(1); }
     run('git', 'fetch', 'origin', 'master');
+    // The title from master's changelog before the branch exists: a heading made earlier without the headline stops
+    // here with nothing changed, so start can simply be run again once master is fixed.
+    let name;
+    try { name = title(v, heading(run('git', 'show', 'origin/master:CHANGELOG.md'), v, today(), headline)); } catch (e) { console.error(`${e.message}: fix it on master first`); process.exit(1); }
     run('git', 'switch', '-c', branch, 'origin/master');
     const pj = join(repo, '.claude-plugin', 'plugin.json'), cl = join(repo, 'CHANGELOG.md');
+    const text = heading(readFileSync(cl, 'utf8'), v, today(), headline);
     writeFileSync(pj, bump(readFileSync(pj, 'utf8'), v));
-    writeFileSync(cl, heading(readFileSync(cl, 'utf8'), v, today()));
+    writeFileSync(cl, text);
     run('git', 'add', '.claude-plugin/plugin.json', 'CHANGELOG.md');
     run('git', 'commit', '-s', '-m', `release: ${v}`);
     show('git', 'push', '-u', 'origin', branch);
-    show('gh', 'pr', 'create', '--draft', '--base', 'master', '--head', branch, '--title', `project-memory ${v} (bug fix)`, '--body', `Patch ${v}: the fixes are listed under ## ${v} in CHANGELOG.md.`);
-  } else if (cmd === 'ready') {
-    const notes = section(readFileSync(join(repo, 'CHANGELOG.md'), 'utf8'), v);
-    if (!notes) { console.error(`CHANGELOG.md has no text under ## ${v}`); process.exit(1); }
-    const lacks = unedited(notes);
-    if (lacks.length) { console.error(`CHANGELOG.md ## ${v} is not edited for users yet (see ## 1.6.5): it lacks ${lacks.join(', ')}`); process.exit(1); }
-    if (!process.argv.includes('--validated')) { console.error('run `claude plugin validate . --strict` (it should exit 0), then: node tools/release.mjs ready ' + v + ' --validated'); process.exit(1); }
-    // Every check, not only the required ones (auto-merge waits for those alone), before the PR leaves draft: a red one
-    // stops here with nothing half done.
-    try { show('gh', 'pr', 'checks', branch, '--watch', '--fail-fast'); } catch { console.error(`${branch}: a check failed or none ran yet: see above, fix and rerun`); process.exit(1); }
-    show('gh', 'pr', 'ready', branch);
-    show('gh', 'pr', 'merge', branch, '--merge');
+    show('gh', 'pr', 'create', '--draft', '--base', 'master', '--head', branch, '--title', name, '--body', `${isPatch(v) ? 'Patch' : 'Release'} ${v}: the changes are listed under ## ${v} in CHANGELOG.md.`);
+    console.log(groupMerge(v));
   } else {
-    const sha = run('gh', 'pr', 'view', branch, '--json', 'mergeCommit', '--jq', '.mergeCommit.oid');
-    if (!sha) { console.error(`${branch} is not merged yet`); process.exit(1); }
-    const [r] = JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--commit', sha, '--event', 'push', '--json', 'databaseId') || '[]');
-    if (!r) { console.error(`no test run on master for ${sha} yet: try again in a minute`); process.exit(1); }
-    try { show('gh', 'run', 'watch', String(r.databaseId), '--exit-status'); } catch {
-      const { rerun, red } = toRerun(JSON.parse(run('gh', 'run', 'view', String(r.databaseId), '--json', 'jobs')).jobs);
-      if (red.length) console.error(`the master run failed in ${red.join(', ')}: fix it in a new pull request (never re-run a red test)`);
-      else for (const j of rerun) { console.error(`re-running ${j.name}`); show('gh', 'run', 'rerun', '--job', String(j.databaseId)); }
-      console.error('no deploy while master is red'); process.exit(1);
-    }
-    let names = [];
-    try { names = JSON.parse(run('gh', 'release', 'view', tag, '--json', 'assets')).assets.map((a) => a.name); } catch {}
-    const missing = missingAssets(names, tag);
-    if (missing.length) { console.error(`${tag} lacks ${missing.join(', ')}, though master is green`); process.exit(1); }
-    console.log(`${tag} has its three files. Deploy: claude plugin update project-memory@project-memory, then check the installed commit is ${sha.slice(0, 7)}`);
+    const io = { run, show, sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), err: (m) => console.error(m), out: (m) => console.log(m) };
+    process.exit(cmd === 'ready' ? releaseReady(v, process.argv.includes('--validated'), io) : releaseAfter(v, io));
   }
 }

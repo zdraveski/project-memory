@@ -5,11 +5,12 @@
 //   0. no file in the tree holds a merge-conflict marker line;
 //   1. every .mjs and every .json parses;
 //   2. no file imports a name it never uses;
-//   3. the suites of the changed files, in UTC and in New
-//      York: GitHub's machines run in UTC, where a test of local midnight
-//      once checked nothing.
+//   3. the suites of the changed files, in UTC: GitHub's machines run in UTC,
+//      where a test of local midnight once checked nothing. CI's
+//      America/New_York row covers the other side of midnight.
 // With --full, by hand, also:
 //   4. after a change to a hook's code, 20 s of fuzz.mjs.
+//   5. `claude plugin validate . --strict`, where the claude command is installed (not in CI).
 // Run: node tools/check.mjs [--full] [--base <ref>]  (from this repo)
 // --base <ref>: "changed" is everything since that ref (a tag, say; committed or not), a renamed file counting only its real edits.
 import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -19,9 +20,9 @@ import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
-import { srcFiles, pluginFiles, plan, pool, isTimed, sourceSuites, testsOf } from './suites.mjs';
+import { srcFiles, pluginFiles, plan, pool, sourceSuites, testsOf } from './suites.mjs';
 import { decide } from './pretested.mjs';
-import { bump, heading, section, unedited, isPatch, missingAssets, toRerun } from './release.mjs';
+import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter } from './release.mjs';
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
@@ -85,15 +86,170 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.deepEqual(unedited('- a fix\n- b\n- c\n- d'), ['an intro line before the first fix', 'a **bold lead** on every fix', '### groups (more than 3 fixes)']);
   assert.deepEqual(unedited('A bug-fix release.\n\n- **One fix.** It works now.'), []);
   assert.ok(isPatch('1.6.6') && !isPatch('1.7.0') && !isPatch('1.6'));
+  // A minor or major release goes through the same steps: its heading carries the headline, and the title names it.
+  assert.ok(isVersion('1.8.0') && isVersion('2.0.0') && isVersion('1.7.4') && !isVersion('1.8') && !isVersion('v1.8.0') && !isVersion('1.8.0-rc1'));
+  const minor = heading(cl, '1.8.0', '2026-12-03', 'Notes you can trust');
+  assert.equal(minor, '# Changelog\n\n## 1.8.0 (2026-12-03): Notes you can trust\n\n- a fix\n\n## 1.6.5 (2026-11-27)\n\nold\n');
+  assert.equal(heading(minor, '1.8.0', '2026-12-04', 'Other'), minor);   // twice is once, the headline kept
+  assert.equal(section(minor, '1.8.0'), '- a fix');   // publish.yml's awk reads the same section
+  assert.equal(title('1.7.4', cl), 'project-memory 1.7.4 (bug fix)');
+  // A patch's heading may name its kind after the date (1.8.8: improvements); none is a bug fix.
+  assert.equal(title('1.7.4', heading(cl, '1.7.4', '2026-12-03', 'improvements')), 'project-memory 1.7.4 (improvements)');
+  assert.equal(title('1.7.4', heading(cl, '1.7.4', '2026-12-03', 'improvements').replace(/\n/g, '\r\n')),'project-memory 1.7.4 (improvements)');
+  assert.equal(title('1.8.0', minor), 'project-memory 1.8.0: Notes you can trust');
+  assert.equal(title('1.8.0', minor.replace(/\n/g, '\r\n')), 'project-memory 1.8.0: Notes you can trust');
+  assert.throws(() => title('1.8.0', heading(cl, '1.8.0', '2026-12-03')), /no headline/);
+  assert.throws(() => title('1.8.0', cl), /no headline/);
+  assert.throws(() => heading(cl, '1.8.0', '2026-12-03', 'two\nlines'), /one line/);
+  // The command line: a missing headline never takes the next flag.
+  assert.deepEqual(options(['start', '1.8.0', '--headline', 'Notes you can trust']), { cmd: 'start', v: '1.8.0', headline: 'Notes you can trust' });
+  assert.deepEqual(options(['start', '1.7.4']), { cmd: 'start', v: '1.7.4', headline: '' });
+  assert.deepEqual(options(['ready', '1.8.0', '--validated']), { cmd: 'ready', v: '1.8.0', headline: '' });
+  for (const bad of [['start', '1.8.0', '--headline', '--validated'], ['start', '1.8.0', '--headline'], ['start', '1.8.0', '--headline', ' '],
+    ['start', '1.8.0'], ['start', '1.7.4', '--headline', 'x'], ['start', '1.8.0', '--headline', 'a\nb'], ['ready', '1.8.0', '--headline', 'x'],
+    ['start', '1.8'], ['publish', '1.8.0'], []]) assert.ok(options(bad).error, `refused: ${JSON.stringify(bad)}`);
   assert.deepEqual(missingAssets(['project-memory-v1.6.6.zip', 'SHA256SUMS'], 'v1.6.6'), ['project-memory-v1.6.6.tar.gz']);
   assert.deepEqual(missingAssets(['project-memory-v1.6.6.tar.gz', 'project-memory-v1.6.6.zip', 'SHA256SUMS'], 'v1.6.6'), []);
   const job = (name, conclusion) => ({ name, conclusion, databaseId: name.length });
-  assert.deepEqual(toRerun([job('test (ubuntu-latest, 22)', 'success'), job('assets-early / attach', 'failure')]), { rerun: [job('assets-early / attach', 'failure')], red: [] });
-  assert.deepEqual(toRerun([job('test (macos-latest, 26)', 'failure'), job('publish / publish', 'skipped')]), { rerun: [], red: ['test (macos-latest, 26)'] });
+  assert.deepEqual(toRerun([job('test (ubuntu-latest, 22)', 'success'), job('assets-early / attach', 'failure')]), { rerun: [job('assets-early / attach', 'failure')], red: [], lost: [] });
+  assert.deepEqual(toRerun([job('test (macos-latest, 26)', 'failure'), job('publish / publish', 'skipped')]), { rerun: [], red: ['test (macos-latest, 26)'], lost: [] });
+  // A job cancelled with "not acquired by Runner" never started: not a red test, and the rerun command is offered.
+  assert.equal(notAcquired([{ message: 'The job was not acquired by Runner of type hosted even after multiple attempts' }]), true);
+  assert.equal(notAcquired([{ message: 'The operation was canceled.' }]), false);
+  assert.equal(notAcquired(undefined), false);
+  const mac = job('test (macos-latest, 26)', 'cancelled');
+  assert.deepEqual(toRerun([mac, job('test (ubuntu-latest, 22)', 'success')], [mac.databaseId]), { rerun: [], red: [], lost: [mac.name] });
+  assert.deepEqual(toRerun([mac], []), { rerun: [], red: [mac.name], lost: [] });
+  // An annotations call that throws leaves the job red, not a crash.
+  assert.deepEqual(annotationsOr(() => { throw new Error('gh: 404'); }), []);
+  assert.deepEqual(annotationsOr(() => [{ message: 'x' }]), [{ message: 'x' }]);
+  assert.equal(notAcquired(annotationsOr(() => { throw new Error('boom'); })), false);
+  // ready: the draft's own run (all jobs skipped) is never the one waited for.
+  assert.equal(pickRun([{ databaseId: 5, conclusion: 'skipped' }], [5]), undefined);
+  assert.equal(pickRun([{ databaseId: 5, conclusion: 'skipped' }], []), undefined);
+  assert.deepEqual(pickRun([{ databaseId: 9, conclusion: '' }, { databaseId: 5, conclusion: 'skipped' }], [5]), { databaseId: 9, conclusion: '' });
+  // start: the merge command for group pull requests, never --auto.
+  assert.match(groupMerge('1.8.3'), /gh pr checks N --watch && gh pr merge N --merge/);
+  assert.match(groupMerge('1.8.3'), /dco and the test matrix/);
 }
-// The suites' order: biggest first in a pool a core narrower than the machine, the timed files after, alone; never no pool at all.
-assert.deepEqual(plan([{ file: 'a.test.mjs', size: 1 }, { file: 'b-timed.test.mjs', size: 9 }, { file: 'c.test.mjs', size: 5 }, { file: 'd-timed.test.mjs', size: 2 }], 4),
-  { width: 3, pool: ['c.test.mjs', 'a.test.mjs'], timed: ['b-timed.test.mjs', 'd-timed.test.mjs'] });
+// release.mjs ready and after, run against a fake gh (never the real repository): each call is matched, in order, by a route.
+{
+  const fake = (routes) => {
+    const calls = [], errs = [], outs = [];
+    const call = (bin, ...a) => {
+      const line = [bin, ...a].join(' ');
+      calls.push(line);
+      for (const [re, res] of routes) if (re.test(line)) { const r = typeof res === 'function' ? res(line) : res; if (r instanceof Error) throw r; return r; }
+      throw new Error(`unexpected call: ${line}`);
+    };
+    return { calls, errs, outs, io: { run: call, show: call, sleep() {}, err: (m) => errs.push(m), out: (m) => outs.push(m) } };
+  };
+  const good = '# Changelog\n\n## 1.8.9 (2026-12-05)\n\nA bug-fix release.\n\n- **One fix.** It works now.\n\n## 1.8.8 (2026-12-04)\n\nold\n';
+  const readyRoutes = (changelog, draft = 'true') => {
+    let listed = 0;
+    return [
+      [/^gh pr view patch-1\.8\.9 --json isDraft/, draft],
+      [/^gh pr view patch-1\.8\.9 --json headRefOid/, 'abc'],
+      [/^gh api repos\/\{owner\}\/\{repo\}\/contents\/CHANGELOG\.md\?ref=abc/, changelog],
+      [/^gh run list --workflow test --commit abc/, () => (listed++ < 1 ? '[]' : '[{"databaseId":9,"conclusion":""}]')],
+      [/^gh (pr ready|run watch|pr checks|pr merge)/, ''],
+    ];
+  };
+  // G117: ready reads the pull request head's changelog, not the local checkout's (which has no ## 1.8.9 here).
+  let f = fake(readyRoutes(good));
+  assert.equal(releaseReady('1.8.9', true, f.io), 0, f.errs.join('|'));
+  assert.ok(!f.calls.some((c) => c.startsWith('gh pr merge')), 'ready runs no merge itself');
+  assert.match(f.outs.join('|'), /Merge it with:  gh pr merge patch-1.8.9 --merge --match-head-commit abc/);
+  f = fake(readyRoutes('# Changelog\n\n## 1.8.9 (2026-12-05)\n\n## 1.8.8 (2026-12-04)\n\nold\n'));
+  assert.equal(releaseReady('1.8.9', true, f.io), 1);
+  assert.match(f.errs.join('|'), /no text under ## 1\.8\.9/);
+  assert.ok(!f.calls.some((c) => /^gh pr (ready|merge)/.test(c)), 'a head without notes is never taken out of draft');
+  // R13: a pull request already out of draft (a rerun on the same head, or a fix push whose run began) starts no new run
+  // on `gh pr ready`: the run already there is the one watched.
+  f = fake(readyRoutes(good, 'false'));
+  f.io.run = ((run) => (...a) => (a.join(' ').startsWith('gh run list') ? '[{"databaseId":9,"conclusion":""},{"databaseId":3,"conclusion":"skipped"}]' : run(...a)))(f.io.run);
+  assert.equal(releaseReady('1.8.9', true, f.io), 0, f.errs.join('|'));
+  assert.ok(f.calls.some((c) => c.startsWith('gh run watch 9 ')) && !f.calls.some((c) => c.startsWith('gh pr ready')), 'a ready pull request is not made ready again, its existing run is watched');
+  assert.ok(!f.calls.some((c) => c.startsWith('gh pr merge')), 'ready runs no merge itself');
+  assert.match(f.outs.join('|'), /Merge it with:  gh pr merge patch-1.8.9 --merge --match-head-commit abc/);
+  f = fake(readyRoutes(good));
+  assert.equal(releaseReady('1.8.9', false, f.io), 1);   // --validated is still needed
+  assert.ok(!f.calls.some((c) => /^gh pr (ready|merge)/.test(c)));
+
+  const sha = 'm1', jobsOf = (...j) => JSON.stringify({ jobs: j });
+  const master = (runs) => [/^gh run list --workflow test --branch master --event push/, JSON.stringify(runs)];
+  const base = [
+    [/^gh pr view patch-1\.8\.9 --json mergeCommit,headRefOid/, '{"mergeCommit":{"oid":"m1"},"headRefOid":"h1"}'],
+    [/^gh release view v1\.8\.9 --json assets/, JSON.stringify({ assets: ['project-memory-v1.8.9.tar.gz', 'project-memory-v1.8.9.zip', 'SHA256SUMS'].map((name) => ({ name })) })],
+  ];
+  const red = new Error('run failed');
+  const watched = (id, results) => { let n = 0; return [new RegExp(`^gh run watch ${id} --exit-status`), () => results[Math.min(n++, results.length - 1)]]; };
+  const lostJob = { name: 'test (macos-latest, 26)', conclusion: 'cancelled', databaseId: 21 };
+  const notAcq = [/^gh api repos\/\{owner\}\/\{repo\}\/check-runs\/21\/annotations/, '[{"message":"The job was not acquired by Runner of type hosted"}]'];
+  // after, green: the three files, then the deploy line.
+  f = fake([...base, master([{ databaseId: 7, conclusion: 'success', headSha: sha }]), watched(7, [''])]);
+  assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
+  assert.match(f.outs.join('|'), /has its three files/);
+  // G118: the old run is red, a fix pull request made a newer green run: not stuck on the old one.
+  f = fake([...base, master([{ databaseId: 8, conclusion: 'success', headSha: 'm2' }, { databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]),
+    [/^gh run view 7 --json jobs/, jobsOf({ name: 'test (ubuntu-latest, 22)', conclusion: 'failure', databaseId: 5 })], [/^gh api .*annotations/, '[]']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
+  assert.match(f.outs.join('|'), /has its three files/);
+  assert.match(f.outs.join('|'), /commit is m2$/, 'the deploy line names the commit the green run tested, not the red merge commit');
+  assert.ok(!f.calls.some((c) => /rerun/.test(c)));
+  // G118: the old run's tests were green but its publish job failed: a newer green run does not hide that; the job is re-run.
+  f = fake([...base, master([{ databaseId: 8, conclusion: 'success', headSha: 'm2' }, { databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]),
+    [/^gh run view 7 --json jobs/, jobsOf({ name: 'test (ubuntu-latest, 22)', conclusion: 'success', databaseId: 5 }, { name: 'publish / publish', conclusion: 'failure', databaseId: 30 })], [/^gh api .*annotations/, '[]'],
+    [/^gh run rerun --job 30/, '']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);
+  assert.ok(f.calls.includes('gh run rerun --job 30'), 'the failed publish job is re-run');
+  assert.deepEqual(f.outs, []);
+  // ...but a newer run that is not green does not rescue a red one.
+  f = fake([...base, master([{ databaseId: 8, conclusion: 'failure', headSha: 'm2' }, { databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]),
+    [/^gh run view 7 --json jobs/, jobsOf({ name: 'test (ubuntu-latest, 22)', conclusion: 'failure', databaseId: 5 })], [/^gh api .*annotations/, '[]']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);
+  // R1: a job never started ("not acquired by Runner") is re-run once, the re-run watched, and master then green.
+  f = fake([...base, master([{ databaseId: 7, conclusion: 'cancelled', headSha: sha }]), watched(7, [red, '']),
+    [/^gh run view 7 --json jobs/, jobsOf(lostJob)], notAcq, [/^gh run view 7 --json status/, '{"status":"in_progress"}'], [/^gh run rerun 7 --failed/, '']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
+  assert.equal(f.calls.filter((c) => /^gh run rerun/.test(c)).length, 1);
+  assert.match(f.outs.join('|'), /has its three files/);
+  // R1: only once; a job lost again after the re-run stops.
+  f = fake([...base, master([{ databaseId: 7, conclusion: 'cancelled', headSha: sha }]), watched(7, [red]),
+    [/^gh run view 7 --json jobs/, jobsOf(lostJob)], notAcq, [/^gh run view 7 --json status/, '{"status":"in_progress"}'], [/^gh run rerun 7 --failed/, '']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);
+  assert.equal(f.calls.filter((c) => /^gh run rerun/.test(c)).length, 1);
+  // R1: a real red (failure, or a cancel without the annotation) is never re-run.
+  for (const job of [{ name: 'test (macos-latest, 26)', conclusion: 'failure', databaseId: 21 }, lostJob]) {
+    f = fake([...base, master([{ databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]),
+      [/^gh run view 7 --json jobs/, jobsOf(job)], [/^gh api .*annotations/, job.conclusion === 'cancelled' ? '[{"message":"The operation was canceled."}]' : '[]']]);
+    assert.equal(releaseAfter('1.8.9', f.io), 1);
+    assert.ok(!f.calls.some((c) => /^gh run rerun/.test(c)));
+    assert.match(f.errs.join('|'), /master run failed in test \(macos-latest, 26\)/);
+  }
+  // R2: no master run, but the pull request head's run is green and master's tree is the head's tree: accepted.
+  const noMaster = [...base, master([]), [/^gh run list --workflow test --commit h1 --event pull_request/, '[{"databaseId":3,"conclusion":"success"}]']];
+  const tree = (m, h) => [/^gh api repos\/\{owner\}\/\{repo\}\/commits\/(m1|h1) --jq/, (l) => (/commits\/m1/.test(l) ? m : h)];
+  f = fake([...noMaster, tree('t1', 't1')]);
+  assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
+  assert.match(f.outs.join('|'), /has its three files/);
+  // R2: right after the merge there is no master run and no release yet: say publish has not run, never "though master is green".
+  f = fake([[/^gh release view v1\.8\.9 --json assets/, '{"assets":[]}'], ...noMaster, tree('t1', 't1')]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);
+  assert.match(f.errs.join('|'), /publish has not run yet: try again in a minute/);
+  assert.doesNotMatch(f.errs.join('|'), /though master is green/);
+  f = fake([...noMaster, tree('t1', 't2')]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);
+  assert.match(f.errs.join('|'), /no test run on master/);
+  f = fake([...base, master([]), [/^gh run list --workflow test --commit h1 --event pull_request/, '[{"databaseId":3,"conclusion":"failure"}]'], tree('t1', 't1')]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);   // the head's own run was red: not accepted
+  // not merged yet.
+  f = fake([[/^gh pr view patch-1\.8\.9 --json mergeCommit,headRefOid/, '{"mergeCommit":null,"headRefOid":"h1"}']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 1);
+  assert.match(f.errs.join('|'), /not merged yet/);
+}
+// The suites' order: biggest first in a pool a core narrower than the machine; never no pool at all.
+assert.deepEqual(plan([{ file: 'a.test.mjs', size: 1 }, { file: 'c.test.mjs', size: 5 }], 4), { width: 3, pool: ['c.test.mjs', 'a.test.mjs'] });
 assert.equal(plan([], 1).width, 1);
 {
   let now = 0, most = 0;
@@ -223,8 +379,10 @@ step('no unused imports', unused);
 const graph = Object.fromEntries(srcFiles().map((f) => [f.slice(4), importsOf(readFileSync(join(repo, f), 'utf8'))]));
 step('no import loops in src/', loopsOf(graph).filter((l) => !KNOWN_LOOPS.includes(l)));
 
-// 3. The changed files' suites, in two time zones.
-const runs = suitesFor(changed).flatMap((t) => ['UTC', 'America/New_York'].map((tz) => [t, tz]));
+// 3. The changed files' suites, in UTC. A second zone here doubled the step (52 s against 32 s with every suite, 2026-12-06);
+// CI's America/New_York row runs it for PRs into master, and the ruleset requires that row (2026-12-06), so a New York-only
+// failure cannot merge.
+const runs = suitesFor(changed).map((t) => [t, 'UTC']);
 // Why a suite failed: its error line, not the stack or Node's closing version line.
 const why = (text) => { const ls = String(text).split('\n').map((l) => l.trim()).filter((l) => l && !/^at /.test(l) && !/^Node\.js v/.test(l)); return (ls.find((l) => /Error\b/.test(l)) ?? ls.at(-1) ?? '').slice(0, 300); };
 // The zone is set on this process just before each spawn, which copies it, and the child inherits: no child is handed the whole
@@ -234,9 +392,7 @@ const runSuite = ([t, tz]) => new Promise((done) => {
   process.env.TZ = tz;
   execFile(process.execPath, [join(repo, t)], { maxBuffer: 1 << 26 }, (e, out, err) => done(e ? `${t} (TZ=${tz}): ${why(err + out)}` : null));
 });
-// The timed suites after the rest, one at a time: their wall-clock limits measure the code, not the load.
-step(`the changed files' suites (${runs.length ? [...new Set(runs.map(([t]) => t))].join(', ') : 'none'})`, [
-  ...await pool(runs.filter(([t]) => !isTimed(t)), WIDTH, runSuite), ...await pool(runs.filter(([t]) => isTimed(t)), 1, runSuite)].filter(Boolean));
+step(`the changed files' suites (${runs.length ? [...new Set(runs.map(([t]) => t))].join(', ') : 'none'})`, (await pool(runs, WIDTH, runSuite)).filter(Boolean));
 if (tz0 === undefined) delete process.env.TZ; else process.env.TZ = tz0;
 
 // 4. A hook's code changed: 20 s of fuzz, new rounds each time. Named here are the src/ files the fuzz does not drive, so a new
@@ -245,5 +401,24 @@ const NO_FUZZ = ['src/page.mjs', 'src/recall.mjs', 'src/enforce.mjs', 'src/enfor
 if (process.argv.includes('--full') && changed.some((f) => f.startsWith('src/') && f.endsWith('.mjs') && !NO_FUZZ.includes(f))) {
   const r = spawnSync(process.execPath, [join(repo, 'tools', 'fuzz.mjs'), '20'], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 26 });
   step('20 s of fuzz', r.status === 0 ? [] : r.stdout.trim().split('\n'));
+}
+
+// 5. The manifest as Claude Code reads it: `claude plugin validate . --strict`, about 1 s. 1.9.0's release found a failure here
+// that a step had brought in days before. Only where the claude command is installed (CI has none); skipped otherwise.
+if (!process.env.CI) {
+  const r = spawnSync('claude', ['plugin', 'validate', '.', '--strict'], { cwd: repo, encoding: 'utf8', timeout: 60000, shell: process.platform === 'win32' });
+  // Not installed, the only skip: ENOENT (no shell), or cmd.exe's exit 1 naming claude itself. A broken install (a shim whose node
+  // is gone, an exit 127 from env), a timeout or any other spawn error fails below, never reads as a pass.
+  const missing = r.error?.code === 'ENOENT'
+    || (process.platform === 'win32' && r.status === 1 && /^'claude' is not recognized as an internal or external command/i.test(r.stderr ?? ''));
+  if (missing) console.log('skip claude plugin validate . --strict (claude not installed)');
+  else if (r.error || r.status === null) step('claude plugin validate . --strict', [`did not finish: ${r.error?.message ?? `signal ${r.signal}`}`]);
+  else {
+    const out = (r.stdout + r.stderr).split('\n').map((l) => l.trim()).filter(Boolean);
+    // The warnings and errors, not the "Provides:" list or the notes around them; a failure with no such line (a crash, an older
+    // claude) shows its last line and exit code, never an empty list that reads as ok.
+    const bad = out.filter((l) => /^❯ (?!hooks:|skills:|commands:|agents:|This folder)/.test(l) || /^✘/.test(l)).slice(0, 6);
+    step('claude plugin validate . --strict', r.status === 0 ? [] : bad.length ? bad : [`exit ${r.status}: ${out.at(-1) ?? '(no output)'}`]);
+  }
 }
 finish();

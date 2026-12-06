@@ -1,46 +1,81 @@
-// Self-check for `memory forget` (1.7.1 audit item 2): a look (no --yes) changes nothing, not the page, the mistakes cache or a
-// session file; with --yes and a match the copies of journal text still go. The CLI as a process, in a throwaway HOME.
+// Self-check for `memory forget`: a look (no --yes) changes nothing; --yes removes the entry, the copies of journal text
+// (page, session file, mistakes cache) and the ruling cards of the exchange, within the forget's scope.
 // Run: node forget-look.test.mjs
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert';
-import { tool, tempHome } from './harness.mjs';
+import { tempHome, capture, fastClock } from './harness.mjs';
 
 const { home } = tempHome('forget-look-');
 const { render } = await import('../src/journal.mjs');
 const { pagePath } = await import('../src/store.mjs');
+const { writeRulings, readRulings } = await import('../src/rulings.mjs');
+const { main } = await import('../src/memory.mjs');
 const root = join(home, '.claude', 'projects'), proj = join(root, 'C--forget-look'), store = join(proj, 'memory');
 const session = join(root, '.sessions', 'C--forget-look', 'abc12345'), mistakes = join(store, '.mistakes.json');
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
+const run = async (...a) => { const { out, value } = await capture(() => main(a)); return { status: value, stdout: out }; };
+const forget = (...a) => run('forget', ...a, '--store', store);
+const E = (key, at, s, asked, t = `C--forget-look/${s}-full`) => ({ key, at, s, t, branch: 'main', asked, answered: 'ok', changed: [], ran: [] });
+const day = (st, d, ...es) => writeFileSync(join(st, 'journal', `${d}.md`), `# Journal ${d}\n\n${es.map(render).join('\n\n')}\n`);
+const card = (key, at, question, answer = 'yes') => ({ key, question, answer, at, source: 'user-said', status: 'active' });
 const word = 'zebrafish-' + 'look';
 
-const fixture = () => {
-  mkdirSync(join(store, 'journal'), { recursive: true });
-  mkdirSync(join(root, '.sessions', 'C--forget-look'), { recursive: true });
-  mkdirSync(join(pagePath(), '..'), { recursive: true });
-  const e = { key: 'lk1', at: '2020-01-02 10:00', s: 'c0ffee12', t: 'C--forget-look/c0ffee12-full', branch: 'main', asked: `remember ${word}`, answered: 'noted', changed: [], ran: [] };
-  writeFileSync(join(store, 'journal', '2020-01-02.md'), `# Journal 2020-01-02\n\n${render(e)}\n`);
-  writeFileSync(join(store, 'MEMORY.md'), '# Memory Index\n');
-  writeFileSync(pagePath(), '<html>journal text</html>');
-  writeFileSync(session, `asked ${new Date().toISOString()}\n`);
-  writeFileSync(mistakes, '{}');
-};
-const forget = (...args) => spawnSync(process.execPath, [tool('src/memory.mjs'), 'forget', ...args, '--store', store], { encoding: 'utf8' });
+mkdirSync(join(store, 'journal'), { recursive: true });
+mkdirSync(join(root, '.sessions', 'C--forget-look'), { recursive: true });
+mkdirSync(join(pagePath(), '..'), { recursive: true });
+day(store, '2020-01-02', E('lk1', '2020-01-02 10:00', 'c0ffee12', `remember ${word}`));
+writeFileSync(join(store, 'MEMORY.md'), '# Memory Index\n');
+writeFileSync(pagePath(), '<html>journal text</html>');
+writeFileSync(session, `asked ${new Date().toISOString()}\n`);
+writeFileSync(mistakes, '{}');
+writeRulings(store, { add: [card('lk1', '2020-01-02 10:00', 'Which one, A or B?'), card('other', '2020-01-02 10:00', 'Which colour?')] });
 const copies = () => [existsSync(pagePath()), existsSync(session), existsSync(mistakes)].join();
+const has = (st, k) => readRulings(st, { archive: true }).some((c) => c.key === k);
 
-fixture();
-ok(copies() === 'true,true,true', 'fixture: the page, a session file and the mistakes cache are there');
+let r = await forget(word);
+ok(r.status === 0 && copies() === 'true,true,true' && has(store, 'lk1'), `a look leaves the page, session file, mistakes cache and cards (got ${copies()}; ${r.stdout})`);
+r = await forget(word, '--yes');
+ok(r.status === 0 && /removed 1/.test(r.stdout) && copies() === 'false,false,false', `--yes removes the page, session file and mistakes cache (got ${copies()}; ${r.stdout})`);
+ok(!has(store, 'lk1') && has(store, 'other') && !(existsSync(join(store, 'journal', '2020-01-02.md')) && readFileSync(join(store, 'journal', '2020-01-02.md'), 'utf8').includes(word)), 'the entry and its card go; another card stays');
 
-// A look at a word the journal holds, and at one it does not: the copies stay.
-let r = forget(word);
-ok(r.status === 0 && copies() === 'true,true,true', `a look at a matching word leaves the page, session file and mistakes cache (got ${copies()}; ${r.stdout})`);
-r = forget('nosuchword-' + 'look');
-ok(r.status === 0 && /nothing/.test(r.stdout) && copies() === 'true,true,true', `a look that matches nothing leaves them too (got ${copies()}; ${r.stdout})`);
+// Incognito sweeps the cards of its conversation's exchanges, not others.
+{
+  const sid = 'beef1234-aaaa';
+  day(store, '2020-01-03', E('ik1', '2020-01-03 10:00', 'beef1234', 'private thing', `C--forget-look/${sid}`));
+  writeFileSync(join(proj, sid + '.jsonl'), '');
+  writeRulings(store, { add: [card('ik1', '2020-01-03 10:00', 'Q?'), card('nocard-uuid', '2020-01-03 10:00', 'Q2?')] });
+  r = await run('incognito', '--session', sid);
+  ok(r.status === 0 && /incognito is on/.test(r.stdout), `incognito applied (${r.stdout})`);
+  ok(!has(store, 'ik1') && has(store, 'nocard-uuid'), "incognito sweeps its conversation's cards only");
+}
 
-// The removal still takes them.
-r = forget(word, '--yes');
-ok(r.status === 0 && /removed 1/.test(r.stdout) && copies() === 'false,false,false', `forget --yes with a match removes the page, session file and mistakes cache (got ${copies()}; ${r.stdout})`);
+// A retry that cannot take the store lock fails (exit 1) and keeps the card for the next try.
+{
+  writeRulings(store, { add: [card('bz1', '2020-01-05 10:00', 'Which?')] });
+  writeFileSync(join(store, 'journal', '.forgotten'), 'bz1\n');
+  mkdirSync(join(store, '.lock')); writeFileSync(join(store, '.lock', 'owner'), `${process.pid}.held`);
+  r = await fastClock(() => forget('--key', 'bz1', '--yes'));
+  ok(r.status === 1 && has(store, 'bz1') && /busy/.test(r.stdout), `a busy lock fails the retry and leaves the card (got ${r.status} ${r.stdout})`);
+  rmSync(join(store, '.lock'), { recursive: true });
+  await forget('--key', 'bz1', '--yes');
+  ok(!has(store, 'bz1'), 'the next retry removes it');
+}
+
+// A card goes by the forget's words only inside its scope: --conversation, --since by the card's day.
+{
+  const st = join(root, 'C--forget-scope', 'memory'), w = 'pelican-' + 'sc', A = 'aaaa1111', B = 'bbbb2222';
+  mkdirSync(join(st, 'journal'), { recursive: true });
+  const e = (key, at, s, asked) => E(key, at, s, asked, `C--forget-scope/${s}-full`);
+  day(st, '2020-01-10', e('sc0', '2020-01-10 10:00', A, 'old talk'));
+  day(st, '2020-02-10', e('sc2', '2020-02-10 10:05', A, 'thing two'), e('sc3', '2020-02-10 10:10', B, 'thing three'));
+  writeRulings(st, { add: [card('sc0', '2020-01-10 10:00', `Use ${w} at all?`), card('sc2', '2020-02-10 10:05', `${w} which?`), card('sc3', '2020-02-10 10:10', `${w} or not?`)] });
+  const fs = (...a) => run('forget', ...a, '--store', st);
+  r = await fs(w, '--conversation', B, '--yes');
+  ok(r.status === 0 && !has(st, 'sc3') && has(st, 'sc2') && has(st, 'sc0'), `a --conversation forget takes only its conversation's card (got ${r.stdout})`);
+  r = await fs(w, '--since', '2020-02-01', '--yes');
+  ok(r.status === 0 && !has(st, 'sc2') && has(st, 'sc0'), `a --since forget leaves an older card that holds the words (got ${r.stdout})`);
+}
 
 console.log(`forget-look: ${checks} checks passed`);

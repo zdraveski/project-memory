@@ -15,7 +15,9 @@ events, a command-line tool that its skill runs, and a helper agent that
 runs the same tool. It is plain JavaScript
 run by Node.js, with no dependencies. It runs with the rights of the user
 who runs Claude Code, on their computer. It has no server, no account and
-no network code.
+no network code of its own. The one outside call is the user's own `gh`, run at most
+once in 10 minutes to read the newest CI run of the current branch (see the table
+below).
 
 ## Actors and actions
 
@@ -26,12 +28,13 @@ no network code.
 | Claude (the model) | Reads the briefing and the notes; writes notes itself; runs the memory tool through the skill (`skills/memory/SKILL.md`), with commands it composes. |
 | The Stop hook (`memory-tier.mjs --stop`) | After every reply: tidies the indexes, writes the handoff and the journal, imports other conversations, takes a snapshot, and may remind Claude to save notes. |
 | The SessionStart hook (`brief.mjs --print`) | Prints the startup briefing. |
-| The compaction gate (`compact-gate.mjs`) | Before an automatic compaction: may ask Claude Code to wait for the turn to end, or writes a note of the work in progress. |
-| The git-rule watcher (`enforce-hook.mjs`) | Before a git command: logs which note's `enforce:` rule matched. It blocks only a rule you allowed with `memory enforce block` (a deny with exit 0, see the fail-open paragraph below) and prints at most that rule's `instead:` line. Since 1.7.0, on Edit, Write and NotebookEdit (`PROJECT_MEMORY_LESSONS=edit`) it prints up to 2 lessons for the file as `additionalContext`, which reaches Claude with that edit's result (the edit itself still runs), never a decision, and appends a `lesson` line to the session file. Likewise, since 1.7.0 step 9, for a Bash or PowerShell command of a risky kind (push, merge, publish, release, deploy, destroy; on by default, `-command` turns it off), with a `lesson ... cmd:<kind>` line and an empty `<tag>.pre-<tool call id>` marker so a call the hook starts twice speaks once. |
+| The compaction gate (`compact-gate.mjs`) | Before an automatic compaction: never blocks it. Writes a note of the work in progress when the compaction cuts a turn, and prints the keep list that steers the summary. |
+| The git-rule watcher (`enforce-hook.mjs`) | Before a git command: logs which note's `enforce:` rule matched. It blocks only a rule you allowed with `memory enforce block` (a deny with exit 0, see the fail-open paragraph below) and prints at most that rule's `instead:` line. Since 1.7.0, on Edit, Write and NotebookEdit (`PROJECT_MEMORY_LESSONS=edit`) it prints up to 2 lessons for the file as `additionalContext`, which reaches Claude with that edit's result (the edit itself still runs), never a decision, and appends a `lesson` line to the session file. Likewise, since 1.7.0 step 9, for a Bash or PowerShell command of a risky kind (push, merge, publish, release, deploy, destroy; on by default, `-command` turns it off), with a `lesson ... cmd:<kind>` line and an empty `<tag>.pre-<tool call id>` marker so a call the hook starts twice speaks once. Since 1.8.0, on a Write or Edit of a note in a memory folder, it reads the text being added and denies a key, token, password or hidden characters (the write barrier; see the fail-open paragraph below). |
 | The recall hook (`recall-hook.mjs`) | After Claude changes a file, and at each message the user sends: names earlier exchanges of this project (date, conversation tag, request, up to three files) and other open sessions, and writes the conversation's session file. At SessionEnd: writes one `end` line. Blocks nothing. |
 | The recall helper (`agents/recall.md`) | A Claude Code agent with Bash only, told to run `search`, `show`, `history` and `status`; reports what it found. Its report is not saved again. |
-| The memory tool (`memory.mjs`) | `search`, `show`, `forget`, `status`, `history`, `restore`, `promote`, `doctor`, `enforce` (`status`, `replay`), `lessons` (and `lessons replay`), `rescan` (`--apply --yes` rewrites saved text and the snapshot history, using a temporary working copy of it), `forget --purge`, and `off`, `on` and `incognito` ([commands](how-it-works.md#the-memory-tool-from-a-terminal)). |
+| The memory tool (`memory.mjs`) | `search`, `show`, `forget`, `status`, `history`, `restore`, `promote`, `doctor`, `enforce` (`status`, `replay`), `lessons` (and `lessons replay`), `rescan` (`--apply --yes` rewrites saved text and the snapshot history, using a temporary working copy of it), `forget --purge`, `measure` (read-only but for one numbers-only line), `ruling` (`list`, `add`, `supersede`, `drop`, `scan`) and `adopt` (copies one store's notes into another, never over a file), and `off`, `on` and `incognito` ([commands](how-it-works.md#the-memory-tool-from-a-terminal)). |
 | git | Run by the hooks and the tool, as a program, for the snapshot repository. |
+| `gh` | At most one `gh run list --branch <branch> --limit 1` every 10 minutes, from the Stop's background tidy-up, 3-second limit, only when `gh` is on the path and the repository has a `github.com` remote. It reads the newest run of the current branch for the next start's Open block; the branch name goes to GitHub as part of the request, and nothing else of yours is sent. |
 | Other processes | Another Claude Code window on the same project, Claude's own edits, a virus scanner or a sync tool holding a file. |
 | The maintainer and GitHub | Write, review and release the code; GitHub hosts it, runs CI and serves it to Claude Code's `/plugin`. |
 
@@ -46,18 +49,17 @@ no network code.
   `agent_transcript_path`; for the git-rule watcher `tool_input.command` and
   `tool_use_id`; for the recall hook `tool_name`, `tool_input.file_path` or
   `notebook_path`, `prompt`, `reason` and `agent_id`; for the stuck-streak line `tool_name`, `tool_input.command`, `error` and
-  `is_interrupt`. Output: the briefing as text (SessionStart, up to 9,500
+  `is_interrupt`. Output: the briefing as text (SessionStart, up to 3,500
   characters), a reminder as `additionalContext` JSON (Stop), the recall hook's notes as
-  `additionalContext` JSON (PostToolUse, UserPromptSubmit), and the gate's
-  request to wait (PreCompact, exit status 2). Any other failure exits 0.
+  `additionalContext` JSON (PostToolUse, UserPromptSubmit), and the keep list as text (PreCompact, which never blocks). Every hook exits 0, a failure included; none exits 2 or prints `decision: block`.
 - **Transcripts**: Claude Code's JSONL files in `~/.claude/projects`, read
   only ([What it reads](../PRIVACY.md#what-it-reads)).
 - **Notes and bookkeeping files**: read and written in `~/.claude/projects`
   only ([Where things live](how-it-works.md#where-things-live)).
-- **Environment**: thirteen variables, by name: `PROJECT_MEMORY_BRIEFING`, `PROJECT_MEMORY_TIMING` and `PROJECT_MEMORY_RECALL` (the plugin's own)
-  and ten that Claude Code reads too, plus `HOME` or `USERPROFILE` to find
-  `~/.claude`. `DISABLE_COMPACT` and `ANTHROPIC_MODEL` are read only to
-  decide whether the context-size setting counts, and are never saved
+- **Environment**: fourteen variables, by name: `PROJECT_MEMORY_BRIEFING`, `PROJECT_MEMORY_TIMING` and `PROJECT_MEMORY_RECALL` (the plugin's own)
+  and eleven that Claude Code reads too, plus `HOME` or `USERPROFILE` to find
+  `~/.claude`. `DISABLE_COMPACT` and `DISABLE_AUTO_COMPACT` switch off the reminder before a compaction; `DISABLE_COMPACT` and `ANTHROPIC_MODEL` also decide
+  whether the context-size setting counts. None is ever saved
   ([What it reads](../PRIVACY.md#what-it-reads)).
 - **git**: the `git` program, run without a shell, on the snapshot
   repository at `~/.claude/projects/.git`, which has no remote; and the
@@ -120,7 +122,7 @@ no network code.
   the first two. Incognito adds to `.private-sessions`, and so does the Stop
   hook when a conversation asks to be private
   ([Turning it off](how-it-works.md#turning-it-off)).
-- **The network**: none.
+- **The network**: no code of its own. The only outside reach is the `gh run list` call above, through the user's own `gh` login, with a 3-second limit.
 
 ## Trust boundaries
 
@@ -135,6 +137,13 @@ no network code.
    reads it like anything else.
 4. **GitHub to the user's computer.** The plugin's code runs in every
    conversation of everyone who installs it.
+
+A note can carry an instruction (item 3): text Claude copied from a web page or
+a file may tell it what to do the next time it reads the note. The write
+barrier and `memory audit` look for phrases that read like an order to the
+model (A03). A pattern list is a tripwire, not a wall: a phrase it does not
+know passes, and a note written through the shell is not checked. Treat a
+finding as a reason to look, and a clean audit as no proof.
 
 ## Threats and what guards against them
 
@@ -152,6 +161,12 @@ history.
   ([The handoff](how-it-works.md#the-handoff)). Handoff text is cut to 64 KB
   first. The journal cleans a reply whole and then caps it; a request over
   200,000 characters is cut to that length first.
+- Since 1.8.0, a note Claude writes with Write or Edit is checked before it is
+  written: a key, token, password or hidden characters are refused, and
+  nothing is kept (`PROJECT_MEMORY_BARRIER=watch` only says, `0` is off). Only
+  what the edit adds is judged. The barrier does not see a note written through
+  the shell, so `memory audit` checks every note, read-only, and `doctor` checks
+  that the barrier answers.
 - A note that holds a secret is kept out of the snapshots, and `promote`
   refuses it. On Linux and macOS the files are private to the user (mode
   0600, folders 0700).
@@ -291,10 +306,10 @@ run, or instructions placed in a later briefing.
   file is followed only when the main repository names it back.
 - Broken lines, half-written lines, odd encodings and huge replies are
   read without failing; the fuzzer sends all of them. Text saved in
-  `handoff.md` is cut to fixed sizes; a journal reply keeps its last 50,000
-  characters and a request its first 50,000, a command at 20,000 and
-  a turn's commands at 50,000. The briefing is held to 9,500 characters, and the last
-  conversation's exchanges at startup to a briefing of 3,500 (at most five, each a headline with 160 characters of its answer, and a reserve of 1,000 for them when the shared lessons fill it).
+  `handoff.md` is cut to fixed sizes; a journal reply over 50,000 keeps its first 20,000 and its end,
+  and a request its first 50,000, a command at 20,000 and
+  a turn's commands at 50,000. The briefing is held to 3,500 characters, at a start and after a compaction
+  (the last conversation's exchanges at most five, each a headline: its answer, its request and its files each held to 160 characters; a hook's own output stays under the 9,500 of `SAY`).
 
 What remains: text saved from one conversation is shown to Claude in a
 later one, as with Claude Code's own memory. The briefing holds only the
@@ -326,7 +341,7 @@ Likely, from a bug or a full disk. Impact: a blocked or slow session.
   that time on a large store. A git stopped at its timeout touches no note
   (git only reads them), and the next replies go on in parts.
 
-The git-rule watcher (`enforce-hook.mjs`, PreToolUse) fails open: one try/catch, exit 0, no output, a 5-second timeout that lets the call go on. It never exits 2 and prints no decision (allow, ask) except one: since 1.7.0 (L11) a rule the user allowed with `memory enforce block <note> --yes` denies its git command, as a deny in JSON with exit 0, with the note's `instead:` line as the reason. That needs all of: a valid `instead:`, the rule on `.enforce-block` at its current salted hash (a changed rule is watch-only again), `PROJECT_MEMORY_ENFORCE` not `watch`, a request in this turn that does not itself name the command, and fewer than 3 calls of the turn blocked already. Any error, an unreadable list, log or session file, or other doubt lets the call go on. `.enforce-block` is written only by that command (0600, under the store lock) and holds note names and hashes; the hook only reads it, so a model that can write the store could allow a block only by writing a line for a note that has an `instead:` it wrote itself: the same reach it has by writing the note, and a blocked command can still be run by the user (the deny says so). It writes only `.enforce-log` (note name, session tag, agent type, tool-call id, whether it blocked, said or watched; no command text, so nothing private) and `.enforce.json` (a cache of the rules, and, since 1.7.0, of each lesson note: its clipped name and description and the paths and words it names, text that was already in the note), both inside the store. `memory enforce replay` is a separate, manual command: it reads git commands (Bash and PowerShell) from this project's conversation records, or every project's with `--all`, for the last 30 days, and prints them clipped to 160 characters with secrets replaced. It skips private conversations and projects with memory off, and prints only to the terminal. The log is appended without a lock, so a line can be lost under heavy parallel use, and it stops growing at 256 KB. Conversations marked private, and projects with memory off, are skipped. A tag list that cannot be read counts as private.
+The git-rule watcher (`enforce-hook.mjs`, PreToolUse) fails open: one try/catch, exit 0, no output, a 5-second timeout that lets the call go on. It never exits 2 and prints no decision (allow, ask) except two. Since 1.8.0 the write barrier denies a Write or Edit of a note in a memory folder that would add a key, token, password or hidden characters, as a deny in JSON with exit 0, unless `PROJECT_MEMORY_BARRIER` is `watch` or `0`; any error lets the write go on (see [the write barrier](how-it-works.md#the-write-barrier)). And since 1.7.0 (L11) a rule the user allowed with `memory enforce block <note> --yes` denies its git command, as a deny in JSON with exit 0, with the note's `instead:` line as the reason. That needs all of: a valid `instead:`, the rule on `.enforce-block` at its current salted hash (a changed rule is watch-only again), `PROJECT_MEMORY_ENFORCE` not `watch`, a request in this turn that does not itself name the command, and fewer than 3 calls of the turn blocked already. Any error, an unreadable list, log or session file, or other doubt lets the call go on. `.enforce-block` is written only by that command (0600, under the store lock) and holds note names and hashes; the hook only reads it, so a model that can write the store could allow a block only by writing a line for a note that has an `instead:` it wrote itself: the same reach it has by writing the note, and a blocked command can still be run by the user (the deny says so). It writes only `.enforce-log` (note name, session tag, agent type, tool-call id, whether it blocked, said or watched; no command text, so nothing private) and `.enforce.json` (a cache of the rules, and, since 1.7.0, of each lesson note: its clipped name and description and the paths and words it names, text that was already in the note), both inside the store. `memory enforce replay` is a separate, manual command: it reads git commands (Bash and PowerShell) from this project's conversation records, or every project's with `--all`, for the last 30 days, and prints them clipped to 160 characters with secrets replaced. It skips private conversations and projects with memory off, and prints only to the terminal. The log is appended without a lock, so a line can be lost under heavy parallel use, and it stops growing at 256 KB. Conversations marked private, and projects with memory off, are skipped. A tag list that cannot be read counts as private.
 
 ### The plugin's supply chain
 
@@ -359,10 +374,16 @@ encrypted. What Claude Code sends to Anthropic is Claude Code's.
 
 ## How this stays true
 
-- Eight test suites run on every pull request and every push to `master`, on
+- Eight test suites run on every pull request into `master` that is not a draft, and every push to `master`, on
   Linux, macOS and Windows; before each release the changes get one code
   review ([CONTRIBUTING.md](../CONTRIBUTING.md#tests)).
 - CodeQL scans the code and the workflows every week
   ([SECURITY.md](../SECURITY.md#code-scanning)).
 - This page is reviewed at each release, and updated with any change to
   what the plugin reads, saves or sends.
+- 2026-12-04 (1.8.3): the journal's import now also reads a conversation's
+  helper files (`<conversation>/subagents/agent-<id>.jsonl` and its
+  `.meta.json`), for a conversation it is already reading, to save the report
+  of a helper that was killed. Same reads, same cleaning and privacy checks as
+  a finished helper's report; nothing is sent anywhere. Turns of a `claude -p`
+  session (entrypoint `sdk-cli`) are no longer saved.

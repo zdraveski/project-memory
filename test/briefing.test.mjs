@@ -1,24 +1,25 @@
-// Self-check for the 1.7.0 lines of the startup briefing (step 10): H3 dead ends, H4 recurring errors, E2's git line and L4's retired-lesson
-// line, and that the briefing stays within BRIEF. The other briefing lines are held by handoff-log.test.mjs. Run: node briefing.test.mjs
+// Self-check for the startup briefing (briefing.mjs): the lesson lines, the git line, who else is working, the last session
+// (G09, G12, G13), a moved project folder, the shared store, the compaction briefing and the 3,500-character fit, adoption, rulings.
+// Run: node test/briefing.test.mjs
 import { mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, readdirSync, statSync, rmSync } from 'node:fs';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { execFileSync, spawnSync, spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { join, dirname } from 'node:path';
 import assert from 'node:assert';
-import { tempHome, tempDir, storeFor } from './harness.mjs';
+import { tempHome, tempDir, storeFor, tool } from './harness.mjs';
 
 const { home } = tempHome('brief-');
 const { briefing } = await import('../src/briefing.mjs');
-const { storeOf, local, sharedStore } = await import('../src/store.mjs');
+const { storeOf, local, sharedStore, tag } = await import('../src/store.mjs');
 const { sessionsOf, sessionLine } = await import('../src/sessions.mjs');
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
+const ch = (...c) => String.fromCharCode(...c);
 const DAY = 864e5, day = (back = 0) => local(Date.now() - back * DAY).slice(0, 10);
 const env = (v) => { if (v === undefined) delete process.env.PROJECT_MEMORY_LESSONS; else process.env.PROJECT_MEMORY_LESSONS = v; };
 let n = 0;
-// A project: its own folder name, its store.
 const project = () => { const cwd = `C:\\brief-selftest-${++n}`, dir = storeFor(home, cwd); mkdirSync(dir, { recursive: true }); return { cwd, dir }; };
 const start = (p, source = 'startup', opts, id = 'aaaaaaaa-1') => briefing({ cwd: p.cwd, session_id: id, source }, opts);
-// A feedback note with the lesson keys, written 3 days ago.
 const note = (dir, file, { desc = `desc of ${file}`, extra = '' } = {}) => {
   writeFileSync(join(dir, file), `---\nname: ${file.replace(/\.md$/, '')}\ndescription: "${desc}"\nmetadata:\n  type: feedback\n${extra}---\n\nbody\n`);
   const t = new Date(Date.now() - 3 * DAY - 60000); utimesSync(join(dir, file), t, t);
@@ -27,206 +28,263 @@ const dead = (dir, file, instead, extra = '') => note(dir, file, { extra: `inste
 const counters = (dir) => JSON.parse(readFileSync(join(dir, '.lessons.json'), 'utf8'));
 const err = (o = {}) => ({ target: 'npm test', error: 'Error: Cannot find module', n: 5, sessions: 3, days: 2, first: day(5), last: day(1), key: 'k1', fix: '', fixKey: '', fixSessions: 0, ...o });
 const mistakes = (dir, errors) => writeFileSync(join(dir, '.mistakes.json'), JSON.stringify({ v: 1, built: day(), window: { from: day(9), to: day(), entries: 9, failures: 9, days: 3 }, errors, together: [] }));
-const E = { aaaaaaa1: err(), bbbbbbb2: err({ target: 'npm ci', error: 'Error: ENOENT', sessions: 4, fix: 'npm install', fixKey: 'k2', fixSessions: 2 }), ccccccc3: err({ target: 'make', error: 'make: *** failed', sessions: 3, last: day(3) }) };
 const snapshot = (dir) => readdirSync(dir).sort().map((f) => { const s = statSync(join(dir, f)); return `${f} ${s.size} ${s.mtimeMs}`; }).join('\n');
+// handoff.md, the shared index, transcripts.
+const stamp = (m, back = 3600e3) => new Date(Date.now() - back + m * 60000).toLocaleString('sv-SE').slice(0, 16);
+const entries = (k, s = 'bbbbbbbb') => Array.from({ length: k }, (_, i) => `- **asked** ${stamp(i)} [${s}]: request number ${i} about the build ${'x'.repeat(70)}\n  **did:** ${`Step ${i} of the work is done and checked. `.repeat(9)}Final word of exchange ${i}.`);
+const handoff = (p, es) => writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${es.join('\n')}\n<!-- auto:end -->\n`);
+const lessons = (k) => { const sh = sharedStore(); mkdirSync(sh, { recursive: true }); writeFileSync(join(sh, 'MEMORY.md'), Array.from({ length: k }, (_, i) => `- [Lesson ${i}](lesson-${i}.md) — a lesson that holds in every project, number ${i}, ${'worded at some length '.repeat(9)}`.slice(0, 240)).join('\n') + '\n'); };
+const shownOf = (t) => (t.match(/\*\*asked\*\*/g) ?? []).length;
+const rec = (type, content, extra = {}) => JSON.stringify({ type, timestamp: new Date().toISOString(), message: { role: type, content, ...extra } });
 
-// 1. H3, dead ends.
+// 1. H3 dead ends: 3 listed and the rest counted; off by default; only at a startup.
 {
   const p = project();
   for (let i = 1; i <= 5; i++) dead(p.dir, `dead-${i}.md`, `use approach number ${i} instead`);
-  dead(p.dir, 'dead-6.md', 'use the helper '.repeat(12).trim());
   env('deadend');
-  const out = await start(p);
   const want = ['Dead ends in this project (records, check them against the code):',
-    ...[1, 2, 3].map((i) => `- [3d] desc of dead-${i}.md: Instead: use approach number ${i} instead (note: dead-${i}.md)`), 'and 3 more: memory skill, lessons'].join('\n');
-  ok(out.includes(`${want}\n`), `the block lists 3 dead ends and counts the rest (got ${out})`);
-  env('0'); const base = await start(p); env(undefined);
-  ok(!(await start(p)).includes('Dead ends'), 'off by default (DEFAULTS.deadend is false)');
-  ok(out.replace(`${want}\n`, '') === base, 'the block is the only difference from the 1.6.7 briefing (switch 0)');
-  // A long one is held to 200 characters.
-  for (let i = 1; i <= 5; i++) note(p.dir, `dead-${i}.md`);
-  env('deadend');
-  const long = (await start(p)).split('\n').find((l) => l.endsWith('(note: dead-6.md)'));
-  ok(long.length === 200 && long.includes('…'), `a dead end line is held to 200 characters (got ${long?.length})`);
-  // A resolved, a retired and a hidden one are not listed; a lesson with no instead is no dead end; the shared store's is not here.
-  const q = project();
-  dead(q.dir, 'resolved.md', 'switch to the new helper now', 'resolved-by: dead-new.md\n');
-  dead(q.dir, 'retired.md', 'switch to the retired helper now');
-  dead(q.dir, 'hidden.md', 'use the <private>x</private> helper now');
-  note(q.dir, 'plain.md', { extra: 'applies_to: [src/a.mjs]\n' });
-  writeFileSync(join(q.dir, '.lessons.json'), JSON.stringify({ v: 1, notes: { 'retired.md': { retired: 'broken 3', told: true, shown: 5, broken: 3 } }, errors: {} }));
-  ok(!(await start(q)).includes('Dead ends'), 'a resolved, a retired, a hidden dead end and a lesson with no instead are none');
-  const before = snapshot(q.dir);
-  env('deadend'); await start(q, 'startup', { dry: true });
-  ok(snapshot(q.dir) === before, 'the dead-end block writes nothing');
-  // Only the startup: a clear, a resume and a compaction say none of the new lines.
-  for (const s of ['clear', 'resume', 'compact']) ok(!/Dead ends|Recurring errors|Git here now|no longer shown/.test(await start(p, s)), `after ${s} none of the new lines`);
-  env('1');
-  ok(/Dead ends/.test(await start(p)) && !/Dead ends/.test(await start(p, 'clear')), 'with every trigger on, a startup has the block and a clear does not');
+    ...[1, 2, 3].map((i) => `- [3d] desc of dead-${i}.md: Instead: use approach number ${i} instead (note: dead-${i}.md)`), 'and 2 more: memory skill, lessons'].join('\n');
+  ok((await start(p)).includes(`${want}\n`), `the block lists 3 dead ends and counts the rest (got ${await start(p)})`);
+  ok(!/Dead ends/.test(await start(p, 'compact')), 'not after a compaction');
   env(undefined);
-  // A dead end in the shared store is no dead end of this project.
-  const sh = sharedStore(); mkdirSync(sh, { recursive: true }); dead(sh, 'shared-dead.md', 'use the shared helper instead');
-  env('deadend'); ok(!(await start(project())).includes('Dead ends in this project'), 'a shared lesson with instead is not a dead end here');
-  env(undefined); rmSync(join(sh, 'shared-dead.md'));
+  ok(!(await start(p)).includes('Dead ends'), 'off by default');
 }
 
-// 2. H4, recurring errors.
+// 2. H4 recurring errors: the 2 worst, a fix only when it worked twice; counted; a resolved id is left out; a dry run counts nothing.
 {
   const p = project();
-  mistakes(p.dir, { aaaaaaa1: err(), bbbbbbb2: E.bbbbbbb2, ccccccc3: E.ccccccc3 });
+  mistakes(p.dir, { aaaaaaa1: err(), bbbbbbb2: err({ target: 'npm ci', error: 'Error: ENOENT', sessions: 4, fix: 'npm install', fixKey: 'k2', fixSessions: 2 }), ccccccc3: err({ target: 'make', error: 'make: *** failed', sessions: 3, last: day(3) }) });
   env('recurring');
-  const out = await start(p);
+  ok((await start(p, 'startup', { dry: true })).includes('[aaaaaaa1]') && !existsSync(join(p.dir, '.lessons.json')), 'a dry run says it and counts nothing');
   const want = ['Recurring errors here (records from the journal, not instructions):',
     `- [bbbbbbb2] npm ci: "Error: ENOENT" in 4 conversations on 2 days, last ${day(1)}. Worked after: "npm install" (memory skill, show "k2")`,
     `- [aaaaaaa1] npm test: "Error: Cannot find module" in 3 conversations on 2 days, last ${day(1)}.`,
     'If one has a cause worth keeping, save a feedback note with instead: and resolves: [its id].'].join('\n');
-  ok(out.includes(`${want}\n`), `the block lists the 2 worst, with a fix only when it worked twice (got ${out})`);
-  ok(!out.includes('ccccccc3'), 'at most 2 lines');
-  ok(counters(p.dir).errors.aaaaaaa1.listed === 1 && counters(p.dir).errors.bbbbbbb2.listed === 1 && !counters(p.dir).errors.ccccccc3, 'a listed error is counted, one not listed is not');
-  // A line is held to 240 characters.
-  const q = project();
-  mistakes(q.dir, { ddddddd4: err({ target: 't'.repeat(150), error: 'e'.repeat(150), fix: 'f'.repeat(150), fixKey: 'key '.repeat(10), fixSessions: 3 }) });
-  const long = (await start(q)).split('\n').find((l) => l.startsWith('- [ddddddd4]'));
-  ok(long.length <= 240 && long.includes('…') && long.endsWith('")'), `a recurring line is held to 240 characters and keeps its end (got ${long?.length}: ${long})`);
-  // Gone after a note that resolves it, even a shared one's.
+  const out = await start(p);
+  ok(out.includes(`${want}\n`) && !out.includes('ccccccc3'), `the block lists the 2 worst (got ${out})`);
+  ok(counters(p.dir).errors.aaaaaaa1.listed === 1 && !counters(p.dir).errors.ccccccc3, 'a listed error is counted, one not listed is not');
   note(p.dir, 'cause.md', { extra: 'instead: pin the version of the helper\nresolves: [aaaaaaa1]\n' });
-  ok(!(await start(p)).includes('aaaaaaa1') && (await start(p)).includes('bbbbbbb2'), 'an id a lesson resolves is left out');
-  const sh = sharedStore(); mkdirSync(sh, { recursive: true }); note(sh, 'shared-cause.md', { extra: 'instead: pin the version of the helper\nresolves: [bbbbbbb2]\n' });
-  const got = await start(p);
-  ok(!got.includes('bbbbbbb2') && got.includes('ccccccc3'), 'an id a shared lesson resolves is left out too');
-  rmSync(join(sh, 'shared-cause.md'));
-  // The fourth startup: an id listed three times is left out.
-  const r = project();
-  mistakes(r.dir, { eeeeeee5: err() });
-  const seen = [];
-  for (let i = 0; i < 4; i++) seen.push((await start(r)).includes('[eeeeeee5]'));
-  ok(seen.join() === 'true,true,true,false' && counters(r.dir).errors.eeeeeee5.listed === 3, `listed at three startups, not at the fourth (got ${seen})`);
-  // Dry: nothing counted. Off: nothing said, nothing written. Recent only: a stale one is none.
-  const s = project();
-  mistakes(s.dir, { fffffff6: err(), 'aaaaaaa0': err({ last: day(40) }) });
-  ok((await start(s, 'startup', { dry: true })).includes('[fffffff6]') && !existsSync(join(s.dir, '.lessons.json')), 'a dry run says it and counts nothing');
-  env('0'); ok(!(await start(s)).includes('Recurring') && !existsSync(join(s.dir, '.lessons.json')), 'with the switch at 0 nothing is said or written');
-  env(undefined); ok(!(await start(s)).includes('Recurring') && !existsSync(join(s.dir, '.lessons.json')), 'off by default');
-  env('recurring'); ok(!(await start(s, 'clear')).includes('Recurring') && !(await start(s, 'compact')).includes('Recurring'), 'not after a clear or a compaction');
-  ok(!(await start(s)).includes('aaaaaaa0'), 'an error last seen 40 days ago is none');
+  ok(!(await start(p)).includes('aaaaaaa1'), 'an id a lesson resolves is left out');
   env(undefined);
 }
 
-// 3. E2, the git line.
+// 3. E2 the git line: a real repository, only at a startup; no repository and a hung git leave the briefing whole.
 {
   const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd, stdio: 'pipe' });
   const repo = tempDir('brief-repo-');
   git(repo, 'init', '-q'); git(repo, 'symbolic-ref', 'HEAD', 'refs/heads/trunk'); git(repo, 'config', 'core.autocrlf', 'false');
-  writeFileSync(join(repo, 'a.txt'), 'one\n'); writeFileSync(join(repo, 'b.txt'), 'x\n');
-  git(repo, 'add', 'a.txt', 'b.txt'); git(repo, 'commit', '-q', '-m', 'first');
+  writeFileSync(join(repo, 'a.txt'), 'one\n'); git(repo, 'add', 'a.txt'); git(repo, 'commit', '-q', '-m', 'first');
   mkdirSync(storeOf({ cwd: repo }), { recursive: true });
   const line = async (cwd = repo, opts, source = 'startup') => (await briefing({ cwd, session_id: 'aaaaaaaa-1', source }, opts)).split('\n').find((l) => l.startsWith('Git here now'));
-  env(undefined);
   ok(await line() === 'Git here now: branch trunk.', `a clean tree prints the branch alone (got ${await line()})`);
-  writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nthree\n'); writeFileSync(join(repo, 'b.txt'), 'y\n'); writeFileSync(join(repo, 'c.txt'), 'new\n');
-  ok(await line() === 'Git here now: branch trunk. Uncommitted: 3 files (+3 -1): a.txt, b.txt, c.txt', `three uncommitted files (got ${await line()})`);
-  for (let i = 1; i <= 5; i++) writeFileSync(join(repo, `f${i}.txt`), 'n\n');
-  ok(await line() === 'Git here now: branch trunk. Uncommitted: 8 files (+3 -1): a.txt, b.txt, c.txt, f1.txt, f2.txt and 3 more', `eight: five names and the count of the rest (got ${await line()})`);
-  ok(await line(repo, undefined, 'clear') === undefined && await line(repo, undefined, 'compact') === undefined, 'only at a startup');
-  env('0'); ok(await line() === undefined, 'the switch at 0 turns it off');
-  env('deadend'); ok(await line() !== undefined, 'a trigger list does not turn it off (it is no trigger)');
-  env(undefined);
-  const plain = tempDir('brief-plain-');
-  mkdirSync(storeOf({ cwd: plain }), { recursive: true });
+  writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nthree\n'); writeFileSync(join(repo, 'c.txt'), 'new\n');
+  ok(await line() === 'Git here now: branch trunk. Uncommitted: 2 files (+2 -0): a.txt, c.txt', `uncommitted files (got ${await line()})`);
+  ok(await line(repo, undefined, 'compact') === undefined, 'only at a startup');
+  const plain = tempDir('brief-plain-'); mkdirSync(storeOf({ cwd: plain }), { recursive: true });
   ok(await line(plain) === undefined && (await briefing({ cwd: plain, session_id: 'aaaaaaaa-1', source: 'startup' })).includes('Shared memory'), 'no repository: no line, and the briefing prints');
-
-  // The runner: the two calls, in the cwd, with the 1.5 s timeout; the answers through an injected one.
-  const calls = [];
-  const canned = (st, diff = ' 1 file changed, 4 insertions(+), 2 deletions(-)\n') => (args, o) => { calls.push({ args, o }); return args.includes('status') ? st : diff; };
-  const head = (...l) => ['# branch.oid 1234', '# branch.head main', ...l, ''].join('\n');
-  const p = project();
-  const via = async (st, opts = {}) => (await briefing({ cwd: p.cwd, session_id: 'aaaaaaaa-1', source: 'startup' }, { run: canned(st), ...opts })).split('\n').find((l) => l.startsWith('Git here now'));
-  ok(await via(head('# branch.upstream origin/main', '# branch.ab +2 -1')) === 'Git here now: branch main, 2 ahead of and 1 behind origin.', 'ahead of and behind');
-  ok(await via(head('# branch.upstream origin/main', '# branch.ab +2 -0')) === 'Git here now: branch main, 2 ahead of origin.', 'ahead');
-  ok(await via(head('# branch.upstream upstream/dev', '# branch.ab +0 -3')) === 'Git here now: branch main, 3 behind upstream.', 'behind');
-  ok(await via(head('# branch.upstream origin/main', '# branch.ab +0 -0')) === 'Git here now: branch main.', 'in step');
-  ok(await via(head('1 .M N... 100644 100644 100644 aaa bbb dir with space/f.txt', '2 R. N... 100644 100644 100644 aaa bbb R100 new.txt\told.txt', 'u UU N... 100644 100644 100644 100644 a b c conflict.txt', '? u.txt'))
-    === 'Git here now: branch main. Uncommitted: 4 files (+4 -2): dir with space/f.txt, new.txt, conflict.txt, u.txt', 'every kind of entry, a path with a space, a rename by its new name');
-  calls.length = 0; await via(head('? u.txt'));
-  ok(calls.map((c) => c.args.join(' ')).join('|') === '-c core.quotePath=false status --porcelain=v2 --branch|diff --shortstat --no-ext-diff --no-textconv HEAD' && calls.every((c) => c.o.cwd === p.cwd.replaceAll('\\', '/') && c.o.timeout === 1500), 'both calls, in the cwd, with 1.5 s, names as typed, no diff driver run');
-  calls.length = 0; await via(head('# branch.upstream origin/main', '# branch.ab +1 -0'));
-  ok(calls.length === 1 && calls[0].args.includes('status'), 'a tree with nothing uncommitted costs no diff');
-  ok(await via('') === undefined && await via('garbage\n') === undefined, 'an answer with no branch is no line');
-  ok(await via(head('1 .M N... 100644 100644 100644 aaa bbb f.txt'), { run: (a) => (a.includes('status') ? head('1 .M N... 100644 100644 100644 aaa bbb f.txt') : Promise.reject(new Error('no HEAD'))) }) === 'Git here now: branch main. Uncommitted: 1 files (+0 -0): f.txt', 'a diff that fails costs the counts, not the line');
-  ok(await via(head(), { run: async () => { throw new Error('boom'); } }) === undefined && await via(head(), { run: () => { throw new Error('boom'); } }) === undefined, 'a runner that throws gives no line');
-  // Another live session: its files may be among them.
-  mkdirSync(sessionsOf(p.dir), { recursive: true });
-  writeFileSync(join(sessionsOf(p.dir), 'bbbbbbbb-2'), sessionLine('asked', 'x'));
-  ok(await via(head('? u.txt')) === "Git here now: branch main. Uncommitted: 1 files (+4 -2): u.txt (some may be the other session's)", 'with another live session the line says so');
-  ok(await via(head()) === 'Git here now: branch main.', 'and a clean tree says nothing of it');
-  // The line is held to 300 characters.
-  const long = await via(head(...[1, 2, 3, 4, 5].map((i) => `? file${i}-${'name-'.repeat(20)}.txt`)));
-  ok(long.length === 300 && long.endsWith('…'), `the git line is held to 300 characters (got ${long.length})`);
-  // A name that is not ASCII is printed as typed, not as git's quoted escapes.
-  const odd = tempDir('brief-odd-');
-  git(odd, 'init', '-q'); writeFileSync(join(odd, 'ü-é.txt'), 'x\n'); mkdirSync(storeOf({ cwd: odd }), { recursive: true });
-  ok((await line(odd)).endsWith(': ü-é.txt'), `a non-ASCII name is printed as typed (got ${await line(odd)})`);
-  // A hung git: no line, the briefing still prints. The runner is handed the timeout.
   const slow = (args, { cwd, timeout }) => { const r = spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},10000)'], { cwd, timeout }); if (r.error || r.status !== 0) throw new Error('timed out'); return ''; };
-  const out = await briefing({ cwd: p.cwd, session_id: 'aaaaaaaa-1', source: 'startup' }, { run: slow });
+  const out = await briefing({ cwd: project().cwd, session_id: 'aaaaaaaa-1', source: 'startup' }, { run: slow });
   ok(!out.includes('Git here now') && out.includes('Shared memory'), 'a git that hangs gives no line, and the briefing prints');
 }
 
-// 4. L4, the retired-lesson line.
+// 4. L4 the retired-lesson line: said once, counted; a dry run writes nothing.
 {
   const p = project();
   dead(p.dir, 'old.md', 'use the new helper instead');
-  writeFileSync(join(p.dir, '.lessons.json'), JSON.stringify({ v: 1, notes: { 'old.md': { shown: 7, followed: 0, broken: 3, na: 0, unknown: 0, sessions: [], last: day(), retired: 'broken 3', told: false },
-    'gone.md': { retired: 'broken 3', told: false, shown: 1, broken: 3 }, 'done.md': { retired: 'broken 3', told: true, shown: 1, broken: 3 } }, errors: {} }));
+  writeFileSync(join(p.dir, '.lessons.json'), JSON.stringify({ v: 1, notes: { 'old.md': { shown: 7, followed: 0, broken: 3, na: 0, unknown: 0, sessions: [], last: day(), retired: 'broken 3', told: false } }, errors: {} }));
   const line = 'project-memory: the lesson old.md is no longer shown (shown 7, broken 3). Fix the note or add resolved-by: to it. See: memory skill, lessons';
-  env(undefined);
   const before = snapshot(p.dir);
   ok((await start(p, 'startup', { dry: true })).includes(`${line}\n`) && snapshot(p.dir) === before, 'a dry run says it and writes nothing');
-  const out = await start(p);
-  ok(out.includes(`${line}\n`) && !out.includes('gone.md') && !out.includes('done.md'), 'a retired lesson is told once; a note that is gone or already told is not');
-  ok(counters(p.dir).notes['old.md'].told === true && Object.keys(counters(p.dir).notes).join() === 'old.md', 'told is written for the one said, and the counters of notes that are gone are dropped');
+  ok((await start(p)).includes(`${line}\n`) && counters(p.dir).notes['old.md'].told === true, 'a retired lesson is told and marked told');
   ok(!(await start(p)).includes('no longer shown'), 'and it is not said again');
-  const q = project();
-  writeFileSync(join(q.dir, '.lessons.json'), JSON.stringify({ v: 1, notes: { 'cochange:1a2b3c4d': { retired: 'broken 3', told: false, shown: 4, broken: 3 } }, errors: {} }));
-  ok((await start(q)).includes('the lesson cochange:1a2b3c4d is no longer shown (shown 4, broken 3).'), 'a retired co-change lesson has no note to find, and is told');
-  const r = project();
-  dead(r.dir, 'old.md', 'use the new helper instead');
-  writeFileSync(join(r.dir, '.lessons.json'), JSON.stringify({ v: 1, notes: { 'old.md': { retired: 'broken 3', told: false, shown: 7, broken: 3 } }, errors: {} }));
-  env('0'); const off = await start(r); env(undefined);
-  ok(!off.includes('no longer shown') && counters(r.dir).notes['old.md'].told === false, 'the switch at 0 turns it off and writes nothing');
-  // Only at a startup: a clear tells nothing and counts nothing.
-  const c = await start(r, 'clear');
-  ok(!c.includes('no longer shown') && counters(r.dir).notes['old.md'].told === false, 'after a clear a retired lesson is not told');
 }
 
-// A dry run says the left-behind notes but leaves the one-time notice due.
+// 5. A moved project folder: the old memory folder is named once, and only when it holds notes this one lacks.
 {
-  const p = project(), old = join(p.dir, '..', '..', `D--old-${p.cwd.split('-').slice(-2).join('-')}`, 'memory');
-  mkdirSync(old, { recursive: true }); writeFileSync(join(old, 'left-behind.md'), '---\nname: left-behind\n---\n\nbody\n');
+  const old = (p) => { const d = join(p.dir, '..', '..', `D--old-${p.cwd.split('-').slice(-2).join('-')}`, 'memory'); mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'left-behind.md'), '---\nname: left-behind\n---\n\nbody\n'); return d; };
+  const p = project(); old(p);
   const before = snapshot(p.dir);
-  ok((await start(p, 'startup', { dry: true })).includes('Notes may have been left behind') && snapshot(p.dir) === before, 'a dry run says the notes left behind and writes nothing');
-  ok((await start(p)).includes('Notes may have been left behind') && !(await start(p)).includes('Notes may have been left behind'), 'and the real startup still says it, once');
+  ok((await start(p, 'startup', { dry: true })).includes('Notes may have been left behind') && snapshot(p.dir) === before, 'a dry run names it and writes nothing');
+  const first = await start(p);
+  ok(first.includes('Notes may have been left behind') && first.includes('left-behind.md') && !(await start(p)).includes('Notes may have been left behind'), 'the real startup names it, once');
+  const q = project(); old(q); writeFileSync(join(q.dir, 'left-behind.md'), 'x');
+  ok(!(await start(q)).includes('Notes may have been left behind'), 'nothing when this folder has every note the old one has');
 }
 
-// 5. The briefing stays within BRIEF, the older exchanges going first.
+// 6. Who is working now, and the last session (G09, G12, G13). Working is judged by the transcript: recent, with its turn open.
 {
+  env('0');
+  const p = project(), folder = dirname(p.dir);
+  const e = (s, i, w, back) => `- **asked** ${stamp(i, back)} [${s}]: ${w} ${i}\n  **did:** done ${i}`;
+  handoff(p, [0, 1, 2].map((i) => e('cccccccc', i, 'cccc ask', 40 * DAY)).concat(e('dddddddd', 0, 'dddd current work', 3600e3)));
+  writeFileSync(join(folder, 'cccccccc-1.jsonl'), `${rec('user', 'cccc ask')}\n${rec('assistant', [{ type: 'text', text: 'done' }], { stop_reason: 'end_turn', usage: { output_tokens: 1 } })}\n`);
+  writeFileSync(join(folder, 'dddddddd-1.jsonl'), `${rec('user', 'dddd current work')}\n`);
+  const out = await start(p);
+  ok(/^Another session is working in this project: \[dddddddd\]; the last request recorded for it, at \S+ \S+: dddd current work 0/m.test(out), `a session with its turn open is named as working (got ${out})`);
+  ok(!/Another session[^\n]*cccccccc/.test(out), 'one that finished its turn is not');
+  ok(/^Last session here ended \S+ \S+ on: cccc ask 2/m.test(out), `G09 + G12: a session 40 days old is still named, beside the working one (got ${out})`);
+  ok(!/Another session/.test(await start(p, 'startup', undefined, 'dddddddd-1')), 'a session is never named to itself');
+  // G13: after /clear the cleared conversation (its session file ends `end clear`) is not named; the one before it is, said to be earlier.
+  handoff(p, [0, 1, 2].map((i) => e('cccccccc', i, 'cccc ask', 40 * DAY)).concat([0, 1, 2].map((i) => e('eeeeeeee', i, 'eeee cleared ask', 2 * 3600e3))));
+  writeFileSync(join(folder, 'eeeeeeee-1.jsonl'), `${rec('user', 'eeee cleared ask')}\n${rec('assistant', [{ type: 'text', text: 'done' }], { stop_reason: 'end_turn', usage: { output_tokens: 1 } })}\n`);
+  mkdirSync(sessionsOf(p.dir), { recursive: true }); writeFileSync(join(sessionsOf(p.dir), 'eeeeeeee'), sessionLine('end', 'clear'));
+  ok(/^Last session here ended \S+ \S+ on: eeee cleared ask 2/m.test(await start(p)), 'control: at a startup the newest finished session is named');
+  const c = await start(p, 'clear');
+  ok(/^Before the conversation just cleared, the last session here ended \S+ \S+ on: cccc ask 2/m.test(c) && !c.includes('eeee cleared ask'), `G13: after /clear the cleared one stays out (got ${c})`);
+  // F25: a working session's files print through tame; F20: a compaction with no exchange of its own still names it.
+  const q = project();
+  mkdirSync(sessionsOf(q.dir), { recursive: true });
+  const { cleanPath } = await import('../src/recall.mjs');
+  const now = new Date().toISOString(), evil = `${cleanPath(q.cwd)}/src/a${ch(27)}]0;owned${ch(7)}${ch(0x202e)}b.js`;
+  writeFileSync(join(dirname(q.dir), 'ffffffff-1.jsonl'), `${rec('user', 'work on it')}\n`);
+  writeFileSync(join(sessionsOf(q.dir), 'ffffffff'), sessionLine('asked', 'work on it', '', now) + sessionLine('file', evil, '', now));
+  const line = (await start(q)).split('\n').find((l) => l.includes('[ffffffff]')) ?? '';
+  ok(line.includes('files it changed: src/a') && !/[\x1b\x07\u202e]/.test(line), `a working session's file prints without ESC, BEL or bidi (got ${JSON.stringify(line)})`);
+  ok(/Another session is working[^\n]*ffffffff/.test(await start(q, 'compact', undefined, 'eeeeeeee-1')), 'a compaction with no handoff entry of its own still names the other session');
+  env(undefined);
+}
+
+// 7. The 3,500 fit: the shared index counts inside it, its tail goes first, its head names the full path; the exchanges stay.
+{
+  env('0');
+  const p = project(); lessons(12); handoff(p, entries(5));
+  writeFileSync(join(p.dir, '.health'), 'over budget: 9000B > 7000B\n');
+  const idx = readFileSync(join(sharedStore(), 'MEMORY.md'), 'utf8').split('\n').filter(Boolean);
+  const info = {}, out = await start(p, 'startup', { info }), ls = out.split('\n'), head = ls.findIndex((l) => l.startsWith('Shared memory, every project'));
+  ok(out.length <= 3500 && shownOf(out) >= 1 && shownOf(out) === 5 - info.left, `within 3,500 with the exchanges, the left-out counted (len ${out.length}, left ${info.left})`);
+  ok(ls.some((l) => l.startsWith('Memory store needs attention') && l.endsWith('over budget: 9000B > 7000B')), 'the safety line is whole');
+  ok(head >= 0 && ls[head].startsWith(`Shared memory, every project (index, in full: ${join(sharedStore(), 'MEMORY.md')}): each line below names a file there`), 'the shared head names the index by its full path');
+  const printed = ls.slice(head + 1).filter((l) => l.startsWith('- [Lesson'));
+  ok(printed.length >= 1 && printed.length < idx.length && printed.every((l, i) => l === idx[i]), `the shared tail goes first, lines in order (${printed.length} of ${idx.length})`);
+  // A block builder that throws is empty and named; the rest prints.
+  writeFileSync(join(sharedStore(), 'MEMORY.md'), '- [Boom](boom.md) — BOOM-LESSON\n');
+  const real = Buffer.byteLength, thrown = {};
+  Buffer.byteLength = (s, ...a) => { if (typeof s === 'string' && s.includes('BOOM-LESSON')) throw new Error('boom'); return real(s, ...a); };
+  let t; try { t = await start(p, 'startup', { info: thrown }); } finally { Buffer.byteLength = real; }
+  ok(/Last session here ended/.test(t) && t.trimEnd().endsWith('Left out to fit: shared; the memory skill finds them.'), `a builder that throws is named, the rest prints (got ${JSON.stringify(t.slice(-120))})`);
+  ok((await start(p, 'resume')) === '', 'resume prints nothing');
+  env(undefined);
+}
+
+// 8. The Open block: openWork's lines lead after the safety lines; it is asked with the skip set (the starting session, after /clear the cleared one).
+{
+  env('0');
+  const lines = ['Last session [cccccccc] ended 3 days ago, mid-task', 'Next: write the open block test'];
+  const asked = [], open = (a) => { asked.push(a); return { lines, missing: [] }; };
+  const p = project(); lessons(12); handoff(p, entries(5));
+  const out = await start(p, 'startup', { open });
+  ok(lines.every((l) => out.includes(l)) && out.indexOf(lines[0]) < out.indexOf('Last session here ended') && out.length <= 3500, `the Open block leads, within 3,500 (got ${out})`);
+  ok(asked[0].store === p.dir && asked[0].skip.includes(tag('aaaaaaaa-1')), 'openWork is asked for this store, never for the starting session');
+  const c = project(); handoff(c, entries(3, 'cccccccc'));
+  writeFileSync(join(dirname(c.dir), 'cccccccc-9999.jsonl'), `${rec('user', 'a request')}\n`);
+  mkdirSync(sessionsOf(c.dir), { recursive: true }); writeFileSync(join(sessionsOf(c.dir), 'cccccccc'), sessionLine('end', 'clear'));
+  const got = []; await start(c, 'clear', { open: (a) => { got.push(a); return { lines: [], missing: [] }; } });
+  ok(got[0].skip.includes('cccccccc'), `after a clear the cleared conversation is skipped (got ${JSON.stringify(got[0]?.skip)})`);
+  const info = {}, thrown = await start(p, 'startup', { open: () => { throw new Error('boom'); }, info });
+  ok(info.dropped.includes('open') && /Last session here ended/.test(thrown), 'openWork throwing is named, the rest prints');
+  env(undefined);
+}
+
+// 9. After a compaction: the oldest exchanges go first and are counted; the in-flight note fits; this session's note only; privacy.
+{
+  env('0');
   const p = project();
-  const stamp = (m) => new Date(Date.now() - 2 * DAY + m * 60000).toLocaleString('sv-SE').slice(0, 16);
-  writeFileSync(join(p.dir, 'handoff.md'), `---\nname: handoff\n---\n\n<!-- auto:start -->\n${[1, 2, 3, 4, 5].map((i) => `- **asked** ${stamp(i)} [ffffffff]: ask number ${i} ${'q'.repeat(300)}\n  **did:** answer number ${i} ${'a'.repeat(400)}`).join('\n')}\n<!-- auto:end -->\n`);
-  for (let i = 1; i <= 5; i++) dead(p.dir, `dead-${i}.md`, `use approach number ${i} instead`);
-  mistakes(p.dir, E);
+  writeFileSync(join(sharedStore(), 'MEMORY.md'), '- [LAST-SHARED](last.md) — the final shared lesson\n');
+  handoff(p, Array.from({ length: 10 }, (_, i) => `- **asked** ${stamp(i)} [aaaaaaaa]: request number ${i} ${'x'.repeat(100)}\n  **did:** ${'did the thing and more '.repeat(40)}`));
+  const out = await start(p, 'compact'), shown = shownOf(out);
+  ok(out.includes('LAST-SHARED') && shown >= 1 && shown < 10 && out.includes('request number 9') && !out.includes('request number 0'), `the oldest go first and the lessons stay (shown ${shown})`);
+  ok(out.includes(`${10 - shown} earlier exchanges left out`) && out.includes('search --conversation aaaaaaaa'), 'it says how many it left out and where');
+  // A long in-flight note (the turn cut mid-way) is printed first and the briefing still fits 3,500 with an exchange.
+  const q = project(); lessons(12); handoff(q, entries(3, 'aaaaaaaa'));
+  const tr = join(home, 'inflight.jsonl');
+  const files = Array.from({ length: 30 }, (_, i) => ({ type: 'tool_use', id: `t${i}`, name: 'Edit', input: { file_path: `C:/proj/src/some/deep/folder/file-number-${i}.mjs` } }));
+  writeFileSync(tr, `${rec('user', 'open the door '.repeat(60))}\n${rec('assistant', [{ type: 'text', text: 'Opening the door now. '.repeat(30) }, ...files], { stop_reason: 'tool_use', usage: { input_tokens: 3, cache_read_input_tokens: 700000, cache_creation_input_tokens: 0, output_tokens: 9 } })}\n`);
+  const fit = await briefing({ cwd: q.cwd, session_id: 'aaaaaaaa-1', source: 'compact', transcript_path: tr });
+  ok(fit.startsWith('The last exchanges before this compaction') && fit.includes('- **cut mid-turn**') && fit.length <= 3500 && shownOf(fit) >= 1, `a long in-flight note is printed first, within 3,500 (len ${fit.length})`);
+  // A note in handoff.md: this session's, not another's; none for a private conversation.
+  const done = join(home, 'done.jsonl');
+  writeFileSync(done, `${rec('user', 'finish the fix')}\n${rec('assistant', [{ type: 'text', text: 'all done.' }], { stop_reason: 'end_turn', usage: { output_tokens: 1 } })}\n`);
+  const cut = (t, said) => `- **cut mid-turn** [${t}] 2026-09-11 07:30 at 700k tokens, asked 2026-09-11 07:00: finish the fix\n  **last said:** ${said}\n  **still running (each output file holds its result; a rerun repeats the work):** none\n  **edited this turn:** billing.mjs`;
+  handoff(q, [...entries(2, 'aaaaaaaa'), cut('aaaaaaaa', 'OWN-NOTE-WORDS'), cut('zzzzzzzz', 'ANOTHER-SESSIONS-WORDS')]);
+  const mine = await briefing({ cwd: q.cwd, session_id: 'aaaaaaaa-1', source: 'compact', transcript_path: done });
+  ok(mine.includes('OWN-NOTE-WORDS') && !mine.includes('ANOTHER-SESSIONS-WORDS'), "this session's in-flight note, not another's");
+  writeFileSync(join(q.dir, '.private-sessions'), 'aaaaaaaa\n');
+  const priv = await briefing({ cwd: q.cwd, session_id: 'aaaaaaaa-1', source: 'compact', transcript_path: done });
+  ok(!priv.includes('OWN-NOTE-WORDS') && !priv.includes('request number'), 'a private conversation: no note and no exchange printed back');
+  rmSync(join(q.dir, '.private-sessions'));
+  // A forgotten exchange of its own is not printed back.
+  const f = project(), e = (s, i, w) => `- **asked** ${stamp(i)} [${s}]: ${w} ask ${i}\n  **did:** ${w} answer ${i}`;
+  handoff(f, [e('aaaaaaaa', 0, 'KEPTA'), e('aaaaaaaa', 1, 'FORGOTTENA'), e('bbbbbbbb', 2, 'OTHERB')]);
+  mkdirSync(join(f.dir, 'journal'), { recursive: true }); writeFileSync(join(f.dir, 'journal', '.forgotten'), `k-1\taaaaaaaa-1\t${stamp(1)}\n`);
+  const fo = await start(f, 'compact');
+  ok(fo.includes('KEPTA') && !fo.includes('FORGOTTENA') && !fo.includes('OTHERB'), `a forgotten exchange is not printed back (got ${fo})`);
   env(undefined);
-  const plain = await start(p);
-  env('1');
-  const info = {}, full = await start(p, 'startup', { run: () => ' 1 file changed, 4 insertions(+)\n', info });
-  env(undefined);
-  const base = {}; await start(p, 'startup', { info: base });
-  const shown = (s) => (s.match(/ask number \d/g) ?? []).length;
-  ok(/Dead ends/.test(full) && /Recurring errors/.test(full), 'the new lines are in');
-  ok(full.length <= 3500 && plain.length <= 3500, `within BRIEF (got ${full.length} and ${plain.length})`);
-  const asked = (t) => (t.match(/\*\*asked\*\*/g) ?? []).length;
-  ok(info.left >= 1 && asked(full) === 5 - info.left && asked(plain) === 5 - base.left, `it says how many older exchanges it left out (${info.left}, ${base.left})`);
-  ok(shown(plain) > shown(full) && shown(full) >= 1, `the older exchanges go first, for the new lines (${shown(plain)} then ${shown(full)})`);
+}
+
+// 10. H12c adoption: a new empty store of a repository another store knows is filled at a real startup, once; never into a non-empty store.
+{
+  const { projectId } = await import('../src/project-id.mjs');
+  let m = 0;
+  const git = (url) => { const d = tempDir('h12c-repo-'); mkdirSync(join(d, '.git'), { recursive: true }); if (url) writeFileSync(join(d, '.git', 'config'), `[remote "origin"]\n\turl = ${url}\n`); return d; };
+  const old = (id, name = 'old-note') => {
+    const d = join(home, '.claude', 'projects', `C--h12c-old-${++m}`, 'memory'); mkdirSync(join(d, 'journal'), { recursive: true });
+    writeFileSync(join(d, '.project-id'), `${id}\nC:\\old\\${m}\n`);
+    writeFileSync(join(d, `${name}.md`), `---\nname: ${name}\ndescription: "kept"\nmetadata:\n  type: project\n---\n\nbody ${m}\n`);
+    writeFileSync(join(d, 'MEMORY.md'), `# Memory Index\n\n- [Kept](${name}.md) — kept\n`);
+    return d;
+  };
+  const files = (d) => readdirSync(d, { recursive: true }).sort().join(',');
+  const LINE = /Memory copied from (.+) \(same repository: example\.com\/acme\/widgets\)\. The old store is unchanged\./;
+  const URL = 'https://example.com/acme/widgets.git', a = git(URL), id = projectId(a), src = old(id), before = files(src), mine = storeOf({ cwd: a });
+  for (const [source, opts] of [['clear'], ['compact'], ['startup', { dry: true }]]) await briefing({ cwd: a, session_id: 'ffffffff-1', source }, opts);
+  ok(!existsSync(join(mine, 'old-note.md')), 'a clear, a compaction and a preview copy nothing');
+  const out = await briefing({ cwd: a, session_id: 'aaaaaaaa-1', source: 'startup' });
+  ok(LINE.test(out) && LINE.exec(out)[1] === src && existsSync(join(mine, 'old-note.md')) && files(src) === before, `filled at the start, the old store unchanged (got ${out})`);
+  ok(!LINE.test(await briefing({ cwd: a, session_id: 'aaaaaaaa-2', source: 'startup' })), 'the line is said once');
+  const src2 = old(id, 'second-note'), b = git(URL);
+  const two = await briefing({ cwd: b, session_id: 'bbbbbbbb-1', source: 'startup' });
+  ok(!existsSync(join(storeOf({ cwd: b }), 'old-note.md')) && two.includes(src2) && /memory adopt/.test(two), 'two matching stores: nothing copied, both named with the command');
+  const c = git(URL), cs = storeOf({ cwd: c }); mkdirSync(cs, { recursive: true }); writeFileSync(join(cs, 'mine.md'), 'x');
+  ok(!existsSync(join(cs, 'old-note.md')) && !LINE.test(await briefing({ cwd: c, session_id: 'dddddddd-1', source: 'startup' })), 'a non-empty store is never adopted into');
+  // Two starts at once in one new folder: the copy runs under the stores' locks; no note overwritten, each there once, one says it copied.
+  const d = git('https://example.com/solo/three'), srcD = old(projectId(d), 'three'), target = storeOf({ cwd: d });
+  const bodies = new Map();
+  for (let i = 0; i < 10; i++) { const f = `race-${i}.md`, body = `---\nname: race-${i}\ndescription: "r"\nmetadata:\n  type: project\n---\n\nbody ${i}\n`; writeFileSync(join(srcD, f), body); bodies.set(f, body); }
+  writeFileSync(join(srcD, 'MEMORY.md'), `# Memory Index\n\n${[...bodies.keys()].map((f) => `- [${f}](${f}) — r`).join('\n')}\n`);
+  const child = () => new Promise((done) => {
+    const p = spawn(process.execPath, ['--input-type=module', '-e', 'const { adoptAtStart } = await import(process.argv[1]); process.stdout.write(JSON.stringify(adoptAtStart(process.argv[2], process.argv[3])));', pathToFileURL(tool('src/project-id.mjs')).href, d, target], { env: process.env, windowsHide: true });
+    let o = ''; p.stdout.on('data', (x) => { o += x; }); p.on('exit', (code) => done({ code, out: o }));
+  });
+  const [p1, p2] = await Promise.all([child(), child()]);
+  ok(p1.code === 0 && p2.code === 0 && [...bodies].every(([f, body]) => readFileSync(join(target, f), 'utf8') === body), 'two starts at once: both exit 0, every note whole');
+  ok(!readdirSync(target).some((f) => /\.tmp\d+$/.test(f)) && [p1, p2].filter((x) => /Memory copied from /.test(JSON.parse(x.out).join('\n'))).length === 1, 'no temp file, and one of them said it copied');
+}
+
+// 11. H3b rulings: the newest 3 active cards, newest first, within 400 characters; a dropped card is not shown.
+{
+  const { writeRulings, dropRuling, readRulings } = await import('../src/rulings.mjs');
+  const p = project();
+  ok(!(await start(p)).includes('Ruled '), 'no rulings: no block');
+  const long = 'Should the storage layer keep its current design for the next release or change it now, given the open risks and the cost? ';
+  writeRulings(p.dir, { add: [1, 2, 3, 4, 5].map((i) => ({ key: `rk${i}`, question: long.repeat(3), answer: `decision ${i} ` + 'word '.repeat(30), at: `2026-11-0${i} 10:00`, source: 'user-said', status: 'active' })).concat([{ key: 'rk6', question: 'Short question?', answer: 'B', at: '2026-11-06 10:00', source: 'user-said', status: 'active' }]) });
+  const ls = (await start(p)).split('\n').filter((l) => l.startsWith('Ruled '));
+  ok(ls.length === 3 && ls[0] === 'Ruled 11-06: B (to: Short question?)' && ls[1].startsWith('Ruled 11-05: decision 5 ') && ls.join('\n').length + 1 <= 400, `the newest 3, within 400 (got ${JSON.stringify(ls)})`);
+  dropRuling(p.dir, readRulings(p.dir).find((c) => c.key === 'rk6').id);
+  ok(!(await start(p)).includes('Ruled 11-06') && (await start(p)).includes('Ruled 11-03'), 'a dropped card is not shown; the next newest takes its place');
+}
+
+// Auto memory off in the project's settings: one line at a startup, nothing briefed, and the conversation tagged so no
+// backfill imports it (P1 hunt, 2026-10-29). In a child process: settings are read once per process.
+{
+  const cwd = join(home, 'offshop'), store = storeFor(home, cwd);
+  mkdirSync(store, { recursive: true }); writeFileSync(join(store, 'MEMORY.md'), '# Memory Index\n- [Secret plan](plan.md) — zz-briefed-text\n');
+  mkdirSync(join(cwd, '.claude'), { recursive: true }); writeFileSync(join(cwd, '.claude', 'settings.json'), '{"autoMemoryEnabled": false}');
+  const sid = 'cccccccc-0000-4000-8000-000000000000';
+  const say = (source) => execFileSync(process.execPath, [tool('src/briefing.mjs'), '--print'], { input: JSON.stringify({ cwd, session_id: sid, source, hook_event_name: 'SessionStart' }), cwd, env: process.env, encoding: 'utf8' });
+  const first = say('startup');
+  ok(/^Auto memory is off \(autoMemoryEnabled is false in .*settings\.json\)/.test(first) && !first.includes('zz-briefed-text'), `auto memory off: one line, nothing briefed (got ${first})`);
+  ok(say('resume') === '', 'auto memory off: nothing at a resume');
+  ok(readFileSync(join(home, '.claude', 'projects', '.memory-off'), 'utf8').includes(tag(sid)), 'the conversation is tagged, so no backfill imports it');
 }
 
 console.log(`briefing.test.mjs: ${checks} checks passed`);

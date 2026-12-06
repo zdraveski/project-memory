@@ -5,7 +5,7 @@
 import { mkdirSync, existsSync, readdirSync, readFileSync, statSync, unlinkSync, openSync, fstatSync, closeSync } from 'node:fs';
 import { join, basename, dirname } from 'node:path';
 import { isUtf8 } from 'node:buffer';
-import { clip } from './text.mjs';
+import { clip, keep } from './text.mjs';
 import { tag, unsay } from './handoff-log.mjs';
 import { text, readTail, readHead, openFile, records, chunk, markFrom, userText, FORGETS, turns, TAIL, NUDGE_TAG, promptBefore, BLOCK } from './transcript.mjs';
 import { PRIVATE, hushed, isHushed, isQuiet, QUIET, FORGOTTEN, forgotten, forgottenIn, listForgotten, OFF, unreadable, wasOff } from './privacy.mjs';
@@ -13,11 +13,15 @@ import { keyed, replaceIfUnchanged, raw, listOf, local, storeOf, projectsRoot, s
 import { fault, failures, clear } from './run-records.mjs';
 import * as T from './timing.mjs';
 import { dropSessions, ACTIVE } from './sessions.mjs';
+// The rulings (rulings.mjs, 1.9.0 H3) hold the user's words with the key of the exchange they came from: what forget or a sweep takes out
+// of the journal goes from them too. Loaded in a try, as memory-tier loads it: a copy without rulings.mjs has no rulings to take back.
+let dropRulings = null, readRulings = () => [];
+try { ({ dropRulings, readRulings } = await import('./rulings.mjs')); } catch {}
 
 export const JOURNAL = 'journal';
 // An entry keeps its request, reply, files and commands whole: the detail is
 // the point of a journal, and a search reads headlines of it, never the whole
-// (KIRE, 2026-10-31: "having a memory from previous sessions in details is a
+// (the maintainer, 2026-10-31: "having a memory from previous sessions in details is a
 // priority"). Only a branch and a path are cut: a pasted text in their place.
 const J_BRANCH = 100;   // chars of a branch name: any real one whole, a pasted text in one cut
 export const J_TEXT = 50000;   // chars of a request or a reply; a pasted log or a huge answer is cut here, not written whole
@@ -62,10 +66,18 @@ export const rel = (p, cwd) => {
   return c && p.length > c.length + 1 && /[\\/]/.test(p[c.length]) && foldCase(p.slice(0, c.length)) === foldCase(c) ? p.slice(c.length + 1) : p;
 };
 
-// All the text, redacted whole first; past the cap the start goes, so the final answer stays, and a lead says how much went.
+// The first `h` and the last `t` chars, the cut counted exactly (the blanks at a cut edge go with the middle, as clip trims them anyway).
+// An emoji on a cut edge goes whole into the middle: half of one reads back as U+FFFD.
+const headTail = (all, h, t) => {
+  const hi = /[\uD800-\uDBFF]$/.test(all.slice(0, h)) ? h - 1 : h, lo = /^[\uDC00-\uDFFF]/.test(all.slice(-t)) ? t - 1 : t;
+  const a = all.slice(0, hi).trimEnd(), b = all.slice(-lo).trimStart();
+  return `${a} … (${all.length - a.length - b.length} chars cut) … ${b}`;
+};
+// All the text, redacted whole first; past the cap the start and the end stay (the start holds the summary, the end the result), and a mark says how much of the middle went.
 const answer = (text) => {
   const all = clip(text, Infinity);
-  return all.length <= J_TEXT ? clip(all, J_TEXT) : clip(`… (${all.length - (J_TEXT - 40)} chars before) ${all.slice(-(J_TEXT - 40))}`, J_TEXT);
+  if (all.length <= J_TEXT) return clip(all, J_TEXT);
+  return clip(headTail(all, 20000, J_TEXT - 60 - 20000), J_TEXT);
 };
 // `when`: the time of a turn whose own won't parse (a transcript another tool
 // wrote): NaN-NaN-Na.md was its day file, which nothing lists or sweeps.
@@ -73,10 +85,11 @@ export function entryOf(turn, transcriptPath, when = local()) {
   const s = tag(basename(transcriptPath, '.jsonl'));
   // Every command: a forget among a turn's first ones counts.
   const forgets = turn.ran.some((c) => FORGETS.test(c));
-  const quiet = forgets || PRIVATE.test(userText(turn));
+  // A helper's report (`report`) is the model's text, not the user's: the parent's own privacy is checked before it is saved (subagent()).
+  const quiet = forgets || (!turn.report && PRIVATE.test(userText(turn)));
   // Past the cap the newest commands stay (a git push is the last thing a turn did), the earlier ones are counted.
   let room = 50000;
-  const cmds = quiet ? [] : turn.ran.map((c) => clip(c, J_RAN));
+  const cmds = quiet ? [] : turn.ran.map((c) => keep(c, J_RAN));
   let from = cmds.length;
   while (from > 0 && (room -= cmds[from - 1].length) >= 0) from--;
   const ran = quiet ? [] : [...(from ? [`[${from} earlier command${from > 1 ? 's' : ''} not kept]`] : []), ...cmds.slice(from)];
@@ -88,22 +101,26 @@ export function entryOf(turn, transcriptPath, when = local()) {
     // Redacted, and squeezed to one line: a day file is one entry a line per field.
     // A pick (the answer to a multiple-choice question) goes into Asked, so search and forget reach it.
     asked: forgets ? '[private]' : clip(turn.ask + (!quiet && turn.picked?.length ? ` Picked: ${turn.picked.join('; ')}` : ''), J_TEXT),
-    // All the turn's text; past the cap the start goes, so the final answer stays.
+    // All the turn's text; past the cap the start and the end stay, with the middle counted (answer()).
     answered: quiet ? '[private]' : answer(turn.said || turn.did),
-    changed: quiet ? [] : turn.changed.map((p) => clip(rel(p, turn.cwd), J_PATH)),
+    changed: quiet ? [] : turn.changed.map((p) => keep(rel(p, turn.cwd), J_PATH)),
     ran,
   };
 }
 
-// shortcut: files joined by ", " and commands by " · " -- one containing its
-// separator reads back as two; upgrade if a search ever needs them whole.
+// Files are joined by ", " and commands by " · ". An item holding its separator gets a backslash put into it (",\ "); one already
+// holding a comma, backslashes and a blank gets one more, so `items` reads each item back as written. An item's end counts: a separator follows it.
+// The match is the separator's first character only, the rest a lookahead, so two separators that share a character (` · ·`) are both found.
+const sepRe = (sep, back) => new RegExp(sep[0] + (back ? '\\\\' : '') + '(?=\\\\*' + sep.slice(1) + ')', 'g');
+const joined = (xs, sep) => xs.map((x) => (x + ' ').replace(sepRe(sep), sep[0] + '\\').slice(0, -1)).join(sep);
+const items = (v, sep) => v.split(sep).map((x) => (x + ' ').replace(sepRe(sep, true), sep[0]).slice(0, -1));
 export const render = (e) => [
   `<!-- j:${e.key} t:${e.t} d:${day(e.at)} -->`,
   `## ${e.at.slice(11)} · conversation ${e.s}${e.branch ? ` · branch ${e.branch}` : ''}`,
   `**Asked:** ${e.asked}`,
   `**Answered:** ${e.answered}`,
-  ...(e.changed.length ? [`**Changed:** ${e.changed.join(', ')}`] : []),
-  ...(e.ran.length ? [`**Ran:** ${e.ran.join(' · ')}`] : []),
+  ...(e.changed.length ? [`**Changed:** ${joined(e.changed, ', ')}`] : []),
+  ...(e.ran.length ? [`**Ran:** ${joined(e.ran, ' · ')}`] : []),
 ].join('\n');
 
 // An entry is its marker and the field lines under it. A blank line keeps it
@@ -129,7 +146,7 @@ export function parseDay(text) {
       last = at;
       const [, k, v] = f;
       if (k === 'Asked') e.asked = v; else if (k === 'Answered') e.answered = v;
-      else if (k === 'Changed') e.changed = v ? v.split(', ') : []; else e.ran = v ? v.split(' · ') : [];
+      else if (k === 'Changed') e.changed = v ? items(v, ', ') : []; else e.ran = v ? items(v, ' · ') : [];
     } else { e = null; const up = entries.at(-1); (up ? (up.after ??= []) : prose).push(line); }
   }
   for (const x of entries) if (x.after) x.after = x.after.join('\n').trim();
@@ -153,7 +170,8 @@ const page = (d, prose, es) => `# Journal ${d}\n\n` + [prose, ...es.flatMap((e) 
 export function record(dir, transcriptPath, turns, when) {
   const byDay = new Map(), gone = new Set(forgotten(raw(join(dir, FORGOTTEN))).map(([k]) => k)), off = wasOff(dir);
   for (const t of turns) {
-    if (off(t)) continue;
+    // A scripted `claude -p` turn (headless) is no work of the user's (1.8.3 G42).
+    if (off(t) || t.headless) continue;
     const e = entryOf(t, transcriptPath, when), d = day(e.at);
     if (gone.has(e.key)) continue;
     byDay.set(d, [...(byDay.get(d) || []), e]);
@@ -205,7 +223,6 @@ export function record(dir, transcriptPath, turns, when) {
 
 // 1.5.0 item 10: a subagent's report, saved as an entry of its own (SubagentStop). Claude Code 2.1.271+ delivers the report through the
 // SubagentHandback tool, so it is that call's input in the agent's transcript; last_assistant_message is the fallback. Never throws.
-const J_REPORT = 8000;
 // shortcut: last 8 MB only, a handback earlier than that is missed; a resumed agent (same agent_id) replaces its earlier report.
 const handback = (path) => {
   let last = '';
@@ -230,11 +247,20 @@ const taskLine = (path) => {
 };
 // 1.6.0 headline 1b: the files a helper changed, from every turn of its own conversation file, read as a turn's Changed is; newest last.
 // shortcut: its last 32 MB only, and a tail that cuts off its task prompt loses the edits before the next one; upgrade if a helper's file grows past it.
+// starts: when each of its tasks came, the first and every resume's (a message sent to it later, in its own file too), oldest first.
 const helperFiles = (path) => {
-  const all = turns(readTail(path, 32_000_000).text, { sidechain: true }).opened.flatMap((t) => t.changed);
-  return all.filter((f, i) => all.lastIndexOf(f) === i);
+  const opened = turns(readTail(path, 32_000_000).text, { sidechain: true }).opened, all = opened.flatMap((t) => t.changed);
+  return { changed: all.filter((f, i) => all.lastIndexOf(f) === i), starts: opened.map((t) => t.ms).filter(Number.isFinite) };
 };
-export function subagent(input) {
+// 1.8.3 G38: what a helper last said, for one killed before it sent a handback: its newest text, its own records only.
+const lastText = (path) => {
+  let last = '';
+  for (const r of records(readTail(path, 8_000_000).text, { sidechain: true, types: ['assistant'] })) { const t = text(r).trim(); if (t) last = t; }
+  return last;
+};
+// `held`: the caller (a backfill) holds the store's lock already, so there is no lock to take and no second try; it is told null when
+// something would not read (a privacy list, the parent's transcript, the helper's file), so it tries again at a later look. `at`: the entry's time.
+export function subagent(input, { held = false, at: when } = {}) {
   try {
     const { agent_type: type, agent_id: id, agent_transcript_path: ap, transcript_path: tp } = input;
     // Internal agents (prompt suggestions, /btw) come with no type.
@@ -242,40 +268,56 @@ export function subagent(input) {
     // 1.6.0 headline 6: the recall helper's report is made of journal text; saving it would double every hit. Plugin agents are
     // `project-memory:recall` (Claude Code docs, hooks reference); the bare name too, should a version drop the prefix.
     if (/^(project-memory:)?recall$/.test(type)) return false;
-    let report = '', ask = '', start = NaN, changed = [];
-    if (typeof ap === 'string') { try { report = handback(ap); } catch {} try { ({ ask, ms: start } = taskLine(ap)); } catch {} try { changed = helperFiles(ap); } catch {} }
+    let report = '', ask = '', start = NaN, changed = [], starts = [];
+    if (typeof ap === 'string') { try { report = handback(ap); } catch { if (held) return null; } try { ({ ask, ms: start } = taskLine(ap)); } catch {} try { ({ changed, starts } = helperFiles(ap)); } catch {} }
     if (!report.trim() && typeof input.last_assistant_message === 'string') report = input.last_assistant_message;
+    if (!report.trim() && typeof ap === 'string') { try { report = lastText(ap); } catch { if (held) return null; } }
     if (!report.trim()) return false;
     const dir = storeOf(input), s = tag(basename(tp, '.jsonl'));
     if (!existsSync(dir)) { if (!inProjects(tp)) return false; mkdirSync(dir, { recursive: true, mode: 0o700 }); }
-    let t = null, hush = false;
+    let hush = false, lost = false;
     // Read before the lock; a tail that cuts the prompt off (a long private turn) gets the look back, as latest() does.
     // The turn that counts is the one open when the agent started (its first record's time), else the open one; a <private-session>
-    // typed anywhere in the tail hushes it. A start older than the tail's first turn gets the look back too (`cut`), so a private prompt
-    // scrolled out of the tail is still found; only when the look back finds nothing does the open turn stand.
-    const pick = (all, cut) => { hush ||= all.hush === true; return (Number.isFinite(start) && all.opened.filter((x) => x.ms <= start).pop()) || (cut && Number.isFinite(start) ? null : all.open); };
-    try { const r = readTail(tp, TAIL), a = turns(r.text); t = pick(a, !r.whole); if (!t && !r.whole) { const p = promptBefore(tp, TAIL); t = (p ? pick(turns(`${p}\n${r.text}`)) : null) ?? a.open; } } catch (e) { if (e?.code !== 'ENOENT') return false; }   // unknown is private; a parent file that is not there holds no conversation
+    // typed anywhere in the tail hushes it. A start older than the tail's first turn gets the look back too (`cut`), to the last
+    // prompt at or before the start, so a private prompt scrolled out of the tail is still found, past later prompts too: the last
+    // prompt before the tail only, a later plain turn, judged a private one's report and saved it (1.8.8 F1). A known start whose
+    // turn the look back does not find is unknown (`lost`), and unknown is private; with no start the open turn stands.
+    // Each resume's start too (a message sent to the helper later, a task in its own file): judged by its first start only, a
+    // helper resumed from a private turn had its reply to that turn saved (1.8.8 R3). Any of those turns private: so is the report.
+    const pick = (all, cut, at) => { hush ||= all.hush === true; return (Number.isFinite(at) && all.opened.filter((x) => x.ms <= at).pop()) || (cut && Number.isFinite(at) ? null : all.open); };
+    const ts = [];
+    try {
+      const r = readTail(tp, TAIL), a = turns(r.text);
+      for (const at of new Set([start, ...starts.filter((x) => !(x <= start))])) {
+        let u = pick(a, !r.whole, at);
+        if (!u && !r.whole) { const known = Number.isFinite(at), p = promptBefore(tp, TAIL, known ? at : Infinity); u = (p ? pick(turns(`${p}\n${r.text}`), known, at) : null) ?? (known ? null : a.open); lost ||= known && !u; }
+        if (u) ts.push(u);
+      }
+    } catch (e) { if (e?.code !== 'ENOENT') return held ? null : false; }   // unknown is private; a parent file that is not there holds no conversation
     T.mark('read');
-    const put = () => withLock(dir, () => {
+    let unknown = false;
+    const save = () => {
       T.mark('lock');   // from the read (or the last try) to the lock taken
       // Private or memory-off conversation (or a list that won't read): nothing saved; the conversation's own Stop sweeps.
+      if (held && (hushed(dir, s) === null || hushed(projectsRoot(), s, false, OFF) === null)) { unknown = true; return false; }
       if (isQuiet(dir, s)) return false;
-      // The parent's open turn is private: so is its subagent's report.
-      if (hush || t && (t.frozen === true || PRIVATE.test(userText(t)))) return false;
-      // Past the cap, the start and the end stay: the end usually holds the result.
-      const all = clip(report, Infinity), rep = all.length <= J_REPORT ? all : `${all.slice(0, 5000)} … (${all.length - 7900} chars cut) … ${all.slice(-2900)}`;
-      const n = record(dir, tp, [{ at: local(), id: `subagent-${String(id ?? '').replace(/[^\w-]/g, '').slice(0, 64) || keyed(rep, 12)}`, ask: `Subagent ${clip(type, 80)}: ${clip(ask, 500)}`.replace(/: $/, ''),
-        raw: rep, said: rep, did: rep, changed, ran: [], cwd: input.cwd }]);
+      // The parent's open turn is private: so is its subagent's report. So is a scripted `claude -p` turn's (1.8.3 G42).
+      if (hush || lost || ts.some((x) => x.frozen === true || x.headless === true || PRIVATE.test(userText(x)))) return false;
+      // Past the cap of a reply, the start and the end stay: the end usually holds the result. 30,000 + 19,900 + the mark stay under J_TEXT.
+      const all = clip(report, Infinity), rep = all.length <= J_TEXT ? all : headTail(all, 30000, 19900);
+      const n = record(dir, tp, [{ at: when ?? local(), id: `subagent-${String(id ?? '').replace(/[^\w-]/g, '').slice(0, 64) || keyed(rep, 12)}`, ask: `Subagent ${clip(type, 80)}: ${clip(ask, 500)}`.replace(/: $/, ''),
+        raw: rep, said: rep, did: rep, changed, ran: [], cwd: input.cwd, report: true }]);
       T.mark('write');
       return n > 0;
-    });
-    // A store still held after one wait gets one more, after a pause and with a fresh wait, as a Stop's does: backfill skips
-    // agent transcripts, so a report not saved here is lost for good (1.6.1).
+    };
+    const put = () => (held ? save() : withLock(dir, save));
+    // A store still held after one wait gets one more, after a pause and with a fresh wait, as a Stop's does: the backfill
+    // reads a helper's file only when its Stop never came (1.8.3), so a report not saved here is usually lost.
     let saved = put();
-    if (saved === null) { sleep(200 + Math.random() * 600); lockBudget(true); saved = put(); }
+    if (saved === null && !held) { sleep(200 + Math.random() * 600); lockBudget(true); saved = put(); }
     // Still busy: the report is lost, and the failure file says so.
     if (saved === null) fault(dir, new Error('a subagent report was not saved: the store was busy'));
-    return saved ?? false;
+    return unknown ? null : saved ?? false;
   } catch { return false; }
 }
 
@@ -339,23 +381,46 @@ export const visible = (dirs, o = {}) => dirs.flatMap((dir) => {
 // newest day is always read). Never a private turn, a forgotten key, one `keep` refuses, or a conversation marked private whose
 // sweep is still owed (asked last: one read of the list per conversation kept; unknown is private). null when the forget list
 // will not read or the walk passes `deadline` (performance.now()): the hook then says nothing.
-export function recent(dir, { days: n, bytes: max, deadline, now }, keep) {
+// Opt-in, for `memory measure` (1.9.0 H6c), which asks as of a past time: `upTo` passes over the days after now's local day without counting
+// their bytes (a newer day filled the cap and hid the past), and `byDay` gets each day read, newest first, as { day, bytes, entries kept }, for
+// cutWindow() to cut a window from later without a second read.
+export function recent(dir, { days: n, bytes: max, deadline, now, upTo = false, byDay }, keep) {
   const { listed, shut } = forgottenIn(dir);
   if (shut) return null;
-  const gone = new Set(listed.map(([k]) => k)), from = new Date(now - n * 864e5).toISOString().slice(0, 10), out = [], hush = new Map();
+  const gone = new Set(listed.map(([k]) => k)), from = new Date(now - n * 864e5).toISOString().slice(0, 10), to = upTo ? local(now).slice(0, 10) : '', out = [], hush = new Map();
   let bytes = 0;
   for (const d of days(dir).reverse()) {
+    if (to && d > to) continue;
     if (d < from) break;
     if (performance.now() > deadline) return null;
     let text;
     try { text = readFileSync(dayFile(dir, d), 'utf8'); } catch { continue; }
-    if (bytes && bytes + text.length > max) break;
+    if (bytes && bytes + text.length > max) { out.cut = true; break; }   // the cap, not the window, ended the walk: `memory measure` divides by the days read
     bytes += text.length;
+    out.oldest = d;   // the oldest day read: `memory measure` says so when the cap stopped the walk short of the window
+    const mine = [];
     for (const e of parseDay(text).entries.reverse()) {
       if (gone.has(e.key) || e.asked === '[private]' || e.answered === '[private]' || !keep(e)) continue;
       if (!hush.has(e.s)) hush.set(e.s, isHushed(dir, e.s, QUIET, 1));
-      if (!hush.get(e.s)) out.push(e);
+      if (!hush.get(e.s)) { out.push(e); mine.push(e); }
     }
+    byDay?.push({ day: d, bytes: text.length, entries: mine });
+  }
+  return out;
+}
+
+// The window recent() with `upTo` would read as of `now`, cut from the days one wider read gave its `byDay` (newest first), with the same
+// days and bytes rules: the newest day in it always, the cap stopping at the next. Its entries are the ones that read kept.
+export function cutWindow(byDay, { days: n, bytes: max, now }) {
+  const from = new Date(now - n * 864e5).toISOString().slice(0, 10), to = local(now).slice(0, 10), out = [];
+  let bytes = 0;
+  for (const { day: d, bytes: b, entries } of byDay) {
+    if (d > to) continue;
+    if (d < from) break;
+    if (bytes && bytes + b > max) { out.cut = true; break; }
+    bytes += b;
+    out.oldest = d;
+    out.push(...entries);
   }
   return out;
 }
@@ -391,7 +456,10 @@ function drop(dir, d, keep) {
 // went; throws, once the days it stopped short of are owed, an error marked `owed`.
 export function sweep(dir, s, ds = days(dir, true)) {
   let n = 0, bad = null;
-  const left = ds.filter((d) => { try { n += drop(dir, d, (e) => e.s !== s).length; return false; } catch (e) { bad = e; return true; } });
+  const gone = new Set();
+  const left = ds.filter((d) => { try { const out = drop(dir, d, (e) => e.s !== s); n += out.length; for (const e of out) gone.add(e.key); return false; } catch (e) { bad = e; return true; } });
+  // Its rulings go too: those of the entries taken out, and any card keyed by this conversation's tag (a turn with no uuid).
+  if (dropRulings) try { dropRulings(dir, (c) => gone.has(c.key) || c.key.startsWith(`${s} `), { locked: true }); } catch (e) { bad ??= e; }
   owe(dir, s, ds, left);
   if (bad) { dropPage(); dropMistakes(dir); throw Object.assign(bad, { owed: true }); } // days still holding the conversation: the page may too
   return n;
@@ -478,7 +546,8 @@ export function unwritten(dir, keys, terms = null, seg = IMPORT_SEGMENT) {
 // An entry holds a word (lower case) when any of its fields does, in any case.
 // Both sides NFC, as search reads them: a composed "é" finds a decomposed one, in the entry or in the word.
 export const holds = (e, t) => [e.asked, e.answered, e.branch, ...e.changed, ...e.ran].some((v) => v.split(BLOCK).join('').normalize('NFC').toLowerCase().includes(t.normalize('NFC')));
-export function forget(dir, terms, { since, until, conversation, keys: only, more = [], apply = false, failed = [] } = {}) {
+// `rulings`: the cards that go with the matches (`cards`: their ids, as a look listed them, for --yes to take those and no others).
+export function forget(dir, terms, { since, until, conversation, keys: only, more = [], apply = false, failed = [], cards } = {}) {
   // The keys as a set: looked up in the list once an entry, a range forget of
   // 15,000 entries spent 5 s here.
   const ts = terms.map((t) => t.normalize('NFC').toLowerCase()), want = only && new Set(only);
@@ -488,12 +557,28 @@ export function forget(dir, terms, { since, until, conversation, keys: only, mor
   if (failed.length > fails) more = [];
   const matched = [...have, ...more.filter((e) => !held.has(e.key) && (!since || e.day >= since) && (!until || e.day <= until))].filter((e) => (!conversation || e.s === conversation) && (!want || want.has(e.key)) &&
     ts.every((t) => holds(e, t)));
-  if (!apply || !matched.length) return { matched, removed: [] };
+  // No entry matching is no reason to stop: a card holding the words goes all the same (what holds the words goes), by the same scope.
   const keys = new Set(matched.map((e) => e.key));
+  // A ruling goes with its exchange, and so does any card whose question or answer holds every forget word (as an entry would), inside
+  // the forget's scope as an entry is: its day (from its time) in the range, its exchange's conversation (by the journal's entry of its
+  // key, or a keyless card's tag), its key among those given. Out of scope, "forget deploy --since" took every card saying "deploy".
+  const convOf = new Map([...more, ...have].map((e) => [e.key, e.s]));
+  const inScope = (c) => { const d = day(String(c.at ?? '')); return (!since || d >= since) && (!until || d <= until) && (!want || want.has(c.key)) &&
+    (!conversation || (convOf.get(c.key) ?? String(c.key).split(' ')[0]) === conversation); };
+  const goes = cards ? ((ids) => (c) => keys.has(c.key) || ids.has(c.id))(new Set(cards))
+    : (c) => keys.has(c.key) || (ts.length > 0 && inScope(c) && ts.every((t) => [c.question, c.answer].some((v) => holds({ asked: v, answered: '', branch: '', changed: [], ran: [] }, t))));
+  if (!apply) return { matched, removed: [], rulings: (readRulings ? readRulings(dir, { archive: true }) : []).filter(goes) };
+  // Only cards: no day, handoff or temp copy to touch.
+  if (!matched.length) return withLock(dir, () => {
+    if (dropRulings) try { const n = dropRulings(dir, goes, { locked: true }); if (n === null) failed.push({ path: join(dir, 'rulings.md'), code: 'busy', write: true }); } catch (e) { failed.push({ path: join(dir, 'rulings.md'), code: e.code || e.message, write: true }); }
+    return { matched, removed: [] };
+  });
   return withLock(dir, () => {
     // An unwritten turn's store may have no journal folder yet: a new project whose first Stop was busy.
     mkdirSync(join(dir, JOURNAL), { recursive: true, mode: 0o700 });
     listForgotten(dir, matched);
+    // The rulings of these exchanges, in rulings.md and its archive: gone with them, and the cards holding the words in scope (above) (a failure is named, as a day's is).
+    if (dropRulings) try { const n = dropRulings(dir, goes, { locked: true }); if (n === null) failed.push({ path: join(dir, 'rulings.md'), code: 'busy', write: true }); } catch (e) { failed.push({ path: join(dir, 'rulings.md'), code: e.code || e.message, write: true }); }
     // A day that won't be written (not UTF-8, read-only, held open) keeps its
     // entries and is named: thrown, the days after it went untried.
     const went = new Set([...new Set(matched.map((e) => e.day))].flatMap((d) => {
@@ -673,8 +758,26 @@ function candidates(dir, skip) {
       const was = done.get(k) ?? { upto: -1, from: 0, looked: 0 };
       if (Math.abs(Date.now() - st.mtimeMs) < ACTIVE || st.size <= was.upto) continue;
       out.push({ p, k, size: st.size, m: st.mtimeMs, from: was.from, looked: was.looked });
+      // 1.8.3 G38: the helpers (<session>/subagents/agent-<id>.jsonl) of a conversation that is itself a candidate and that
+      // stopped being written: one killed or interrupted never ran its SubagentStop, and its conversation grew by the interrupt
+      // record. Listed by `<folder>/<session>/subagents/agent-<id>`, as a conversation is. No other conversation's folder is
+      // looked at: 5,000 files cost ~150 ms a look, before the budget.
+      // shortcut: a helper killed with the whole process while its conversation sat idle (no record after it) is not found until
+      // the conversation grows; scan every conversation's subagents/ if that is ever missed.
+      if (theirs.has(k)) continue;
+      const sub = join(root, f, basename(n, '.jsonl'), 'subagents');
+      let helpers = []; try { helpers = readdirSync(sub).filter((h) => /^agent-[\w-]+\.jsonl$/.test(h)); } catch {}
+      for (const h of helpers) {
+        const hk = `${f}/${basename(n, '.jsonl')}/subagents/${basename(h, '.jsonl')}`;
+        out.seen?.add(pathKey(hk));
+        let hs; try { hs = statSync(join(sub, h)); } catch { continue; }
+        if (Math.abs(Date.now() - hs.mtimeMs) < ACTIVE || hs.size <= (done.get(hk)?.upto ?? -1)) continue;
+        out.push({ p: join(sub, h), k: hk, size: hs.size, m: hs.mtimeMs, from: 0, looked: 0, of: p });
+      }
     }
   }
+  // A helper's line stays while its conversation's transcript is on disk (its folder is looked at only when that grows).
+  if (out.seen) for (const hk of done.keys()) { const m = /^(.+?\/[^/]+)\/subagents\//.exec(hk); if (m && out.seen.has(pathKey(m[1]))) out.seen.add(pathKey(hk)); }
   return out.sort((a, b) => a.m - b.m);
 }
 const ours = (dir, p) => same(storeOf({ transcript_path: p }), dir);
@@ -689,8 +792,11 @@ const ours = (dir, p) => same(storeOf({ transcript_path: p }), dir);
 // shortcut: the cut is found by the prompt record's uuid, which Claude Code
 // writes; in a transcript without one an exchange can be cut at a segment's
 // end (its rest unread), and only a transcript of 64 MB has two segments.
-const so = (t) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [
-  ...t.ran.map((command) => ({ type: 'tool_use', name: 'Bash', input: { command } })),
+// The open turn carried into the next segment, as records turns() reads: a PowerShell command as PowerShell (F12), any other (Bash,
+// context-mode's ctx_execute or ctx_batch, whose code ranOf reads under another key) as Bash, in memory only; the journal's format
+// is the same. Exported for its test.
+export const carriedOver = (t) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [
+  ...t.ran.map((command, k) => ({ type: 'tool_use', name: t.tools?.[k] === 'PowerShell' ? 'PowerShell' : 'Bash', input: { command } })),
   ...t.changed.map((file_path) => ({ type: 'tool_use', name: 'Edit', input: { file_path } })), { type: 'text', text: t.said || t.did }] } }) + '\n'
   // Its freeze (a private message queued meanwhile, or a nudge's memory update) too, or the reply to it is journaled (F17, R40).
   + (t.frozen === true ? JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', prompt: '<private></private>' } }) + '\n'
@@ -706,7 +812,7 @@ function* segments(fd, at, seg, size, cap) {
     const id = got.open?.id, i = id ? b.buf.lastIndexOf(`"uuid":"${id}"`) : -1, cut = i === -1 ? -1 : b.buf.lastIndexOf(10, i) + 1;
     if (cut > 0 || (cut === 0 && prompt)) { prompt = head = ''; at = b.pos + cut; yield { got: got.filter((t) => t !== got.open), next: at }; continue; }
     if (cut === 0) prompt = b.buf.subarray(0, b.buf.indexOf(10) + 1).toString('utf8');
-    if (prompt) head = prompt + so(got.open);
+    if (prompt) head = prompt + carriedOver(got.open);
     at = next;
     yield { got, next: prompt ? null : at };
   }
@@ -783,6 +889,17 @@ export function due(dir, t0 = Date.now()) {
   try { return !(Math.abs(t0 - Number(raw(join(dir, JOURNAL, LOOKED)))) < ACTIVE); } catch { return true; }
 }
 
+// One helper's file (a candidate with `of`: its conversation's transcript), under the store's lock: saved as SubagentStop saves it,
+// at the time the file was last written, unless an entry under its key is already kept on that day or beside it (the live path's).
+function helperOne(dir, c) {
+  const id = basename(c.p, '.jsonl').slice('agent-'.length).slice(0, 64), key = `subagent-${id}`;
+  for (const k of [0, -1, 1]) { try { if (keptUnder(dir, new Date(c.m + k * 864e5).toISOString().slice(0, 10), key) !== null) return true; } catch {} }
+  // The type from its meta file; none is an internal agent (a compaction, a prompt suggestion), whose report subagent() never saves.
+  let type = '', meta = null; try { meta = raw(join(dirname(c.p), `${basename(c.p, '.jsonl')}.meta.json`)); } catch { return null; }
+  try { type = JSON.parse(meta ?? '{}').agentType; } catch {}
+  return subagent({ agent_type: typeof type === 'string' ? type : '', agent_id: id, agent_transcript_path: c.p, transcript_path: c.of }, { held: true, at: local(c.m) });
+}
+
 // The conversations still on disk, into the journal: a new install starts with
 // the last month, not empty. Call under withLock(dir). Each is recorded before
 // it is listed, so a Stop killed between the two only reads it again (entries
@@ -807,7 +924,10 @@ export function backfill(dir, { budgetMs = IMPORT_BUDGET_MS, skip = null, segmen
       if (i && Date.now() - t0 >= budgetMs) break;
       // Whose it is, from its head, inside the budget: told for every one
       // before the first import, a home folder's month took ~1 s.
-      if (!ours(dir, c.p)) { other.push(`${c.k} ${c.size} other`); continue; }
+      if (!ours(dir, c.of ?? c.p)) { other.push(`${c.k} ${c.size} other`); continue; }
+      // A helper's file: its report saved once, as the live path saves it, unless that did (same key).
+      // null: something would not read, so it is tried again at a later look, not listed.
+      if (c.of) { try { if (helperOne(dir, c) !== null) { mark(dir, [`${c.k} ${c.size}`]); n++; done++; } } catch (e) { err = e; } continue; }
       try {
         // One that won't open is listed as failed, read again once it grows:
         // retried at every look, it failed at every look.
@@ -874,6 +994,6 @@ export function summary(dir) {
     } catch (e) { unread.push(`${f}: ${e.code || e.message}`); }
   }
   try { failed = failures(dir).map((l) => JSON.parse(l).error).join('; ') || null; } catch {}
-  let left = 0; try { left = candidates(dir).filter((c) => ours(dir, c.p)).length; } catch {}
+  let left = 0; try { left = candidates(dir).filter((c) => ours(dir, c.of ?? c.p)).length; } catch {}
   return { first, days: n, bytes, left, failed, unread };
 }

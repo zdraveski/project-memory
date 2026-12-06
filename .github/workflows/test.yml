@@ -4,7 +4,9 @@ on:
   # A pull request's own run covers its branch; a push to a branch ran the same tests twice.
   push:
     branches: [master]
+  # ready_for_review: the release pull request is made as a draft, so its one full run starts when `release.mjs ready` takes it out of draft.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # A newer push to the same branch makes an older run pointless.
 concurrency:
@@ -17,14 +19,17 @@ permissions:
   contents: read
 
 jobs:
+  # The matrix runs on every pull request out of draft, a group pull request into patch-X.Y.Z too, and on the push to master;
+  # a draft skips it (dco still checks it). A group pull request runs it so a failure shows on the step that caused it, not
+  # only at the release pull request: 1.9.0's release run found three, one of them macOS-only (2026-12-06).
   test:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Each system once on a different Node, and Windows also on 22, the oldest the README promises.
+          # Each system once on a different Node; Ubuntu covers 22, the oldest the README promises.
           - { os: ubuntu-latest, node: 22 }
-          - { os: windows-latest, node: 22 }
           - { os: windows-latest, node: 24 }
           - { os: macos-latest, node: 26 }
           # The runners are all UTC, where a test of local midnight once checked nothing: every suite once more in New York.
@@ -61,7 +66,7 @@ jobs:
   # May this push publish before its own test run? Only a merge whose tree a pull request run of this repository
   # already passed whole (tools/pretested.mjs); a fork, a squash, a moved master or a red run: no, and the
   # publish below, after the master run, is the path as before. Off until the repository variable PUBLISH_EARLY is
-  # 'true' (KIRE's yes to publishing before the master matrix): skipped, publish-early is skipped too.
+  # 'true' (the maintainer's yes to publishing before the master matrix): skipped, publish-early is skipped too.
   pretested:
     if: github.event_name == 'push' && vars.PUBLISH_EARLY == 'true'
     runs-on: ubuntu-latest

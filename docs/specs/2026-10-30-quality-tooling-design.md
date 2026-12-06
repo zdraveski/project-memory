@@ -6,7 +6,7 @@ Status: design, not built. Parked 2026-10-30 for a later session. Builds on
 ## Intent
 
 The 1.2.2 bug hunt found five bugs: four by reading the code, two of those
-privacy leaks, and one more by the new fuzz test. KIRE then asked what else
+privacy leaks, and one more by the new fuzz test. The maintainer then asked what else
 could be improved besides the fuzz, and for a spec and a plan to build later.
 The aim is to find bugs before users do, and to keep the checks fast enough to
 run on every change.
@@ -75,7 +75,7 @@ when a note changed; startup 139 ms.
 ## Non-goals
 
 - New features for users, the startup briefing's size, and the hooks' speed.
-  KIRE decides those (see open decisions).
+  The maintainer decides those (see open decisions).
 - Finding out why GitHub's mutate machines don't hold file locks.
 - Running hooks inside the fuzz's own process to make it faster. In real use
   every hook is a fresh process; calls in one process can share state and
@@ -95,7 +95,7 @@ when a note changed; startup 139 ms.
 - **A fuzz rule is loosened to make a round pass.** A failing rule is a bug or
   a wrong rule. A wrong rule changes only with the reason in the commit
   message, never quietly. A rule that the plugin's design really breaks (a
-  failure file that is meant to stay, say) is brought to KIRE first.
+  failure file that is meant to stay, say) is brought to the maintainer first.
 - **Injected faults break Node itself.** A fault that hits Node loading the
   plugin's own files makes every round fail for nothing. Faults hit only
   files under the fuzz's throwaway home.
@@ -107,7 +107,7 @@ when a note changed; startup 139 ms.
 
 ### A. CI and the release steps
 
-- **The floor is Node 22** (KIRE, 2026-10-30: Node 20 reached its end of
+- **The floor is Node 22** (the maintainer, 2026-10-30: Node 20 reached its end of
   life). The README, `docs/how-it-works.md` and CONTRIBUTING say "Node.js 22
   or newer", and the next release's changelog says the floor moved and why.
 - `test.yml` runs Linux on Node 22, 24 and 26, and Windows and macOS on 24
@@ -190,7 +190,7 @@ Estimated: ~3,000 automatic mutants, about 20 to 30 minutes on 17 machines.
 source file at a time, worst first. For each survivor: a real gap gets a test
 in that file's suite that kills it; a harmless one goes in the ignore list
 with its reason. One commit per file. A file with more than 60 survivors is a
-checkpoint: report the counts to KIRE before going on. After the triage, a
+checkpoint: report the counts to the maintainer before going on. After the triage, a
 full automatic run with no unexplained survivor joins the release steps.
 
 ### D. The fuzz
@@ -357,16 +357,16 @@ program opened` and goes on.
 - The secret shapes, from the redaction in `handoff-log.mjs`.
 - The briefing's size limit, from `handoff-log.mjs --print`.
 - Whether `.handoff-failed-*` is meant to clear on the next good write. If
-  the design keeps it, bring it to KIRE rather than relax the rule.
+  the design keeps it, bring it to the maintainer rather than relax the rule.
 - Which module-level state `memory-tier.mjs` keeps, and resetting it at the
   start of `main`.
 
-## Decided by KIRE
+## Decided by the maintainer
 
 - **The Node floor is 22** (2026-10-30), since Node 20 reached its end of
   life in April 2026.
 
-## Open decisions for KIRE
+## Open decisions for the maintainer
 
 1. **The startup briefing's size.** Up to ~9,500 characters (~2,400 tokens)
    at every start and after every compaction. Shorter costs recall.

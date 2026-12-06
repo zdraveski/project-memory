@@ -8,7 +8,7 @@ the maintainer is gone.
 
 | Who | GitHub | Role | Access |
 |---|---|---|---|
-| KIRE | [zdraveski](https://github.com/zdraveski) | Sole maintainer | Admin: the repository and its settings, rulesets, releases, security advisories, workflows and project page, and the project's OpenSSF Best Practices entry |
+| zdraveski | [zdraveski](https://github.com/zdraveski) | Sole maintainer | Admin: the repository and its settings, rulesets, releases, security advisories, workflows and project page, and the project's OpenSSF Best Practices entry |
 
 Nobody else has write access, or any other access to these.
 

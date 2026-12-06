@@ -30,8 +30,11 @@ export const verRe = (t) => new RegExp(`(?<![\\p{L}\\p{N}.])v?${t.replaceAll('.'
 // shortcut: regular endings only (run and ran, or decide and decision, are not one word; no irregular-verb table).
 // A root of 5 letters or more matches at the start of a word (migrat: migrate, migration). A root of 3 or 4 letters from
 // s, es, ed, ing, ies or ied (and a 3-letter word as typed) matches only itself and those endings, so "log" finds logs, logged
-// and logging but not login, and "planned" finds plan but not planet. A 3-letter root needs a vowel and one of s, es, ed, ing.
-// A final y or e is dropped only when an ending was cut, so "ready" is not "read". "-us" and "-is" words (status) keep their s.
+// and logging but not login, and "planned" finds plan but not planet. A 3-letter root needs a vowel and one of s, es, ed, ing, ies, ied.
+// A root from ies or ied also finds the y word (queries: query). A cut of ly leaves 5 letters or more (supply is not "supp"); ure may leave 4 (failure: fail), and
+// such a root is its forms (fail, failed, failing, failure, failures) like the others, not a word start: feature is not feather.
+// A final y or e is dropped only when an ending was cut, so "ready" is not "read". "-us" and "-is" words (status) keep their s,
+// and so does a 4-letter -ews word: news is not new (views, crews stay plurals; dews, pews, sews lose their word, rare here).
 const EN_SUF = ['ational', 'ations', 'ation', 'ments', 'ment', 'ingly', 'ings', 'ing', 'edly', 'ies', 'ied', 'ures', 'ure', 'ed', 'es', 's', 'ly'];
 // Macedonian: articles, plurals and common verb endings; the stem stays 3 letters or more.
 const MK_SUF = ['ињата', 'ијата', 'ување', 'увања', 'ите', 'ата', 'ото', 'ета', 'ови', 'еви', 'ања', 'ање', 'вме', 'вте', 'ше', 'ме', 'те', 'та', 'то', 'от', 'ов', 'ва', 'во', 'ве', 'он', 'на', 'но', 'не', 'ат', 'ам', 'аш', 'и', 'а', 'е', 'о', 'у'];
@@ -41,22 +44,29 @@ function cutEn(t) {
   let x = t, cut = '', drop = '';
   for (const f of EN_SUF) {
     const n = x.length - f.length;
-    if (x.endsWith(f) && (n >= 4 || n === 3 && ['s', 'es', 'ed', 'ing'].includes(f) && /[aeiou]/.test(x.slice(0, 3))) && !(f === 's' && /(ss|us|is)$/.test(x))) { x = x.slice(0, -f.length); cut = f; break; }
+    if (x.endsWith(f) && (n >= (f === 'ly' ? 5 : 4) || n === 3 && ['s', 'es', 'ed', 'ing', 'ies', 'ied'].includes(f) && /[aeiou]/.test(x.slice(0, 3))) && !(f === 's' && /(ss|us|is)$|^.ews$/.test(x))) { x = x.slice(0, -f.length); cut = f; break; }
   }
   if (DOUBLED.has(cut) && x.length >= 4 && /([b-df-hj-np-tv-z])\1$/.test(x) && !/(ll|ss|zz|ff)$/.test(x)) x = x.slice(0, -1);
   else if (cut && x.length > 4 && /[^aeiou][ye]$/.test(x)) { drop = x.at(-1); x = x.slice(0, -1); }
   return [x, cut, drop];
 }
+// A short -ing word whose cut leaves 2 letters is its base word: using is use, trying is try (string, bring, king stay as they are).
+const rebase = (w) => (/^[aeiou][^aeiouy]ing$/.test(w) ? `${w.slice(0, 2)}e` : /^[^aeiou]{2}ying$/.test(w) ? `${w.slice(0, 2)}y` : '');
 function stem(t) {
-  if (/^[a-z]+$/.test(t)) return cutEn(t)[0];
+  if (/^[a-z]+$/.test(t)) return rebase(t) || cutEn(t)[0];
   if (/^[Ѐ-ӿ]+$/.test(t)) for (const f of MK_SUF) if (t.endsWith(f) && t.length - f.length >= 3) return t.slice(0, -f.length);
   return t;
 }
+// A Han/Kana run has no spaces to split a sentence at, so it is read as overlapping pairs of characters (支付回调 is 支付 付回 回调):
+// a prompt and a past entry then share a pair. A lone character stays one; a Latin word touching a run is its own word.
+const RUN = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]+|[^\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]+/gu;
+const pieces = (t) => (t.match(RUN) ?? []).flatMap((r) => { const c = [...r]; return c.length > 2 && CJK.test(c[0]) ? c.slice(1).map((x, i) => c[i] + x) : [r]; });
 // The search words of a query, each as its stem; `.as` gives the word as typed. `any`: a query of only stop words
 // searches them rather than nothing. Without it, only words that say which memory (a date range alone lists the days).
 export const words = (q, any = false) => {
-  const n = q.normalize('NFC').toLowerCase();
-  const all = [...[...n.matchAll(VERSION)].map((m) => m[1]), ...n.replace(VERSION, ' ').split(/[^\p{L}\p{M}\p{N}]+/u).filter((t) => t.length >= 2 || CJK.test(t))];
+  // A contraction is its words: "isn't" is dropped like "is not" and "we've" is "we", not the fragments isn and ve (curly quote too).
+  const n = q.normalize('NFC').toLowerCase().replace(/\p{L}+n['’]t(?!\p{L})/gu, ' ').replace(/(?<=\p{L})['’](?:s|d|m|re|ve|ll)(?!\p{L})/gu, ' ');
+  const all = [...[...n.matchAll(VERSION)].map((m) => m[1]), ...n.replace(VERSION, ' ').split(/[^\p{L}\p{M}\p{N}]+/u).flatMap(pieces).filter((t) => t.length >= 2 || CJK.test(t))];
   const kept = all.filter((t) => !STOP.has(t)), as = new Map();
   for (const t of kept.length || !any ? kept : all) if (!as.has(stem(t))) as.set(stem(t), t);
   return Object.assign([...as.keys()], { as });
@@ -66,24 +76,46 @@ const CJK = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]$/u, NC = '(?![\\p{sc
 export const alone = (t) => new RegExp(`(?<!${NC}[\\p{L}\\p{M}\\p{N}])${t}(?!${NC}[\\p{L}\\p{M}\\p{N}])`, 'gu');
 // Chinese and Japanese have no spaces round a word, so a two-character one is looked for as a substring.
 export const plain = (t) => t.length > 2 || /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]+$/u.test(t);
+// A word ending in a consonant and a silent e also finds its -ing form: update, updating; use, using (not user).
+const eing = (t) => (/^[a-z]+[^aeiouy]e$/.test(t) ? `|${t.slice(0, -1)}ings?` : '');
 // A cut stem counts only at the start of a word: "stor" finds "store" and "storage", not "history" (`cut`: the term was shortened).
 // A short English root (see stem()) is a whole word with its endings instead; `w` is the word as typed.
 export const starts = (t, w = t) => {
   const [r, f, d] = /^[a-z]+$/.test(w) ? cutEn(w) : [], B = `(?<!${NC}[\\p{L}\\p{N}])`;
-  if (!r || r.length > 4 || !(f ? INFL.has(f) : r.length === 3)) {
-    // An uncut consonant + y word also finds its plural and past: library, libraries; story, stories (not store).
-    const y = !f && /[^aeiou]y$/.test(t) ? `|${t.slice(0, -1)}i(?:es|ed)` : '';
-    return new RegExp(`${B}(?:${t}${y})`, 'gu');
+  const rb = /^[a-z]+$/.test(w) ? rebase(w) : '';
+  if (rb) {   // using: use, used, uses, using; trying: try, tries, tried, trying (not user, usage, trip)
+    const s = rb.slice(0, -1);
+    return new RegExp(`${B}(?:${rb.endsWith('e') ? `${rb}[sd]?|${s}ings?` : `${rb}(?:ings?)?|${s}(?:ies|ied)`})(?!${NC}[\\p{L}\\p{N}])`, 'gu');
+  }
+  const ure = f === 'ure' || f === 'ures';   // a 4-letter root cut from -ure(s) is a root of its forms too: feature is not feather
+  const nom = f === 'ment' || f === 'ments' || f === 'ation' || f === 'ations';   // and from -ment(s), -ation(s): statement is not status
+  // An uncut consonant + y word also finds its plural and past: library, libraries; story, stories (not store); try, tries, tried.
+  const y = !f && /[^aeiou]y$/.test(t) ? `|${t.slice(0, -1)}i(?:es|ed)` : '';
+  if (!r || r.length > 4 || !(f ? INFL.has(f) || ure || nom : r.length === 3)) {
+    return new RegExp(`${B}(?:${t}${y}${f ? '' : eing(t)})`, 'gu');
   }
   const l = r.at(-1), o = [`e?(?:s|es|d|ed|ing|ings|ies|ied|${l}ed|${l}ing|${l}ings)`];
-  if (!d && !(f === 'ed' && r.endsWith('e'))) o.push(['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
-  return new RegExp(`${B}(?:${w}|${r}(?:${o.join('|')}))(?!${NC}[\\p{L}\\p{N}])`, 'gu');
+  if (ure) o.push('ures?');
+  if (nom) o.push(f.startsWith('ment') ? `${d}ments?` : 'ations?|at(?:e|es|ed|ing)');   // migration: migrate, migrated
+  if (f === 'ies' || f === 'ied' || d === 'y') o.push('y(?:ing)?');   // queries: query, querying; replying: reply
+  // tries, tried (cut to tri by es/ed) are try, not tri: the y word, its -ying form, and no bare root after -es (skies is sky).
+  // After -ed the bare root is a whole word too: skied is ski's past (tri, cri, dri are no words to hit).
+  const iy = (f === 'es' || f === 'ed') && r.length === 3 && /[^aeiou]i$/.test(r) && f;
+  // The bare root of a plural or past is not a hit when it is a stop word: notes, noted find note, not "not" (ones has no "one" either).
+  const stop = f !== '' && STOP.has(r);
+  if (!d && iy !== 'es' && !(f === 'ed' && r.endsWith('e')) && !(stop && r.endsWith('e'))) o.push(stop ? 'e' : ['s', 'es', 'ed', 'ing', 'ings'].includes(f) ? 'e?' : '');
+  if (nom && f.startsWith('ment')) o.push(d || 'e');   // and its bare base word: statement is state, argument is argue
+  // A word that only looks inflected (embed, alias, speed, bias) also has its own forms: embeds, embedding, embedded.
+  // A -ment or -ation word has its endings too: document, documented, documenting, documentation.
+  const own = f === 's' || f === 'es' || f === 'ed' ? `${w}(?:e?(?:s|es|d|ed|ing|ings)|${w.at(-1)}ed|${w.at(-1)}ing)?`
+    : nom ? `${f.endsWith('s') ? w.slice(0, -1) : w}(?:s|ed|ing|ation|ations)?` : w;
+  return new RegExp(`${B}(?:${own}${y}${f ? '' : eing(t)}${iy ? `|${r.slice(0, -1)}y(?:ing)?` : ''}|${r}(?:${o.join('|')}))(?!${NC}[\\p{L}\\p{N}])`, 'gu');
 };
 // A term is matched as word forms when it was cut, is a 3-letter English word, or ends in a consonant and y (library: libraries).
 export const forms = (t, cut) => (cut || /^[a-z]{3}$/.test(t) || /^[a-z]*[^aeiou]y$/.test(t)) && plain(t);
 // The one rule of where a term hits a text: has(), count() and search's highlight all use it, so a term that scores shows its stretch.
 // A plain term is literal text: words() keeps only letters, marks and digits.
-export const termRe = (t, cut) => (isVer(t) ? verRe(t) : forms(t, cut) ? starts(t, cut || t) : plain(t) ? new RegExp(t, 'gu') : alone(t));
+export const termRe = (t, cut) => (isVer(t) ? verRe(t) : forms(t, cut) ? starts(t, cut || t) : plain(t) ? new RegExp(`${t}${cut ? '' : eing(t)}`, 'gu') : alone(t));
 // NFC as words() reads the query; a version is matched as written.
 const nfc = (hay, t) => (isVer(t) ? hay : hay.normalize('NFC'));
 export const count = (hay, t, cut) => (nfc(hay, t).match(termRe(t, cut)) ?? []).length;
@@ -100,6 +132,8 @@ export const changedFile = (e, path) => {
 };
 // A request is the user's text, and clip keeps ESC, BEL and the bidi overrides: each prints as U+FFFD (tab and newline stay).
 export const tame = (t) => t.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '\uFFFD');
+// A path as a session line holds it: tame, and a tab or a line break is U+FFFD too, so one path is one line (it is the key, kept whole).
+const pathKey = (f) => tame(cleanPath(f)).replace(/[\t\n\u2028\u2029]/g, '\uFFFD');
 export const isHelper = (e) => e.key.startsWith('subagent-');
 // The session id is the end of `t`; an entry with no `t` has only its 8-character tag. With neither, it is in no conversation.
 export const inConversation = (e, tag) => {
@@ -139,7 +173,7 @@ export const whoChanged = (snaps, es, deleted = []) => {
 // Headline 4, sessions that see each other: the hooks decide by the session file alone (sessions.mjs's others()).
 const hhmm = (iso) => local(iso).slice(11);
 // A full path as the user reads it: under `cwd`, relative to it.
-export const near = (f, cwd) => { const c = cleanPath(cwd || ''); return c && f.startsWith(`${c}/`) ? f.slice(c.length + 1) : f; };
+export const near = (f, cwd) => { const c = cleanPath(cwd || ''); return c && f[c.length] === '/' && foldCase(f.slice(0, c.length)) === c ? f.slice(c.length + 1) : f; };
 // What a session's file says it does: its newest request ('' when its newest prompt line is `quiet`), its title, the files it
 // changed, newest first. Only these three kinds are ever shown to another session.
 export function doing(lines) {
@@ -150,7 +184,7 @@ export function doing(lines) {
 // One line about a live session, for the briefing and `status`: its title, request and newest files.
 export const about = ({ s, lines }, cwd = '') => {
   const { ask, title, files } = doing(lines);
-  return `[${s}]${title ? ` "${title}"` : ''}${ask ? `, on: "${ask}"` : ''}${files.length ? `; files it changed: ${files.slice(0, 3).map((f) => near(f, cwd)).join(', ')}` : ''}`;
+  return `[${s}]${title ? ` "${title}"` : ''}${ask ? `, on: "${ask}"` : ''}${files.length ? `; files it changed: ${files.slice(0, 3).map((f) => tame(near(f, cwd))).join(', ')}` : ''}`;
 };
 // At a change: another live session changed `key` within ACTIVE, and this one (`mine`, its lines) was not warned of it since.
 // { say, saw }: the warning ('' for none) and the tags to write `saw` lines for. Never blocks: it comes with the change's result.
@@ -171,7 +205,7 @@ export function newOthers(store, me, mine, cwd = '', now = Date.now()) {
   for (const o of others(store, me, now)) {
     if (mine.some((l) => l.kind === 'saw' && l.rest === o.s && l.at >= o.since)) continue;
     const { ask, title, files } = doing(o.lines), both = files.filter((f) => own.has(f));
-    out.push(`project-memory: another session [${o.s}]${title ? ` ("${title}")` : ''} is working in this project since ${hhmm(o.since)}${ask ? ` on: "${ask}"` : ''}.${files.length ? ` Files it changed: ${files.slice(0, 3).map((f) => near(f, cwd)).join(', ')}` : ''}${both.length ? `. This session changed ${both.slice(0, 3).map((f) => near(f, cwd)).join(', ')} too.` : ''}`);
+    out.push(`project-memory: another session [${o.s}]${title ? ` ("${title}")` : ''} is working in this project since ${hhmm(o.since)}${ask ? ` on: "${ask}"` : ''}.${files.length ? ` Files it changed: ${files.slice(0, 3).map((f) => tame(near(f, cwd))).join(', ')}` : ''}${both.length ? `. This session changed ${both.slice(0, 3).map((f) => tame(near(f, cwd))).join(', ')} too.` : ''}`);
     saw.push(o.s);
   }
   return { say: out.length ? fit(out.join('\n')) : '', saw };
@@ -252,7 +286,29 @@ export const MORE = 'project-memory: more files changed in this turn have earlie
 // Pointers only with PROJECT_MEMORY_RECALL=1. Stops, writing nothing, when recall is off (PROJECT_MEMORY_RECALL=0), memory or the project is off, the conversation is
 // private, or this turn is (the newest prompt line is `quiet`). Inside a helper (agent_id) its lines carry its id, and the
 // first-change and never-twice checks count only the lines of the same writer.
-export async function onChange(input, { deadline = performance.now() + DEADLINE, now = Date.now() } = {}) {
+// H4b (ADR 0008): the other-session note is one line of at most 300 characters, outside the 3 hints and 800.
+const NOTE_MAX = 300;
+// Fix round 1: several sessions make one line, each given an equal share of the 300, so no session's warning is dropped.
+const noteOf = (say) => {
+  const ls = say ? say.split('\n').filter(Boolean) : [];
+  return ls.length < 2 ? clip(ls[0] ?? '', NOTE_MAX) : ls.map((l) => clip(l, Math.floor((NOTE_MAX - ls.length + 1) / ls.length))).join(' ');
+};
+// H4b: a prompt is silent (no hint) when it has under 3 words; a CJK token counts as 3 (builder choice: those scripts have no spaces).
+const fewWords = (text) => text.split(/\s+/).filter(Boolean).reduce((n, w) => n + (/[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/u.test(w) ? 3 : 1), 0) < 3;
+// H4b, probe P4: a cron or loop prompt is marked in the transcript record of the same prompt (`promptId` = the payload's prompt_id) by
+// turnOrigin "scheduled", never in the payload. Only that field is keyed on (isMeta is set for other system prompts). When the record is not
+// found or the transcript will not read, the fallback is the same text already asked in this session within 24 hours.
+export function cronPrompt(input, lines, text, readTail, now = Date.now()) {
+  const id = typeof input?.prompt_id === 'string' ? input.prompt_id : '', file = input?.transcript_path;
+  if (id && typeof file === 'string') {
+    try { for (const l of readTail(file, 256 * 1024).text.split('\n').reverse()) { if (!l.includes(id) || !l.startsWith('{')) continue; const r = JSON.parse(l); if (r?.promptId === id) return r.turnOrigin === 'scheduled'; } } catch {}
+  }
+  const same = clip(text, ASKED);
+  return (lines ?? []).some((l) => l.kind === 'asked' && l.rest === same && now - Date.parse(l.at) < 864e5);
+}
+// `defer` (fix round 1, the hook's): the `told` lines are not written; the result's `commit()` writes them, and the hook calls it only for a pointer
+// allow kept, so a hint that was dropped is not marked told.
+export async function onChange(input, { deadline = performance.now() + DEADLINE, now = Date.now(), defer = false } = {}) {
   const none = { say: '', n: 0 };
   if (process.env.PROJECT_MEMORY_RECALL === '0' || !/^(?:Edit|Write|NotebookEdit)$/.test(input?.tool_name)) return none;
   const given = input.tool_input?.file_path ?? input.tool_input?.notebook_path, s = tag(input.session_id);
@@ -260,7 +316,7 @@ export async function onChange(input, { deadline = performance.now() + DEADLINE,
   // One try each, as the git-rule hook: the hook has 5 s, and a list that will not read is private (privacy.mjs).
   const { why, store } = gate(input, s, 1);
   if (why) return none;
-  const cwd = typeof input.cwd === 'string' ? input.cwd.replaceAll('\\', '/') : '', file = whole(given, cwd), key = cleanPath(file), root = cleanPath(projectsRoot());
+  const cwd = typeof input.cwd === 'string' ? input.cwd.replaceAll('\\', '/') : '', file = whole(given, cwd), key = pathKey(file), root = cleanPath(projectsRoot());
   // The plugin's own data: the stores, handoff.md, the projects root.
   if (key === root || key.startsWith(`${root}/`)) return none;
   const by = typeof input.agent_id === 'string' ? input.agent_id.replace(/[^\w-]/g, '').slice(0, 64) : '';
@@ -282,11 +338,16 @@ export async function onChange(input, { deadline = performance.now() + DEADLINE,
   if (w.saw.length) write(w.saw.map((o) => sessionLine('saw', `${o} ${key}`, by, new Date(now).toISOString())).join(''));
   // Pointers are opt-in until the eval measures them (PROJECT_MEMORY_RECALL=1); the session lines and the warning stay on.
   const r = process.env.PROJECT_MEMORY_RECALL === '1' ? await pointers() : none;
-  return w.say ? { say: [w.say, r.say].filter(Boolean).join('\n\n'), n: r.n } : r;
+  // H4b: `parts` for the hook's allow call: the other-session note (outside the allowance, one line of 300 at most) and the pointer with its keys.
+  const parts = { store, note: noteOf(w.say), hint: r.say, keys: r.keys ?? [], commit: r.commit };
+  return w.say ? { say: [w.say, r.say].filter(Boolean).join('\n\n'), n: r.n, parts } : { ...r, parts };
   async function pointers() {
     // The common case: this conversation changed the file already. It ends here, before the journal is loaded.
     if (seen.length && !late) return none;
-    const turn = cur.slice(p + 1).filter((l) => l.by === by && l.kind === 'told'), blocks = new Set(turn.filter((l) => l.rest !== 'more').map((l) => l.at)).size;
+    // Not the prompt's own `told` lines: the prompt hook appends them after `asked`, among its other lines (title, saw, hint, lesson), before any
+    // change hook line (that one starts with `file` or `late`), so its pointer uses up none of the blocks. A helper's line between them ends that run.
+    let lead = p + 1; while (p >= 0 && lead < cur.length && /^(?:title|saw|hint|lesson|told)$/.test(cur[lead].kind)) lead++;
+    const turn = cur.slice(lead).filter((l) => l.by === by && l.kind === 'told'), blocks = new Set(turn.filter((l) => l.rest !== 'more').map((l) => l.at)).size;
     // shortcut: the files past the third block count as seen and get no pointer later; upgrade if a missed pointer there mattered.
     if (blocks >= BLOCKS && turn.some((l) => l.rest === 'more')) return none;
     // Rule 1b after the real-data check (2026-11-26): only an exchange that shares a rare word with this turn's request; "go" has none.
@@ -302,12 +363,12 @@ export async function onChange(input, { deadline = performance.now() + DEADLINE,
     found = found.filter(shares);
     if (!found.length) return none;
     const t = new Date(now).toISOString();
-    if (blocks >= BLOCKS) { write(sessionLine('told', 'more', by, t)); return { say: MORE, n: 0 }; }
+    const later = (text) => (defer ? () => write(text) : (write(text), undefined));
+    if (blocks >= BLOCKS) return { say: MORE, n: 0, keys: [`more ${t}`], commit: later(sessionLine('told', 'more', by, t)) };
     const { rel } = await import('./journal.mjs'), shown = pick(found), say = block(shown, found.length - shown.length, rel(file, cwd));
     if (!say) return none;
     // One time for the block's lines: rule 11 counts blocks by it.
-    write(shown.map((e) => sessionLine('told', e.key, by, t)).join(''));
-    return { say, n: shown.length };
+    return { say, n: shown.length, keys: shown.map((e) => e.key), commit: later(shown.map((e) => sessionLine('told', e.key, by, t)).join('')) };
   }
 }
 
@@ -319,15 +380,17 @@ export async function onChange(input, { deadline = performance.now() + DEADLINE,
 // helper's entry, a [private] one, a forgotten key, an exchange in `skip` ("<tag> <at>") or `told` (keys), a conversation marked private,
 // or this conversation's unless older than `since`. [] when the text has under 2 words; null when the forget list will not read or past
 // `deadline`. `max`: the window's bytes (the prompt hook's is smaller, PROMPT_BYTES).
+// Opt-in, for `memory measure` (1.9.0 H6c), which asks as of a past `now`: `upTo` (recent()'s: the days after now are passed over, their bytes
+// uncounted), and `entries`, the window the caller already read (recent()'s entries, newest first), matched in place of a read of the store.
 export const WORDS_MAX = 50, RECENT_DAYS = 90, RECENT_BYTES = 4 * 1024 * 1024, RARE = 0.05, YOUNG = 40, SHOWN = 3;
-export async function byWords(store, text, session, { deadline = performance.now() + DEADLINE, since = '', skip = new Set(), told = new Set(), max = RECENT_BYTES, now = Date.now(), test = false } = {}) {
+export async function byWords(store, text, session, { deadline = performance.now() + DEADLINE, since = '', skip = new Set(), told = new Set(), max = RECENT_BYTES, now = Date.now(), test = false, upTo = false, entries } = {}) {
   const ws = words(text);
   ws.length = Math.min(ws.length, WORDS_MAX);   // a pasted page would otherwise run holds() on every word for every entry
   const cut = (w) => ws.as.get(w) !== w && ws.as.get(w);
   if (ws.length < (test ? 1 : 2)) return test ? () => false : [];
   const hayOf = (e) => [e.asked, e.answered, ...e.changed].join('\n').normalize('NFC').toLowerCase(), holds = (hay, w) => hay.includes(w.slice(0, -1)) && has(hay, w, cut(w));
-  const { recent } = await import('./journal.mjs');
-  const found = recent(store, { days: RECENT_DAYS, bytes: max, deadline, now }, (e) => !isHelper(e) && !told.has(e.key) && !skip.has(`${e.s} ${e.at}`) && !held(e, session, since));
+  const keep = (e) => !isHelper(e) && !told.has(e.key) && !skip.has(`${e.s} ${e.at}`) && !held(e, session, since);
+  const found = entries ? entries.filter(keep) : (await import('./journal.mjs')).recent(store, { days: RECENT_DAYS, bytes: max, deadline, now, ...(upTo ? { upTo } : {}) }, keep);
   if (!found) return null;
   const seen = [], df = ws.map(() => 0);
   for (const e of found) {
@@ -363,9 +426,9 @@ export const PROMPT_BYTES = 2 * 1024 * 1024, ASKED = 120, SESSION_MAX = 64 * 102
 // UserPromptSubmit: { say, n } as onChange. Stops, writing nothing, when pointers are off, memory or the project is off, the
 // conversation is private, or the prompt is a helper's (agent_id) or no ask. A private turn writes one `quiet` line and stops: a
 // <private> block appends it, the <private-session> mark cuts the file down to it (the save after the reply then deletes the
-// file). Otherwise the `asked` line (redacted, then cut) goes last, after the `told` lines of the pointer: the change hook counts
-// its blocks from the newest prompt line on, so a prompt's pointer uses up none of them.
-export async function onPrompt(input, { deadline = performance.now() + DEADLINE, now = Date.now(), read = readSession } = {}) {
+// file). Otherwise the `asked` line (redacted, then cut) is written; the pointer's `told` lines (not with `defer`, the hook's) come after it,
+// appended by commit() once allow kept the pointer. The change hook counts its blocks after the run of the prompt's own lines, so a prompt's pointer uses up none of them.
+export async function onPrompt(input, { deadline = performance.now() + DEADLINE, now = Date.now(), read = readSession, defer = false, io = {} } = {}) {
   const none = { say: '', n: 0 }, s = tag(input?.session_id);
   if (process.env.PROJECT_MEMORY_RECALL === '0' || input?.agent_id != null || typeof input?.prompt !== 'string' || !/^[\w-]+$/.test(s)) return none;
   const { why, store } = gate(input, s, 1);
@@ -389,6 +452,8 @@ export async function onPrompt(input, { deadline = performance.now() + DEADLINE,
   const text = own(input.prompt), c = lines.findLastIndex((l) => l.kind === 'compact');
   const told = new Set(lines.slice(c + 1).filter((l) => l.by === '' && l.kind === 'told').map((l) => l.rest));
   // "go" and "yes" end inside byWords, before any day file is read.
+  // H4b: a silent prompt gets no hint: it still writes its lines, but no `told` line, so a later prompt can still show the pointer.
+  const silent = fewWords(text) || cronPrompt(input, lines, text, readTail, now);
   const found = process.env.PROJECT_MEMORY_RECALL !== '1' ? null : await byWords(store, text, String(input.session_id), { deadline, since: lines[c]?.at ?? '', told, max: PROMPT_BYTES, now }).catch(() => null);
   let say = '', shown = [];
   for (let k = found?.length ?? 0; k && !say; k--) say = sharesBlock(shown = found.slice(0, k));
@@ -396,10 +461,16 @@ export async function onPrompt(input, { deadline = performance.now() + DEADLINE,
   // Headline 4: the title, when the user set one or changed it, and each other live session not looked at since it became live.
   const name = clip(titleOf(input.transcript_path, readTail, TITLE_BYTES), TITLE), named = name && name !== lines.findLast((l) => l.kind === 'title')?.rest;
   const o = newOthers(store, s, lines, typeof input.cwd === 'string' ? input.cwd.replaceAll('\\', '/') : '', now);
-  write((named ? sessionLine('title', name, '', t) : '') + shown.map((e) => sessionLine('told', e.key, '', t)).join('') + sessionLine('asked', clip(text, ASKED), '', t) +
+  write((named ? sessionLine('title', name, '', t) : '') + (silent || defer ? '' : shown.map((e) => sessionLine('told', e.key, '', t)).join('')) + sessionLine('asked', clip(text, ASKED), '', t) +
     o.saw.map((x) => sessionLine('saw', x, '', t)).join(''));
   // ctx: what the correction nudge (lessons.mjs) reads; `lines` are those read before this prompt's own were written.
-  return { say: [o.say, say].filter(Boolean).join('\n\n'), n: shown.length, ctx: { store, at, lines, s } };
+  return { say: [o.say, say].filter(Boolean).join('\n\n'), n: shown.length, ctx: { store, at, lines, s },
+    parts: { store, note: noteOf(o.say), hint: say, keys: shown.map((e) => e.key), silent,
+      // Deferred: the `told` lines are appended after allow, never put before `asked` by rewriting the file: a rewrite lost a line another
+      // hook (a helper's) appended between its read and its rename. They carry this prompt's own time, which the change hook leaves out of its blocks.
+      commit: !defer || silent || !shown.length ? undefined : () => { try {
+        (io.appendFileSync ?? appendFileSync)(at, shown.map((e) => sessionLine('told', e.key, '', t)).join(''), { mode: 0o600 });
+      } catch {} } } };
 }
 // The title the user gave this conversation (/rename): the newest `custom-title` record in its last TITLE_BYTES, '' for none.
 // shortcut: /rename appends its record just before the next prompt, so 64 KB holds it then; a title that only a resumed

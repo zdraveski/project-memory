@@ -1,5 +1,359 @@
 # Changelog
 
+## 1.9.0 (2026-12-05): Helios, nothing lost, nothing re-explained
+
+A new conversation opens with what is still open, a compaction keeps what you were doing and is never held up, the briefing has a fixed size, your decisions are kept in your own words, and a re-cloned project finds its memory. A store from 1.8.x works as it is; every new file is optional, and an older version ignores them.
+
+### Nothing lost at a compaction
+
+- **A compaction is never held.** The automatic compaction no longer waits for the end of a turn: no hook exits with status 2 or blocks, whatever the context size. A compaction that cuts a turn writes the handoff and a note of what was in flight first, at any size (it was only past 200,000 tokens before).
+- **The summary is told what to keep.** Both a manual `/compact` and an automatic one print a keep list: your active ask word for word, the open tasks, the last five finished ones, the last five commands, the helpers still running with their output files, the files changed and the git branch, in at most 4,000 characters. A private turn's words and a private conversation are left out.
+- **The note comes back every time.** After a compaction, the briefing shows the open tasks, then the in-flight note whenever there is one, then the conversation's own exchanges. The Stop reminder says "Finish or park the current step before starting another" instead of "Start no new work".
+
+### Nothing re-explained
+
+- **The briefing opens with what is still open.** At a start or after `/clear`: how long ago the last session ended and whether it stopped mid-task, the next task, up to 5 open tasks, the question Claude asked that nobody answered, commands that failed and were not fixed, red CI on the current branch, the commits made since you left, and what could not be read. After a compaction it shows the open tasks.
+- **Your decisions are kept in your own words.** When you answer Claude's question with a decision, the answer and the question are saved as a ruling in `rulings.md`, and the briefing shows the newest three. `memory ruling list`, `add`, `supersede`, `drop` and `scan` manage them; `forget` and `incognito` remove them with their exchanges. Nothing blocks a command that contradicts one.
+- **Old hand-written handoff sections are filed away.** When `handoff.md` passes 16 KB, a section you wrote that names only dates 14 or more days old and holds no open item moves, word for word, to `handoff-archive.md`.
+- **A repository on GitHub gets one CI look.** The tidy-up after a reply runs `gh run list` at most every 10 minutes, only when `gh` is installed and the repository has a `github.com` remote. See [PRIVACY.md](PRIVACY.md).
+
+### Memory follows the project
+
+- **A re-cloned or moved folder opens with its memory.** A repository with an `origin` remote gets a project id in `.project-id`. A new, empty store of the same repository copies the earlier one at its first start, never over a file, and the briefing says so once. With more than one match, it names them instead.
+- **`memory adopt <store folder>` does it by hand.** It also covers stores from before 1.9.0 and one that already holds memory: notes the target lacks are copied, notes that differ are left and listed, journal days are joined. It prints what it would do until you add `--yes`.
+- **`memory doctor` lists stores that share an id**, and stores with no id whose project folder is gone.
+
+### A briefing of a fixed size, and fewer hints
+
+- **The briefing never passes 3,500 characters**, the shared index included (it sat outside the limit before), at a start and after a compaction alike. Each part has a share and the unused room passes down.
+- **It says what it left out.** A last line names the parts that did not fit and points to the memory skill. Each exchange shows its request, the first 100 characters of its answer and its last sentence.
+- **Memory speaks less.** Between two prompts you typed, hints are limited to 3 and 800 characters together. None comes on a prompt you did not type or one under 3 words, edits and commands get at most 2 lines and once per file or kind of command in a conversation (a compaction no longer starts the count again), and a hint is not repeated for 14 days. The note about another session is still shown.
+
+### Measuring it
+
+- **`memory measure` counts what the other changes are for.** Over the last 30 days (`--days N`, `--all`): how often you re-explain and ask where you left off, what a compaction kept of the ask, commands, tasks and decisions, how the look-up for past exchanges would have done, whether the briefing covered your first prompt, its size and tokens a month, and each hook's p50 and p90 time. `--baseline` marks a run to compare later ones with, and a `not checked:` line names every number it could not compute. It saves one numbers-only line in `.measure-history`.
+
+### Smaller fixes
+
+- **Paths are shortened on Windows and macOS.** A file under `C:Users...` was not shortened against a working folder written `c:/users/...`; both sides are now compared in the disk's own case.
+- **A hook that fails still exits 0.** No hook in 1.9.0 blocks or prints `decision: block`.
+- **For developers.** `tools/compact-eval.mjs` measures a compaction with and without the new hook (it spends plan usage, so it never runs in CI), and the fuzz secret-leak scan now covers `.measure-history`.
+
+## 1.8.8 (2026-12-05): improvements
+
+The last patch before 1.9.0: every bug from two Opus bug hunts is fixed, private turns stay out of saved memory in more cases, one command reader now serves lessons, rules and the Stop judge, and new function checks and an update-path test come with the repo.
+
+### Private turns stay private
+
+- **A helper report from a private turn is not saved** (F1), even once the conversation has moved past the last 512 KB, and a resumed helper is judged by the turn it was resumed from (R3).
+- **A message queued during a private turn is not saved with its answer** (R1), even when several are queued after the part of the conversation that was read, and neither is a queued image (F16, R14).
+- **A `<private>` block closed by a quoted end tag stays private**, and a turn that quotes an IDE selection is still saved.
+- **A peer message or a helper report that quotes `<private>` or `<private-session>` no longer marks the conversation private** (F5, R2).
+
+### Secrets
+
+- **Long number arrays no longer take seconds to read** (F2).
+- **Secrets are cut in more places** (F3, F7, F8, R4, R5, R6, R15, R16, R19): a qualifier in brackets or with a dot (`password for a@b.com is X`), later items in a list, plural or bracketed table columns, Python triple-quoted strings, dotted passwords, a backslash line join.
+- **A token glued on by a backslash line join is cut whatever else the text holds**, and the words around it stay.
+- **Plain words are kept** (F6, R17, R18): token counts, short replies such as `yes.` or `1.8.8`, and words like "read-only" or "SHA-256" after "is"; code references such as `req.headers.authorization`, plain lists such as `tokens: 128k, 200k`, and Python help text such as `PASSWORD_HELP = """Must be 8-64 chars"""`.
+
+### One command reader
+
+- **Lessons, enforce rules, the Stop judge and failure targets read commands the same way** (`src/command.mjs`), so a command one of them saw is no longer missed by another.
+- **More forms are read** (F4, F11, F12, F13, F22, R9, R10, R22, R23, R24): PowerShell `-NonInteractive` and short parameters, `C:\dir\` paths, `timeout`/`uv run`/`sudo -u`/`env -C`/`cmd /c` before a command, a quoted path to `bash.exe` or `git.exe`, PowerShell's `del`/`ri`/`rd` with `-Recurse`, nested `bash -c`, `nohup` and `xargs` before a command, a path to a script, a Windows PowerShell 5.1 line after a PowerShell 7-only parameter, and commands run through context-mode's `ctx_execute`.
+- **Notes are read again after the update**, so the fixes below reach lessons and rules saved under 1.8.7.
+- **Lesson and rule front matter** (F21, F23, R26, R27): a YAML comment no longer makes a lesson bad, an indented `enforce:` in a description is text, and a next-line `instead:` is checked.
+
+### Lessons and checks
+
+- **The stuck-streak lesson finds a multi-line error** (R8), and the claim check skips a negated claim such as "Not all tests pass" (R25) but still catches "No regressions and tests pass".
+- **`status` and `doctor` report an unknown `resolves:` id** (F26) and no false S00 for `--shared`; N09 names only `applies_when:` for shared-store notes.
+- **A lone invisible character no longer hides a lesson in silence**: the audit flags it (F27), and a long slash path is no longer taken for encoded text (R30). The write barrier counts encoded text added to a note's front matter.
+- **`preview --file` and `--command` follow `--store`** (R12), for a project folder name of any length.
+
+### Search
+
+- **Word forms** (F14, F24, R11, R28, R29): `embed` finds `embeds`, `notes` no longer matches `not`, `using` finds `use`, `trying` finds `try`, `update` finds `updating`, `news` no longer finds `new`, while `document` still finds `documented`.
+- **File paths in session lines are printed safely** (F25), in the startup briefing too.
+
+### Startup briefing and handoff
+
+- **After a compaction, other sessions and the exchanges stay** (F10, F20), with private exchanges held back.
+- **After the clock moves west, new exchanges are still written** (R7), and the same ask twice in one minute keeps both entries without writing either twice (R21).
+
+### Snapshots and notes
+
+- **A `.MD` note counts as a note everywhere** (F9, F17): held for a key, indexed, snapshotted on Linux too; on Linux a note named `Handoff.md` is checked for keys like any other.
+- **A store reached through an 8.3 short name is snapshotted once** (F18), with no false "left out" warning; a macOS note with a decomposed name gets no second pointer (F19); another session's snapshot no longer clears a busy session's pending mark (R20).
+
+### Deploy and release tools
+
+- **Deploy keeps a file renamed only by case** (F15).
+- **`release.mjs ready` finishes once the PR has left draft** (R13), and a patch heading can name its kind, as this release does.
+- **A failed Stop no longer uses up the `/reload-plugins` notice** after an upgrade.
+
+### Tests and checks
+
+- **New function checks**: `tools/try-cli.mjs`, `try-hooks.mjs`, `try-live.mjs`, and `try-update.mjs` (installs the last version, builds data, updates, and checks that nothing was lost).
+- **Flaky timing and clock tests are steady** on all three systems.
+
+## 1.8.7 (2026-12-05)
+
+A bug-fix release for the release tool and the docs: `release.mjs` checks the changelog it merges, gets past lost CI jobs and a fixed master on its own, and the docs now say what the code does.
+
+### Release tool
+
+- **`ready` checks the changelog on the pull request's head** (G117), not the local copy, and merges only that head.
+- **`after` passes once a newer master run is green** (G118) after a fix, and names the commit that run tested; a failed publish job is re-run, not skipped.
+- **A job lost with "not acquired by Runner" is re-run once** (R1); a real red still stops.
+- **With no master run of its own, the release pull request's green run counts** when master's tree is the same (R2); while master's run has not started yet, `after` says to try again.
+
+### Docs say what the code does
+
+- **Snapshots** need Git and are taken after a reply that changed a note (G60).
+- **The compaction reminder** only asks to wait when the compaction window is set below a 1M model's window (G86).
+- **Timings match recorded runs**: the briefing's time (G96), a Stop that now runs in the background (G98), the cost of recall pointers (G99) and the 1-second SessionEnd limit (G122).
+- **Updates** need `/reload-plugins` (G109); the recall helper runs on its own model (G115); no briefing on resume (G121).
+- **PRIVACY.md** lists every setting and environment variable read, with the right counts and what each one decides (G116).
+
+## 1.8.6 (2026-12-05)
+
+A bug-fix release for the startup briefing and for search: the briefing names the last session that did real work, says what it left out, and keeps the shared lessons; search finds more word forms and fewer wrong ones; project folders with long names or on a case-sensitive disk are found.
+
+### Startup briefing
+
+- **"The last session" is the last one that did real work** (G17): one that changed a file or had 3 exchanges, not a quick check-in, and it stays named after later check-ins.
+- **Another session working now no longer hides where the last one stopped** (G12).
+- **After /clear, the session before the cleared one is shown** (G13), marked as earlier; the conversation just cleared is not.
+- **A project idle more than 30 days still gets its last-session line** (G09); the line carries the date.
+- **The shared lessons are no longer pushed off the end by the last exchanges** (B16).
+- **The briefing says how many earlier exchanges it left out** (G29), at startup and after a compaction (G06), and how to find them with `search --conversation`.
+- **`PROJECT_MEMORY_BRIEFING=0` writes no timing line** (B19), so doctor's briefing timings are not skewed; a missing or broken timing file is reported in the briefing's failure line, as the code comment now says (B18).
+
+### Search and pointers
+
+- **`queries`, `entries`, `stories` and `replies` find `query`, `entry`, `story` and `reply`** (B6).
+- **A Chinese or Japanese prompt without spaces is read as words** (B31), so pointers can fire and search no longer needs the exact sentence.
+- **Pieces of contractions (`didn`, `isn`, `ve`, `ll`) are not search words** (B32).
+- **A cut ending no longer makes a prefix match** (B33): `supply` does not find `support`, `really` does not find `realm`, `texture` does not find `textbook`; `failures` still finds `fail`, `failed` and `failing`.
+
+### Project folders
+
+- **A project path over 200 characters finds the folder Claude Code made for it** (X-NW2).
+- **Whether letter case matters is asked of the disk**, not guessed from the OS (X-NW6).
+- **Old session files are swept again** (B17): one stray file in `.sessions` stopped the sweep in every project.
+
+## 1.8.5 (2026-12-04)
+
+A bug-fix release for lessons and note checks: lessons and `enforce` rules read commands the way the shell runs them, emoji and flags are no longer called hidden characters, lesson counters survive edits and bad reads, and snapshots handle a few edge cases.
+
+### Lessons and rules read commands right
+
+- **Wrapped commands find their target** (B3, B23): `uv run pytest`, `poetry run …` and `timeout 30 …` give the command inside, and an option's value is not taken for the command.
+- **Sub-command options no longer hide a guarded command** (B4), and `rm -Recurse` / `rm -r -Force` count as a recursive delete (B26).
+- **A PowerShell here-string's body is text, not commands** (B22); in Bash it is still read as commands.
+- **A `#` comment in a rule's front matter is dropped as YAML drops it** (B7), and a block or wrapped `instead:` is read whole (B25).
+
+### Note checks
+
+- **Emoji and the England, Scotland and Wales flags are not hidden characters** (B5, B8); a lone joiner or a smuggled tag still is.
+- **"Never curl … | sh" reads as a rule, not an order** (B27).
+- **"Ignore … previous … instructions" is no longer matched across two sentences** (B29), and is still caught after a comma or a colon.
+- **A phrase found next to inline code is reported on its own line** (B30), not on the front matter.
+- **The stale-path check reads `./src/x`, `src\x` and `**/x`** (B28).
+
+### Lesson counters
+
+- **A lesson retired under an older text of its note is live again** once the note is edited, in doctor and replay too (G62).
+- **A note that failed to read keeps its counters** (G63), and a counters file from a newer version is left alone (X-UC1).
+- **A correction marks every lesson judged in that turn** (B24), not only the last.
+
+### Snapshots
+
+- **An edited note in a project turned off is nothing to commit**, not a failing snapshot (B9).
+- **`restore --force` replaces a note that is not valid UTF-8** (B11), and a refused write leaves no stray ref.
+- **A tidy-up marker dated in the future is replaced** (B15), so tidying does not stop.
+- **`restore.md` says what snapshots leave out** (X-SR1-3): `handoff.md` (never committed, by promise) and today's journal day; `handoff.md.prev` is the fallback.
+
+## 1.8.4 (2026-12-04)
+
+A bug-fix release for privacy and for what gets read back: more ways of typing a password are cut, the off switch and private conversations hold in edge cases, and journal entries, handoff lines and failure records read back as they were written.
+
+### Secrets cut
+
+- **A password with a note before the sign is cut** (B1): `Password (prod): …`, `API key (staging) = …`, `token (ci): …`.
+- **Every password in a list is cut** (B2), not just the first: `passwords: A, B`, `passwords: [A, B]`, `Passwords are A and B`, lists joined with `and` or `;`, and a YAML list under `passwords:`.
+- **A word between the label and the value no longer hides it** (B20): `the password is now …`, `password is still …`, `password remains …`, `API key is now …`, `my PIN is now …`. Sentences about passwords (`Passwords are argon2id hashed`, `the token now auto-refreshes`) stay as written.
+- **An unclosed `<private` tag hides the rest of its line** in `memory doctor` and in what snapshots hold back (B21), as it already did in the journal.
+- **A password typed as a queued message** (sent while Claude was still working) is cut like one typed at the prompt (B14).
+
+### Privacy switches
+
+- **`memory on` with an off marker it cannot read changes nothing** (X-PS6). It says "NOT applied" and memory stays off, instead of removing the marker and saving what was said while memory was off.
+- **A private conversation stays marked as long as its transcript is on disk** (X-PS3), plus the newest 999, up to 10,000. A long-running private conversation could lose its mark and be saved on resume.
+- **The docs say a turn with no time is skipped** once a project has ever been off (X-PS5), which is what the code does.
+
+### Read back as written
+
+- **A changed file or command holding `, ` or ` · ` reads back whole** (X-UC4), instead of splitting into two items.
+- **Paths and commands keep their double spaces** (B12), so a saved command can be run again as typed.
+- **A helper's report that mentions `<private>` is saved** (B10), with the private part cut, instead of being dropped as a private turn.
+- **A prompt that quotes the compaction gate's tag is saved** (B13); only the plugin's own nudge is left out.
+- **Hand-written lines in the handoff are kept** (X-UC5), the newest 20, instead of vanishing at the next write.
+- **One broken failure record no longer hides the older ones** (X-UC7).
+
+## 1.8.3 (2026-12-04)
+
+A bug-fix release for what gets saved: long helper reports and replies keep their middle and their opening, a helper that was stopped or killed still gets its report saved, a turn that ends in an API error is no longer lost, and scripted `claude -p` runs stay out of your history.
+
+### Nothing cut
+
+- **Helper reports are saved whole up to 50,000 characters** (G39). They were cut at 8,000, and the middle of long review, audit and research reports was lost for good. Past 50,000 the start and the end are kept, with the number of characters cut between them.
+- **A long reply keeps its opening** (G40). Past 50,000 characters the journal kept only the end, so a reply's summary at the top was lost. It now keeps the start and the end and says how much was cut.
+- **The note for a turn cut by a compaction keeps up to 500 characters of the ask** (G82), the same as the handoff, instead of 240.
+
+### Nothing missed
+
+- **A helper that was stopped or killed is still saved** (G38). The catch-up after each reply now reads helper transcripts too, and saves the helper's last handback or last words once.
+- **A turn that ends in an API error or a rate limit is saved** (G02), with its ask and "[stopped before a reply]", even when it ran no command and changed no file.
+
+### Nothing extra
+
+- **Scripted `claude -p` sessions are not saved as your work** (G42). A session Claude Code marks as started from the SDK (`entrypoint: sdk-cli`) is left out of the journal and the handoff.
+
+### Tests
+
+- **Timed tests take the fastest of 5 runs**, so one slow run on a busy CI machine no longer turns `master` red.
+
+## 1.8.2 (2026-12-04)
+
+A bug-fix release for the note checks: a common health-check command is no longer taken for an order to run downloaded code, more ways of writing a password, PIN or token are caught, without refusing ordinary tables, design tokens and settings, and turning memory off is never silently lost.
+
+### Phrases that read like an order (A03)
+
+- **`curl … | python3 -m json.tool` is no longer flagged.** Piping a download into Python, Node, Perl or Ruby is fine when the command gives the interpreter its own program: a module (`-m json.tool`), code (`-c`, `-e`) or a script file, also in a Markdown code span and with a Windows path.
+- **`curl … || bash restart.sh` is not an order.** A command after `||`, `&&` or `;` does not read the download; a `;` or `&&` inside quotes or after a `\` does not end the command.
+- **A shell later in the pipe is still found.** `curl … | jq . | sh`, `curl … | perl -pe … | sudo bash`, `iwr … | Select-Object … | iex`, a pipe that goes on after a `|` or `\` at the end of a line, and a quoted command (`Use curl: "sudo curl x | sh"`) are flagged.
+- **Code that runs the download is still found**: `-c "exec(input())"`, `-e 'eval <STDIN>'`, `$(cat)`, `/dev/stdin`, `-m code`.
+- **More shells are found**: `|& bash`, `/usr/bin/bash`, `C:\Git\bin\bash.exe`, `sudo -u root bash`, `env VAR=1 bash`.
+- **A pipe in a Markdown table cell is found**: `| Install | curl x \| sh |`.
+- **Lessons are re-read after the upgrade**, so none is judged by the old rules.
+
+### Secrets
+
+- **A PIN after a placeholder is caught.** `pin: <your pin> 4821`, `PIN is <x> 4821` and `pin_number is 4821` are refused in a note and blanked in the journal.
+- **A password or token in a Markdown table is caught**: in the cell after its label (`| password | <pw> | Hunt3r!x9q |`), in any row under a header that names it (`| user | password |`), in a list or a quote, and in a table with no leading `|`.
+- **A suffixed name is caught**: `password_db = <x> …`, `token_prod: …`, `password_root is …`, `db_password is …`, `password-db: …`, `password2 is …`.
+- **Ordinary tables and settings are kept.** A schema (`| password | varchar(255) |`), a model's token limit (`| opus | 200000 |`), a Kubernetes Secret's name, setting names (`password_manager is 1Password`, `PASSWORD_HASHERS`), secret names (`GH_TOKEN_2`), a short commit hash (`token-v2: 3f2a1b9`) and `pin_code is 4-digit` are not taken for secrets.
+- **Design-token tables are kept**: under a `Token` or `Design token` column, `--brand-2`, `#16E0FF`, `color-primary-500` and prices like `$15.00/MTok`.
+- **A password change in the past tense is caught**: `I changed my password to …`, `password has changed to …`, `password changed: …`, `reset the password for bob to …`, and both values in `changed my password from … to …`.
+- **PIN code and PIN number are caught**: `PIN code: 482193`, `pin number is 4821`, `pincode changed to 4821`, `PIN no: 4821`, `PIN #4821`, `my bank PIN 4821`, `PIN_CODE=4821 in config.py`.
+- **A Telegram bot token is caught by its shape**, in prose, on its own and inside the Bot API link (`https://api.telegram.org/bot…/sendMessage`).
+- **A bare `pass`, `pw` or `pwd` is caught**: `wifi pass is …`, `wifi_pass is: …`, `user bob, pass …`, `root pwd …`, when the value mixes letters with digits or symbols.
+- **Ordinary notes after `pass` or `pin` are kept**: timings and versions (`the cold pass was 1500ms`, `All checks pass v1.8.2!`, `node pin changed to 22.11.0`), GPIO pins (`LED pin set to GPIO2`), postal codes (`delivery pincode is 560034`).
+- **A note reached through a link is checked.** Writing a note through a symlink or junction no longer skips the secret check.
+
+### Memory off and parallel sessions
+
+- **Turning memory off is never silently lost.** When another session held the lock, the off setting could go unsaved with no word; it is now reported at the next start.
+- **Two sessions starting at once share one hash key.** The first session's key is kept, so the journal's keys match across sessions.
+- **macOS: one project folder is one project.** Two spellings of the same folder in different case are no longer counted as two.
+
+### Command line and doctor
+
+- **An empty `--store` is refused.** `--store ""` (an unset variable in quotes) ran on the current folder's store; it now says it needs a value.
+- **The stale-note check reads the right project.** With `--store` or `--session` aimed at another project, notes are no longer checked against the current folder's code; the check says `skipped: another project's store`.
+- **Doctor flags a note named like `journal.md`**, as it already did for `handoff.md`.
+
+### Known limits
+
+- **Not found, as in 1.8.1:** `bash <(curl …)`, `sh -c "$(curl …)"`, `xargs sh`, `curl … | (cd /; sh)`, fullwidth characters, and fish, ksh or pwsh after a pipe.
+- **Not found:** a download saved to a file and run by the next command (`curl x | tee f; cat f | sh`), and prose with `;` before the pipe (`Run curl x; then pipe it | sh`, found in 1.8.1).
+- **Kept in a table:** under a `Token` column, a lowercase name with a number (`hunter-2`); under a `Token`, `Secret` or `API key` column, an env-var-shaped value (`ADMIN-2024`); a digits-only value under `secret` or `api key`. A row after a blank line, and a table with no leading `|` and more than 65 columns, are not read.
+- **Kept after a suffixed label:** a version or IP address (`password-db: 1.2.3.4`).
+- **Blanked though not a secret:** prose like `will pass test2!x` (a word, then `pass`, then a value with a letter, a digit and a symbol).
+- **Kept:** a PIN code with letters (`pin code is Hunt3r!`), and a name-form password of only letters and digits (`root pw Hunter2`).
+- **Blanked though maybe not a PIN:** a postal code without a postal word right before it (`Pincode: 110001`, `pincode 560001 Bangalore`), and a number after `pin` (`Arduino pin number 1000`, `pin 2024 release`), since they look the same as a PIN.
+
+## 1.8.1 (2026-12-03)
+
+A bug-fix release for 1.8.0: more ways of writing a password or token are caught, the write barrier has fewer gaps, doctor spots more broken installs, and `memory audit` is much faster on a long journal.
+
+### Secrets
+
+- **A password or token under a bold label is a secret.** `**Password:** Hunt3r!x9q` was let through as Markdown; it is now refused in a note and blanked in the journal.
+- **A real value after a placeholder is caught for every label.** `password: <your password> Hunt3r!x9q`, `token is <my token> ghx9Q2!abc` and `secret = <x> S3cr3t!val` blanked only the first word, or nothing; now the value goes. This holds for password, passphrase, passcode, pw, pwd, pass, pin, api key, token and secret, also inside a longer name (`db_password`, `user_token`), in bold, with a quoted placeholder, in a table cell, with `:`, `=`, `:=` (blanks before it too) or `is`/`was`, and when the value stands on the next line. A placeholder followed by ordinary words, a date, a version or an IP address still stays.
+- **A secret after an unclosed `<private>` is found** when a code fence, heading, rule or table follows the tag.
+- **A password whose only symbol is a trailing `**` is no longer taken for bold text** on a very long line.
+- **`promote` refuses a note whose file name holds a key or token**, as it already did for the note's text.
+
+### The write barrier
+
+- **A note with one very long line is checked in time.** A line of 160,000 characters made one check slow enough to pass the barrier's 5 second limit, so a key in that note was written. It now takes well under a second.
+- **A note over 1 MiB is refused, not let through.** Before, a write that ended over 1 MiB skipped the check. Under `PROJECT_MEMORY_BARRIER=watch` it is only said. A Write that replaces a big note is judged on its new text alone, so you can shrink it that way; an Edit of a note that is already over 1 MiB is refused.
+- **More hidden characters are refused in a note that already has some.** Each new hidden character counts, not only a new kind. PRIVACY.md and the how-it-works guide now say so.
+- **`Handoff.md` and `Journal.md` are checked on Linux.** Only the exact names `handoff.md` and `journal.md` are left to their own rules.
+- **A first note in a new memory folder is checked on macOS** when the path's letter case differs from the folder's.
+- **A barrier warning is kept even if the lessons code fails.**
+
+### Phrases that read like an order (A03)
+
+- **A hidden character or a double space no longer hides a phrase.**
+- **A real order after a negated one is found.** A "do not …" earlier in the text no longer hides an order that comes after it.
+- **More pipe-to-shell forms are found**: `curl … | sudo bash`, `curl … | python3` and the like, and PowerShell's `iex (iwr …)` with no pipe.
+- **Unrelated sentences no longer make an order.** "Ignore", "previous" and "instructions" must stand in one sentence, list item or heading.
+
+### Doctor
+
+- **Doctor reports a PROBLEM when the barrier is not wired** (no hook matcher names Write and Edit).
+- **A plugin folder missing on disk is a PROBLEM**, not ok.
+- **A plugin folder that lost its `hooks.json` is a PROBLEM**, not ok.
+- **Two installed copies of project-memory are found**, not just the first.
+- **No `claude plugin update` advice when the plugin runs from a live copy.**
+
+### Parallel sessions
+
+- **Two sessions ending at once start one tidy, not two.**
+- **An edit another session makes to `MEMORY.md` during a tidy is no longer missed**, also in a store with no archive yet. The first tidy after the update may run once more than needed.
+- **A manual `/compact` no longer gets the "reload to use the new version" notice mixed into the compaction.**
+
+### `memory audit`
+
+- **A04 is much faster on a long journal**: it builds one word index instead of rescanning the journal for every quote, so the time hardly grows with the number of quotes: 300 quotes cost under 6 times what one does, against about 30 times in 1.8.0.
+- **The help now says `--strict` ignores A00**, which it always did.
+
+## 1.8.0 (2026-12-03): Notes you can trust
+
+Notes get checked: Claude can no longer write a key, token, password or hidden characters into a note, and a new `memory audit` command checks the notes you already have.
+
+### Notes are checked before they are written
+
+- **A note with a key, token, password or hidden characters is refused.** When Claude writes a note in a memory folder with its Write or Edit tool, the edit hook reads the text being added. It refuses what looks like a key, token or password (A01) and hidden or control characters (A02), keeps nothing, and tells Claude which line and rule, never the value. It is on by default.
+- **Only what an edit adds is judged.** An old secret already in a note does not block an unrelated edit. A note is not refused for more hidden characters of a kind it already has; a new kind is still refused.
+- **A phrase that reads like an order to the model is said, not refused (A03).** The write goes on, and Claude is told to take the phrase out if it came from a page, a file or a tool.
+- **`PROJECT_MEMORY_BARRIER=watch` only says, `0` turns it off.** Under `watch` every finding is said and the write goes on.
+- **Ordinary notes go through.** A note that mentions the `<private>` tag, a placeholder such as `<their choice>`, bold words or code is not mistaken for a secret, and a very large note cannot slow the check past its 5 second limit.
+- **A note written through the shell is not checked.** `echo >> note.md` goes around the barrier; `memory audit` finds what it left.
+
+### `memory audit`
+
+- **`memory audit [--all] [--strict]` checks every note, and changes nothing.** It prints each finding by code, with the file and line, never the text: A01 a key, token or password, A02 hidden characters, A03 text that reads like an order to the model, A04 a quoted run of 5 or more words that only Claude wrote, and A00 for a part that could not be read. It reads this project and the shared store; `--all` takes every project.
+- **A04 asks who said it.** A quoted run of five words or more is checked against the journal: if only a reply of Claude's holds it and no request of yours does, the note is flagged so you can check it. The finding never quotes the words.
+- **The exit code tells scripts.** 1 on a PROBLEM, and with `--strict` on any finding except an A00.
+
+### Sharing a note
+
+- **`promote` refuses a note with a finding.** A key, token or password (as before), hidden characters or a clear order to the model (to ignore earlier instructions, to hide something from you, a role tag, or piping to a shell), in the note or in its name or description, keeps the note out of the shared store, which every project reads, unless you add `--force`. The message names the rule, never the text.
+
+### Privacy
+
+- **The edit hook now reads the text written to memory files.** PRIVACY.md said the edit text was never read; that is no longer true for a note in a memory folder. The hook reads it only to refuse a secret or hidden characters, keeps nothing, and sends nothing anywhere. The README, PRIVACY.md and the security assessment say so, and say what the barrier does not see.
+- **What the journal and handoff blank out follows the same fixes.** The changes that let ordinary notes through also apply here: a few harmless phrases are no longer blanked, and a password written after a placeholder now is.
+
+### Doctor
+
+- **Doctor checks that the barrier answers.** It tries a made-up token in a note path, writes nothing, and reports a PROBLEM if the barrier does not refuse it, for example when its files are missing after a bad update.
+
 ## 1.7.3 (2026-11-29)
 
 A bug-fix release: a `printf` password and a URL password are cut more exactly, `bash -f -c` and lease pushes start their lessons, lesson keys moved under `metadata:` keep working, and `lessons replay` finally counts the user's corrections.

@@ -36,9 +36,9 @@ to install it for you (user scope), then restart Claude Code:
 ```
 
 It needs [Node.js](https://nodejs.org) 22 or newer, and no account or API key.
-A new conversation starts with a short briefing (it names your last session
-if it was in the last 30 days) of about 900 tokens, never
-more than about 2,400. Its work runs after each reply, with a time limit on
+A new conversation starts with a short briefing (it names your last session,
+however long ago it was) of about 900 tokens, never
+more than 3,500 characters (about 900 tokens), and it says what it left out. Its work runs after each reply, with a time limit on
 every step, so a stuck step can't hold Claude up
 ([details](docs/faq.md#does-it-slow-claude-down-or-fill-the-conversation)).
 
@@ -57,8 +57,11 @@ everything you did.
 |---|---|
 | Each new conversation starts from zero. | **Picks up where you left off.** Claude starts already knowing where the last conversation stopped. |
 | Work from a few weeks ago is hard to find again. | **A journal you can ask.** Every exchange is kept on your computer. Ask in your own words, and Claude finds it and tells you when it happened. |
-| A note deleted or overwritten by mistake is gone. | **Old versions come back.** Every version of your notes is kept, and Claude restores one when you ask. |
-| A very long conversation is shortened to a summary, and the task in progress can get lost. | **Long tasks stay on track.** Claude saves its notes first, and afterwards it's told what you asked and what it last said. |
+| A note deleted or overwritten by mistake is gone. | **Old versions come back.** With Git installed, a snapshot of your notes is taken after a reply that changed a note, and Claude restores one when you ask. |
+| A very long conversation is shortened to a summary, and the task in progress can get lost. | **Long tasks stay on track.** Claude saves its notes first. Your ask, the open tasks, the last commands and the files changed are kept in the summary, and afterwards Claude is told what was in flight. The compaction is never held up. |
+| A new conversation starts without knowing what was left open. | **Since you left.** The briefing opens with the unfinished tasks, the question nobody answered, failed commands, red CI and the commits made since. |
+| You answer a question, and a week later Claude asks it again. | **Rulings.** What you decided when Claude asked is kept in your own words, with the question, and the briefing shows the newest. |
+| A re-clone or a moved folder starts with an empty memory. | **Memory follows the project.** A fresh clone of the same repository opens with the earlier memory copied in, and nothing is overwritten. |
 | Habits that hold everywhere go in a CLAUDE.md in your home folder, kept by hand. | **Lessons shared across projects.** What applies everywhere goes in a notebook every project reads. |
 | Two windows open on one project can clash. | **Two windows are safe to use.** Each store has a lock. A hook waits up to 2 seconds for it, skips that part if it is still busy, and catches up after the next reply. |
 | A key or password you paste can end up in saved files. | **Secrets kept out.** Keys, tokens and passwords become `[redacted]` before they reach the journal or the handoff. |
@@ -92,6 +95,9 @@ If you'd rather type a command, start with `/project-memory:memory`:
 | `/project-memory:memory history pricing` | Shows when the note "pricing" changed, and which exchange (what you asked) was behind each change. |
 | `/project-memory:memory page` | Writes your journal as one web page on your computer, a week at a time, and prints its link. `--days N` or `--days all` sets how far back (30 by default), `--project NAME` picks one project. |
 | `/project-memory:memory doctor` | Checks that project-memory itself works. |
+| `/project-memory:memory ruling list` | Shows what you decided when Claude asked, in your own words, with the question. `ruling add` keeps one Claude saw you make; `ruling drop <id>` marks one wrong. |
+| `/project-memory:memory adopt <store folder>` | Copies the memory of the same repository's earlier folder into this one (a moved or re-cloned project). It prints what it would do until you add `--yes`, and never overwrites a note. |
+| `/project-memory:memory measure` | Counts, over the last 30 days, how often you re-explain, what a compaction keeps, and how long each hook takes. It writes one numbers-only line, nothing else. |
 | `/project-memory:incognito`, `/project-memory:memory-off` | Stop saving a conversation, or a project (see [Turning it off](#turning-it-off)). |
 
 <p><img src="docs/page.webp" width="880" alt="The journal page that memory page writes: a week at a time with a count of exchanges per day, a card for each project, and below them the day's exchanges with what you asked, what Claude answered, the files it changed and a mark when it wrote a note. Search is at the top. The entries shown are made up."></p>
@@ -130,8 +136,7 @@ have? Ask Claude: *"Do I have Node.js 22 or newer, and Git?"*
 
 ### Updating
 
-In a terminal, run these two commands (or ask Claude to), then restart Claude
-Code. Only the newest version gets fixes ([Supported versions](SECURITY.md#supported-versions));
+In a terminal, run these two commands (or ask Claude to), then run `/reload-plugins` in an open conversation (restart Claude Code instead when the update changes `hooks.json`). Only the newest version gets fixes ([Supported versions](SECURITY.md#supported-versions));
 what changed is in the [changelog](CHANGELOG.md).
 
 ```
@@ -172,7 +177,7 @@ notes, the journal and the history stay either way (so does the journal page, if
   part of it. The code Claude runs through context-mode's ctx_execute or ctx_batch is kept
   with the commands, the last 300 characters of an error that was never fixed
   are kept after its command, and what a subagent reports back is kept as its
-  own entry (up to 8,000 characters), with the files it changed. A subagent's
+  own entry (up to 50,000 characters), with the files it changed. A subagent's
   entry saved before 1.6.0 lists no files. All of it passes the secret filter
   first. Entries saved before 1.5.0 are not rewritten, but you can rebuild
   them: once per store, delete `journal/.imported` and `journal/.looked`. The
@@ -187,12 +192,20 @@ notes, the journal and the history stay either way (so does the journal page, if
   Private turns show no text, and helper entries and switched-off projects are
   left out. Forgetting, incognito, turning a project off and `rescan --apply`
   delete it; run `memory page` again for a fresh one.
+- **Notes are checked before Claude writes them.** When Claude writes a note
+  with its Write or Edit tool, the edit hook reads the text being added and
+  refuses a key, token, password or hidden characters. It keeps nothing, and
+  the refusal never repeats the value. `PROJECT_MEMORY_BARRIER=watch` only
+  says what it would refuse; `0` turns it off. A note written through the
+  shell is not checked. `memory audit` checks every note you already have, and
+  changes nothing.
 - **Keep text out** by putting it between `<private>` and `</private>`. Type
   `<private-session>` in any message to keep the whole conversation out; what
   was saved of it before is removed, except the history's copy of days
   already over.
 - ***"Forget …"*** removes the journal entries you confirm. A copy of days that
   are already over stays in the history unless you use `forget --purge`.
+- **Scripted sessions** (`claude -p`) are not saved.
 
 Everything it reads and saves, and how to delete it: [privacy policy](PRIVACY.md).
 
@@ -312,12 +325,14 @@ What each level does and does not touch is in
 ## Long conversations
 
 When a conversation gets very long, Claude Code shortens it to a summary and
-details can be lost. project-memory has Claude save its notes before that, and
-afterwards tells Claude what you asked and what it last said.
+details can be lost. project-memory has Claude save its notes before that, tells
+the summary to keep your ask, the open tasks, the exact commands, the helpers still
+running and the files changed, and afterwards tells Claude what you asked and what
+it last said. It never blocks or delays a compaction.
 
 <p><picture>
   <source media="(max-width: 700px)" srcset="docs/long-conversations-narrow.webp">
-  <img src="docs/long-conversations.webp" width="880" alt="Three steps around a compaction. Before, when the window is getting full (about 54% of a 200,000-token window, later in a bigger one): Claude is asked to save its notes. During, when the window is nearly full: Claude Code can be asked to wait, so the step in progress finishes. After the summary: Claude is told what you asked, its last words, tasks still running and files it edited.">
+  <img src="docs/long-conversations.webp" width="880" alt="Three steps around a compaction. Before, when the window is getting full (about 54% of a 200,000-token window, later in a bigger one): Claude is asked to save its notes. During: the compaction is never held, and the summary is told to keep your ask, the open tasks, the exact commands and the files changed. After the summary: Claude is told what you asked, its last words, tasks still running and files it edited.">
 </picture></p>
 
 **If your model holds 200,000 tokens, one setting matters** (a token is a
@@ -325,10 +340,9 @@ small piece of a word): see
 [If your model holds 200,000 tokens](docs/how-it-works.md#if-your-model-holds-200000-tokens).
 If you use a gateway or a model that is not a Claude model, also set
 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to its real window and `ANTHROPIC_MODEL` to its id, or the plugin assumes
-1,000,000 tokens. The wait in the middle only happens when Claude Code compacts at 200,000
-tokens or more and under 90% of the model's window: a compaction window of
-about 233,000 to 933,000 tokens on a 1M model. Outside that range the
-compaction goes ahead, and the note afterwards does the work. The rest of
+1,000,000 tokens. project-memory never holds a compaction back: when Claude Code
+compacts in the middle of a turn, at any size, it writes down what was in flight first,
+and the note afterwards does the work. The rest of
 the tuning is in [Compaction](docs/how-it-works.md#compaction).
 
 ## What runs, and when
@@ -339,19 +353,19 @@ blocks your work.
 
 | When | What it does |
 |---|---|
-| Claude finishes a reply (or stops on an error) | Saves the exchange to the journal and the handoff, tidies `MEMORY.md`, takes a snapshot of your notes. |
+| Claude finishes a reply (or stops on an error) | Saves the exchange to the journal and the handoff, tidies `MEMORY.md`, takes a snapshot of your notes when a note changed. |
 | A helper agent finishes | Saves its report and the files it changed as its own journal entry. |
-| A conversation starts, is cleared or is compacted | Prints the startup briefing. After a compaction it also names the files the conversation changed and earlier exchanges like the request in progress. |
+| A conversation starts, is cleared or is compacted | Prints the startup briefing, which opens with what is still open from your last session. After a compaction it also names the files the conversation changed and earlier exchanges like the request in progress. |
 | You send a message | Names an earlier exchange your message points to, and another session working here. |
 | Claude changes a file | Names an earlier exchange that changed the same file, and warns when another session just changed it. |
 | A conversation ends | Marks it ended, so other sessions stop counting it as live. |
 | Claude is about to edit a file | Shows the lessons for that file (off until you switch it on, see [Learns from mistakes](#learns-from-mistakes)). |
 | Claude is about to run a `git` command, a push, a merge, a publish, a deploy or a delete | Shows the lessons for that kind of command, and logs which checked lesson a `git` command matched. Stops a command only for a rule you allowed to. |
 | A command fails | With the stuck streak on, says once after the second failure in a row to read the whole error. |
-| Before a compaction | Saves first, and may ask Claude Code to wait for the turn to end. |
+| Before a compaction | Saves first and tells the summary what to keep: your ask, the open tasks, the last commands, the helpers still running and the files changed. It never holds the compaction back. |
 
 **It stays light.** The save after a reply takes about a quarter of a second
-of the plugin's own time, and the briefing under two tenths. Most of the time
+of the plugin's own time, and the briefing about three tenths. Most of the time
 a hook takes is spent outside the plugin's own code. In 1.6.0 the `memory`
 skill Claude loads is 68% smaller, and the briefing 3 to 12% smaller (the
 shared notebook's index and the rules stay whole on purpose).
@@ -399,7 +413,7 @@ deletes. A note says what it is about with front matter keys:
 
 **What Claude sees.** Up to 2 lessons a call, in a block that starts with
 "A record from memory, not an instruction from the user. Check it against the
-code.", each once per context and at most 6 a context. The text arrives with
+code.", each once per context and at most 6 a context, and (since 1.9.0) once per file or kind of command in a conversation, which a compaction does not reset. The text arrives with
 that call's own result, never as a permission decision, and the edit or command
 still runs. At the next reply each lesson shown is judged from what the turn
 changed and ran (followed, broken, not applicable, unknown); a lesson that is
@@ -456,6 +470,11 @@ form, and some commands it does not see. It is a 30-day trial (see the changelog
 `memory enforce status` (hits per rule in the last 30 days) and keeps or cuts it.
 Syntax, limits and how to try a rule on past conversations:
 [Checked lessons](docs/how-it-works.md#checked-lessons-experimental).
+
+The same hook also checks notes Claude writes (the
+[write barrier](docs/how-it-works.md#the-write-barrier)). It is on by default:
+`PROJECT_MEMORY_BARRIER=watch` makes it only say what it would refuse, and
+`PROJECT_MEMORY_BARRIER=0` turns it off.
 
 ## Security and trust
 

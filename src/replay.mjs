@@ -8,7 +8,7 @@ import { basename, dirname } from 'node:path';
 import { foldCase, local, sharedStore } from './store.mjs';
 import { clip } from './text.mjs';
 import { notesOf, familyOf } from './enforce.mjs';
-import { matchPath, matchFamily, order, wilson, readCounters, EDIT_SHOW, EDIT_CAP } from './lessons.mjs';
+import { matchPath, matchFamily, order, wilson, readCounters, isRetired, revOf, EDIT_SHOW, EDIT_CAP } from './lessons.mjs';
 import { mistakes, recurring, claimed, cochangeFor, failuresOf, targetOf, readMistakes } from './mistakes.mjs';
 import { correction, isCorrection } from './correction.mjs';
 import { cleanPath, isHelper, changedFile } from './recall.mjs';
@@ -203,8 +203,8 @@ export function replayRun(stores, { days, now, show = false, recent }) {
     const own = lessonsIn(store, '', everything), counters = readCounters(store);
     counted.notes += own.notes; counted.hidden += own.hidden;
     const mine = [...own.list, ...(isShared(store) ? [] : shared.list)];
-    for (const x of mine) { const key = x.shared ? x.name : `${store}|${x.name}`; seen.set(key, { x, off: !!counters.notes[x.name]?.retired || !!seen.get(key)?.off }); }
-    const w = walk(es, mine.filter((x) => !counters.notes[x.name]?.retired));
+    for (const x of mine) { const key = x.shared ? x.name : `${store}|${x.name}`; seen.set(key, { x, off: isRetired(counters.notes[x.name], x.l, x.r?.rule) || !!seen.get(key)?.off }); }
+    const w = walk(es, mine.filter((x) => !isRetired(counters.notes[x.name], x.l, x.r?.rule)));
     prompts += w.prompts; corrections += w.corrections;
     for (const f of w.fired) total[f.trigger].fire.push(f);
     for (const [k] of LINES) for (const c of Object.keys(total[k].miss)) total[k].miss[c] += w.miss[k][c];
@@ -235,10 +235,10 @@ export function lessonsList(store, now = Date.now()) {
     for (const x of notesOf(dir, { write: false })) {
       const l = x.l?.lesson;
       if (!l) continue;
-      const name = pre + x.file, c = notes[name] ?? {};
+      const name = pre + x.file, n = notes[name], c = n && (n.rev === undefined || n.rev === revOf(l, x.r?.rule)) ? n : {};   // the counts of the current text only, as order() reads them
       if (l.hidden) { hidden.push(`${name}   ${l.hidden}`); continue; }
       l.resolves.forEach((id) => resolved.add(id));
-      rows.push(`${name}   shown ${c.shown || 0}, followed ${c.followed || 0}, broken ${c.broken || 0}, not applicable ${c.na || 0}, unknown ${c.unknown || 0}; last ${c.last || 'never'}${c.retired ? `; retired: ${c.retired}` : ''}`);
+      rows.push(`${name}   shown ${c.shown || 0}, followed ${c.followed || 0}, broken ${c.broken || 0}, not applicable ${c.na || 0}, unknown ${c.unknown || 0}; last ${c.last || 'never'}${isRetired(c, l, x.r?.rule) ? `; retired: ${c.retired}` : ''}`);
     }
   }
   const m = readMistakes(store), past = m ? recurring(m, now, resolved).filter((r) => (errors[r.id]?.listed ?? 0) >= 3) : [];

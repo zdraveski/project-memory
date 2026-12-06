@@ -45,7 +45,7 @@ exchange until you delete it.
 ### What does it cost?
 
 Nothing. It is free (MIT license), needs no account and no API key, and uses no
-AI model of its own. The short briefing at the start of a conversation is read
+AI model of its own, apart from the recall helper (a Sonnet helper Claude can start to answer a question about the past). The short briefing at the start of a conversation is read
 by Claude like any other text, so it uses a little of the conversation's room
 (see below).
 
@@ -53,8 +53,12 @@ by Claude like any other text, so it uses a little of the conversation's room
 
 ### Does it send anything over the internet?
 
-No. project-memory makes no internet connections, and what it saves stays in
-Claude Code's own folder (`.claude`, in your home folder). What Claude reads
+Almost nothing. project-memory opens no internet connection of its own, and what
+it saves stays in Claude Code's own folder (`.claude`, in your home folder). The
+one exception, from 1.9.0: if your tool `gh` is installed and the project has a
+`github.com` remote, the tidy-up after a reply asks GitHub (with your own `gh`
+login, at most once in 10 minutes) whether your CI is red, and sends the branch
+name. What Claude reads
 during a conversation goes to Anthropic with the rest of it, as with Claude
 Code's own memory. [Privacy policy](../PRIVACY.md).
 
@@ -118,7 +122,7 @@ under env in my Claude Code settings,"* then restart Claude Code.
 
 To update, run `claude plugin marketplace update project-memory` and then
 `claude plugin update project-memory@project-memory` in a terminal, and
-restart Claude Code. A conversation that is already open keeps running the old
+run `/reload-plugins` (restart Claude Code instead when the update changes `hooks.json`). A conversation that is already open keeps running the old
 version: after its next reply it says once `project-memory X is installed, run
 /reload-plugins to use it`. A marketplace you added from GitHub has auto-update off.
 To turn it on, open `/plugin`, then Marketplaces, then project-memory, then
@@ -136,7 +140,7 @@ and the journal stay either way, and so do the lines it added to each
 The journal keeps each exchange whole, so an entry is as long as what was
 said: everything Claude wrote in the turn (up to 50,000 characters), the commands
 it ran, the files it edited, your answers to multiple-choice questions (as "Picked:"), and
-each subagent report as its own entry (cut at 8,000 characters). Half are
+each subagent report as its own entry (cut at 50,000 characters). Half are
 under about 5 KB, and one in a hundred is over about 60 KB. A
 very busy project adds up to about 110 MB a year. The journal stays until
 you delete it or ask Claude to forget part of it.
@@ -146,11 +150,12 @@ you delete it or ask Claude to forget part of it.
 ### Does it slow Claude down or fill the conversation?
 
 Each conversation starts with a short briefing for Claude. The last
-conversation's exchanges fill it up to 3,500 characters (at most 3,499 on 13
-real projects), and when the shared lessons already take that, the newest
-exchanges still get about 1,500 characters of their own. A long list of shared
-lessons or warnings can pass 3,500, but never 9,500. After a compaction it is larger: 8,481 characters at the median
-and 9,366 at most on 8 projects, never over 9,500. The journal isn't loaded;
+conversation's exchanges fill it, and the whole briefing, at a start or after a
+compaction, is held to 3,500 characters. Each part has a share, in rank order
+(warnings first, then open work, the exchanges, the journal's pointer, the shared index, and
+the rest); a part that uses less hands its room down, and when the briefing is
+still too long the lowest part is cut first. What is left out is named in a last
+line, with where to find it. The journal isn't loaded;
 Claude searches it only when you ask about earlier work. What the plugin does
 after each reply runs outside the conversation and uses none of its room.
 Every hook has a time limit, and a hook that fails never blocks Claude Code
@@ -196,8 +201,8 @@ conversation in this project. If that finds nothing, type
 `/project-memory:memory doctor` in Claude Code. A line that starts with
 `PROBLEM` says what to do. Right after installing, one line says it's waiting
 for Claude's first reply, which is normal: the record is written after each
-reply. The startup briefing names the last conversation only if it was
-within the last 30 days; older work is still found by asking.
+reply. The startup briefing names the last conversation that did real work (it
+changed a file or had three exchanges), however long ago it was.
 [What each message means](how-it-works.md#when-something-seems-wrong).
 
 ### What happens when auto memory is turned off?

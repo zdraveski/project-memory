@@ -70,6 +70,21 @@ or password looks like. `redact()` replaces one with `[redacted]` and a
 `BARE()` says whether a typed answer to a question that asks for one is one. It
 imports nothing, so `store.mjs` and every writer can use it.
 
+**Write barrier**: the check in `enforce-hook.mjs` on a Write or Edit of a note in a
+memory folder (1.8.0). It judges only what the edit adds. A key, token or
+password (A01) or hidden characters (A02) are refused and nothing is kept;
+`PROJECT_MEMORY_BARRIER=watch` only says, `0` turns it off. A note written
+through the shell is not checked.
+
+**Audit**: `memory audit [--all] [--strict]`, a read-only check of every note
+for the same findings, with the journal for A04. It prints the rule and the
+line, never the text.
+
+**Finding**: one thing the barrier or the audit reports about a note, with a code:
+A01 a key, token or password, A02 hidden characters, A03 text that reads like
+an order to the model, A04 a quoted run of 5 or more words that only Claude
+wrote, A00 a part that could not be read.
+
 ## The index
 
 **Index**: `MEMORY.md` and its archive, `MEMORY-archive.md`: one pointer line
@@ -206,9 +221,9 @@ only that part (`handWritten()`). `src/handoff-log.mjs` is the only writer of th
 section and the only module in `src/` that names the end marker.
 
 **In-flight note**: the `**cut mid-turn**` entry the compaction gate leaves in
-the handoff section when it lets a compaction cut a turn: the ask, the last words,
-tasks still running, files edited. `src/compact-gate.mjs` builds it and decides
-whether a conversation may have one; `handoff()` writes it with the turn's entry
+the handoff section when a compaction cuts a turn, at any context size (the gate never
+holds a compaction back): the ask, the last words, tasks still running, files edited.
+`src/compaction.mjs` builds it and decides whether a conversation may have one; `handoff()` writes it with the turn's entry
 in one locked write, and the next Stop drops it.
 
 **Safe printing**: cutting, clearing and fitting text so it is safe to print: `clip`,
@@ -232,6 +247,31 @@ a version whole, a cut or short English word by its forms, a long word as text,
 a two-letter word standing alone. Search scoring (`has`, `count`), search's
 highlight and the hooks' words matcher all use it.
 
+**Open block**: the first block of the startup and clear briefing: what is still
+open from the last substantial session (open tasks, the next one, an unanswered
+question, failures not fixed, red CI, commits since you left, and what could not
+be read). `src/open-work.mjs` builds it from the transcript and from the `.left`
+and `.ci` run records; a compaction's briefing holds only the open tasks.
+
+**Left-out line**: the last line of a briefing that did not fit its 3,500
+characters: "Left out to fit: <block names>; the memory skill finds them." One line of
+at most 100 characters, always reserved. `pack()` in `src/budget.mjs` writes it.
+
+**Keep list**: the instructions both PreCompact hooks print, which steer the
+compaction's summary: the ask, the open tasks, the last commands, helpers still
+running, files edited and the git branch, 4,000 characters at most.
+`keepList()` in `src/compaction.mjs` builds it.
+
+**Ruling**: what the user decided when Claude asked, kept in the user's own words
+with the question: a card in `rulings.md` with an id (`R-<date>-<4 hex>`) and a status
+(active, superseded or dropped). `src/rulings.mjs`; see
+`docs/adr/0007-ruling-record.md`.
+
+**Project id**: `git:` and 12 hex digits of the hash of a repository's normalized
+`origin` address, kept in a store's `.project-id`. A store with the same id as an
+empty new one is copied into it at the start (`memory adopt` does it by hand).
+`src/project-id.mjs`; see `docs/adr/0006-project-id.md`.
+
 ## Speaking up
 
 **Look-up**: a recall hook's search of the journal at one moment: after a
@@ -246,6 +286,16 @@ they have not been measured on real sessions (`docs/adr/0004-recall-pointers-are
 Doctor counts them as "pointers shown".
 _Avoid_: pointer alone, which is a line of the index.
 
+**Noise budget**: how much memory may say between two prompts the user typed: 3
+hints and 800 characters in all, none on a prompt the user did not type or one
+under 3 words, 2 lines before an edit or a command, and none repeated within 14
+days. `allow()` in `src/budget.mjs`; see
+`docs/adr/0008-noise-budget-and-hint-ledger.md`.
+
+**Hint ledger**: `.hints` in a store, one line for each hint: the time, its kind, 12
+hex characters of a hash of its key, its length, and `shown` or why it was dropped.
+No text. It is a capped log of 64 KB, and what `memory measure` reads.
+
 **Other-session note**: what a recall hook says when another live session works
 in the same project (1.6.0 headline 4). Shown without the opt-in;
 `PROJECT_MEMORY_RECALL=0` turns it off with everything else.
@@ -254,9 +304,30 @@ in the same project (1.6.0 headline 4). Shown without the opt-in;
 
 **Enforce rule**: an `enforce:` block in a note's front matter that names a git
 command (`on`, `has`, `unless`). `src/enforce.mjs` reads and matches it, and
-the PreToolUse hook (`src/enforce-hook.mjs`) logs which note matched. It
-watches only: it blocks nothing and prints nothing (a trial).
-_Avoid_: enforced, blocked (it does neither).
+the PreToolUse hook (`src/enforce-hook.mjs`) logs which note matched. With an
+`instead:` line it also tells Claude that line. It stops the command only once
+the user allowed it with `enforce block`, and even then not when the user's
+latest request names the command, in a private turn, after 3 blocked calls in a
+turn, or when the rule changed since it was allowed.
+_Avoid_: enforced (it watches unless allowed to block).
+
+**Command line**: the whole text one Bash or PowerShell call ran, as Claude
+sent it. It may hold several commands.
+_Avoid_: command (that is one program call inside it).
+
+**Command**: one program call inside a command line, read once its wrappers are
+stripped: in `timeout 300 git push --force`, the command is `git push --force`.
+
+**Wrapper**: a word that runs the command after it and adds nothing to what it
+is about: `timeout`, `sudo`, `env`, `uv run`, `cmd /c`, a shell's `-c`. Only
+wrappers on a fixed list count; any other word is the command itself.
+
+**Command family**: what a command is about, for lessons and rules: push,
+merge, publish, release, deploy or destroy. A command can be in several
+(`git push --force` is push and destroy) or none.
+
+**Target**: the key a failed command is counted under, so the same failure on
+another day is seen as the same one: `npm test`, `npm run build`, `git push`.
 
 ## The memory command
 
