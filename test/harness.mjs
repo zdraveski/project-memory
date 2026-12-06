@@ -14,46 +14,6 @@ export function fastClock(fn) {
   try { return fn(); } finally { Date.now = clock; }
 }
 
-// The fastest of up to 5 runs of fn(input, i), in ms: one stall on a busy CI runner is no failure (master went
-// red after 1.8.2 on a single slow run), and code that is really too slow is slow in every run. Runs stop once one
-// is under lim (default: all runs). setup(i), if given, is not timed; its result is fn's input. fn must not cache by its input.
-export function fastest(fn, { lim = 0, runs = 5, setup = () => undefined } = {}) {
-  let best = Infinity;
-  for (let i = 0; i < runs && best >= lim; i++) {
-    const input = setup(i), t = performance.now();
-    fn(input, i);
-    best = Math.min(best, performance.now() - t);
-  }
-  return best;
-}
-// The time work(text) takes on a 200k and a 50k copy of unit, in ms: { big, small }. A linear reader is at most
-// 8x slower on the 4x text, a quadratic one 16x. The two sizes run in turn, round by round, and each keeps its
-// fastest run: a slow spell on a busy runner then hits both sizes, not the big one alone (1.8.4 and 1.8.7 went red
-// on ubuntu at 251 vs 30 ms with five big runs back to back). At least 3 rounds, so one slow small run cannot hide
-// a quadratic; up to `rounds` until big < 8 * small. small is at least 5 ms (timer grain). work gets a fresh text
-// each call (a unique tail, unique across calls too): redact() keeps results by exact text. unit may be a function
-// instead, k => the text at k times the small size (called with 1 and 4), for a text with a head before its repeats.
-let uniq = 0;
-export function linearTime(unit, work, { rounds = 9, minRounds = 3 } = {}) {
-  const make = typeof unit === 'function' ? unit : (k) => unit.repeat(Math.ceil(50000 * k / unit.length)), big = make(4), small = make(1);
-  let b = Infinity, s = Infinity;
-  const run = (h) => { const t = performance.now(); work(`${h} zq${++uniq}`); return performance.now() - t; };
-  for (let i = 0; i < rounds && (i < minRounds || !(b < 8 * Math.max(5, s))); i++) { s = Math.min(s, run(small)); b = Math.min(b, run(big)); }
-  return { big: b, small: Math.max(5, s) };
-}
-// fastest() for an async fn (an in-process main() that is awaited).
-export async function fastestAsync(fn, { lim = 0, runs = 5, setup = () => undefined } = {}) {
-  let best = Infinity;
-  for (let i = 0; i < runs && best >= lim; i++) {
-    const input = setup(i), t = performance.now();
-    await fn(input, i);
-    best = Math.min(best, performance.now() - t);
-  }
-  return best;
-}
-// The text of run i for fastest(): run 0 is s itself, the others differ at the front. redact() and clip() keep a result by
-// exact text, and clip() first cuts a long text to its first 64 KB (blanks squeezed), so a change anywhere later is still a hit.
-export const vary = (s, i) => (i === 0 ? s : `z${i} ${s}`);
 // A tool's main() run in this process, its console.log lines as its stdout:
 // a process a call cost ~0.2 s. Through util.format, as console.log writes,
 // and then through UTF-8, as a process's output reaches the reader: half an

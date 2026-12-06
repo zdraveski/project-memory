@@ -19,7 +19,7 @@ import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
-import { srcFiles, pluginFiles, plan, pool, isTimed, sourceSuites, testsOf } from './suites.mjs';
+import { srcFiles, pluginFiles, plan, pool, sourceSuites, testsOf } from './suites.mjs';
 import { decide } from './pretested.mjs';
 import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter } from './release.mjs';
 
@@ -245,9 +245,8 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.equal(releaseAfter('1.8.9', f.io), 1);
   assert.match(f.errs.join('|'), /not merged yet/);
 }
-// The suites' order: biggest first in a pool a core narrower than the machine, the timed files after, alone; never no pool at all.
-assert.deepEqual(plan([{ file: 'a.test.mjs', size: 1 }, { file: 'b-timed.test.mjs', size: 9 }, { file: 'c.test.mjs', size: 5 }, { file: 'd-timed.test.mjs', size: 2 }], 4),
-  { width: 3, pool: ['c.test.mjs', 'a.test.mjs'], timed: ['b-timed.test.mjs', 'd-timed.test.mjs'] });
+// The suites' order: biggest first in a pool a core narrower than the machine; never no pool at all.
+assert.deepEqual(plan([{ file: 'a.test.mjs', size: 1 }, { file: 'c.test.mjs', size: 5 }], 4), { width: 3, pool: ['c.test.mjs', 'a.test.mjs'] });
 assert.equal(plan([], 1).width, 1);
 {
   let now = 0, most = 0;
@@ -388,9 +387,7 @@ const runSuite = ([t, tz]) => new Promise((done) => {
   process.env.TZ = tz;
   execFile(process.execPath, [join(repo, t)], { maxBuffer: 1 << 26 }, (e, out, err) => done(e ? `${t} (TZ=${tz}): ${why(err + out)}` : null));
 });
-// The timed suites after the rest, one at a time: their wall-clock limits measure the code, not the load.
-step(`the changed files' suites (${runs.length ? [...new Set(runs.map(([t]) => t))].join(', ') : 'none'})`, [
-  ...await pool(runs.filter(([t]) => !isTimed(t)), WIDTH, runSuite), ...await pool(runs.filter(([t]) => isTimed(t)), 1, runSuite)].filter(Boolean));
+step(`the changed files' suites (${runs.length ? [...new Set(runs.map(([t]) => t))].join(', ') : 'none'})`, (await pool(runs, WIDTH, runSuite)).filter(Boolean));
 if (tz0 === undefined) delete process.env.TZ; else process.env.TZ = tz0;
 
 // 4. A hook's code changed: 20 s of fuzz, new rounds each time. Named here are the src/ files the fuzz does not drive, so a new
