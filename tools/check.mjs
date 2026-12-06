@@ -10,6 +10,7 @@
 //      America/New_York row covers the other side of midnight.
 // With --full, by hand, also:
 //   4. after a change to a hook's code, 20 s of fuzz.mjs.
+//   5. `claude plugin validate . --strict`, where the claude command is installed (not in CI).
 // Run: node tools/check.mjs [--full] [--base <ref>]  (from this repo)
 // --base <ref>: "changed" is everything since that ref (a tag, say; committed or not), a renamed file counting only its real edits.
 import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -129,7 +130,7 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.deepEqual(pickRun([{ databaseId: 9, conclusion: '' }, { databaseId: 5, conclusion: 'skipped' }], [5]), { databaseId: 9, conclusion: '' });
   // start: the merge command for group pull requests, never --auto.
   assert.match(groupMerge('1.8.3'), /gh pr checks N --watch && gh pr merge N --merge/);
-  assert.match(groupMerge('1.8.3'), /dco only/);
+  assert.match(groupMerge('1.8.3'), /dco and the patch job/);
 }
 // release.mjs ready and after, run against a fake gh (never the real repository): each call is matched, in order, by a route.
 {
@@ -398,5 +399,24 @@ const NO_FUZZ = ['src/page.mjs', 'src/recall.mjs', 'src/enforce.mjs', 'src/enfor
 if (process.argv.includes('--full') && changed.some((f) => f.startsWith('src/') && f.endsWith('.mjs') && !NO_FUZZ.includes(f))) {
   const r = spawnSync(process.execPath, [join(repo, 'tools', 'fuzz.mjs'), '20'], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 26 });
   step('20 s of fuzz', r.status === 0 ? [] : r.stdout.trim().split('\n'));
+}
+
+// 5. The manifest as Claude Code reads it: `claude plugin validate . --strict`, about 1 s. 1.9.0's release found a failure here
+// that a step had brought in days before. Only where the claude command is installed (CI has none); skipped otherwise.
+if (!process.env.CI) {
+  const r = spawnSync('claude', ['plugin', 'validate', '.', '--strict'], { cwd: repo, encoding: 'utf8', timeout: 60000, shell: process.platform === 'win32' });
+  // Not installed, the only skip: ENOENT (no shell), or cmd.exe's exit 1 naming claude itself. A broken install (a shim whose node
+  // is gone, an exit 127 from env), a timeout or any other spawn error fails below, never reads as a pass.
+  const missing = r.error?.code === 'ENOENT'
+    || (process.platform === 'win32' && r.status === 1 && /^'claude' is not recognized as an internal or external command/i.test(r.stderr ?? ''));
+  if (missing) console.log('skip claude plugin validate . --strict (claude not installed)');
+  else if (r.error || r.status === null) step('claude plugin validate . --strict', [`did not finish: ${r.error?.message ?? `signal ${r.signal}`}`]);
+  else if (!missing) {
+    const out = (r.stdout + r.stderr).split('\n').map((l) => l.trim()).filter(Boolean);
+    // The warnings and errors, not the "Provides:" list or the notes around them; a failure with no such line (a crash, an older
+    // claude) shows its last line and exit code, never an empty list that reads as ok.
+    const bad = out.filter((l) => /^❯ (?!hooks:|skills:|commands:|agents:|This folder)/.test(l) || /^✘/.test(l)).slice(0, 6);
+    step('claude plugin validate . --strict', r.status === 0 ? [] : bad.length ? bad : [`exit ${r.status}: ${out.at(-1) ?? '(no output)'}`]);
+  }
 }
 finish();
