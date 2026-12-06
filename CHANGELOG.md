@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.9.2 (2026-12-06)
+
 ## 1.9.1 (2026-12-06)
 
 A bug-fix release: three patterns that could freeze a hook on crafted text no longer do, and the repository's own security checks are clean again.
