@@ -405,11 +405,12 @@ if (process.argv.includes('--full') && changed.some((f) => f.startsWith('src/') 
 // that a step had brought in days before. Only where the claude command is installed (CI has none); skipped otherwise.
 if (!process.env.CI) {
   const r = spawnSync('claude', ['plugin', 'validate', '.', '--strict'], { cwd: repo, encoding: 'utf8', timeout: 60000, shell: process.platform === 'win32' });
-  // Not installed, the only skip: ENOENT, a shell's 127, or cmd.exe's exit 1 with its "is not recognized". A timeout or any other
-  // spawn error fails below, never reads as a pass.
-  const missing = r.error?.code === 'ENOENT' || r.status === 127
-    || (process.platform === 'win32' && r.status === 1 && /is not recognized as an internal or external command/i.test(r.stderr ?? ''));
-  if (!missing && (r.error || r.status === null)) step('claude plugin validate . --strict', [`did not finish: ${r.error?.message ?? `signal ${r.signal}`}`]);
+  // Not installed, the only skip: ENOENT (no shell), or cmd.exe's exit 1 naming claude itself. A broken install (a shim whose node
+  // is gone, an exit 127 from env), a timeout or any other spawn error fails below, never reads as a pass.
+  const missing = r.error?.code === 'ENOENT'
+    || (process.platform === 'win32' && r.status === 1 && /^'claude' is not recognized as an internal or external command/i.test(r.stderr ?? ''));
+  if (missing) console.log('skip claude plugin validate . --strict (claude not installed)');
+  else if (r.error || r.status === null) step('claude plugin validate . --strict', [`did not finish: ${r.error?.message ?? `signal ${r.signal}`}`]);
   else if (!missing) {
     const out = (r.stdout + r.stderr).split('\n').map((l) => l.trim()).filter(Boolean);
     // The warnings and errors, not the "Provides:" list or the notes around them; a failure with no such line (a crash, an older
