@@ -377,7 +377,8 @@ const graph = Object.fromEntries(srcFiles().map((f) => [f.slice(4), importsOf(re
 step('no import loops in src/', loopsOf(graph).filter((l) => !KNOWN_LOOPS.includes(l)));
 
 // 3. The changed files' suites, in UTC. A second zone here doubled the step (52 s against 32 s with every suite, 2026-12-06);
-// CI's America/New_York row runs it, and a PR merges only once every check, that row too, is green.
+// CI's America/New_York row runs it for PRs into master. That row is not a required check: merge after every check is green
+// (`gh pr checks <PR> --watch`), not with --auto, or a New York-only failure can still merge.
 const runs = suitesFor(changed).map((t) => [t, 'UTC']);
 // Why a suite failed: its error line, not the stack or Node's closing version line.
 const why = (text) => { const ls = String(text).split('\n').map((l) => l.trim()).filter((l) => l && !/^at /.test(l) && !/^Node\.js v/.test(l)); return (ls.find((l) => /Error\b/.test(l)) ?? ls.at(-1) ?? '').slice(0, 300); };

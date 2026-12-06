@@ -77,7 +77,7 @@ Beyond the suites:
 
 - `node tools/check.mjs` is the quick check for every edit. Every `.mjs` and `.json` file parses, no
   file imports a name it never uses, and the suites of the files changed since
-  the last commit run, in UTC and in New York time (GitHub's
+  the last commit run, in UTC (CI's New York row covers the other zone; wait for every check, that row too, before merging) (GitHub's
   machines run in UTC, where a test of local midnight once checked nothing).
   `--full`, by hand, adds a 20-second fuzz after a change to a hook's code.
   Seconds for most files, a minute or two after a change to `memory.mjs` or
