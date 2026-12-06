@@ -61,11 +61,20 @@ async function firstStart(store, s, id) {
 // go on. Nothing is saved or logged, and no output holds the secret or the phrase: only the code, the rule and the line. null: nothing to say.
 const NOTE_PATH = /[\\/]memory[\\/][^\\/]+\.md$/i, MAX = 1024 * 1024;
 const WHAT = { A01: 'what looks like a key, token or password', A02: 'hidden or control characters' };
+const winTrim = (s) => {
+  let end = s.length;
+  for (;;) {
+    if (end > 0 && (s[end - 1] === '.' || s[end - 1] === ' ')) end--;
+    else if (end >= 7 && s.slice(end - 7, end).toLowerCase() === '::$data') end -= 7;
+    else return s.slice(0, end);
+  }
+};
 async function barrier(input) {
   const file = input?.tool_input?.file_path, kind = input?.tool_name;
   // Windows drops a trailing dot or space and opens `::$DATA` as the file itself: `n.md.` is the note n.md. Elsewhere those are other file names.
-  // One dot or space per repeat: `[. ]+` inside the repeat read a run two ways and backtracked without end (CodeQL js/redos).
-  const typed = typeof file === 'string' && process.platform === 'win32' ? file.replace(/(?:::\$data|[. ])+$/i, '') : file;
+  // Peeled from the end, one dot, space or `::$DATA` at a time: a regex here backtracked without end (CodeQL js/redos), and even
+  // fixed it was retried from every space of a long run inside the path (60,000: 7.8 s, past the hook's timeout).
+  const typed = typeof file === 'string' && process.platform === 'win32' ? winTrim(file) : file;
   if ((kind !== 'Write' && kind !== 'Edit') || typeof typed !== 'string') return null;
   let path = resolve(typed);   // resolved: a doubled or trailing separator, a `.` or `..` segment is the same note
   if (!NOTE_PATH.test(path)) { // 1.8.2: not a note as typed; one realpath (the file, else its folder) shows a note reached through a link
@@ -92,7 +101,8 @@ async function barrier(input) {
       : { say: `project-memory: ${name} is over 1 MiB, too large to check for keys or hidden characters.` };
     let before = '';
     // A Write replaces the whole note: an oversized old one is judged as empty, so all the new text is checked. An Edit needs the old text.
-    try { if (fs.statSync(file).size <= MAX) before = fs.readFileSync(file, 'utf8'); else if (kind !== 'Write') return big(); } catch (e) { if (e?.code !== 'ENOENT') return null; }
+    // The note judged above, not the path as typed: on Linux `a<60,000 spaces>b/../n.md` failed the stat (ENAMETOOLONG) and let the write through.
+    try { if (fs.statSync(path).size <= MAX) before = fs.readFileSync(path, 'utf8'); else if (kind !== 'Write') return big(); } catch (e) { if (e?.code !== 'ENOENT') return null; }
     const { content, old_string: old, new_string: now, replace_all: all } = input.tool_input; let after;
     if (kind === 'Write') after = content;
     else if (typeof old !== 'string' || typeof now !== 'string') return null;

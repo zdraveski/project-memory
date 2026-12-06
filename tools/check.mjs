@@ -270,7 +270,7 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   let dirty = '';
   const startRoutes = (remote, pr = '') => [
     [/^git status --porcelain/, () => dirty], [/^git (fetch|add|commit|merge|push)/, ''], [/^git show origin\/master:CHANGELOG\.md/, CL],
-    [/^git ls-remote --heads origin patch-1\.8\.9/, remote ? 'abc\trefs/heads/patch-1.8.9' : ''], [/^git rev-parse --verify -q refs\/heads\/patch-1\.8\.9/, new Error('none')],
+    [/^git ls-remote --heads origin refs\/heads\/patch-1\.8\.9$/, remote ? 'abc\trefs/heads/patch-1.8.9' : ''], [/^git rev-parse --verify -q refs\/heads\/patch-1\.8\.9/, new Error('none')],
     [/^git switch/, () => { dirty = 'x'; return ''; }], [/^gh pr list --head patch-1\.8\.9/, pr], [/^gh pr create/, ''],
   ];
   let fs1 = files(PJ, CL); dirty = ''; f = fake(startRoutes(false));
@@ -294,6 +294,17 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   dirty = ' M x'; f = fake(startRoutes(false));
   assert.equal(releaseStart('1.8.9', '', f.io, files(PJ, CL)), 1);
   assert.ok(!f.calls.some((c) => /^git switch/.test(c)));
+  // Release review 1.9.1: a local copy of the branch fast-forwards to origin's; one that went its own way stops, said plainly.
+  const localRoutes = (merge) => [[/^git rev-parse --verify -q refs\/heads\/patch-1\.8\.9/, 'abc'], [/^git merge --ff-only/, merge], ...startRoutes(true, '512')];
+  fs1 = files(PJ, CL); dirty = ''; f = fake(localRoutes(''));
+  assert.equal(releaseStart('1.8.9', '', f.io, fs1), 0, f.errs.join('|'));
+  assert.ok(f.calls.includes('git switch patch-1.8.9') && f.calls.includes('git merge --ff-only origin/patch-1.8.9') && !f.calls.some((c) => /^git switch -c/.test(c)), f.calls.join('|'));
+  dirty = ''; f = fake(localRoutes(new Error('not possible to fast-forward')));
+  assert.equal(releaseStart('1.8.9', '', f.io, files(PJ, CL)), 1);
+  assert.match(f.errs.join('|'), /local patch-1\.8\.9 has diverged from origin/);
+  assert.ok(!f.calls.some((c) => /^git (commit|push)/.test(c)));
+  // only the branch itself counts on origin, not foo/patch-1.8.9: the full ref is asked for.
+  assert.ok(f.calls.includes('git ls-remote --heads origin refs/heads/patch-1.8.9'), f.calls.join('|'));
 }
 // The suites' order: biggest first in a pool a core narrower than the machine; never no pool at all.
 assert.deepEqual(plan([{ file: 'a.test.mjs', size: 1 }, { file: 'c.test.mjs', size: 5 }], 4), { width: 3, pool: ['c.test.mjs', 'a.test.mjs'] });

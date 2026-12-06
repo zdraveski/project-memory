@@ -170,6 +170,10 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
     r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify(write(`${f('dodge.md')}${pad.repeat(40)}x`, key)), encoding: 'utf8', timeout: 10_000 });
     quiet(r, `a path with 40 ${JSON.stringify(pad)} before a last character is another file, answered at once`);
   }
+  // Release review 1.9.1: the regex trim was retried from every space of a long run inside the path (60,000: 7.8 s, past the
+  // hook's 5 s), and `a<spaces>b/../n.md` is the note. Still refused, inside the timeout.
+  r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify(write(`${dirname(f('n.md'))}/a${' '.repeat(60000)}b/../n.md`, key)), encoding: 'utf8', timeout: 10_000 });   // 4 s, the first try, was too tight for a cold start on a busy CI runner
+  refused(r, 'a note path with 60,000 spaces inside a folder name');
   r = run(write(`${f('dodge.md')}. .::$DATA. `, key)); if (process.platform === 'win32') refused(r, 'Windows: trailing dots, spaces and ::$DATA together are the note'); else quiet(r, 'trailing dots and ::$DATA are another file');
   r = run(write(join(dirname(q.store), 'MEMORY', 'n.md'), key)); if (process.platform === 'linux') quiet(r, 'Linux: MEMORY/ is no store'); else refused(r, 'the memory folder in another case');
   // A note reached through a link (a junction on Windows) is still a note.
