@@ -165,7 +165,7 @@ const io = (o = {}) => { const j = o.journal ?? (() => fixture); return { ...noI
 
 // 7. The history line holds numbers, versions and field names only.
 {
-  const secret = 'sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUV', path = 'C:\\Users\\DD  STORE\\Проект\\secret.txt';
+  const secret = 'sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUV', path = 'C:\\Users\\AB  CDEFG\\Проект\\secret.txt';
   const es = [...fixture, E('x1', at(1, '08:00'), `I told you the key is ${secret} in ${path}`)];
   const r = await measure(['store-a'], { days: 30, now: NOW, io: io({ journal: () => es, transcripts: () => [{ name: path, lines: ['x{'] }], timing: () => [{ t: NOW - 864e5, h: secret, e: 'Stop', start: 1, p: {}, ms: 5 }] }) });
   const text = historyLine(r, { v: '1.9.0', now: NOW, days: 30, baseline: false });
@@ -338,7 +338,7 @@ const hist = [X('a1', 5, 'src/a.js'), X('a2', 4, 'src/b.js'), X('a3', 3, 'src/c.
   eq([r.numbers.m2AskSeeds, r.numbers.m2AskKept], [1, 1], `measure() counts it kept (got ${JSON.stringify(r.numbers)})`);
 }
 
-// 14. H6c fix round 2, item 8 (KIRE's rule): a command is split on &&, ;, | and new lines; `cd`, a plain assignment and `date` go; each segment's
+// 14. H6c fix round 2, item 8 (the maintainer's rule): a command is split on &&, ;, | and new lines; `cd`, a plain assignment and `date` go; each segment's
 // signature is its program and first subcommand (gh's are two words), or the program alone, but never echo, printf, cat or rm alone. A seed is
 // kept when any signature appears in the summary; one with no signature is no seed; seeds are distinct by their signatures.
 {
@@ -374,7 +374,7 @@ const hist = [X('a1', 5, 'src/a.js'), X('a2', 4, 'src/b.js'), X('a3', 3, 'src/c.
   eq(signatures('if [ -f x ]; then git add x; elif true; then ! git diff --quiet; else time git rm x; fi'), ['git add', 'git diff', 'git rm'], 'if/then/elif/else/!/time lead to the program after them; fi goes');
   eq(signatures('(cd sub && git status) && { git fetch; }'), ['git status', 'git fetch'], 'a subshell or a group is no program');
   eq(signatures('# check the branch\ngit branch -a'), ['git branch'], 'a comment is no command');
-  eq(signatures('echo "KIRE \\"1\\": dco was red (4 unsigned commits); rest waits for KIRE" >> log.md; node -e "x=\\"a\\"; y (dco too)"'), [], 'an escaped quote inside double quotes does not end them');
+  eq(signatures('echo "Sam \\"1\\": dco was red (4 unsigned commits); rest waits for Sam" >> log.md; node -e "x=\\"a\\"; y (dco too)"'), [], 'an escaped quote inside double quotes does not end them');
   eq(signatures('git -C x diff; gh -R o/r pr view 5; git --git-dir=.git log'), ['git diff', 'gh pr view', 'git log'], 'option pairs before the subcommand are skipped');
   eq(signatures('T=$(date +%H:%M); printf "%s\\n" "$T"'), [], 'a $( ) substitution gives nothing from inside');
   eq(signatures('echo `git rev-parse HEAD` && cd $(git rev-parse --show-toplevel)'), [], 'nor does a backtick one');

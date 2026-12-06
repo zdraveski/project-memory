@@ -4623,8 +4623,8 @@ process.exit(s.code || 0);
 // archiveHandoff (1.9.0 H1c): over 16 KB, a closed, dated, hand-written section 14+ days old moves to handoff-archive.md word for word.
 {
   const { archiveHandoff } = await import('../src/handoff-log.mjs');
-  // A profile path with two spaces and Cyrillic letters, as KIRE's own is (DD  STORE).
-  const store = join(home, 'DD  STORE Пользователь', 'memory');
+  // A profile path with two spaces and Cyrillic letters, as a real Windows profile can be.
+  const store = join(home, 'AB  CDEFG Пользователь', 'memory');
   const NOW = new Date(2026, 11, 5, 12, 0).getTime();   // 2026-12-05 12:00 local
   const FM = '---\nname: handoff\ndescription: "The rolling handoff"\nmetadata:\n  node_type: memory\n  type: project\n  tier: hot\n---\n\n';
   const AUTO = '## Last 10 exchanges\n\n<!-- auto:start -->\n_Written after every turn. Last: 2026-10-01 10:00._\n\n- 2026-10-01 10:00 asked a thing\n<!-- auto:end -->\n';

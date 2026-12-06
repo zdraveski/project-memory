@@ -63,7 +63,7 @@ The other-session note is a safety warning. It does not count against the 3 hint
 
 Two places, each safe under parallel sessions by design.
 
-**This turn: the session file.** A new line kind **`hint`**, `told` left exactly as it is (gap K2, decided by KIRE
+**This turn: the session file.** A new line kind **`hint`**, `told` left exactly as it is (gap K2, decided by the maintainer
 2026-12-05). The line is `hint <ISO time> [agent:<id>] <kind> <chars> <12 hex>`: the hint's kind, its character
 count, and the first 12 hex of the SHA-256 of its key. A turn begins at the last `asked` line, and `allow` sums the
 `hint` lines after it. `recall.mjs` writes the title and the `asked` line in one write, and the prompt's `told` lines are appended after allow (never by rewriting the file, which lost a helper's line appended meanwhile); the
@@ -100,7 +100,7 @@ as documented once released.
 ## The briefing budget and ladder
 
 The startup and clear briefing never passes **3,500 characters**, enforced, with the shared index counted inside
-(today it sits outside: 5,168 characters in all on KIRE's project, #460). The compact start is also 3,500. A resume
+(today it sits outside the cap, so a start can pass 3,500, #460). The compact start is also 3,500. A resume
 prints nothing, as today. The packer is `pack(blocks, limit) -> { text, dropped }` in the same `src/budget.mjs`: pure,
 no reads, no clock. `fit` in `src/text.mjs` remains as the hard cap after it.
 
@@ -125,14 +125,14 @@ The shares sum to 3,500 in each column. The Left-out line reads "Left out to fit
 finds them." and is at most 100 characters.
 
 **Shared index.** Counting it inside 3,500 leaves it about 300 characters: a pointer line plus about 2 lessons, ranked
-by use, against about 3,000 today. The full shared index stays one Read away and the pointer names its path (KIRE
+by use, against a much larger index today. The full shared index stays one Read away and the pointer names its path (the maintainer
 2026-12-05).
 
 ## Does it supersede ADR 0004? No
 
 ADR 0004 turned recall pointers off by default until a measurement on real sessions said otherwise. The 1.9.0
-supersession condition was that the H6 measure clears pointers to go on. It does not. H6e's baseline run on KIRE's
-store (30-day window, 1,160 replay cases) gave:
+supersession condition was that the H6 measure clears pointers to go on. It does not. H6e's baseline run on a real
+store (30-day window) gave:
 
 - M3 replay: hit rate at 3 of **0.02**, against 0.68 for the newest-3 baseline; MRR 0.02 against 0.55.
 - Verdict line: "recall pointers (G51): remove".
@@ -145,12 +145,12 @@ Caveats on the number. The replay counts hints per 5 prompts over the replayed c
 Live hint precision was not measured, since no hint ledger exists before 1.9.0 (M3 live and M5 characters per prompt
 come from `.hints` after a week of use). The other item 2 verdicts could not be given from the data: the routing line
 (G52), the lesson triggers (G64: 13 edit, 6 deadend, 3 recurring, 12 stuck and 7 cochange firings over a replay of
-5,016 exchanges, 0 probable hits each) and the mistakes cache (G79) each lacked the record or the baseline needed.
-The bar for any later "turn on" is the one KIRE accepted: M3 precision at least 0.6, at least 0.1 above the dumb
+the window's exchanges, 0 probable hits each) and the mistakes cache (G79) each lacked the record or the baseline needed.
+The bar for any later "turn on" is the one the maintainer accepted: M3 precision at least 0.6, at least 0.1 above the dumb
 baseline, and at most 1 hint per 5 typed prompts inside the caps above; "remove" under 0.3 over at least 50 shown.
 
 ## Ship gate
 
 H4 ships if M5 characters per prompt (p90) is at most 800 and M3 precision is not lower than the baseline. H14 ships
 if M5 startup size is at most 3,500 on every start and M4 coverage is not lower than the baseline. Both are read over
-a week of KIRE's use on the branch (gap K1, option a).
+a week of the maintainer's use on the branch (gap K1, option a).

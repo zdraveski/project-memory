@@ -2955,7 +2955,7 @@ rmSync(home, { recursive: true, force: true });
 }
 // --- the project marker (H12a, ADR 0006): .project-id at the first Stop of 1.9.0 ---
 {
-  const place = join(tempDir('memtier-marker-'), 'DD  STORE', 'Проект');
+  const place = join(tempDir('memtier-marker-'), 'AB  CDEFG', 'Проект');
   const repoAt = (name, url) => {
     const d = join(place, name);
     mkdirSync(join(d, '.git'), { recursive: true });

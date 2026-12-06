@@ -162,7 +162,7 @@ write(user('plan the work'),
   ok(!/SECRETTODO|SECRETWORD/.test(k) && k.includes('ASK: now run the suites') && k.includes('node test/a.test.mjs'), `a frozen turn's earlier TodoWrite stays out (got ${k})`);
 }
 
-// 10. Open tasks come from both sources (KIRE, 2026-12-05): with no todo tools, the handoff's open line and a running helper show.
+// 10. Open tasks come from both sources (the maintainer, 2026-12-05): with no todo tools, the handoff's open line and a running helper show.
 {
   write(user('wire up the checkout'), asst('launch', 40_000, 'tool_use', [call('ag', 'Agent', { description: 'review the diff', prompt: 'p' })]), back('ag', agentLaunch('ag2')), asst('on', 41_000, 'tool_use'));
   const k = keep({}, { handoff: () => '## START HERE 2026-12-05 10:10\n- NEXT: wire the checkout page\n' });

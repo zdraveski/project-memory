@@ -73,7 +73,7 @@ export const askKept = (ask, summary) => {
   for (const w of want) { const i = have.indexOf(w, at); if (i !== -1) { got++; at = i + 1; } }
   return got / want.length >= ASK_KEEP;
 };
-// A command's signatures (KIRE's rule, spec line 36): it is split on &&, ||, ;, |, &, ( ) and new lines (not inside quotes); a `cd`, a plain
+// A command's signatures (the maintainer's rule, spec line 36): it is split on &&, ||, ;, |, &, ( ) and new lines (not inside quotes); a `cd`, a plain
 // assignment and `date` go, as does an assignment before a program, and a wrapper (cmd /c, timeout, env, nice, sudo, xargs) leads to the
 // program it runs. A segment's signature is its program and first subcommand: a lower-case word right after the program or its option pairs
 // (`git -C x diff` is `git diff`; gh's are two words: `gh pr checks`), for a program known to have subcommands (SUBS), or an interpreter and

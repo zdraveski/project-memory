@@ -36,7 +36,7 @@ heading. Other files may exist: the copy never overwrites an existing file.
 
 **Automatic copy.** At a startup SessionStart, when this folder's store is empty and has an id, the other stores in
 the projects root are scanned for the same id. If exactly one store matches and it is not switched off, its contents
-are copied into the new store (decided by KIRE, 2026-12-05). Copied: notes, both indexes, `handoff.md`, the journal,
+are copied into the new store (decided by the maintainer, 2026-12-05). Copied: notes, both indexes, `handoff.md`, the journal,
 the forgotten list, off periods, rulings and mistakes. Not copied: run records and session files. The briefing says
 once where the memory came from. If more than one store matches, nothing is copied: the briefing names them and the
 command. The copy runs under the target store's lock: a second session starting in the same folder waits, then sees

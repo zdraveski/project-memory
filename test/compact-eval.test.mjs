@@ -117,7 +117,7 @@ ok(ours() === 0, 'and the folders go');
 r = run(['--plugin', plugin], { PROJECT_MEMORY_EVAL_TOKEN_FILE: '' });
 ok(r.status === 1 && /PROJECT_MEMORY_EVAL_TOKEN_FILE/.test(r.stderr) && /setup-token/.test(r.stderr) && r.calls.length === 0 && ours() === 0, `no token: ${r.stderr}`);
 
-// the gate (KIRE 2026-12-05 21:45): with the plugin scores no lower than without, each score within a 0.1 tolerance; worse exits 4
+// the gate (the maintainer 2026-12-05 21:45): with the plugin scores no lower than without, each score within a 0.1 tolerance; worse exits 4
 const WORSE = `${ASK}. I ran git blame and npm run lint.`, NEAR = SUMMARY;
 r = run(['--plugin', plugin, '--runs', '2', '--without', '--json'], { FAKE_SUMMARY: WORSE, FAKE_SUMMARY_WITHOUT: SUMMARY });
 rep = JSON.parse(r.stdout);

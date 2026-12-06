@@ -19,7 +19,7 @@
 // Not CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: on a native 1M model (sonnet, haiku 5.5) it makes the window 1M (Claude Code
 // env-vars docs, 2026-12-05), so 20% is ~200k; P1 (haiku) reached 197,865 and compacted, sonnet runs stayed under it
 // (H6e baseline: 0 of 10 and 1 of 10). The caller's own compaction variables are removed. --instructions is manual only.
-// --without runs the same seeds with no --plugin-dir, and gates (KIRE 2026-12-05 21:45, a regression check, --runs 3 per
+// --without runs the same seeds with no --plugin-dir, and gates (the maintainer 2026-12-05 21:45, a regression check, --runs 3 per
 // briefing or compaction change): with the plugin not worse than without, each score's mean at least without's minus
 // TOLERANCE; worse exits 4. --json prints one line of numbers and nothing else.
 //
@@ -248,7 +248,7 @@ export async function main(argv, io = { log: console.log, error: console.error }
   const mean = (a, k) => (a.scores.length ? Math.round((a.scores.reduce((t, s) => t + s[k], 0) / a.scores.length) * 100) / 100 : 0);
   const report = { trigger: o.trigger, model: o.model, runsPerArm: o.runs, spentUsd: Math.round(spent * 100) / 100, notRun, errors,
     arms: Object.fromEntries(arms.map((n) => [n, { runs: got[n].runs, compacted: got[n].compacted, ask: mean(got[n], 'ask'), commands: mean(got[n], 'commands'), tasks: mean(got[n], 'tasks'), decision: mean(got[n], 'decision') }])) };
-  // The gate (KIRE 2026-12-05 21:45): with the plugin not worse than without, per score, within TOLERANCE.
+  // The gate (the maintainer 2026-12-05 21:45): with the plugin not worse than without, per score, within TOLERANCE.
   const worse = o.without ? worseOn(report.arms.with, report.arms.without) : [];
   if (o.without) report.worseOn = worse;
   if (worse.length) io.error(`compact-eval: with the plugin scored lower than without on ${worse.join(', ')} (tolerance ${TOLERANCE})`);

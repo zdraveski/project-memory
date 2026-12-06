@@ -113,11 +113,11 @@ console.log(`todos.test.mjs (handoff): ${n} checks passed`);
 import { openTasks } from '../src/todos.mjs';
 {
   const recs = [write(['Build it', 'in_progress'], ['Done thing', 'completed'], ['Ship it', 'pending']), agent('Review one'), launched('a1')];
-  ok(openTasks({ records: recs, handoff: '## NEXT\n- Ship it\n- Call KIRE' }), [
+  ok(openTasks({ records: recs, handoff: '## NEXT\n- Ship it\n- Call Sam' }), [
     { source: 'todo', id: '1', text: 'Build it', status: 'in_progress' },
     { source: 'todo', id: '3', text: 'Ship it', status: 'pending' },
     { source: 'helper', id: 'a1', text: 'Review one', status: 'running' },
-    { source: 'handoff', id: '', text: 'Call KIRE', status: 'open' },
+    { source: 'handoff', id: '', text: 'Call Sam', status: 'open' },
   ], 'todo open items, running helpers, handoff lines; completed dropped; deduped by text (first wins)');
   ok(openTasks({}), [], 'nothing given');
   ok(openTasks({ records: recs }).length, 3, 'handoff is optional');
