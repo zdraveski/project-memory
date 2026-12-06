@@ -138,6 +138,7 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   // 1.9.1: `gh pr checks N --watch` run before GitHub has registered any check exits 1 at once, so `&& merge` silently never merged.
   assert.ok(groupMerge('1.8.3').includes("until gh pr checks N --json name -q length | grep -q '^[1-9]'; do sleep 10; done; gh pr checks N --watch --fail-fast && gh pr merge N --merge"), groupMerge('1.8.3'));
   assert.match(groupMerge('1.8.3'), /dco and the test matrix/);
+  assert.match(groupMerge('1.8.3'), /--match-head-commit H/);
 }
 // release.mjs ready and after, run against a fake gh (never the real repository): each call is matched, in order, by a route.
 {
