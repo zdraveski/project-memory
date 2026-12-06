@@ -312,5 +312,10 @@ ok(!BARE('8192', 'How many max tokens should the summary use?') && !BARE('1,2,4'
 
 // A pathological input that once hung CI: the sshpass option walk read one `-fx` two ways and backtracked without end.
 same('sshpass ' + '-fx '.repeat(3000));
+// CodeQL js/redos: the backticked-folder guard after a login word took `_` as a letter and as a separator, so `A_A_…` split
+// every way and redact() doubled its time each two characters (66 characters: 2 s). Each would now run for days.
+for (const t of ['login `user/' + 'A_'.repeat(40) + 'A!', 'login `user/a/' + 'A_'.repeat(40) + 'A!']) ok(redact(t).includes('[redacted]'), `cut, no hang: ${t.slice(0, 30)}`);
+// Its neighbours: a folder whose words hold `_` still stays.
+for (const t of ['log in `reports/hunt_dir-1.6.4`', 'log in `a_b/c_d.e-2.0.1`', 'log in `x/_y_/z-1.2`']) same(t);
 
 console.log(`secrets.test.mjs:${checks} checks passed`);
