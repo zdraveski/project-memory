@@ -4,10 +4,11 @@ name: scorecard
 # actions, token permissions, branch protection, a security policy...).
 # It publishes the score for the README's badge and puts the findings under
 # Security > Code scanning. Weekly, on the default branch:
-# schedule is a trigger Scorecard supports. To publish, the workflow must have no
+# schedule and workflow_dispatch (a rerun by hand) are triggers Scorecard supports. To publish, the workflow must have no
 # top-level env or defaults, no write permission at the top, and only the
 # approved actions in this job: no `run:` steps here.
 on:
+  workflow_dispatch:
   schedule:
     - cron: '41 5 * * 6'
 

@@ -13,7 +13,8 @@ let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
 
 const plugin = tempDir('archive-plugin-'), tarDir = tempDir('archive-tar-'), tarball = join(tarDir, 'plugin.tar');
-execFileSync('git', ['-C', ROOT, 'archive', '--format=tar', '-o', tarball, 'HEAD']);
+// As release.yml builds it: .github/ left out by pathspec (it is not export-ignore, so Scorecard sees it in GitHub's tarball).
+execFileSync('git', ['-C', ROOT, 'archive', '--format=tar', '-o', tarball, 'HEAD', '--', '.', ':(exclude).github']);
 // relative paths and a cwd: GNU tar (Git Bash) reads `C:...` as a host name or an escape
 execFileSync('tar', ['-xf', relative(plugin, tarball).replaceAll('\\', '/')], { cwd: plugin });
 const at = (p) => p.replaceAll('${CLAUDE_PLUGIN_ROOT}', plugin.replaceAll('\\', '/'));

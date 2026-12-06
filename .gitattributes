@@ -3,13 +3,14 @@
 *.json text eol=lf
 
 # Left out of the release .tar.gz/.zip (git archive): the user gets the plugin and
-# its documents; tests, dev tools, plans and repo settings stay in the repo.
+# its documents; tests, dev tools, plans and repo settings stay in the repo. .github/ is not listed here: OpenSSF
+# Scorecard reads GitHub's tarball, which honors export-ignore, and must see the workflows and dependabot.yml;
+# release.yml leaves .github/ out of its archive with a pathspec instead.
 test/ export-ignore
 tools/ export-ignore
 docs/plans/ export-ignore
 docs/specs/ export-ignore
 docs/art/ export-ignore
-.github/ export-ignore
 .bestpractices.json export-ignore
 .editorconfig export-ignore
 .gitignore export-ignore
