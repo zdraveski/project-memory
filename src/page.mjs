@@ -42,6 +42,16 @@ export function daysAgo(built, now) {
   return Math.round((Date.parse(`${now}T12:00:00Z`) - Date.parse(`${built}T12:00:00Z`)) / 86400000);
 }
 
+// The part of `text` around the first match of `q` (lowercase): n characters each side, with … where it is cut.
+// No match, or a match in the first n characters, leaves the text whole. A lowercase of another length marks nothing, like mark().
+export function snippet(text, q, n = 60) {
+  const low = text.toLowerCase();
+  const i = q && low.length === text.length ? low.indexOf(q) : -1;
+  if (i <= n) return text;
+  const end = i + q.length + n;
+  return '…' + text.slice(i - n, end).trim() + (end < text.length ? '…' : '');
+}
+
 // A path of more than 46 characters cut to its last two parts. It splits on either kind of slash and keeps the one the path was written with.
 export function shortPath(f) {
   const parts = f.split(/[\\/]/);
@@ -120,6 +130,7 @@ h1{margin:0;color:var(--ink);font-size:1.0625rem;font-weight:700;letter-spacing:
 .search:focus-within{border-color:var(--cyan);box-shadow:0 0 0 4px rgba(34,211,238,.16)}
 .search input{flex:1;align-self:stretch;min-width:0;border:0;outline:0;background:none;color:var(--ink);caret-color:var(--cyan);font:400 .9375rem var(--sans);text-overflow:ellipsis}
 .search input::placeholder{color:var(--muted)}
+.cnt{flex:none;color:var(--cyan-ink);font-size:.8125rem;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
 kbd{padding:2px 7px;border-radius:6px;border:1px solid var(--line-2);color:var(--muted);font:600 .75rem var(--mono)}
 .search:focus-within kbd,.search input:not(:placeholder-shown)~kbd{display:none}
 /* Shown when the page is opened on a later day than it was built */
@@ -274,6 +285,8 @@ mark{padding:0 2px;border-radius:3px;background:rgba(34,211,238,.3);color:var(--
   .more{min-height:44px}
   .proj,.tog{min-height:40px}
   .search{min-width:0;min-height:44px}
+  .search{position:relative}
+  .cnt{position:absolute;right:0;top:calc(100% + 4px);padding:2px 10px;border-radius:999px;border:1px solid var(--line-2);background:#0a1238}
   .chart{gap:2px}
   .heat{grid-template-columns:repeat(10,minmax(0,1fr))}
   .cell{height:26px}
@@ -306,7 +319,7 @@ const BODY = String.raw`
 <header class="top" id="top"><div class="top-in">
   <span class="logo-orbit" aria-hidden="true"><img src="@@LOGO@@" alt="" width="148" height="136"><svg class="nn" viewBox="-103.6 -20.8 355.2 177.6" aria-hidden="true"><circle class="dot" cx="38" cy="9" r="2.8"/><circle class="dot" cx="63" cy="12" r="2.8"/><circle class="dot" cx="64" cy="63" r="2.8"/><circle class="dot" cx="15" cy="40" r="2.8"/><circle class="dot" cx="5" cy="75" r="2.8"/><circle class="dot" cx="41" cy="47" r="2.8"/><circle class="dot" cx="28" cy="66" r="2.8"/><circle class="dot" cx="48" cy="92" r="2.8"/><circle class="dot" cx="22" cy="110" r="2.8"/><circle class="dot" cx="52" cy="127" r="2.8"/><circle class="dot" cx="80" cy="9" r="2.8"/><circle class="dot" cx="80" cy="54" r="2.8"/><circle class="dot" cx="108" cy="13" r="2.8"/><circle class="dot" cx="112" cy="42" r="2.8"/><circle class="dot" cx="138" cy="52" r="2.8"/><g class="glow"><g class="g1"><path class="t2" pathLength="100" d="M141 92 L103 92 L66 90 L48 92 L22 110"/><path class="hd2" pathLength="100" d="M141 92 L103 92 L66 90 L48 92 L22 110"/><circle class="b2" cx="141" cy="92" r="6"/><circle class="c2" cx="22" cy="110" r="7"/><circle class="r2" cx="22" cy="110" r="8"/></g><g class="g2"><path class="t2" pathLength="100" d="M141 92 L138 52 L108 13 L80 9 L63 12 L38 9"/><path class="hd2" pathLength="100" d="M141 92 L138 52 L108 13 L80 9 L63 12 L38 9"/><circle class="b2" cx="141" cy="92" r="6"/><circle class="c2" cx="38" cy="9" r="7"/><circle class="r2" cx="38" cy="9" r="8"/></g><g class="g3"><path class="t2" pathLength="100" d="M141 92 L103 92 L80 54 L64 63 L41 47 L15 40"/><path class="hd2" pathLength="100" d="M141 92 L103 92 L80 54 L64 63 L41 47 L15 40"/><circle class="b2" cx="141" cy="92" r="6"/><circle class="c2" cx="15" cy="40" r="7"/><circle class="r2" cx="15" cy="40" r="8"/></g></g></svg></span>
   <div class="brand"><h1>Project memory</h1><p id="meta"></p></div>
-  <label class="search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="Search requests, answers, files" aria-label="Search the journal" autocomplete="off"><kbd aria-hidden="true">/</kbd></label>
+  <label class="search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="Search requests, answers, files" aria-label="Search the journal" autocomplete="off"><span class="cnt" id="cnt" role="status" hidden></span><kbd aria-hidden="true">/</kbd></label>
 </div></header>
 <div class="wrap">
   <p class="stale" id="stale" role="status" hidden></p>
@@ -480,10 +493,12 @@ function entry(e,i,q){
   meta.append(h("span","cv","#"+e.c));
   if(e.n){const n=h("span","note");n.append(ic("note"),h("span","","Wrote a note"));meta.append(n)}
   card.append(meta);
+  const part=q?snippet(e.a,q):e.a;
   const row=(icon,tag,cls,label,text)=>{const r=h("div","row"),x=h(tag,cls);r.append(ic(icon,"ri"+(icon==="spark"?" sp":"")));x.append(h("span","vh",label));mark(x,text,q);r.append(x);return r};
   if(e.priv)card.append(row("lock","h3","q","","Private exchange"),row("spark","p","a","","Its text was not kept."));
   else{
-    card.append(row("user","h3","q","Asked: ",e.q),row("spark","p","a","Answer: ",e.a));
+    card.append(row("user","h3","q","Asked: ",e.q),row("spark","p","a","Answer: ",part));
+    if(part!==e.a)card.dataset.long=1;
     if(e.f.length){
       const fs=h("div","files");fs.append(h("span","lab",some(e.f.length,"file")+" changed"));
       e.f.forEach((f)=>{const x=h("span","f"),nm=h("span","fn"),cut=shortPath(f);
@@ -492,7 +507,7 @@ function entry(e,i,q){
     }
     if(e.cut){card.dataset.long=1;card.append(h("p","cutnote","Cut here. The journal holds the rest: memory show"))}
     const more=h("button","more");more.type="button";more.setAttribute("aria-expanded","false");more.append(h("span","","Show more"),ic("down"));
-    more.onclick=()=>{const open=card.classList.toggle("open");more.setAttribute("aria-expanded",open);more.firstChild.textContent=open?"Show less":"Show more";card.querySelectorAll(".fn").forEach((n)=>{if(n.dataset.cut!==n.dataset.full)n.textContent=open?n.dataset.full:n.dataset.cut})};
+    more.onclick=()=>{const open=card.classList.toggle("open");more.setAttribute("aria-expanded",open);more.firstChild.textContent=open?"Show less":"Show more";if(part!==e.a){const ax=card.querySelector(".a");ax.replaceChildren(h("span","vh","Answer: "));mark(ax,open?e.a:part,q)}card.querySelectorAll(".fn").forEach((n)=>{if(n.dataset.cut!==n.dataset.full)n.textContent=open?n.dataset.full:n.dataset.cut})};
     card.append(more);
   }
   a.append(h("time","t",e.t),h("span","node"),card);return a;
@@ -502,8 +517,9 @@ function empty(title,text,label,act){
   if(label){const b=h("button","btn",label);b.type="button";b.onclick=act;box.append(b)}
   return box;
 }
+let had=false;
 function list(){
-  const box=$("list"),q=S.q.trim().toLowerCase(),head=h("div","dh"),txt=h("div");
+  const box=$("list"),q=S.q.trim().toLowerCase(),head=h("div","dh"),txt=h("div");had=!!q;
   box.replaceChildren(head);box.classList.toggle("instant",S.kb||!!q);
   let es;
   if(q){
@@ -524,8 +540,9 @@ function list(){
   es.slice(0,q?S.lim:es.length).forEach((e,i)=>{if(q&&e.d!==day){day=e.d;box.append(h("p","sub",short(e.d)))}box.append(entry(e,i,q))});
   if(q&&es.length>S.lim){const b=h("button","btn","Show "+Math.min(PAGE,es.length-S.lim)+" more");b.type="button";b.onclick=()=>{S.lim+=PAGE;list()};box.append(b)}
   fit();
-  // One short line for a screen reader, not the whole list read again.
-  if(!first)$("status").textContent=[...txt.children].map((n)=>n.textContent).join(". ");
+  $("cnt").hidden=!q;if(q)$("cnt").textContent=some(es.length,"match","matches");
+  // One short line for a screen reader, not the whole list read again. A search says its count in the box.
+  if(!first&&!q)$("status").textContent=[...txt.children].map((n)=>n.textContent).join(". ");
   S.kb=false;
 }
 // "Show more" only where something is cut. An open card keeps its button.
@@ -538,6 +555,12 @@ function show(){
   if(hd&&hd.getBoundingClientRect().top>innerHeight-140)hd.scrollIntoView({behavior:calm?"auto":"smooth",block:"start"});
 }
 
+// The first letters of a search: the results heading comes into view, wherever the page was scrolled to.
+function look(){
+  const hd=document.querySelector(".dh");
+  if(!hd)return;const t=hd.getBoundingClientRect().top;
+  if(t<84||t>innerHeight-140)hd.scrollIntoView({behavior:calm?"auto":"smooth",block:"start"});
+}
 function setWin(end,day){
   S.end=end<LO?LO:end>TODAY?TODAY:end;S.day=day||win().reverse().find((d)=>of(d).length)||S.end;
   buildChart();buildProjs();hero();sync();list();
@@ -555,7 +578,7 @@ const stepDay=(n,kb)=>goto(add(S.day,n),kb);
 
 $("prev").onclick=()=>setWin(add(S.end,-7));
 $("next").onclick=()=>setWin(add(S.end,7));
-let lag;$("q").oninput=(e)=>{S.q=e.target.value;S.lim=PAGE;sync();clearTimeout(lag);lag=setTimeout(list,120)};
+let lag;$("q").oninput=(e)=>{S.q=e.target.value;S.lim=PAGE;sync();clearTimeout(lag);lag=setTimeout(()=>{const was=had;list();if(!was&&S.q.trim())look()},120)};
 addEventListener("keydown",(e)=>{
   const typing=e.target.matches("input");
   if(e.key==="/"&&!typing){e.preventDefault();$("q").focus()}
@@ -584,7 +607,7 @@ const inScript = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u20
 // Cleaned of control characters, then of secrets: the page is a copy of the journal, and a copy must not hold more than it.
 // The journal writes `<` as `&lt;` (defuse); the page sets text, not HTML, so it shows the `<` again, after redaction so it holds no more.
 const clean = (s) => redact(tame(String(s ?? ''))).replaceAll('&lt;', '<');
-const HELPERS = [addDays, weekOf, matches, level, daysAgo, shortPath].map(String).join('\n');
+const HELPERS = [addDays, weekOf, matches, level, daysAgo, snippet, shortPath].map(String).join('\n');
 
 // data: { built: 'YYYY-MM-DD HH:MM', today: 'YYYY-MM-DD', days: a number or 'all', entries: newest first }
 // entry: { d, t, c, b, p, q, a, f: [paths], n: 1 for a note written, priv: 1 for a private turn, cut: 1 for an answer cut short }

@@ -3,7 +3,7 @@
 import assert from 'node:assert';
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
-import { addDays, matches, pageHtml, shortPath } from '../src/page.mjs';
+import { addDays, matches, pageHtml, shortPath, snippet } from '../src/page.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -17,6 +17,16 @@ ok(!matches({ ...e, priv: 1, q: '', a: '' }, 'bookshop', ''), 'a private turn is
 ok(shortPath('C:\\work\\shop\\src\\components\\checkout\\CartSummaryTable.js') === '…\\checkout\\CartSummaryTable.js', 'a long Windows path is shortened to its last 2 parts');
 ok(shortPath('/home/dev/shop/src/components/checkout/CartSummaryTable.js') === '…/checkout/CartSummaryTable.js', 'a long Unix path is shortened to its last 2 parts');
 ok(shortPath('src\\cart.js') === 'src\\cart.js' && shortPath('C:\\work\\shop\\src\\cart.js') === 'C:\\work\\shop\\src\\cart.js', 'a short path stays whole');
+
+// A long answer shows the part around the first match: 60 characters each side, with … where it is cut.
+const pad = (c, n) => c.repeat(n);
+const mid = snippet(`${pad('a', 200)} Needle ${pad('b', 200)}`, 'needle');
+ok(mid.startsWith('…') && mid.endsWith('…') && mid.includes('Needle') && mid.length <= 60 + 6 + 60 + 2 && mid.length >= 100, 'a match deep in a long text is shown with about 60 characters each side and … marks');
+ok(snippet(`${pad('a', 200)} needle`, 'needle').endsWith('needle'), 'no … after a match at the very end');
+ok(snippet(`a needle ${pad('b', 200)}`, 'needle') === `a needle ${pad('b', 200)}`, 'a match near the start leaves the text whole');
+ok(snippet(pad('a', 200), 'needle') === pad('a', 200) && snippet(pad('a', 200), '') === pad('a', 200), 'no match, or no query, leaves the text whole');
+ok(snippet(`${pad('a', 200)} Needle`, 'needle').includes('Needle'), 'the text keeps its own case');
+ok(snippet(`${pad('İ', 100)}${pad('a', 200)}needle`, 'needle') === `${pad('İ', 100)}${pad('a', 200)}needle`, 'a lowercase of another length marks nothing, like mark()');
 
 // The page: one policy, escaped data, nothing loaded from anywhere.
 const sha = (t) => `'sha256-${createHash('sha256').update(t).digest('base64')}'`;
