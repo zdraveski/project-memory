@@ -2,6 +2,10 @@
 
 ## 1.9.2 (2026-12-06)
 
+### The journal page
+
+- **The journal page follows your own text size**: text was sized in pixels, so a larger default font in the browser or the system changed nothing. It now scales with it, and the page opts into the system's text scale where the browser supports it. At the default size it looks the same.
+
 ### Release and repository checks
 
 - **CodeQL also runs on each push to `master`**, so the alerts a release fixes close when it lands: 1.9.1's stayed open until a scan was started by hand.
