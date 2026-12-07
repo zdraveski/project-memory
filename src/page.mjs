@@ -296,6 +296,34 @@ mark{padding:0 2px;border-radius:3px;background:rgba(34,211,238,.3);color:var(--
   .top-in{grid-template-columns:auto auto minmax(0,1fr)}
   .logo-orbit{grid-column:1;margin:0 -10px 0 -14px}
   .brand{grid-column:2}
+  /* The first screen holds the day and its first entry: a slimmer bar and hero, and the chips in one row that scrolls sideways. */
+  .top-in{min-height:56px}
+  .stale{margin-top:10px;padding:8px 12px;font-size:.875rem}
+  .hero{gap:10px;margin-top:10px;padding:10px 12px}
+  .range{font-size:.8125rem}.range span+span{font-size:.75rem}
+  .ib{width:40px;height:40px}
+  .hero h2{margin-top:2px;font-size:1.5rem}
+  .hero h2 small{display:inline;margin:0 0 0 6px;font-size:.5em}
+  .lede{margin-top:4px;font-size:.875rem;line-height:1.45}
+  .stats{flex-wrap:nowrap;gap:4px 12px;margin-top:8px;padding-top:8px}
+  .stat .i{display:none}.stat b{font-size:1rem}.stat span{font-size:.75rem}
+  .track{height:44px;margin-bottom:2px}
+  .col{gap:1px;padding:4px 2px 6px}.col .n{min-height:18px;font-size:.875rem}
+  .wd,.dd{white-space:nowrap}.dd{font-size:.6875rem}
+  .month{margin-top:6px}
+  .heat{grid-template-columns:repeat(15,minmax(0,1fr));gap:3px;margin-top:4px}
+  .cell{height:22px}
+  .projs{flex-wrap:nowrap;margin:8px -16px 0;padding:0 16px 4px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
+  .projs::-webkit-scrollbar{display:none}
+  .proj,.tog{flex:none}
+  .dh{margin:14px 0 10px}
+  .dh h2{font-size:1.375rem}
+  .stat span{white-space:nowrap}
+}
+@media (max-width:400px){
+  .range span+span{display:none}
+  .stats{gap:4px 10px}.stat{gap:4px}
+  .dh h2{font-size:1.25rem}
 }
 @media (prefers-reduced-motion:reduce){
   .hero,.stack,.e{animation-name:fade}
