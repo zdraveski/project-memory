@@ -37,6 +37,10 @@ ok(d.entries[0].q === hostile[0] && d.entries[0].f[0] === hostile[2], 'the data 
 ok(!/[\u202a-\u202e\u2028\u2029]/.test(h), 'bidi and line-separator characters are replaced');
 ok(!h.includes(GH) && d.entries[1].q.startsWith('token '), 'a secret is redacted when the page is built');
 ok(d.entries[2].priv === 1 && d.entries[2].q === '', 'a private turn keeps no text');
+// Text follows the reader's own text size: the page opts into OS text scaling and sizes no text in px.
+ok(h.includes('<meta name="text-scale" content="scale">'), 'the page opts into OS text scaling');
+const pxText = style.match(/font(?:-size)?:[^;}]*\d(?:\.\d+)?px/g) || [];
+ok(pxText.length === 0, `no text is sized in px: ${pxText.slice(0, 3).join(' | ')}`);
 // The journal stores `<` before a letter as `&lt;`; the page shows the `<`.
 ok(dataOf(parts(pageHtml(data([entry({ q: 'why does List&lt;String> fail' })]))).script).entries[0].q === 'why does List<String> fail', 'the page shows < where the journal wrote &lt;');
 
