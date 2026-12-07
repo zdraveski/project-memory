@@ -5,6 +5,7 @@
 ### The journal page
 
 - **The journal page follows your own text size**: text was sized in pixels, so a larger default font in the browser or the system changed nothing. It now scales with it, and the page opts into the system's text scale where the browser supports it. At the default size it looks the same.
+- **A long file path written with backslashes is shortened on the page**: the cut looked for `/` only, so a Windows path showed whole and ran out of its box. It now shows the last two parts with its own slashes; the full path stays in the tooltip and in the opened card.
 
 ### Release and repository checks
 

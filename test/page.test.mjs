@@ -3,7 +3,7 @@
 import assert from 'node:assert';
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
-import { addDays, matches, pageHtml } from '../src/page.mjs';
+import { addDays, matches, pageHtml, shortPath } from '../src/page.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -13,6 +13,10 @@ const e = { p: 'bookshop', q: 'Why is the Cart total wrong?', a: 'Summed as floa
 ok(matches(e, 'cart', '') && matches(e, 'cart.js', 'bookshop'), 'words in the request and in a file');
 ok(!matches(e, 'cart', 'garden-site') && !matches(e, 'cart tomato', ''), 'another project, a missing word');
 ok(!matches({ ...e, priv: 1, q: '', a: '' }, 'bookshop', ''), 'a private turn is never a search match');
+// A long path shows its last two parts, on either kind of slash, and keeps the slash it was written with.
+ok(shortPath('C:\\work\\shop\\src\\components\\checkout\\CartSummaryTable.js') === '…\\checkout\\CartSummaryTable.js', 'a long Windows path is shortened to its last 2 parts');
+ok(shortPath('/home/dev/shop/src/components/checkout/CartSummaryTable.js') === '…/checkout/CartSummaryTable.js', 'a long Unix path is shortened to its last 2 parts');
+ok(shortPath('src\\cart.js') === 'src\\cart.js' && shortPath('C:\\work\\shop\\src\\cart.js') === 'C:\\work\\shop\\src\\cart.js', 'a short path stays whole');
 
 // The page: one policy, escaped data, nothing loaded from anywhere.
 const sha = (t) => `'sha256-${createHash('sha256').update(t).digest('base64')}'`;
@@ -27,6 +31,7 @@ const h = pageHtml(data([
   entry({ q: hostile[0], a: hostile[1], f: [hostile[2]], c: hostile[3] }),
   entry({ q: `token ${GH}` }),
   entry({ q: '', a: '', f: [], b: '', priv: 1 }),
+  entry({ f: ['C:\\work\\shop\\src\\components\\checkout\\CartSummaryTable.js'] }),
 ]));
 const { style, script } = parts(h);
 ok(h.includes(`content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; style-src ${sha(style)}; script-src ${sha(script)}"`), 'the policy names the hash of the style and of the script');
