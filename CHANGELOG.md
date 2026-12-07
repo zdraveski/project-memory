@@ -8,6 +8,7 @@
 - **A long file path written with backslashes is shortened on the page**: the cut looked for `/` only, so a Windows path showed whole and ran out of its box. It now shows the last two parts with its own slashes; the full path stays in the tooltip and in the opened card.
 - **The first entry is on the first screen**: 15 project cards sat between the week and the day, so the first entry started about 1190px down at 1440x900. The projects are now one row of small chips: the ones with something in the 7 days, plus one `+N quiet` chip that shows the rest. The hero is tighter, and a phone drops the colour key the chips already give. A click still picks one project, and Esc clears it.
 - **A search shows its answer at once**: the results rendered far below the box and nothing said so. The first letters of a search now bring the results heading into view (without motion when the system asks for less), the box shows the match count, and an answer that matches beyond its two lines shows the words around the match, not its start. "Show more" still opens the whole answer.
+- **The page is quieter**: the logo's moon and sparks played for as long as the page stayed open, pulling the eye from the entries. They now play once after the page opens, then rest (still off when the system asks for less motion). The dotted grid behind the page is gone.
 
 ### Release and repository checks
 

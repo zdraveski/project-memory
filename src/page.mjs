@@ -79,7 +79,6 @@ html{color-scheme:dark;scrollbar-color:rgba(130,170,255,.45) #050a23}
 [hidden]{display:none!important}
 body{margin:0;min-height:100vh;color:var(--body);font:400 .96875rem/1.55 var(--sans);background:#050a23;-webkit-font-smoothing:antialiased}
 body::before{content:"";position:fixed;inset:0;z-index:-2;background:radial-gradient(900px 520px at 8% -10%,rgba(37,99,235,.5),transparent 62%),radial-gradient(760px 480px at 104% 4%,rgba(124,58,237,.42),transparent 62%),radial-gradient(700px 420px at 50% 112%,rgba(34,211,238,.13),transparent 60%),linear-gradient(180deg,#081133,#050a23 55%,#040719)}
-body::after{content:"";position:fixed;inset:0;z-index:-1;background-image:radial-gradient(rgba(160,190,255,.17) 1px,transparent 1.2px);background-size:26px 26px;-webkit-mask-image:radial-gradient(900px 560px at 50% 0,#000,transparent 75%);mask-image:radial-gradient(900px 560px at 50% 0,#000,transparent 75%)}
 :focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 button{font:inherit}
 .skip{position:absolute;left:16px;top:-80px;z-index:30;padding:10px 14px;border-radius:10px;border:1px solid var(--cyan);background:#0b143f;color:var(--ink);font-weight:650;text-decoration:none}
@@ -112,17 +111,17 @@ main:focus-visible{outline:0}
 .nn .hd2{fill:none;stroke:#fff;stroke-width:9;stroke-linecap:round;stroke-dasharray:5 200;stroke-dashoffset:7;opacity:0}
 .nn .g1{--d:.8s}.nn .g2{--d:4.8s}.nn .g3{--d:8.8s}
 /* The moon goes round once in 40 s, behind the brain on the far half and in front on the near half.
-   A spark leaves the code sign every 4 s, runs to one memory point, and that point ripples. */
+   A spark leaves the code sign every 4 s, runs to one memory point, and that point ripples. Each plays once after the page opens, then rests. */
 @property --orbit{syntax:"<angle>";inherits:false;initial-value:47deg}
 @media (prefers-reduced-motion:no-preference){
   @supports (width:calc(1px*cos(1deg))){
-    .logo-orbit::before,.logo-orbit::after{animation:orbit 40s linear infinite;background:radial-gradient(circle,#cffafe 0 calc(var(--w)*.014),rgba(34,211,238,.45) calc(var(--w)*.021),transparent calc(var(--w)*.05)) no-repeat;background-size:calc(var(--w)/9) calc(var(--w)/9);background-position:calc(50% + var(--kx)*cos(var(--orbit,47deg))) calc(50% + var(--ky)*sin(var(--orbit,47deg)))}
+    .logo-orbit::before,.logo-orbit::after{animation:orbit 40s linear 1;background:radial-gradient(circle,#cffafe 0 calc(var(--w)*.014),rgba(34,211,238,.45) calc(var(--w)*.021),transparent calc(var(--w)*.05)) no-repeat;background-size:calc(var(--w)/9) calc(var(--w)/9);background-position:calc(50% + var(--kx)*cos(var(--orbit,47deg))) calc(50% + var(--ky)*sin(var(--orbit,47deg)))}
   }
-  .nn .t2{animation:trail 12s linear var(--d) infinite}
-  .nn .hd2{animation:head 12s linear var(--d) infinite}
-  .nn .b2{animation:ask 12s linear var(--d) infinite}
-  .nn .c2{animation:found 12s linear var(--d) infinite}
-  .nn .r2{animation:ripple 12s linear var(--d) infinite}
+  .nn .t2{animation:trail 12s linear var(--d) 1}
+  .nn .hd2{animation:head 12s linear var(--d) 1}
+  .nn .b2{animation:ask 12s linear var(--d) 1}
+  .nn .c2{animation:found 12s linear var(--d) 1}
+  .nn .r2{animation:ripple 12s linear var(--d) 1}
 }
 h1{margin:0;color:var(--ink);font-size:1.0625rem;font-weight:700;letter-spacing:-.01em;line-height:1.25;white-space:nowrap}
 .brand p{margin:0;font-size:.78125rem;color:var(--muted)}
