@@ -441,7 +441,9 @@ function mark(el,text,q){
   // A lowercase of another length (a dotted I) moves every offset: nothing is marked.
   if(!q||text.toLowerCase().length!==text.length){el.append(text);return}
   const low=text.toLowerCase(),ws=q.split(/\s+/).filter(Boolean);let i=0;
-  for(;;){let j=-1,l=0;ws.forEach((w)=>{const k=low.indexOf(w,i);if(k>-1&&(j<0||k<j||k===j&&w.length>l)){j=k;l=w.length}});
+  // Each word's next place is kept, and looked for again only once the marking has passed it: one scan per word, not one per mark.
+  const at=ws.map(()=>-2);
+  for(;;){let j=-1,l=0;ws.forEach((w,x)=>{if(at[x]!==-1&&at[x]<i)at[x]=low.indexOf(w,i);const k=at[x];if(k>-1&&(j<0||k<j||k===j&&w.length>l)){j=k;l=w.length}});
     if(j<0)break;el.append(text.slice(i,j),h("mark","",text.slice(j,j+l)));i=j+l}
   el.append(text.slice(i));
 }
@@ -501,7 +503,6 @@ function buildProjs(){
   const live=cnt.filter((x)=>x[1]||x[0]===S.p),rest=cnt.filter((x)=>!x[1]&&x[0]!==S.p);
   box.replaceChildren(...live.map((x)=>chip(x[0],x[1])));
   if(rest.length){tog.type="button";tog.onclick=()=>{quietOpen=!quietOpen;quiet()};box.append(tog,...rest.map((x)=>chip(x[0],x[1],true)))}
-  edge();
 }
 // The chips scroll sideways on a phone: a fade on the right edge says so, and goes when the row is at its end or fits.
 function edge(){const b=$("projs");b.classList.toggle("ov",b.scrollLeft+b.clientWidth<b.scrollWidth-1)}
@@ -510,11 +511,13 @@ function quiet(){
   const qs=[...document.querySelectorAll(".proj.quiet")],tog=document.querySelector(".tog"),f=document.activeElement;
   const gone=(b)=>!quietOpen&&b.dataset.p!==S.p,hid=qs.filter(gone).length;
   qs.forEach((b)=>{b.hidden=gone(b)});
-  if(!tog)return;
+  // The fade is measured here, after the quiet chips are shown or hidden: sync() runs this after every build and every toggle.
+  if(!tog){edge();return}
   tog.textContent=quietOpen?"Hide quiet":"+"+hid+" quiet";tog.setAttribute("aria-expanded",quietOpen);tog.hidden=!quietOpen&&!hid;
   tog.title=quietOpen?"Hide the projects with nothing in these 7 days":some(hid,"project")+" with nothing in these 7 days";
   // The element with focus is never hidden: focus moves to the "+N quiet" button, or to the first chip in sight when that button goes too.
   if(f&&(qs.includes(f)&&gone(f)||f===tog&&tog.hidden)){const to=tog.hidden?document.querySelector(".proj:not([hidden])"):tog;if(to)to.focus()}
+  edge();
 }
 // What is picked, shown everywhere at once. The marker slides for a click and jumps for a key.
 function sync(){
@@ -639,7 +642,10 @@ addEventListener("keydown",(e)=>{
   else if(e.key==="Escape"&&typing){$("q").blur();clear()}
   else if(e.key==="Escape"&&S.q)clear();
   else if(e.key==="Escape"&&S.p)setProj("");
-  else if(!typing&&!S.q&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target.closest("#projs")&&(e.key==="ArrowLeft"||e.key==="ArrowRight")){e.preventDefault();stepDay(e.key==="ArrowLeft"?-1:1,true)}
+  else if(!typing&&!S.q&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target.closest("#projs")&&(e.key==="ArrowLeft"||e.key==="ArrowRight")){
+    // On a day column or cell, focus follows the picked day, even when the week is built again and the old button is gone.
+    e.preventDefault();const g=e.target.closest(".col,.cell"),c=g&&(g.classList.contains("col")?".col":".cell");stepDay(e.key==="ArrowLeft"?-1:1,true);
+    if(c){const n=[...document.querySelectorAll(c)].find((b)=>b.dataset.d===S.day);if(n&&n!==document.activeElement)n.focus({preventScroll:true})}}
 });
 addEventListener("scroll",()=>$("top").classList.toggle("stuck",scrollY>8),{passive:true});
 addEventListener("resize",()=>{S.kb=true;sync();S.kb=false;fit();edge()});
