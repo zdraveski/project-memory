@@ -43,13 +43,26 @@ export function daysAgo(built, now) {
 }
 
 // The part of `text` around the first match of `q` (lowercase): n characters each side, with … where it is cut.
+// The window sits on the whole phrase, else on the earliest of its words. A cut never splits a surrogate pair.
 // No match, or a match in the first n characters, leaves the text whole. A lowercase of another length marks nothing, like mark().
 export function snippet(text, q, n = 60) {
   const low = text.toLowerCase();
-  const i = q && low.length === text.length ? low.indexOf(q) : -1;
+  let i = -1, len = 0;
+  if (q && low.length === text.length) {
+    i = low.indexOf(q); len = q.length;
+    if (i < 0) for (const w of q.trim().split(/\s+/)) { const j = w ? low.indexOf(w) : -1; if (j > -1 && (i < 0 || j < i)) { i = j; len = w.length; } }
+  }
   if (i <= n) return text;
-  const end = i + q.length + n;
-  return '…' + text.slice(i - n, end).trim() + (end < text.length ? '…' : '');
+  let a = i - n, end = i + len + n;
+  if (text.charCodeAt(a) >= 0xDC00 && text.charCodeAt(a) <= 0xDFFF) a++;
+  if (end < text.length && text.charCodeAt(end - 1) >= 0xD800 && text.charCodeAt(end - 1) <= 0xDBFF) end--;
+  return '…' + text.slice(a, end).trim() + (end < text.length ? '…' : '');
+}
+
+// The tabindex of each button in a row of `keys`: 0 for the picked one (the first when none is picked), -1 for the rest.
+export function rove(keys, sel) {
+  const i = Math.max(0, keys.indexOf(sel));
+  return keys.map((_, j) => (j === i ? 0 : -1));
 }
 
 // A path of more than 46 characters cut to its last two parts. It splits on either kind of slash and keeps the one the path was written with.
@@ -285,7 +298,7 @@ mark{padding:0 2px;border-radius:3px;background:rgba(34,211,238,.3);color:var(--
   .proj,.tog{min-height:40px}
   .search{min-width:0;min-height:44px}
   .search{position:relative}
-  .cnt{position:absolute;right:0;top:calc(100% + 4px);padding:2px 10px;border-radius:999px;border:1px solid var(--line-2);background:#0a1238}
+  .cnt{display:none}
   .chart{gap:2px}
   .heat{grid-template-columns:repeat(10,minmax(0,1fr))}
   .cell{height:26px}
@@ -313,10 +326,11 @@ mark{padding:0 2px;border-radius:3px;background:rgba(34,211,238,.3);color:var(--
   .month{margin-top:6px}
   .heat{grid-template-columns:repeat(15,minmax(0,1fr));gap:3px;margin-top:4px}
   .cell{height:22px}
-  .projs{flex-wrap:nowrap;margin:8px -16px 0;padding:0 16px 4px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
+  .projs{flex-wrap:nowrap;margin:4px -16px 0;padding:4px 16px 6px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
+  .projs.ov{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}
   .projs::-webkit-scrollbar{display:none}
   .proj,.tog{flex:none}
-  .dh{margin:14px 0 10px}
+  .dh{margin:12px 0 10px}
   .dh h2{font-size:1.375rem}
   .stat span{white-space:nowrap}
 }
@@ -346,7 +360,7 @@ const BODY = String.raw`
 <header class="top" id="top"><div class="top-in">
   <span class="logo-orbit" aria-hidden="true"><img src="@@LOGO@@" alt="" width="148" height="136"><svg class="nn" viewBox="-103.6 -20.8 355.2 177.6" aria-hidden="true"><circle class="dot" cx="38" cy="9" r="2.8"/><circle class="dot" cx="63" cy="12" r="2.8"/><circle class="dot" cx="64" cy="63" r="2.8"/><circle class="dot" cx="15" cy="40" r="2.8"/><circle class="dot" cx="5" cy="75" r="2.8"/><circle class="dot" cx="41" cy="47" r="2.8"/><circle class="dot" cx="28" cy="66" r="2.8"/><circle class="dot" cx="48" cy="92" r="2.8"/><circle class="dot" cx="22" cy="110" r="2.8"/><circle class="dot" cx="52" cy="127" r="2.8"/><circle class="dot" cx="80" cy="9" r="2.8"/><circle class="dot" cx="80" cy="54" r="2.8"/><circle class="dot" cx="108" cy="13" r="2.8"/><circle class="dot" cx="112" cy="42" r="2.8"/><circle class="dot" cx="138" cy="52" r="2.8"/><g class="glow"><g class="g1"><path class="t2" pathLength="100" d="M141 92 L103 92 L66 90 L48 92 L22 110"/><path class="hd2" pathLength="100" d="M141 92 L103 92 L66 90 L48 92 L22 110"/><circle class="b2" cx="141" cy="92" r="6"/><circle class="c2" cx="22" cy="110" r="7"/><circle class="r2" cx="22" cy="110" r="8"/></g><g class="g2"><path class="t2" pathLength="100" d="M141 92 L138 52 L108 13 L80 9 L63 12 L38 9"/><path class="hd2" pathLength="100" d="M141 92 L138 52 L108 13 L80 9 L63 12 L38 9"/><circle class="b2" cx="141" cy="92" r="6"/><circle class="c2" cx="38" cy="9" r="7"/><circle class="r2" cx="38" cy="9" r="8"/></g><g class="g3"><path class="t2" pathLength="100" d="M141 92 L103 92 L80 54 L64 63 L41 47 L15 40"/><path class="hd2" pathLength="100" d="M141 92 L103 92 L80 54 L64 63 L41 47 L15 40"/><circle class="b2" cx="141" cy="92" r="6"/><circle class="c2" cx="15" cy="40" r="7"/><circle class="r2" cx="15" cy="40" r="8"/></g></g></svg></span>
   <div class="brand"><h1>Project memory</h1><p id="meta"></p></div>
-  <label class="search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="Search requests, answers, files" aria-label="Search the journal" autocomplete="off"><span class="cnt" id="cnt" role="status" hidden></span><kbd aria-hidden="true">/</kbd></label>
+  <label class="search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="Search requests, answers, files" aria-label="Search the journal" autocomplete="off"><span class="cnt" id="cnt" aria-hidden="true" hidden></span><kbd aria-hidden="true">/</kbd></label>
 </div></header>
 <div class="wrap">
   <p class="stale" id="stale" role="status" hidden></p>
@@ -426,8 +440,9 @@ function num(el,to){
 function mark(el,text,q){
   // A lowercase of another length (a dotted I) moves every offset: nothing is marked.
   if(!q||text.toLowerCase().length!==text.length){el.append(text);return}
-  const low=text.toLowerCase();let i=0,j;
-  while((j=low.indexOf(q,i))>-1){el.append(text.slice(i,j),h("mark","",text.slice(j,j+q.length)));i=j+q.length}
+  const low=text.toLowerCase(),ws=q.split(/\s+/).filter(Boolean);let i=0;
+  for(;;){let j=-1,l=0;ws.forEach((w)=>{const k=low.indexOf(w,i);if(k>-1&&(j<0||k<j||k===j&&w.length>l)){j=k;l=w.length}});
+    if(j<0)break;el.append(text.slice(i,j),h("mark","",text.slice(j,j+l)));i=j+l}
   el.append(text.slice(i));
 }
 
@@ -461,7 +476,7 @@ function buildChart(){
     parts.forEach((x)=>{const s=h("span","seg p"+pi(x[0]));s.dataset.p=x[0];s.style.flexGrow=x[1];stack.append(s)});
     if(n)track.append(stack);
     b.append(h("span","n",n||""),track,h("span","wd",wd(d).slice(0,3)),h("span","dd"+(d===TODAY&&FRESH?" now":""),d===TODAY&&FRESH?"Today":dm(d)));
-    b.onclick=(e)=>{setDay(d);if(e.detail)show()};box.append(b);
+    b.tabIndex=-1;b.onclick=(e)=>{setDay(d);if(e.detail)show()};box.append(b);
   });
 }
 function buildHeat(){
@@ -470,7 +485,7 @@ function buildHeat(){
   ALL.forEach((d,i)=>{
     const n=of(d).length,b=h("button","cell l"+level(n,max));
     b.type="button";b.dataset.d=d;b.style.setProperty("--i",i);b.title=short(d)+": "+some(n,"exchange");b.setAttribute("aria-label",b.title);
-    b.onclick=(e)=>{goto(d);if(e.detail)show()};$("heat").append(b);
+    b.tabIndex=-1;b.onclick=(e)=>{goto(d);if(e.detail)show()};$("heat").append(b);
   });
 }
 let quietOpen=false;
@@ -486,21 +501,27 @@ function buildProjs(){
   const live=cnt.filter((x)=>x[1]||x[0]===S.p),rest=cnt.filter((x)=>!x[1]&&x[0]!==S.p);
   box.replaceChildren(...live.map((x)=>chip(x[0],x[1])));
   if(rest.length){tog.type="button";tog.onclick=()=>{quietOpen=!quietOpen;quiet()};box.append(tog,...rest.map((x)=>chip(x[0],x[1],true)))}
+  edge();
 }
+// The chips scroll sideways on a phone: a fade on the right edge says so, and goes when the row is at its end or fits.
+function edge(){const b=$("projs");b.classList.toggle("ov",b.scrollLeft+b.clientWidth<b.scrollWidth-1)}
 // The quiet chips and the chip that opens them: shown on demand, and always for the picked project.
 function quiet(){
-  const qs=[...document.querySelectorAll(".proj.quiet")],tog=document.querySelector(".tog");
-  qs.forEach((b)=>{b.hidden=!quietOpen&&b.dataset.p!==S.p});
+  const qs=[...document.querySelectorAll(".proj.quiet")],tog=document.querySelector(".tog"),f=document.activeElement;
+  const gone=(b)=>!quietOpen&&b.dataset.p!==S.p,hid=qs.filter(gone).length;
+  qs.forEach((b)=>{b.hidden=gone(b)});
   if(!tog)return;
-  const hid=qs.filter((b)=>b.hidden).length;
   tog.textContent=quietOpen?"Hide quiet":"+"+hid+" quiet";tog.setAttribute("aria-expanded",quietOpen);tog.hidden=!quietOpen&&!hid;
   tog.title=quietOpen?"Hide the projects with nothing in these 7 days":some(hid,"project")+" with nothing in these 7 days";
+  // The element with focus is never hidden: focus moves to the "+N quiet" button, or to the first chip in sight when that button goes too.
+  if(f&&(qs.includes(f)&&gone(f)||f===tog&&tog.hidden)){const to=tog.hidden?document.querySelector(".proj:not([hidden])"):tog;if(to)to.focus()}
 }
 // What is picked, shown everywhere at once. The marker slides for a click and jumps for a key.
 function sync(){
   const w=win(),sel=$("sel");
-  document.querySelectorAll(".col").forEach((b)=>{
-    const on=b.dataset.d===S.day&&!S.q;b.setAttribute("aria-pressed",on);
+  const cols=[...document.querySelectorAll(".col")],ct=rove(cols.map((b)=>b.dataset.d),S.q?"":S.day);
+  cols.forEach((b,k)=>{
+    const on=b.dataset.d===S.day&&!S.q;b.setAttribute("aria-pressed",on);b.tabIndex=ct[k];
     if(!on)return;
     sel.classList.toggle("jump",S.kb||!sel.classList.contains("live"));
     sel.style.width=b.offsetWidth+"px";sel.style.transform="translateX("+b.offsetLeft+"px)";sel.classList.add("live");
@@ -508,7 +529,8 @@ function sync(){
   sel.classList.toggle("off",!!S.q||!w.includes(S.day));
   $("chart").classList.toggle("dim",!!S.p);
   document.querySelectorAll(".seg").forEach((s)=>s.classList.toggle("on",s.dataset.p===S.p));
-  document.querySelectorAll(".cell").forEach((c)=>{c.classList.toggle("in",w.includes(c.dataset.d));const on=c.dataset.d===S.day&&!S.q;c.classList.toggle("on",on);c.setAttribute("aria-pressed",on)});
+  const cells=[...document.querySelectorAll(".cell")],cr=rove(cells.map((c)=>c.dataset.d),S.q?"":S.day);
+  cells.forEach((c,k)=>{c.classList.toggle("in",w.includes(c.dataset.d));const on=c.dataset.d===S.day&&!S.q;c.classList.toggle("on",on);c.setAttribute("aria-pressed",on);c.tabIndex=cr[k]});
   document.querySelectorAll(".proj").forEach((b)=>b.setAttribute("aria-pressed",b.dataset.p===S.p));quiet();
 }
 
@@ -568,8 +590,9 @@ function list(){
   if(q&&es.length>S.lim){const b=h("button","btn","Show "+Math.min(PAGE,es.length-S.lim)+" more");b.type="button";b.onclick=()=>{S.lim+=PAGE;list()};box.append(b)}
   fit();
   $("cnt").hidden=!q;if(q)$("cnt").textContent=some(es.length,"match","matches");
-  // One short line for a screen reader, not the whole list read again. A search says its count in the box.
-  if(!first&&!q)$("status").textContent=[...txt.children].map((n)=>n.textContent).join(". ");
+  // One short line for a screen reader, not the whole list read again: the count for a search, the day's heading otherwise. The box beside the search is for the eye only. The same line is not set twice.
+  const say=q?some(es.length,"match","matches"):[...txt.children].map((n)=>n.textContent).join(". ");
+  if(!first&&$("status").textContent!==say)$("status").textContent=say;
   S.kb=false;
 }
 // "Show more" only where something is cut. An open card keeps its button.
@@ -588,9 +611,13 @@ function look(){
   if(!hd)return;const t=hd.getBoundingClientRect().top;
   if(t<84||t>innerHeight-140)hd.scrollIntoView({behavior:calm?"auto":"smooth",block:"start"});
 }
+// The chips and day columns are built again: the one that had focus gets it back (the same day or project), so a key press is not lost.
+const key=(b)=>b.dataset.d?"d"+b.dataset.d:b.dataset.p!=null?"p"+b.dataset.p:b.classList.contains("tog")?"t":"";
 function setWin(end,day){
+  const a=document.activeElement,box=a&&a.closest&&(a.closest("#chart")||a.closest("#projs")),was=box?key(a):"";
   S.end=end<LO?LO:end>TODAY?TODAY:end;S.day=day||win().reverse().find((d)=>of(d).length)||S.end;
   buildChart();buildProjs();hero();sync();list();
+  if(was){const n=[...box.querySelectorAll("button")].find((b)=>!b.hidden&&key(b)===was);if(n&&n!==a)n.focus({preventScroll:true})}
 }
 // One project, or all of them: the week's numbers, the chart and the list change together.
 function setProj(p){S.p=p;S.lim=PAGE;hero();sync();list()}
@@ -612,10 +639,11 @@ addEventListener("keydown",(e)=>{
   else if(e.key==="Escape"&&typing){$("q").blur();clear()}
   else if(e.key==="Escape"&&S.q)clear();
   else if(e.key==="Escape"&&S.p)setProj("");
-  else if(!typing&&!S.q&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&(e.key==="ArrowLeft"||e.key==="ArrowRight")){e.preventDefault();stepDay(e.key==="ArrowLeft"?-1:1,true)}
+  else if(!typing&&!S.q&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target.closest("#projs")&&(e.key==="ArrowLeft"||e.key==="ArrowRight")){e.preventDefault();stepDay(e.key==="ArrowLeft"?-1:1,true)}
 });
 addEventListener("scroll",()=>$("top").classList.toggle("stuck",scrollY>8),{passive:true});
-addEventListener("resize",()=>{S.kb=true;sync();S.kb=false;fit()});
+addEventListener("resize",()=>{S.kb=true;sync();S.kb=false;fit();edge()});
+$("projs").addEventListener("scroll",edge,{passive:true});
 if(!FRESH){$("stale").textContent="Built "+some(AGE,"day")+" ago. Run memory page for today.";$("stale").hidden=false}
 
 $("meta").textContent=some(P.length,"project")+" · "+some(E.length,"exchange")+" in "+SPAN;
@@ -634,7 +662,7 @@ const inScript = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u20
 // Cleaned of control characters, then of secrets: the page is a copy of the journal, and a copy must not hold more than it.
 // The journal writes `<` as `&lt;` (defuse); the page sets text, not HTML, so it shows the `<` again, after redaction so it holds no more.
 const clean = (s) => redact(tame(String(s ?? ''))).replaceAll('&lt;', '<');
-const HELPERS = [addDays, weekOf, matches, level, daysAgo, snippet, shortPath].map(String).join('\n');
+const HELPERS = [addDays, weekOf, matches, level, daysAgo, snippet, rove, shortPath].map(String).join('\n');
 
 // data: { built: 'YYYY-MM-DD HH:MM', today: 'YYYY-MM-DD', days: a number or 'all', entries: newest first }
 // entry: { d, t, c, b, p, q, a, f: [paths], n: 1 for a note written, priv: 1 for a private turn, cut: 1 for an answer cut short }

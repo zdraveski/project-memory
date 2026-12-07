@@ -3,7 +3,7 @@
 import assert from 'node:assert';
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
-import { addDays, matches, pageHtml, shortPath, snippet } from '../src/page.mjs';
+import { addDays, matches, pageHtml, rove, shortPath, snippet } from '../src/page.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -27,6 +27,20 @@ ok(snippet(`a needle ${pad('b', 200)}`, 'needle') === `a needle ${pad('b', 200)}
 ok(snippet(pad('a', 200), 'needle') === pad('a', 200) && snippet(pad('a', 200), '') === pad('a', 200), 'no match, or no query, leaves the text whole');
 ok(snippet(`${pad('a', 200)} Needle`, 'needle').includes('Needle'), 'the text keeps its own case');
 ok(snippet(`${pad('İ', 100)}${pad('a', 200)}needle`, 'needle') === `${pad('İ', 100)}${pad('a', 200)}needle`, 'a lowercase of another length marks nothing, like mark()');
+
+// A cut never splits a surrogate pair: with emoji (two units each) at both cut points, no lone half is left.
+const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const emo = snippet(`${pad('a', 59)}😀${pad('a', 59)}needle${pad('b', 59)}😀${pad('b', 50)}`, 'needle');
+ok(emo.includes('needle') && !lone.test(emo), 'a snippet cut next to an emoji keeps no half of it');
+// A search of several words windows on the whole phrase first, then on the earliest of its words.
+const far = `${pad('a', 200)} alpha ${pad('c', 150)} beta ${pad('d', 200)} alpha beta ${pad('e', 100)}`;
+ok(snippet(far, 'alpha beta').includes('alpha beta') && !snippet(far, 'alpha beta').includes('cccc'), 'the whole phrase sets the window when it is there');
+const words = snippet(`${pad('a', 200)} beta ${pad('c', 150)} alpha ${pad('d', 100)}`, 'alpha beta');
+ok(words.includes('beta') && !words.includes('alpha') && words.startsWith('…'), 'with no phrase, the window sits on the earliest word');
+ok(snippet(`${pad('a', 200)} Beta ${pad('d', 100)}`, 'alpha beta').includes('Beta'), 'a word of the search sets the window, in the text own case');
+// Roving tabindex: one tab stop in a row of buttons, the picked one, or the first when none is picked.
+const tabs = (r) => r.map((t, i) => t === 0 ? i : -1).filter((i) => i >= 0);
+ok(tabs(rove(['a', 'b', 'c'], 'b')).join() === '1' && tabs(rove(['a', 'b', 'c'], '')).join() === '0' && tabs(rove(['a', 'b', 'c'], 'z')).join() === '0' && rove([], 'a').length === 0, 'a row has one tab stop: the picked button, else the first');
 
 // The page: one policy, escaped data, nothing loaded from anywhere.
 const sha = (t) => `'sha256-${createHash('sha256').update(t).digest('base64')}'`;
@@ -60,7 +74,7 @@ ok(pxText.length === 0, `no text is sized in px: ${pxText.slice(0, 3).join(' | '
 ok(dataOf(parts(pageHtml(data([entry({ q: 'why does List&lt;String> fail' })]))).script).entries[0].q === 'why does List<String> fail', 'the page shows < where the journal wrote &lt;');
 
 // The script runs to its end against a document that accepts everything: a name that is not there throws here, not in a browser.
-const el = new Proxy(function () {}, { get: (t, k) => k === Symbol.iterator ? function* () {} : k === 'length' ? 0 : k === 'then' ? undefined : el, set: () => true, apply: () => el, construct: () => el });
+const el = new Proxy(function () {}, { get: (t, k) => k === Symbol.iterator ? function* () {} : k === Symbol.toPrimitive ? () => 'x' : k === 'length' ? 0 : k === 'then' ? undefined : el, set: () => true, apply: () => el, construct: () => el });
 const dom = () => ({ document: el, matchMedia: () => ({ matches: true }), addEventListener() {}, requestAnimationFrame() {}, performance: { now: () => 0 }, innerHeight: 800, scrollY: 0, console });
 vm.runInNewContext(script, dom()); checks++;
 vm.runInNewContext(parts(pageHtml(data([], { days: 'all' }))).script, dom()); checks++;
