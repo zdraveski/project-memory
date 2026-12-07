@@ -126,7 +126,7 @@ kbd{padding:2px 7px;border-radius:6px;border:1px solid var(--line-2);color:var(-
 .stale{margin:16px 0 0;padding:10px 14px;border-radius:12px;border:1px solid rgba(251,191,36,.5);background:rgba(251,191,36,.1);color:#fde68a;font-weight:600}
 
 /* Hero: the week in one look */
-.hero{position:relative;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:40px;margin-top:20px;padding:24px 30px 22px;animation:rise .5s var(--ease-out) both}
+.hero{position:relative;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:32px;margin-top:14px;padding:16px 24px 14px;animation:rise .5s var(--ease-out) both}
 .hero::before{content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1px;background:linear-gradient(135deg,rgba(34,211,238,.85),rgba(124,58,237,.12) 42%,rgba(244,114,182,.55));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
 .range{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:.875rem;font-weight:700}
 .range span+span{color:var(--muted);font-size:.8125rem;font-weight:500}
@@ -134,12 +134,12 @@ kbd{padding:2px 7px;border-radius:6px;border:1px solid var(--line-2);color:var(-
 .ib:active{transform:scale(.94)}
 .ib:disabled{opacity:.35;cursor:default}
 .range .ib:first-child{margin-right:2px}.range .ib:last-child{margin-left:auto}
-.hero h2{margin:14px 0 0;color:var(--ink);font-size:clamp(2.125rem,.5rem + 3.6vw,3.5rem);font-weight:800;line-height:1.02;letter-spacing:-.035em}
+.hero h2{margin:8px 0 0;color:var(--ink);font-size:clamp(1.875rem,.5rem + 2.6vw,2.625rem);font-weight:800;line-height:1.02;letter-spacing:-.035em}
 .num{color:#67e8f9;font-variant-numeric:tabular-nums}
-.hero h2 small{display:block;margin-top:8px;color:var(--body);font-size:.4em;font-weight:600;letter-spacing:-.01em;line-height:1.3}
-.lede{max-width:46ch;margin:14px 0 0;font-size:1rem}
+.hero h2 small{display:block;margin-top:6px;color:var(--body);font-size:.4em;font-weight:600;letter-spacing:-.01em;line-height:1.3}
+.lede{max-width:46ch;margin:8px 0 0;font-size:.9375rem}
 .lede b{color:var(--ink);font-weight:650}
-.stats{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.stats{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
 .stat{display:flex;align-items:baseline;gap:7px}
 .stat .i{align-self:center;color:var(--cyan);font-size:1rem}
 .stat b{color:var(--ink);font-size:1.125rem;font-weight:800;font-variant-numeric:tabular-nums}
@@ -147,13 +147,13 @@ kbd{padding:2px 7px;border-radius:6px;border:1px solid var(--line-2);color:var(-
 .cap{margin:0;color:var(--body);font-size:.8125rem;font-weight:650}
 
 /* Week chart: one column a day, one colour a project */
-.chart{position:relative;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-top:10px}
+.chart{position:relative;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-top:6px}
 .sel{position:absolute;top:0;bottom:0;left:0;border-radius:14px;border:1px solid rgba(34,211,238,.6);background:linear-gradient(180deg,rgba(34,211,238,.17),rgba(34,211,238,.04));box-shadow:0 0 28px rgba(34,211,238,.22);opacity:0;pointer-events:none;transition:transform .28s var(--ease-in-out),opacity .15s}
 .sel.live{opacity:1}.sel.jump{transition:none}.sel.off{opacity:0}
-.col{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 4px 10px;border:0;border-radius:14px;background:none;color:var(--body);cursor:pointer;transition:transform .12s var(--ease-out)}
+.col{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 4px 8px;border:0;border-radius:14px;background:none;color:var(--body);cursor:pointer;transition:transform .12s var(--ease-out)}
 .col:active{transform:scale(.97)}
 .col .n{min-height:22px;color:var(--ink);font-size:.9375rem;font-weight:700;font-variant-numeric:tabular-nums}
-.track{display:flex;align-items:flex-end;justify-content:center;width:100%;height:128px;margin-bottom:5px;border-bottom:1px solid var(--line)}
+.track{display:flex;align-items:flex-end;justify-content:center;width:100%;height:84px;margin-bottom:4px;border-bottom:1px solid var(--line)}
 .col.z .track::after{content:"";width:18px;height:3px;border-radius:2px;background:var(--line-2)}
 .stack{display:flex;flex-direction:column-reverse;gap:3px;width:min(46px,62%);transform-origin:50% 100%;animation:grow .6s var(--ease-out) both;animation-delay:calc(var(--i)*45ms + 120ms)}
 .seg{min-height:6px;border-radius:5px;background:linear-gradient(180deg,var(--c),color-mix(in srgb,var(--c) 60%,#0a1245));transition:opacity .2s}
@@ -166,36 +166,29 @@ kbd{padding:2px 7px;border-radius:6px;border:1px solid var(--line-2);color:var(-
 .tr{display:flex;align-items:center;gap:7px}
 .tr b{margin-left:auto;padding-left:10px;color:var(--ink)}
 .col:focus-visible .tip{opacity:1;transform:translateX(-50%)}
-/* The colour key, where the tooltip and the project cards are out of sight */
-.legend{display:none;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:.8125rem}
-.legend span{display:inline-flex;align-items:center;gap:7px}
 
 /* 30 days at a glance */
-.month{margin-top:18px}
-.heat{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:4px;margin-top:8px}
-.cell{height:26px;padding:0;border:0;border-radius:4px;background:rgba(130,170,255,.1);cursor:pointer;animation:fade .4s both;animation-delay:calc(var(--i)*12ms + 300ms);transition:transform .12s var(--ease-out)}
+.month{margin-top:10px}
+.heat{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:4px;margin-top:6px}
+.cell{height:20px;padding:0;border:0;border-radius:4px;background:rgba(130,170,255,.1);cursor:pointer;animation:fade .4s both;animation-delay:calc(var(--i)*12ms + 300ms);transition:transform .12s var(--ease-out)}
 .cell.l1{background:rgba(34,211,238,.3)}.cell.l2{background:rgba(34,211,238,.52)}.cell.l3{background:rgba(34,211,238,.76)}
 .cell.l4{background:#22d3ee}
 /* Rings as shadows, so the outline stays free for the keyboard focus */
 .cell.in{box-shadow:0 0 0 1px #0a1238,0 0 0 2px rgba(165,243,252,.55)}
 .cell.on{box-shadow:0 0 0 1px #0a1238,0 0 0 3px var(--ink)}
 .cell:focus-visible{position:relative;z-index:1;outline-offset:4px}
-.heat-x{display:flex;justify-content:space-between;margin-top:6px;font-size:.75rem;color:var(--muted)}
+.heat-x{display:flex;justify-content:space-between;margin-top:4px;font-size:.75rem;color:var(--muted)}
 
-/* Projects: the legend of the chart, and the filter */
-.projs{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;margin-top:16px}
-.proj{display:grid;grid-template-columns:minmax(0,1fr) 64px;gap:10px 14px;align-items:end;padding:16px 18px;color:var(--body);text-align:left;cursor:pointer;transition:transform .12s var(--ease-out),border-color .18s,box-shadow .18s}
-.proj:active{transform:scale(.98)}
-.proj[aria-pressed=true]{border-color:var(--c);box-shadow:0 0 0 1px var(--c),0 0 30px color-mix(in srgb,var(--c) 28%,transparent)}
-.pr-top{grid-column:1/-1;display:flex;align-items:center;gap:9px}
-.pr-name{color:var(--ink);font-size:1rem;font-weight:700}
-.pr-n{margin-left:auto;color:var(--ink);font-size:1.5rem;font-weight:800;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.pr-u{font-size:.75rem;color:var(--muted)}
-.pr-last{display:grid;gap:3px;min-width:0;font-size:.8125rem;color:var(--muted)}
-.pr-last span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.spark{display:flex;align-items:flex-end;gap:3px;height:34px}
-.spark i{flex:1;border-radius:2px;background:var(--c)}
-.spark i.z{background:var(--line-2)}
+/* Projects: a row of chips, the colour key of the chart and the filter. Only the ones with something in the 7 days; the rest sit behind "+N quiet". */
+.projs{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.proj,.tog{display:inline-flex;align-items:center;gap:8px;max-width:100%;min-height:32px;padding:3px 12px 3px 10px;border-radius:999px;border:1px solid var(--line);background:rgba(10,20,60,.5);color:var(--body);font:650 .8125rem var(--sans);cursor:pointer;transition:transform .12s var(--ease-out),border-color .18s,background-color .18s}
+.proj:active,.tog:active{transform:scale(.97)}
+.proj[aria-pressed=true]{border-color:var(--c);background:color-mix(in srgb,var(--c) 16%,transparent);box-shadow:0 0 0 1px var(--c)}
+.pr-name{min-width:0;overflow:hidden;color:var(--ink);text-overflow:ellipsis;white-space:nowrap}
+.pr-n{color:var(--muted);font-variant-numeric:tabular-nums}
+.proj[aria-pressed=true] .pr-n{color:var(--ink)}
+.quiet .dot{opacity:.45}.quiet .pr-name{color:var(--body);font-weight:550}
+.tog{border-style:dashed;border-color:var(--line-2);color:var(--muted)}
 
 /* The day, or the search results */
 .dh{display:flex;align-items:flex-end;gap:12px;margin:28px 0 16px;scroll-margin-top:84px}
@@ -262,11 +255,13 @@ mark{padding:0 2px;border-radius:3px;background:rgba(34,211,238,.3);color:var(--
   .col:hover .stack{filter:brightness(1.15)}
   .cell:hover{transform:scale(1.12)}
   .ib:not(:disabled):hover{border-color:var(--cyan)}
-  .proj:hover,.card:hover{border-color:var(--line-2)}
+  .proj:hover,.tog:hover,.card:hover{border-color:var(--line-2)}
   .more:hover{color:var(--ink)}
 }
 @media (max-width:900px){
-  .hero{grid-template-columns:minmax(0,1fr);gap:26px;padding:22px 18px}
+  .hero{grid-template-columns:minmax(0,1fr);gap:14px;padding:14px 14px 12px}
+  .stats{gap:4px 16px}
+  .track{height:68px}
   .wrap,.top-in{padding:0 16px}
   .brand p,kbd,.tip{display:none}
   .logo-orbit{--w:72px;--kx:56.5%;--ky:86.3%}
@@ -277,11 +272,11 @@ mark{padding:0 2px;border-radius:3px;background:rgba(34,211,238,.3);color:var(--
   .sub{margin-left:0}
   .files,.more{margin-left:0}
   .more{min-height:44px}
-  .legend{display:flex}
+  .proj,.tog{min-height:40px}
   .search{min-width:0;min-height:44px}
   .chart{gap:2px}
   .heat{grid-template-columns:repeat(10,minmax(0,1fr))}
-  .cell{height:32px}
+  .cell{height:26px}
 }
 /* Less motion: the fades stay, the movement goes */
 /* A phone has no room for two equal side columns: the logo goes back to the left of the title. */
@@ -295,7 +290,7 @@ mark{padding:0 2px;border-radius:3px;background:rgba(34,211,238,.3);color:var(--
   .hero,.stack,.e,.cell{animation-duration:.2s;animation-delay:0s}
   .sel{transition:opacity .15s}
   .tip{transform:translateX(-50%);transition:opacity .13s}
-  .col,.ib,.proj,.btn,.cell,.more .i{transition:none}
+  .col,.ib,.proj,.tog,.btn,.cell,.more .i{transition:none}
 }
 @media (prefers-contrast:more){
   .nn{display:none}
@@ -329,7 +324,6 @@ const BODY = String.raw`
     <div>
       <p class="cap">Exchanges a day</p>
       <div class="chart" id="chart" role="group" aria-label="Exchanges a day. Pick a day."></div>
-      <div class="legend" id="legend" aria-hidden="true"></div>
       <div class="month"><p class="cap" id="h-cap">The last 30 days</p><div class="heat" id="heat" role="group" aria-label="Days of the journal. Pick a day."></div><div class="heat-x"><span id="h-from"></span><span id="h-to"></span></div></div>
     </div>
   </section>
@@ -433,25 +427,34 @@ function buildChart(){
 function buildHeat(){
   const max=Math.max(...ALL.map((d)=>of(d).length));
   $("h-from").textContent=dm(ALL[0]);$("h-to").textContent=FRESH?"Today":dm(TODAY);
-  P.forEach((p)=>{const s=h("span","p"+pi(p));s.append(h("i","dot"),h("span","",p));$("legend").append(s)});
   ALL.forEach((d,i)=>{
     const n=of(d).length,b=h("button","cell l"+level(n,max));
     b.type="button";b.dataset.d=d;b.style.setProperty("--i",i);b.title=short(d)+": "+some(n,"exchange");b.setAttribute("aria-label",b.title);
     b.onclick=(e)=>{goto(d);if(e.detail)show()};$("heat").append(b);
   });
 }
+let quietOpen=false;
+// One chip a project that has something in the 7 days; the quiet ones sit behind one more chip, and the picked one is always in sight.
 function buildProjs(){
-  const box=$("projs"),w=win();box.replaceChildren();
-  P.forEach((p)=>{
-    const es=E.filter((e)=>e.p===p&&w.includes(e.d)),b=h("button","proj glass p"+pi(p)),top=h("span","pr-top"),last=h("span","pr-last"),spark=h("span","spark");
-    const max=Math.max(1,...w.map((d)=>of(d,p).length));
-    b.type="button";b.dataset.p=p;b.setAttribute("aria-label",p+": "+some(es.length,"exchange")+" in these 7 days. Show only this project.");
-    top.append(h("i","dot"),h("span","pr-name",p),h("b","pr-n",es.length),h("span","pr-u","in 7 days"));
-    es.filter((e)=>!e.priv).slice(0,2).forEach((e)=>last.append(h("span","",e.q)));
-    if(!es.length)last.append(h("span","","Nothing in these 7 days"));
-    w.forEach((d)=>{const n=of(d,p).length,bar=h("i",n?"":"z");bar.style.height=Math.max(n/max*100,8)+"%";spark.append(bar)});
-    b.append(top,last,spark);b.onclick=()=>setProj(S.p===p?"":p);box.append(b);
-  });
+  const box=$("projs"),w=win(),tog=h("button","tog");
+  const chip=(p,n,quiet)=>{
+    const b=h("button","proj p"+pi(p)+(quiet?" quiet":""));
+    b.type="button";b.dataset.p=p;b.title=p;b.setAttribute("aria-label",p+": "+some(n,"exchange")+" in these 7 days. Show only this project.");
+    b.append(h("i","dot"),h("span","pr-name",p),h("b","pr-n",n));b.onclick=()=>setProj(S.p===p?"":p);return b;
+  };
+  const cnt=P.map((p)=>[p,E.filter((e)=>e.p===p&&w.includes(e.d)).length]);
+  const live=cnt.filter((x)=>x[1]||x[0]===S.p),rest=cnt.filter((x)=>!x[1]&&x[0]!==S.p);
+  box.replaceChildren(...live.map((x)=>chip(x[0],x[1])));
+  if(rest.length){tog.type="button";tog.onclick=()=>{quietOpen=!quietOpen;quiet()};box.append(tog,...rest.map((x)=>chip(x[0],x[1],true)))}
+}
+// The quiet chips and the chip that opens them: shown on demand, and always for the picked project.
+function quiet(){
+  const qs=[...document.querySelectorAll(".proj.quiet")],tog=document.querySelector(".tog");
+  qs.forEach((b)=>{b.hidden=!quietOpen&&b.dataset.p!==S.p});
+  if(!tog)return;
+  const hid=qs.filter((b)=>b.hidden).length;
+  tog.textContent=quietOpen?"Hide quiet":"+"+hid+" quiet";tog.setAttribute("aria-expanded",quietOpen);tog.hidden=!quietOpen&&!hid;
+  tog.title=quietOpen?"Hide the projects with nothing in these 7 days":some(hid,"project")+" with nothing in these 7 days";
 }
 // What is picked, shown everywhere at once. The marker slides for a click and jumps for a key.
 function sync(){
@@ -466,7 +469,7 @@ function sync(){
   $("chart").classList.toggle("dim",!!S.p);
   document.querySelectorAll(".seg").forEach((s)=>s.classList.toggle("on",s.dataset.p===S.p));
   document.querySelectorAll(".cell").forEach((c)=>{c.classList.toggle("in",w.includes(c.dataset.d));const on=c.dataset.d===S.day&&!S.q;c.classList.toggle("on",on);c.setAttribute("aria-pressed",on)});
-  document.querySelectorAll(".proj").forEach((b)=>b.setAttribute("aria-pressed",b.dataset.p===S.p));
+  document.querySelectorAll(".proj").forEach((b)=>b.setAttribute("aria-pressed",b.dataset.p===S.p));quiet();
 }
 
 function entry(e,i,q){

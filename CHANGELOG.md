@@ -6,6 +6,7 @@
 
 - **The journal page follows your own text size**: text was sized in pixels, so a larger default font in the browser or the system changed nothing. It now scales with it, and the page opts into the system's text scale where the browser supports it. At the default size it looks the same.
 - **A long file path written with backslashes is shortened on the page**: the cut looked for `/` only, so a Windows path showed whole and ran out of its box. It now shows the last two parts with its own slashes; the full path stays in the tooltip and in the opened card.
+- **The first entry is on the first screen**: 15 project cards sat between the week and the day, so the first entry started about 1190px down at 1440x900. The projects are now one row of small chips: the ones with something in the 7 days, plus one `+N quiet` chip that shows the rest. The hero is tighter, and a phone drops the colour key the chips already give. A click still picks one project, and Esc clears it.
 
 ### Release and repository checks
 
