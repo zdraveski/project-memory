@@ -87,7 +87,10 @@ const SHORT = new RegExp(`^(\\S+(?: \\S+){0,${SHORT_WORDS - 1}}) \\[replying to:
 const replyOf = (p, asked) => {
   if (!p || !asked.trim() || asked.trim().split(/\s+/).length > SHORT_WORDS || p.frozen === true || PRIVATE.test(userText(p))
     || (p.ran ?? []).some((c) => typeof c === 'string' && FORGETS.test(c)) || !p.did || p.did === STOPPED) return '';
-  const all = clip(p.did, Infinity).replace(/\s+/g, ' ').trim(), q = all.lastIndexOf('?');
+  // The last block of the text the answer is made from (answer()), redacted whole as it is: redacted alone, a secret after a
+  // keyword that ends the block before ("--password" | "hunter2 ...") stayed, and forget, matching on the answer's words, missed it.
+  const last = p.said ? clip(p.said, Infinity).split(BLOCK).at(-1) : clip(p.did, Infinity);
+  const all = last.replace(/\s+/g, ' ').trim(), q = all.lastIndexOf('?');
   return (q !== -1 && q >= all.length - 400 ? all.slice(0, q + 1) : all).slice(-REPLY_TO).replace(/^[\uDC00-\uDFFF]/, '').trim();
 };
 

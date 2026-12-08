@@ -432,6 +432,23 @@ const [A, B, X] = ['1', '2', '5'].map(sid);
   ok(snip('aa-e') === '', `an ask past --until loses the forgotten turn's snippet (got ${snip('aa-e')})`);
 }
 {
+  // 1.9.2 review round 3: a reply of several blocks, a secret keyword ending the block before the last. The snippet is cut from the
+  // answer's own redacted text: the secret stays out of it, and forget finds it in the answer.
+  const { joined } = await import('../src/transcript.mjs');
+  const T3 = '/x/projects/C--proj/abcdef0123456789.jsonl', at = (d) => parseDay(day(d)).entries;
+  const two = (a, b) => ({ said: joined(joined('', a), b), did: b });
+  const f = turn({ id: 'zz-f', at: '2026-11-04 10:00', ask: 'set the db up', raw: 'set the db up', ...two('Set it with --password', 'hunter2xyz. Shall I go on?') });
+  const g = turn({ id: 'aa-g', at: '2026-11-04 10:03', ask: 'yes', raw: 'yes', did: 'Going on.', prev: f });
+  const h = turn({ id: 'zz-h', at: '2026-11-04 10:05', ask: 'check the api', raw: 'check the api', ...two('Let me check the token:', 'Done. Shall I go on?') });
+  const i = turn({ id: 'aa-i', at: '2026-11-04 10:08', ask: 'yes', raw: 'yes', did: 'Going on.', prev: h });
+  record(dir, T3, [f, g, h, i]);
+  const snip = (k) => at('2026-11-04').find((x) => x.key === k)?.replyTo;
+  ok(snip('aa-g') && !snip('aa-g').includes('hunter2xyz'), `a secret after a keyword in the block before stays out of the snippet (got ${snip('aa-g')})`);
+  ok(snip('aa-i'), `the token case has a snippet (got ${snip('aa-i')})`);
+  forget(dir, [], { keys: ['zz-f', 'zz-h'], apply: true });
+  ok(snip('aa-g') === '' && snip('aa-i') === '', `forget finds both snippets in their answers (aa-g ${snip('aa-g')}, aa-i ${snip('aa-i')})`);
+}
+{
   // A Stop that met the store's lock held skips its turn; a forget by that turn's key meanwhile keeps it out for good.
   const N = sid('n'), lock = join(sdir, '.lock');
   say(N, '2026-10-28T17:00:00Z', 'the narwhal budget is 300', 'noted the narwhal budget');
