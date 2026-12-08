@@ -103,9 +103,9 @@ mkdirSync(join(projects, 'C--proj'), { recursive: true }); writeFileSync(join(pr
 {
   // render and parseDay round-trip, a path holding ", " and a command holding " · " too.
   const e = entryOf(turn({ changed: ['C:\\proj\\a.js', 'D:\\o\\b.js', '/a/b, c/d.js'], ran: ['ls', 'echo a · b', 'a · ·'] }), T);
-  assert.deepStrictEqual(parseDay(render(e)).entries[0], e); checks++;
+  assert.deepStrictEqual(parseDay(render(e)).entries[0], { ...e, replyTo: "" }); checks++;   // replyTo undefined (no turn before in the read) is written as none
   const f = entryOf(turn({ id: '', branch: '' }), T);
-  assert.deepStrictEqual(parseDay(render(f)).entries[0], f); checks++;
+  assert.deepStrictEqual(parseDay(render(f)).entries[0], { ...f, replyTo: "" }); checks++;
   ok(!render(f).includes('branch') && !render(f).includes('**Changed') && !render(f).includes('**Ran'), 'no branch, Changed or Ran when empty');
   ok(parseDay('<!-- j:k t:t d:2026-10-28 -->\n**Changed:** a, b\n**Ran:** x · y').entries[0].changed.join('|') === 'a|b', 'a day written before reads as before');
 }
@@ -392,6 +392,28 @@ const [A, B, X] = ['1', '2', '5'].map(sid);
   say(J, '2026-10-28T15:10:00Z', 'what next', 'the otter review');
   stop(J);
   ok(had && r.removed.length === 1 && !hd().includes('walrus') && hd().includes('the otter review') && !of(J).some((e) => e.asked.includes('walrus')), 'forget takes the exchange out of handoff.md, and the next Stop does not put it back');
+}
+{
+  // 1.9.2 review: forgetting the turn before a short ask by key takes the snippet too, and the next Stop does not bring it back.
+  const K = sid('k');
+  say(K, '2026-10-28T16:00:00Z', 'plan the yak trip please', 'Shall I book the yak trip?');
+  say(K, '2026-10-28T16:05:00Z', 'yes', 'booked');
+  stop(K);
+  const short = () => of(K).find((e) => e.asked === 'yes'), first = of(K).find((e) => e.asked === 'plan the yak trip please');
+  ok(short()?.replyTo === 'Shall I book the yak trip?' && first, `the short ask carries its snippet (got ${JSON.stringify(short())})`);
+  forget(sdir, [], { keys: [first.key], apply: true });
+  ok(short() && short().replyTo === '' && !of(K).some((e) => e.key === first.key), 'forget --key of the turn before blanks the snippet on the next entry');
+  stop(K);
+  ok(short() && short().replyTo === '', 'the next Stop, reading the forgotten turn again, does not bring the snippet back');
+}
+{
+  // 1.9.2 review: a later read that starts after the turn before (a 512 KB tail) keeps the snippet the entry has.
+  const prev = turn({ id: 'p-yak', did: 'Ship the tapir branch?' }), t = (o) => turn({ id: 'g-yak', at: '2026-10-29 09:00', ask: 'go', raw: 'go', ...o });
+  record(dir, T, [t({ prev })]);
+  const got = () => parseDay(day('2026-10-29')).entries.find((e) => e.key === 'g-yak');
+  ok(got()?.replyTo === 'Ship the tapir branch?', 'recorded with the turn before');
+  record(dir, T, [t({})]);
+  ok(got()?.replyTo === 'Ship the tapir branch?', 'recorded again without it: the snippet stays');
 }
 {
   // A Stop that met the store's lock held skips its turn; a forget by that turn's key meanwhile keeps it out for good.
