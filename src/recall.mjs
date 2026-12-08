@@ -388,7 +388,7 @@ export async function byWords(store, text, session, { deadline = performance.now
   ws.length = Math.min(ws.length, WORDS_MAX);   // a pasted page would otherwise run holds() on every word for every entry
   const cut = (w) => ws.as.get(w) !== w && ws.as.get(w);
   if (ws.length < (test ? 1 : 2)) return test ? () => false : [];
-  const hayOf = (e) => [e.asked, e.answered, ...e.changed].join('\n').normalize('NFC').toLowerCase(), holds = (hay, w) => hay.includes(w.slice(0, -1)) && has(hay, w, cut(w));
+  const hayOf = (e) => [e.asked, e.replyTo ?? '', e.answered, ...e.changed].join('\n').normalize('NFC').toLowerCase(), holds = (hay, w) => hay.includes(w.slice(0, -1)) && has(hay, w, cut(w));
   const keep = (e) => !isHelper(e) && !told.has(e.key) && !skip.has(`${e.s} ${e.at}`) && !held(e, session, since);
   const found = entries ? entries.filter(keep) : (await import('./journal.mjs')).recent(store, { days: RECENT_DAYS, bytes: max, deadline, now, ...(upTo ? { upTo } : {}) }, keep);
   if (!found) return null;

@@ -81,6 +81,16 @@ unlinkSync(join(dir, 'old-way.md'));
   ok((await keys('src/hooks/pre.js'))[0] === 'x2' && (await keys('"exit code 137"'))[0] === 'x4', 'a path and a quoted phrase: the exact entry first');
   ok(literalsOf('why git add -A fails').join() === '-A' && literalsOf('push').length === 0, 'literalsOf picks the literal out of words');
 }
+// 1.9.2: a short ask is found by the question it replied to, --asked too; the hit and show print it.
+{
+  const gd = join(root, 'C--goask', 'memory');
+  mkdirSync(join(gd, 'journal'), { recursive: true });
+  const g = { key: 'g1', at: '2026-10-21 10:00', s: 'bbbbbbbb', t: 'p/bbbbbbbb-full', branch: '', asked: 'go', replyTo: 'Should I merge the quokka branch?', answered: 'merged', changed: [], ran: [] };
+  writeFileSync(join(gd, 'journal', '2026-10-21.md'), `# Journal 2026-10-21\n\n${render(g)}\n`);
+  const s = (await run(['search', 'quokka', '--asked', '--store', gd])).stdout;
+  ok(/^ +key: g1$/m.test(s) && /Asked: go \[replying to: …Should I merge the quokka branch\?\]/.test(s), `search --asked finds "go" by its snippet (got ${s})`);
+  ok(/Replying to: …Should I merge the quokka branch\?/.test((await run(['show', 'g1', '--store', gd])).stdout), 'show prints the snippet on its own line');
+}
 
 // 2. Status: the budget, a dangling link, a big handoff.
 r = await cli('status');

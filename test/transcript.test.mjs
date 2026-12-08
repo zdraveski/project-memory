@@ -253,4 +253,11 @@ const work = (id) => a([txt('working'), use(id, 'Bash', { command: 'echo hi' })]
   }
 }
 
+// 1.9.2: each turn knows the turn before it (the journal writes what a short ask replies to); the first has none.
+{
+  const all = turns(text(u('plan the zanzibar move'), a('Plan ready. Start with step 1?'), u('go'), a('started')));
+  ok(all.length === 2 && all[0].prev === undefined && all[1].prev === all[0], 'a turn links the turn before it');
+  ok(!Object.keys(all[1]).includes('prev'), 'the link is not an own enumerable field');
+}
+
 console.log(`transcript.test.mjs: ${checks} checks passed`);

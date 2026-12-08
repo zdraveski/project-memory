@@ -52,6 +52,31 @@ mkdirSync(join(projects, 'C--proj'), { recursive: true }); writeFileSync(join(pr
   const p = '/home/a  b/.claude/CLAUDE.md', c = 'git -C "/home/a  b/repo" commit -m "a  b"', x = entryOf(turn({ changed: [p], ran: [c], cwd: '/work/proj' }), T);
   ok(x.changed[0] === p && x.ran[0] === c, 'a path or command with two blanks is kept as it is');
 }
+// --- 1.9.2: a short ask (3 words or fewer) carries the question it replies to ---
+{
+  const prev = turn({ id: 'u-0', did: 'Tests pass. ' + 'z'.repeat(500) + ' Should I merge the kumquat branch now? Two notes follow.' });
+  const e = entryOf(turn({ ask: 'go', raw: 'go', prev }), T);
+  ok(e.asked === 'go' && e.replyTo.length === 200 && e.replyTo.startsWith('z') && e.replyTo.endsWith('kumquat branch now?') && e.replyTo.length <= 200, `the snippet ends at the last question, at most 200 chars (got ${e.replyTo})`);
+  const line = render(e).split('\n')[2];
+  ok(line === `**Asked:** go [replying to: …${e.replyTo}]`, `render writes it after the ask (got ${line})`);
+  const back = parseDay(render(e)).entries[0];
+  ok(back.asked === 'go' && back.replyTo === e.replyTo && render(back) === render(e), 'parseDay splits it back off the ask: readers of asked see the user\'s words only');
+  ok(!entryOf(turn({ ask: 'four words are here', prev }), T).replyTo, 'an ask of 4 words gets none');
+  ok(!entryOf(turn({ ask: 'go' }), T).replyTo, 'a first turn gets none');
+  ok(entryOf(turn({ ask: 'yes', prev: turn({ did: 'no question here,\n\njust   text' }) }), T).replyTo === 'no question here, just text', 'no question: the end of the reply, one line');
+  // Privacy: a private turn before, a forget in it, a quiet current turn, a secret in the reply.
+  ok(!entryOf(turn({ ask: 'go', prev: turn({ ask: '<private> x', raw: '<private> x', did: 'secret plan?' }) }), T).replyTo, 'nothing from a private turn before');
+  ok(!entryOf(turn({ ask: 'go', prev: turn({ frozen: true, did: 'held?' }) }), T).replyTo, 'nothing from a frozen turn before');
+  ok(!entryOf(turn({ ask: 'go', prev: turn({ ran: ['node memory.mjs forget kumquat'], did: 'gone?' }) }), T).replyTo, 'nothing from a turn that ran a forget');
+  ok(!entryOf(turn({ ask: 'go <private>', raw: 'go <private>', prev }), T).replyTo, 'a private short ask gets none');
+  const k = stripe('sk', 'live'), r = entryOf(turn({ ask: 'ok', prev: turn({ did: `Use ${k} now?` }) }), T).replyTo;
+  ok(!r.includes(k) && r.includes('[redacted]'), `the snippet is redacted (got ${r})`);
+  ok(!/^[\uDC00-\uDFFF]/.test(entryOf(turn({ ask: 'ok', prev: turn({ did: 'a'.repeat(300) + '\u{1F600}'.repeat(100) }) }), T).replyTo), 'no half emoji at the cut');
+  // A long ask a user typed ending in the same shape is not split.
+  const odd = parseDay(render({ ...entryOf(turn({ ask: 'one two three four [replying to: …x]' }), T) })).entries[0];
+  ok(odd.asked === 'one two three four [replying to: …x]' && !odd.replyTo, 'a typed lookalike on a long ask stays the ask');
+  ok(holds(back, 'kumquat'), 'holds() finds a word of the snippet');
+}
 {
   // Redaction in every field, deep in a long reply too.
   const k = stripe('sk', 'live'), e = entryOf(turn({ ask: `use ${k}`, did: 'x'.repeat(9000) + ` ${k} `, changed: [`C:\\proj\\${k}.txt`], ran: [`curl -H ${k}`] }), T);
@@ -360,7 +385,8 @@ const [A, B, X] = ['1', '2', '5'].map(sid);
   // forget takes the exchange out of handoff.md too, and the next Stop of its conversation does not put it back.
   const J = sid('j');
   say(J, '2026-10-28T15:00:00Z', 'the walrus budget is 900', 'noted the walrus budget');
-  say(J, '2026-10-28T15:05:00Z', 'the seal plan', 'drafted the seal plan');
+  // 4 words: a shorter ask would carry the walrus reply before it (replyTo), and the forget would take it too.
+  say(J, '2026-10-28T15:05:00Z', 'draft the seal plan', 'drafted the seal plan');
   stop(J);
   const had = hd().includes('walrus'), r = forget(sdir, ['walrus'], { apply: true });
   say(J, '2026-10-28T15:10:00Z', 'what next', 'the otter review');
