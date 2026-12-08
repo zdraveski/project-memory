@@ -162,7 +162,9 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
       [/^gh pr view patch-1\.8\.9 --json isDraft/, draft],
       [/^gh pr view patch-1\.8\.9 --json headRefOid/, 'abc'],
       [/^gh api repos\/\{owner\}\/\{repo\}\/contents\/CHANGELOG\.md\?ref=abc/, changelog],
-      [/^gh run list --workflow test --commit abc/, () => (listed++ < 1 ? '[]' : '[{"databaseId":9,"conclusion":""}]')],
+      // The unfiltered list: another commit's run and a master push sit beside the head's own, and only the head's is taken.
+      [/^gh run list --workflow test --limit 50 /, () => JSON.stringify([{ databaseId: 4, conclusion: '', headSha: 'zzz', event: 'pull_request' }, { databaseId: 5, conclusion: '', headSha: 'abc', headBranch: 'master', event: 'push' },
+        ...(listed++ < 1 ? [] : [{ databaseId: 9, conclusion: '', headSha: 'abc', event: 'pull_request' }])])],
       [/^gh (pr ready|run watch|pr checks|pr merge)/, ''],
     ];
   };
@@ -178,7 +180,7 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   // R13: a pull request already out of draft (a rerun on the same head, or a fix push whose run began) starts no new run
   // on `gh pr ready`: the run already there is the one watched.
   f = fake(readyRoutes(good, 'false'));
-  f.io.run = ((run) => (...a) => (a.join(' ').startsWith('gh run list') ? '[{"databaseId":9,"conclusion":""},{"databaseId":3,"conclusion":"skipped"}]' : run(...a)))(f.io.run);
+  f.io.run = ((run) => (...a) => (a.join(' ').startsWith('gh run list') ? '[{"databaseId":9,"conclusion":"","headSha":"abc","event":"pull_request"},{"databaseId":3,"conclusion":"skipped","headSha":"abc","event":"pull_request"}]' : run(...a)))(f.io.run);
   assert.equal(releaseReady('1.8.9', true, f.io), 0, f.errs.join('|'));
   assert.ok(f.calls.some((c) => c.startsWith('gh run watch 9 ')) && !f.calls.some((c) => c.startsWith('gh pr ready')), 'a ready pull request is not made ready again, its existing run is watched');
   assert.ok(!f.calls.some((c) => c.startsWith('gh pr merge')), 'ready runs no merge itself');
@@ -196,7 +198,9 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.ok(!f.calls.some((c) => /^gh pr (ready|merge)/.test(c)));
 
   const sha = 'm1', jobsOf = (...j) => JSON.stringify({ jobs: j });
-  const master = (runs) => [/^gh run list --workflow test --branch master --event push/, JSON.stringify(runs)];
+  // The test workflow's one unfiltered list: master's pushes (runs) and the release head h1's pull request runs (pr).
+  const master = (runs, pr = []) => [/^gh run list --workflow test --limit 50 /, JSON.stringify([...runs.map((r) => ({ headBranch: 'master', event: 'push', ...r })),
+    ...pr.map((r) => ({ headSha: 'h1', headBranch: 'patch-1.8.9', event: 'pull_request', ...r }))])];
   const base = [
     [/^gh pr view patch-1\.8\.9 --json mergeCommit,headRefOid/, '{"mergeCommit":{"oid":"m1"},"headRefOid":"h1"}'],
     [/^gh release view v1\.8\.9 --json assets/, JSON.stringify({ assets: ['project-memory-v1.8.9.tar.gz', 'project-memory-v1.8.9.zip', 'SHA256SUMS'].map((name) => ({ name })) })],
@@ -209,6 +213,10 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   f = fake([...base, master([{ databaseId: 7, conclusion: 'success', headSha: sha }]), watched(7, [''])]);
   assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
   assert.match(f.outs.join('|'), /has its three files/);
+  // 1.9.2: master's run still queued (no conclusion), beside the head's green one: master's is watched, the pull request's not taken.
+  f = fake([...base, master([{ databaseId: 7, conclusion: '', headSha: sha }], [{ databaseId: 3, conclusion: 'success' }]), watched(7, [''])]);
+  assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
+  assert.ok(f.calls.some((c) => c.startsWith('gh run watch 7 ')) && !f.errs.some((e) => /no test run on master/.test(e)), 'a queued master run is waited for');
   // G118: the old run is red, a fix pull request made a newer green run: not stuck on the old one.
   f = fake([...base, master([{ databaseId: 8, conclusion: 'success', headSha: 'm2' }, { databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]),
     [/^gh run view 7 --json jobs/, jobsOf({ name: 'test (ubuntu-latest, 22)', conclusion: 'failure', databaseId: 5 })], [/^gh api .*annotations/, '[]']]);
@@ -247,7 +255,7 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
     assert.match(f.errs.join('|'), /master run failed in test \(macos-latest, 26\)/);
   }
   // R2: no master run, but the pull request head's run is green and master's tree is the head's tree: accepted.
-  const noMaster = [...base, master([]), [/^gh run list --workflow test --commit h1 --event pull_request/, '[{"databaseId":3,"conclusion":"success"}]']];
+  const noMaster = [...base, master([], [{ databaseId: 3, conclusion: 'success' }])];
   const tree = (m, h) => [/^gh api repos\/\{owner\}\/\{repo\}\/commits\/(m1|h1) --jq/, (l) => (/commits\/m1/.test(l) ? m : h)];
   f = fake([...noMaster, tree('t1', 't1')]);
   assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
@@ -260,7 +268,7 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   f = fake([...noMaster, tree('t1', 't2')]);
   assert.equal(releaseAfter('1.8.9', f.io), 1);
   assert.match(f.errs.join('|'), /no test run on master/);
-  f = fake([...base, master([]), [/^gh run list --workflow test --commit h1 --event pull_request/, '[{"databaseId":3,"conclusion":"failure"}]'], tree('t1', 't1')]);
+  f = fake([...base, master([], [{ databaseId: 3, conclusion: 'failure' }]), tree('t1', 't1')]);
   assert.equal(releaseAfter('1.8.9', f.io), 1);   // the head's own run was red: not accepted
   // not merged yet.
   f = fake([[/^gh pr view patch-1\.8\.9 --json mergeCommit,headRefOid/, '{"mergeCommit":null,"headRefOid":"h1"}']]);
