@@ -81,18 +81,23 @@ const answer = (text) => {
 };
 // 1.9.2: an ask of 3 words or fewer gets the end of the reply before it: up to that reply's last question when one is in its last
 // 400 chars, its last 200 chars, redacted, on one line. Nothing from a turn kept private (a private tag, a freeze, a forget it ran).
-// shortcut: a later `forget --key` of only the turn before leaves its snippet here; a forget by words removes both (holds reads it).
+// A forget of the turn before blanks it (forget(), and record() for a forgotten key); a forget by words removes both (holds reads it).
 const REPLY_TO = 200, SHORT_WORDS = 3, STOPPED = '[stopped before a reply]';
 const SHORT = new RegExp(`^(\\S+(?: \\S+){0,${SHORT_WORDS - 1}}) \\[replying to: …(.*)\\]$`);
 const replyOf = (p, asked) => {
   if (!p || !asked.trim() || asked.trim().split(/\s+/).length > SHORT_WORDS || p.frozen === true || PRIVATE.test(userText(p))
     || (p.ran ?? []).some((c) => typeof c === 'string' && FORGETS.test(c)) || !p.did || p.did === STOPPED) return '';
-  const all = clip(p.did, Infinity).replace(/\s+/g, ' ').trim(), q = all.lastIndexOf('?');
+  // The last block of the text the answer is made from (answer()), redacted whole as it is: redacted alone, a secret after a
+  // keyword that ends the block before ("--password" | "hunter2 ...") stayed, and forget, matching on the answer's words, missed it.
+  const last = p.said ? clip(p.said, Infinity).split(BLOCK).at(-1) : clip(p.did, Infinity);
+  const all = last.replace(/\s+/g, ' ').trim(), q = all.lastIndexOf('?');
   return (q !== -1 && q >= all.length - 400 ? all.slice(0, q + 1) : all).slice(-REPLY_TO).replace(/^[\uDC00-\uDFFF]/, '').trim();
 };
 
 // `when`: the time of a turn whose own won't parse (a transcript another tool
 // wrote): NaN-NaN-Na.md was its day file, which nothing lists or sweeps.
+// An entry's key: the turn's uuid, or a fingerprint of its words when it has none.
+const keyOf = (turn, s) => turn.id || `${s} ${turn.at} ${keyed(turn.raw ?? turn.ask, 12)}`;
 export function entryOf(turn, transcriptPath, when = local()) {
   const s = tag(basename(transcriptPath, '.jsonl'));
   // Every command: a forget among a turn's first ones counts.
@@ -107,7 +112,7 @@ export function entryOf(turn, transcriptPath, when = local()) {
   const ran = quiet ? [] : [...(from ? [`[${from} earlier command${from > 1 ? 's' : ''} not kept]`] : []), ...cmds.slice(from)];
   const asked = forgets ? '[private]' : clip(turn.ask + (!quiet && turn.picked?.length ? ` Picked: ${turn.picked.join('; ')}` : ''), J_TEXT);
   return {
-    key: turn.id || `${s} ${turn.at} ${keyed(turn.raw ?? turn.ask, 12)}`,
+    key: keyOf(turn, s),
     at: TIME.test(turn.at) ? turn.at : when, s,
     t: transcriptKey(transcriptPath),
     branch: clip(turn.branch || '', J_BRANCH),
@@ -115,7 +120,8 @@ export function entryOf(turn, transcriptPath, when = local()) {
     // A pick (the answer to a multiple-choice question) goes into Asked, so search and forget reach it.
     asked,
     // 1.9.2: what a short ask ("go", "yes") replies to, so search finds the decision by its words (replyOf).
-    replyTo: quiet ? '' : replyOf(turn.prev, asked),
+    // undefined: the turn before is outside this read (a 512 KB tail, an import segment); record() keeps what the entry had.
+    replyTo: quiet ? '' : turn.prev ? replyOf(turn.prev, asked) : undefined,
     // All the turn's text; past the cap the start and the end stay, with the middle counted (answer()).
     answered: quiet ? '[private]' : answer(turn.said || turn.did),
     changed: quiet ? [] : turn.changed.map((p) => keep(rel(p, turn.cwd), J_PATH)),
@@ -190,6 +196,8 @@ export function record(dir, transcriptPath, turns, when) {
     if (off(t) || t.headless) continue;
     const e = entryOf(t, transcriptPath, when), d = day(e.at);
     if (gone.has(e.key)) continue;
+    // Nothing from a forgotten turn before: the transcript still holds it.
+    if (e.replyTo && gone.has(keyOf(t.prev, e.s))) e.replyTo = '';
     byDay.set(d, [...(byDay.get(d) || []), e]);
   }
   let n = 0;
@@ -203,8 +211,9 @@ export function record(dir, transcriptPath, turns, when) {
       const { prose, entries } = parseDay(before ?? '');
       const have = new Map(entries.map((e) => [e.key, e]));
       let changed = 0;
-      for (const e of fresh) {
+      for (let e of fresh) {
         const was = have.get(e.key);
+        if (e.replyTo === undefined) e = { ...e, replyTo: was?.replyTo ?? '' };
         // A fork's copy of a parent's turn (same uuid, another transcript): the parent's entry stays.
         if (was && was.t !== e.t) continue;
         if (!was || render(was) !== render(e)) changed++;
@@ -445,7 +454,7 @@ export function cutWindow(byDay, { days: n, bytes: max, now }) {
 // withLock(dir). Returns the entries that went: none when the day changed
 // under each of three writes. A day left with nothing goes: kept as its
 // heading, every later status and briefing read it to find it empty.
-function drop(dir, d, keep) {
+function drop(dir, d, keep, blank = null) {
   const file = dayFile(dir, d);
   for (let i = 0; i < 3; i++) {
     const before = raw(file), p = parseDay(before ?? ''), entries = p.entries, kept = [];
@@ -455,7 +464,10 @@ function drop(dir, d, keep) {
       if (keep(e)) kept.push(e);
       else if (e.after) { const up = kept.at(-1); if (up) up.after = [up.after, e.after].filter(Boolean).join('\n\n'); else prose = [prose, e.after].filter(Boolean).join('\n\n'); }
     }
-    if (kept.length === entries.length) return [];
+    // `blank`: keys whose reply-to snippet goes (the turn before them was forgotten).
+    let blanked = false;
+    for (const e of kept) if (blank?.has(e.key) && e.replyTo) { e.replyTo = ''; blanked = true; }
+    if (kept.length === entries.length && !blanked) return [];
     if (replaceIfUnchanged(file, before, page(d, prose, kept)) === 'conflict') continue;
     dropPage(); // the page of the journal holds what is gone from the day
     dropMistakes(dir); // and so does the mistakes cache (its commands and errors)
@@ -597,8 +609,18 @@ export function forget(dir, terms, { since, until, conversation, keys: only, mor
     if (dropRulings) try { const n = dropRulings(dir, goes, { locked: true }); if (n === null) failed.push({ path: join(dir, 'rulings.md'), code: 'busy', write: true }); } catch (e) { failed.push({ path: join(dir, 'rulings.md'), code: e.code || e.message, write: true }); }
     // A day that won't be written (not UTF-8, read-only, held open) keeps its
     // entries and is named: thrown, the days after it went untried.
-    const went = new Set([...new Set(matched.map((e) => e.day))].flatMap((d) => {
-      try { return drop(dir, d, (e) => !keys.has(e.key)).map((e) => e.key); }
+    // A short ask holds the end of the reply before it (replyTo), cut from that entry's answer: in a forgotten one's conversation, a
+    // snippet found in a forgotten answer goes too. By its words, not by order (times go down to the minute only), and on any day from
+    // the first forgotten one on, whatever the range (the ask after a turn at 23:59 is on the next day).
+    const flat = (v) => v.split(BLOCK).join('').replace(/\s+/g, ' ');
+    const said = new Map();
+    for (const e of matched) (said.get(e.t) ?? said.set(e.t, []).get(e.t)).push(flat(e.answered));
+    const first = matched.reduce((d, e) => (e.day < d ? e.day : d), matched[0].day);
+    const nexts = entries([dir], { since: first, failed: [], strict: false })
+      .filter((e) => e.replyTo && !keys.has(e.key) && said.get(e.t)?.some((a) => a.includes(flat(e.replyTo))));
+    const blank = new Set(nexts.map((e) => e.key));
+    const went = new Set([...new Set([...matched, ...nexts].map((e) => e.day))].flatMap((d) => {
+      try { return drop(dir, d, (e) => !keys.has(e.key), blank).map((e) => e.key); }
       catch (e) { failed.push({ path: dayFile(dir, d), code: e.code || e.message, write: true }); return []; }
     }));
     // By conversation and minute, as handoff.md keeps them: two exchanges of

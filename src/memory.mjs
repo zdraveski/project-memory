@@ -1520,7 +1520,7 @@ export function main(given) {
     else failed.push(...narrow);
     // A key holds spaces: typed without quotes it is several words, none a key; then they are one key joined by one space.
     const ks = args.length > 1 && !args.some((k) => es.some((e) => e.key === k)) ? [args.join(" ")] : args, got = ks.map((k) => es.find((e) => e.key === k));
-    const whole = (e) => [head(e), `     key: ${clip(e.key, Infinity)}`, ...replyTo(es, e),
+    const whole = (e) => [head(e), `     key: ${clip(e.key, Infinity)}`, ...(e.replyTo ? [] : replyTo(es, e)),
       ...[['Asked', e.asked], ['Replying to', e.replyTo ? `…${e.replyTo}` : ''], ['Answered', e.answered.split(BLOCK).join('')], ['Changed', e.changed.join(', ')], ['Ran', e.ran.join(' · ')]].filter(([, v]) => v).map(([k, v]) => `     ${k}: ${clip(v, Infinity)}`),
       `     Day file: ${e.path}`, ...full(e)];
     // --same: every entry asking what this one asked, the copies a hit counts.
