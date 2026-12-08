@@ -416,6 +416,22 @@ const [A, B, X] = ['1', '2', '5'].map(sid);
   ok(got()?.replyTo === 'Ship the tapir branch?', 'recorded again without it: the snippet stays');
 }
 {
+  // 1.9.2 review round 2: forget finds the snippet by its words, not by order: two turns of one minute, and an ask past --until.
+  const T2 = '/x/projects/C--proj/fedcba9876543210.jsonl', at = (d) => parseDay(day(d)).entries;
+  const a = turn({ id: 'zz-a', at: '2026-11-02 14:05', ask: 'plan the emu trip', raw: 'plan the emu trip', did: 'Shall I book the emu?' });
+  const b = turn({ id: 'aa-b', at: '2026-11-02 14:05', ask: 'yes', raw: 'yes', did: 'Booked. Pay now?', prev: a });
+  const c = turn({ id: 'mm-c', at: '2026-11-02 14:07', ask: 'ok', raw: 'ok', did: 'Paid.', prev: b });
+  const d = turn({ id: 'zz-d', at: '2026-11-02 23:59', ask: 'plan the gnu trip', raw: 'plan the gnu trip', did: 'Shall I book the gnu?' });
+  const e = turn({ id: 'aa-e', at: '2026-11-03 00:00', ask: 'yes', raw: 'yes', did: 'Booked.', prev: d });
+  record(dir, T2, [a, b, c, d, e]);
+  const snip = (k) => [...at('2026-11-02'), ...at('2026-11-03')].find((x) => x.key === k)?.replyTo;
+  ok(snip('aa-b') === 'Shall I book the emu?' && snip('mm-c') === 'Booked. Pay now?' && snip('aa-e') === 'Shall I book the gnu?', 'the short asks carry their snippets');
+  forget(dir, [], { keys: ['zz-a'], apply: true });
+  ok(snip('aa-b') === '' && snip('mm-c') === 'Booked. Pay now?', `same minute: the snippet of the forgotten turn goes, the next one stays (aa-b ${snip('aa-b')}, mm-c ${snip('mm-c')})`);
+  forget(dir, [], { keys: ['zz-d'], until: '2026-11-02', apply: true });
+  ok(snip('aa-e') === '', `an ask past --until loses the forgotten turn's snippet (got ${snip('aa-e')})`);
+}
+{
   // A Stop that met the store's lock held skips its turn; a forget by that turn's key meanwhile keeps it out for good.
   const N = sid('n'), lock = join(sdir, '.lock');
   say(N, '2026-10-28T17:00:00Z', 'the narwhal budget is 300', 'noted the narwhal budget');

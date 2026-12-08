@@ -606,14 +606,15 @@ export function forget(dir, terms, { since, until, conversation, keys: only, mor
     if (dropRulings) try { const n = dropRulings(dir, goes, { locked: true }); if (n === null) failed.push({ path: join(dir, 'rulings.md'), code: 'busy', write: true }); } catch (e) { failed.push({ path: join(dir, 'rulings.md'), code: e.code || e.message, write: true }); }
     // A day that won't be written (not UTF-8, read-only, held open) keeps its
     // entries and is named: thrown, the days after it went untried.
-    // The entry after each forgotten one in its conversation: a short ask there holds the end of its reply (replyTo), which goes too.
-    const conv = new Map();
-    for (const e of have) (conv.get(e.t) ?? conv.set(e.t, []).get(e.t)).push(e);
-    const nexts = [];
-    for (const es of conv.values()) {
-      es.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-      es.forEach((e, i) => { const n = es[i + 1]; if (keys.has(e.key) && n && !keys.has(n.key) && n.replyTo) nexts.push(n); });
-    }
+    // A short ask holds the end of the reply before it (replyTo), cut from that entry's answer: in a forgotten one's conversation, a
+    // snippet found in a forgotten answer goes too. By its words, not by order (times go down to the minute only), and on any day from
+    // the first forgotten one on, whatever the range (the ask after a turn at 23:59 is on the next day).
+    const flat = (v) => v.split(BLOCK).join('').replace(/\s+/g, ' ');
+    const said = new Map();
+    for (const e of matched) (said.get(e.t) ?? said.set(e.t, []).get(e.t)).push(flat(e.answered));
+    const first = matched.reduce((d, e) => (e.day < d ? e.day : d), matched[0].day);
+    const nexts = entries([dir], { since: first, failed: [], strict: false })
+      .filter((e) => e.replyTo && !keys.has(e.key) && said.get(e.t)?.some((a) => a.includes(flat(e.replyTo))));
     const blank = new Set(nexts.map((e) => e.key));
     const went = new Set([...new Set([...matched, ...nexts].map((e) => e.day))].flatMap((d) => {
       try { return drop(dir, d, (e) => !keys.has(e.key), blank).map((e) => e.key); }
