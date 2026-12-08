@@ -203,6 +203,12 @@ false test here.
   Wait for the event, not a fixed time.
 - **Processes.** `process.exit()` can cut a pipe's output short on Linux and
   macOS: set `process.exitCode`.
+- **Platforms.** Code that branches on `process.platform` (or on how the
+  disk folds case) needs a test for each branch, and each test must run on
+  the platform it covers, or set the condition itself. A path read raw on
+  Linux once came out too long and was let through, and only CI found it,
+  two rounds later. If you can, run the suites on a second OS before you
+  push (WSL on Windows, for one).
 
 ## Sending a change
 
@@ -250,15 +256,17 @@ A release, patch or minor or major, is one pull request, and merging it is the r
    `CHANGELOG.md` turned into `## X.Y.Z (date)` (or that heading added), and
    opens it as a draft pull request (CI's test matrix skips a draft; only `dco` runs) while the fixes
    are built. A `patch-X.Y.Z` already on `origin` is taken over: bumped on top, its pull request kept. Group branches (for example `X.Y.Z/caps`) get pull requests into `patch-X.Y.Z`, which run `dco`
-   and the test matrix; merge each with `gh pr checks N --watch && gh pr merge N --merge` (`--auto` fails there: `patch-X.Y.Z`
+   and the test matrix; merge each with `until gh pr checks N --json name -q length | grep -q '^[1-9]'; do sleep 10; done; gh pr checks N --watch --fail-fast && gh pr merge N --merge --match-head-commit H` (H is the head sha the checks ran on, from `gh pr view N --json headRefOid`: GitHub refuses the merge if the head moved; the loop waits for the checks to appear: `--watch` run before GitHub has registered any exits at once, and the merge never runs; `--auto` fails there: `patch-X.Y.Z`
    has no protection rules). `start` prints that command. One commit per fix (each bug fix with a test that failed first),
    and the changelog written for the people who use the plugin. A minor or
    major (X.Y.0) also takes `--headline "Notes you can trust"`: the heading
    becomes `## X.Y.0 (date): Notes you can trust`, and the headline names the
    pull request and the release.
 2. Run `claude plugin validate . --strict`. It should exit 0.
-3. While CI runs, one reviewer who did not write the code reviews the whole
-   pull request. Findings become more commits on the same pull request,
+3. As soon as the last fix is pushed (its group pull request need not be merged yet), take the release pull request
+   out of draft (`gh pr ready N`) and start the review together: the full test run and the review then run side by side,
+   and `ready` finds the checks already done. One reviewer who did not write the code reviews the whole
+   pull request, with the open group branches. Findings become more commits on the same pull request,
    and only those commits are reviewed again.
 4. `node tools/release.mjs ready X.Y.Z --validated` once the review is clean:
    it refuses an empty changelog section, takes the

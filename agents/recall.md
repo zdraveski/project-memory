@@ -24,6 +24,11 @@ How to work:
 - Use the filters: `--asked` (only what the user asked, for "who said it" and "did I ask"),
   `--file <path>` (the exchanges that changed a file), `--since`/`--until YYYY-MM-DD` (for "last
   week", "yesterday": work the dates out from today), `--conversation <tag>`.
+- "Where did we end on <day>", "what was still open then": run `search --since <day> --until <day>
+  --limit 3` with no words. It lists that day's last asks, newest first; `show` the newest one
+  and answer from its reply. A word search finds what the day talked about, not where it ended.
+- A short ask ("go", "yes") carries `[replying to: …]`, the end of the reply before it: the
+  question it answered. Search the question's words to find the decision.
 - Open every promising hit with `show '<key>'` before you rely on it: a hit is a headline.
 - `history <note>` says when a note changed and which exchange changed it.
 

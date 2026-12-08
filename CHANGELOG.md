@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.9.2 (2026-12-06): improvements
+
+A small release: the journal page reaches its entries faster and follows your text size, a short reply like "go" now says what it answered, and the release checks run sooner.
+
+### The journal page
+
+- **The journal page follows your own text size**: text was sized in pixels, so a larger default font in the browser or the system changed nothing. It now scales with it, and the page opts into the system's text scale where the browser supports it. At the default size it looks the same.
+- **A long file path written with backslashes is shortened on the page**: the cut looked for `/` only, so a Windows path showed whole and ran out of its box. It now shows the last two parts with its own slashes; the full path stays in the tooltip and in the opened card.
+- **The first entry is on the first screen**: 15 project cards sat between the week and the day, so the first entry started about 1190px down at 1440x900. The projects are now one row of small chips: the ones with something in the 7 days, plus one `+N quiet` chip that shows the rest. The hero is tighter, and a phone drops the colour key the chips already give. A click still picks one project, and Esc clears it.
+- **A search shows its answer at once**: the results rendered far below the box and nothing said so. The first letters of a search now bring the results heading into view (without motion when the system asks for less), the box shows the match count, and an answer that matches beyond its two lines shows the words around the match, not its start. "Show more" still opens the whole answer.
+- **On a phone the day and its first entry are on the first screen**: at 390x844 the chips began about 810px down and the first entry about 1070px, so a phone opened on the week and showed no entry. The top bar, the hero and the day heading are slimmer below 480px, the chips sit in one row that scrolls sideways, and the first entry now starts about 710px down. Nothing is removed and the desktop page is unchanged.
+- **The page is quieter**: the logo's moon and sparks played for as long as the page stayed open, pulling the eye from the entries. They now play once after the page opens, then rest (still off when the system asks for less motion). The dotted grid behind the page is gone.
+
+### Finding past decisions
+
+- **A short reply says what it answered**: about 4 in 10 asks are 3 words or fewer ("go", "yes"), and the journal kept only those words, so a search for the decision could not find it. The entry now adds `[replying to: …]`, the end of the reply before it (up to its last question, 200 characters at most, redacted). Search, `--asked` included, finds it, and `show` prints it. Nothing is taken from a private turn or one that ran a forget. A forget by words removes the short reply's entry too when the words are in that snippet, and forgetting the reply it quotes takes the snippet out. In a test, 8 decision questions went from 7 right in about 30 tool calls to 8 right in 5.
+- **"Where did we end that day" has a recipe**: the recall helper and the memory skill now list the day's last asks (`search --since <day> --until <day> --limit 3`, no words) and open the newest. A word search found what the day talked about, not where it ended. In a test, 8 end-of-day questions went from about 3 right to 8 right.
+
+### Release and repository checks
+
+- **CodeQL also runs on each push to `master`**, so the alerts a release fixes close when it lands: 1.9.1's stayed open until a scan was started by hand.
+- **The merge command `release.mjs start` prints waits for the checks to appear**: `gh pr checks N --watch` run right after a push exits at once, before GitHub has registered any, so the merge chained after it never ran.
+- **The release steps run the review and the full test run side by side**: the release pull request leaves draft as soon as the last fix is pushed, so `ready` finds the checks done.
+
 ## 1.9.1 (2026-12-06)
 
 A bug-fix release: three patterns that could freeze a hook on crafted text no longer do, and the repository's own security checks are clean again.

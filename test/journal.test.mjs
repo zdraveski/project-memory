@@ -52,6 +52,31 @@ mkdirSync(join(projects, 'C--proj'), { recursive: true }); writeFileSync(join(pr
   const p = '/home/a  b/.claude/CLAUDE.md', c = 'git -C "/home/a  b/repo" commit -m "a  b"', x = entryOf(turn({ changed: [p], ran: [c], cwd: '/work/proj' }), T);
   ok(x.changed[0] === p && x.ran[0] === c, 'a path or command with two blanks is kept as it is');
 }
+// --- 1.9.2: a short ask (3 words or fewer) carries the question it replies to ---
+{
+  const prev = turn({ id: 'u-0', did: 'Tests pass. ' + 'z'.repeat(500) + ' Should I merge the kumquat branch now? Two notes follow.' });
+  const e = entryOf(turn({ ask: 'go', raw: 'go', prev }), T);
+  ok(e.asked === 'go' && e.replyTo.length === 200 && e.replyTo.startsWith('z') && e.replyTo.endsWith('kumquat branch now?') && e.replyTo.length <= 200, `the snippet ends at the last question, at most 200 chars (got ${e.replyTo})`);
+  const line = render(e).split('\n')[2];
+  ok(line === `**Asked:** go [replying to: …${e.replyTo}]`, `render writes it after the ask (got ${line})`);
+  const back = parseDay(render(e)).entries[0];
+  ok(back.asked === 'go' && back.replyTo === e.replyTo && render(back) === render(e), 'parseDay splits it back off the ask: readers of asked see the user\'s words only');
+  ok(!entryOf(turn({ ask: 'four words are here', prev }), T).replyTo, 'an ask of 4 words gets none');
+  ok(!entryOf(turn({ ask: 'go' }), T).replyTo, 'a first turn gets none');
+  ok(entryOf(turn({ ask: 'yes', prev: turn({ did: 'no question here,\n\njust   text' }) }), T).replyTo === 'no question here, just text', 'no question: the end of the reply, one line');
+  // Privacy: a private turn before, a forget in it, a quiet current turn, a secret in the reply.
+  ok(!entryOf(turn({ ask: 'go', prev: turn({ ask: '<private> x', raw: '<private> x', did: 'secret plan?' }) }), T).replyTo, 'nothing from a private turn before');
+  ok(!entryOf(turn({ ask: 'go', prev: turn({ frozen: true, did: 'held?' }) }), T).replyTo, 'nothing from a frozen turn before');
+  ok(!entryOf(turn({ ask: 'go', prev: turn({ ran: ['node memory.mjs forget kumquat'], did: 'gone?' }) }), T).replyTo, 'nothing from a turn that ran a forget');
+  ok(!entryOf(turn({ ask: 'go <private>', raw: 'go <private>', prev }), T).replyTo, 'a private short ask gets none');
+  const k = stripe('sk', 'live'), r = entryOf(turn({ ask: 'ok', prev: turn({ did: `Use ${k} now?` }) }), T).replyTo;
+  ok(!r.includes(k) && r.includes('[redacted]'), `the snippet is redacted (got ${r})`);
+  ok(!/^[\uDC00-\uDFFF]/.test(entryOf(turn({ ask: 'ok', prev: turn({ did: 'a'.repeat(300) + '\u{1F600}'.repeat(100) }) }), T).replyTo), 'no half emoji at the cut');
+  // A long ask a user typed ending in the same shape is not split.
+  const odd = parseDay(render({ ...entryOf(turn({ ask: 'one two three four [replying to: …x]' }), T) })).entries[0];
+  ok(odd.asked === 'one two three four [replying to: …x]' && !odd.replyTo, 'a typed lookalike on a long ask stays the ask');
+  ok(holds(back, 'kumquat'), 'holds() finds a word of the snippet');
+}
 {
   // Redaction in every field, deep in a long reply too.
   const k = stripe('sk', 'live'), e = entryOf(turn({ ask: `use ${k}`, did: 'x'.repeat(9000) + ` ${k} `, changed: [`C:\\proj\\${k}.txt`], ran: [`curl -H ${k}`] }), T);
@@ -78,9 +103,9 @@ mkdirSync(join(projects, 'C--proj'), { recursive: true }); writeFileSync(join(pr
 {
   // render and parseDay round-trip, a path holding ", " and a command holding " · " too.
   const e = entryOf(turn({ changed: ['C:\\proj\\a.js', 'D:\\o\\b.js', '/a/b, c/d.js'], ran: ['ls', 'echo a · b', 'a · ·'] }), T);
-  assert.deepStrictEqual(parseDay(render(e)).entries[0], e); checks++;
+  assert.deepStrictEqual(parseDay(render(e)).entries[0], { ...e, replyTo: "" }); checks++;   // replyTo undefined (no turn before in the read) is written as none
   const f = entryOf(turn({ id: '', branch: '' }), T);
-  assert.deepStrictEqual(parseDay(render(f)).entries[0], f); checks++;
+  assert.deepStrictEqual(parseDay(render(f)).entries[0], { ...f, replyTo: "" }); checks++;
   ok(!render(f).includes('branch') && !render(f).includes('**Changed') && !render(f).includes('**Ran'), 'no branch, Changed or Ran when empty');
   ok(parseDay('<!-- j:k t:t d:2026-10-28 -->\n**Changed:** a, b\n**Ran:** x · y').entries[0].changed.join('|') === 'a|b', 'a day written before reads as before');
 }
@@ -360,12 +385,68 @@ const [A, B, X] = ['1', '2', '5'].map(sid);
   // forget takes the exchange out of handoff.md too, and the next Stop of its conversation does not put it back.
   const J = sid('j');
   say(J, '2026-10-28T15:00:00Z', 'the walrus budget is 900', 'noted the walrus budget');
-  say(J, '2026-10-28T15:05:00Z', 'the seal plan', 'drafted the seal plan');
+  // 4 words: a shorter ask would carry the walrus reply before it (replyTo), and the forget would take it too.
+  say(J, '2026-10-28T15:05:00Z', 'draft the seal plan', 'drafted the seal plan');
   stop(J);
   const had = hd().includes('walrus'), r = forget(sdir, ['walrus'], { apply: true });
   say(J, '2026-10-28T15:10:00Z', 'what next', 'the otter review');
   stop(J);
   ok(had && r.removed.length === 1 && !hd().includes('walrus') && hd().includes('the otter review') && !of(J).some((e) => e.asked.includes('walrus')), 'forget takes the exchange out of handoff.md, and the next Stop does not put it back');
+}
+{
+  // 1.9.2 review: forgetting the turn before a short ask by key takes the snippet too, and the next Stop does not bring it back.
+  const K = sid('k');
+  say(K, '2026-10-28T16:00:00Z', 'plan the yak trip please', 'Shall I book the yak trip?');
+  say(K, '2026-10-28T16:05:00Z', 'yes', 'booked');
+  stop(K);
+  const short = () => of(K).find((e) => e.asked === 'yes'), first = of(K).find((e) => e.asked === 'plan the yak trip please');
+  ok(short()?.replyTo === 'Shall I book the yak trip?' && first, `the short ask carries its snippet (got ${JSON.stringify(short())})`);
+  forget(sdir, [], { keys: [first.key], apply: true });
+  ok(short() && short().replyTo === '' && !of(K).some((e) => e.key === first.key), 'forget --key of the turn before blanks the snippet on the next entry');
+  stop(K);
+  ok(short() && short().replyTo === '', 'the next Stop, reading the forgotten turn again, does not bring the snippet back');
+}
+{
+  // 1.9.2 review: a later read that starts after the turn before (a 512 KB tail) keeps the snippet the entry has.
+  const prev = turn({ id: 'p-yak', did: 'Ship the tapir branch?' }), t = (o) => turn({ id: 'g-yak', at: '2026-10-29 09:00', ask: 'go', raw: 'go', ...o });
+  record(dir, T, [t({ prev })]);
+  const got = () => parseDay(day('2026-10-29')).entries.find((e) => e.key === 'g-yak');
+  ok(got()?.replyTo === 'Ship the tapir branch?', 'recorded with the turn before');
+  record(dir, T, [t({})]);
+  ok(got()?.replyTo === 'Ship the tapir branch?', 'recorded again without it: the snippet stays');
+}
+{
+  // 1.9.2 review round 2: forget finds the snippet by its words, not by order: two turns of one minute, and an ask past --until.
+  const T2 = '/x/projects/C--proj/fedcba9876543210.jsonl', at = (d) => parseDay(day(d)).entries;
+  const a = turn({ id: 'zz-a', at: '2026-11-02 14:05', ask: 'plan the emu trip', raw: 'plan the emu trip', did: 'Shall I book the emu?' });
+  const b = turn({ id: 'aa-b', at: '2026-11-02 14:05', ask: 'yes', raw: 'yes', did: 'Booked. Pay now?', prev: a });
+  const c = turn({ id: 'mm-c', at: '2026-11-02 14:07', ask: 'ok', raw: 'ok', did: 'Paid.', prev: b });
+  const d = turn({ id: 'zz-d', at: '2026-11-02 23:59', ask: 'plan the gnu trip', raw: 'plan the gnu trip', did: 'Shall I book the gnu?' });
+  const e = turn({ id: 'aa-e', at: '2026-11-03 00:00', ask: 'yes', raw: 'yes', did: 'Booked.', prev: d });
+  record(dir, T2, [a, b, c, d, e]);
+  const snip = (k) => [...at('2026-11-02'), ...at('2026-11-03')].find((x) => x.key === k)?.replyTo;
+  ok(snip('aa-b') === 'Shall I book the emu?' && snip('mm-c') === 'Booked. Pay now?' && snip('aa-e') === 'Shall I book the gnu?', 'the short asks carry their snippets');
+  forget(dir, [], { keys: ['zz-a'], apply: true });
+  ok(snip('aa-b') === '' && snip('mm-c') === 'Booked. Pay now?', `same minute: the snippet of the forgotten turn goes, the next one stays (aa-b ${snip('aa-b')}, mm-c ${snip('mm-c')})`);
+  forget(dir, [], { keys: ['zz-d'], until: '2026-11-02', apply: true });
+  ok(snip('aa-e') === '', `an ask past --until loses the forgotten turn's snippet (got ${snip('aa-e')})`);
+}
+{
+  // 1.9.2 review round 3: a reply of several blocks, a secret keyword ending the block before the last. The snippet is cut from the
+  // answer's own redacted text: the secret stays out of it, and forget finds it in the answer.
+  const { joined } = await import('../src/transcript.mjs');
+  const T3 = '/x/projects/C--proj/abcdef0123456789.jsonl', at = (d) => parseDay(day(d)).entries;
+  const two = (a, b) => ({ said: joined(joined('', a), b), did: b });
+  const f = turn({ id: 'zz-f', at: '2026-11-04 10:00', ask: 'set the db up', raw: 'set the db up', ...two('Set it with --password', 'hunter2xyz. Shall I go on?') });
+  const g = turn({ id: 'aa-g', at: '2026-11-04 10:03', ask: 'yes', raw: 'yes', did: 'Going on.', prev: f });
+  const h = turn({ id: 'zz-h', at: '2026-11-04 10:05', ask: 'check the api', raw: 'check the api', ...two('Let me check the token:', 'Done. Shall I go on?') });
+  const i = turn({ id: 'aa-i', at: '2026-11-04 10:08', ask: 'yes', raw: 'yes', did: 'Going on.', prev: h });
+  record(dir, T3, [f, g, h, i]);
+  const snip = (k) => at('2026-11-04').find((x) => x.key === k)?.replyTo;
+  ok(snip('aa-g') && !snip('aa-g').includes('hunter2xyz'), `a secret after a keyword in the block before stays out of the snippet (got ${snip('aa-g')})`);
+  ok(snip('aa-i'), `the token case has a snippet (got ${snip('aa-i')})`);
+  forget(dir, [], { keys: ['zz-f', 'zz-h'], apply: true });
+  ok(snip('aa-g') === '' && snip('aa-i') === '', `forget finds both snippets in their answers (aa-g ${snip('aa-g')}, aa-i ${snip('aa-i')})`);
 }
 {
   // A Stop that met the store's lock held skips its turn; a forget by that turn's key meanwhile keeps it out for good.

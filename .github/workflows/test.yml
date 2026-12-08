@@ -55,13 +55,18 @@ jobs:
           ZONE: ${{ matrix.tz }}
         run: echo "TZ=$ZONE" >> "$GITHUB_ENV"
       # A fresh checkout has nothing changed: its parse (.mjs and .json) and import checks, a few seconds.
-      - run: node tools/check.mjs
+      # check, survive and bench skip the New York row: they read no local time (check runs its own time-zone
+      # cases on every row), and the first Ubuntu row already runs them on the same OS and Node.
+      - if: ${{ !matrix.tz }}
+        run: node tools/check.mjs
       # Every test/*.test.mjs side by side (the release archive unpacked among them: every hook command in hooks.json runs from it, on every OS).
       - run: node tools/suites.mjs
       # What a compaction keeps: the journal every fact, the print after it the start of each exchange it shows.
-      - run: node tools/survive.mjs
+      - if: ${{ !matrix.tz }}
+        run: node tools/survive.mjs
       # Each hook on a made-up busy store must stay within its limit times an empty `node -e` on the same machine.
-      - run: node tools/bench.mjs --check 5
+      - if: ${{ !matrix.tz }}
+        run: node tools/bench.mjs --check 5
 
   # May this push publish before its own test run? Only a merge whose tree a pull request run of this repository
   # already passed whole (tools/pretested.mjs); a fork, a squash, a moved master or a red run: no, and the

@@ -353,7 +353,8 @@ export function search(dirs, query, { since, until, failed, file, asked: mine, c
   // then the reply: a reply that names everything must not outrank the request.
   for (const e of terms.length || lits.length ? visible(dirs, { since, until, failed }).filter(kept({ file, asked: mine, conversation })) : []) {
     docs++;
-    const asked = e.asked.toLowerCase(), did = [...e.changed, ...e.ran].join('\n').toLowerCase(), branch = e.branch.toLowerCase(), answered = e.answered.toLowerCase();
+    const asked = `${e.asked}
+${e.replyTo ?? ''}`.toLowerCase(), did = [...e.changed, ...e.ran].join('\n').toLowerCase(), branch = e.branch.toLowerCase(), answered = e.answered.toLowerCase();
     let strong = true, every = true;
     const parts = terms.map((t, i) => {
       // A branch is named on every entry of its work: below a file or command that names the word.
@@ -372,7 +373,7 @@ export function search(dirs, query, { since, until, failed, file, asked: mine, c
   for (const h of hits) {
     const long = h.kind === 'journal' ? h.asked.length / 200 : h.body.length / 1000;   // a note's body is longer than a request: it counts from 1,000 characters
     h.rank = (h.parts.reduce((a, p, i) => a + p * w[i], 0) + h.bonus * avg) / (1 + 0.5 * Math.log(Math.max(1, long)));
-    if (phrase && flat((h.kind === 'journal' ? [h.asked, h.answered, ...h.changed, ...h.ran] : [h.name, h.desc, h.body]).join('\n')).includes(phrase)) h.rank += 4 * avg;
+    if (phrase && flat((h.kind === 'journal' ? [h.asked, h.replyTo ?? '', h.answered, ...h.changed, ...h.ran] : [h.name, h.desc, h.body]).join('\n')).includes(phrase)) h.rank += 4 * avg;
   }
   return Object.assign(hits.sort((a, b) => !!b.exact - !!a.exact || b.rank - a.rank || b.modified - a.modified), { outside, missing: terms.filter((t) => !held.has(t)).map((t) => terms.as.get(t)) });
 }
@@ -1488,7 +1489,7 @@ export function main(given) {
       // Redacted before it is cut: a stretch must not cut a secret in two. The
       // copies' keys are named: a forget of the one shown left them (review).
       // No Result when the reply's stretch already starts at its start.
-      return [`${String(h.score).padStart(3)}  journal   ${head(h)}`, ...exactLine(h), `     key: ${clip(h.key, Infinity)}`, `     Asked: ${clip(h.asked, HIT_ASK)}`,
+      return [`${String(h.score).padStart(3)}  journal   ${head(h)}`, ...exactLine(h), `     key: ${clip(h.key, Infinity)}`, `     Asked: ${clip(h.asked, HIT_ASK)}${h.replyTo ? ` [replying to: …${h.replyTo}]` : ''}`,
         ...(h.answered && (low || !(at !== -1 && at <= HIT_SPAN)) ? [`     Result: ${result(h.answered)}`] : []),
         ...hold.map(([k, v]) => `     ${k}: ${around(nfc(v), find, Math.floor(HIT_MORE / hold.length))}`),
         ...(also.length ? [`     ${also.length} more like this, ${ds[0]}..${ds.at(-1)}: ${more(also.map((x) => clip(x.key, Infinity)), 5)}; --same takes them all`] : [])];
@@ -1519,8 +1520,8 @@ export function main(given) {
     else failed.push(...narrow);
     // A key holds spaces: typed without quotes it is several words, none a key; then they are one key joined by one space.
     const ks = args.length > 1 && !args.some((k) => es.some((e) => e.key === k)) ? [args.join(" ")] : args, got = ks.map((k) => es.find((e) => e.key === k));
-    const whole = (e) => [head(e), `     key: ${clip(e.key, Infinity)}`, ...replyTo(es, e),
-      ...[['Asked', e.asked], ['Answered', e.answered.split(BLOCK).join('')], ['Changed', e.changed.join(', ')], ['Ran', e.ran.join(' · ')]].filter(([, v]) => v).map(([k, v]) => `     ${k}: ${clip(v, Infinity)}`),
+    const whole = (e) => [head(e), `     key: ${clip(e.key, Infinity)}`, ...(e.replyTo ? [] : replyTo(es, e)),
+      ...[['Asked', e.asked], ['Replying to', e.replyTo ? `…${e.replyTo}` : ''], ['Answered', e.answered.split(BLOCK).join('')], ['Changed', e.changed.join(', ')], ['Ran', e.ran.join(' · ')]].filter(([, v]) => v).map(([k, v]) => `     ${k}: ${clip(v, Infinity)}`),
       `     Day file: ${e.path}`, ...full(e)];
     // --same: every entry asking what this one asked, the copies a hit counts.
     const alike = (e) => (rest.includes('--same') ? es.filter((x) => sameKey(x.asked) === sameKey(e.asked)) : [e]).filter((x) => !seen.has(x) && seen.add(x));

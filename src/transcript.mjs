@@ -675,7 +675,9 @@ function walk(recs, seen = null) {
     if (ask) { pending = { at: local(r.timestamp), ms: Date.parse(r.timestamp), ask, raw: unwrap(n), queued: !!q, did: '', changed: [], ran: [], base: [], ids: [], edits: new Map(), said: '', picked: [],
       id: r.uuid || '', branch: r.gitBranch && r.gitBranch !== 'HEAD' ? r.gitBranch : '', cwd: r.cwd || '', ...(inherit && { frozen: true }),
       // A scripted session (`claude -p`): Claude Code writes entrypoint "sdk-cli" on its records, "cli" on a typed one (1.8.3 G42).
-      ...(r.entrypoint === 'sdk-cli' && { headless: true }) }; Object.defineProperties(pending, { tools: { value: [], writable: true }, picks: { value: [], writable: true } }); opened.push(pending); }
+      ...(r.entrypoint === 'sdk-cli' && { headless: true }) }; Object.defineProperties(pending, { tools: { value: [], writable: true }, picks: { value: [], writable: true },
+      // The turn before (1.9.2): a short ask's entry names the question it replies to (journal.mjs entryOf); not enumerable, so no copy or compare walks the chain.
+      ...(opened.length && { prev: { value: opened[opened.length - 1] } }) }); opened.push(pending); }
     // A nudge, or a private message that is no ask: the answer after it is not
     // this turn's, and it is not saved.
     // Not a skill's body (isMeta, opens "Base directory for this skill:"): it names <private> in its own text, and froze the turn

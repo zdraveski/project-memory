@@ -40,7 +40,10 @@ How to read a hit: a journal hit is a headline (key, the request, `Result:`,
 and stretches that hold a search word), not the whole entry: `show <key>` before
 you quote or rely on a detail. A hit's date is its last change. `no note or entry
 holds: <words>` names words nothing holds; other words, a file's or a tool's
-name, or `--all` may find it.
+name, or `--all` may find it. For where a day ended or what was still open then,
+run `search --since <day> --until <day> --limit 3` with no words (the day's last
+asks, newest first) and `show` the newest. A short ask ("go") carries
+`[replying to: …]`, the question it answered: search that question's words.
 
 `status` and `doctor` also print coded lines about the notes. `N01` to `N11`: a gone index line, a note in no index, two notes with alike descriptions, clashing file names (`N04`) or no front matter (`N05`; both PROBLEM, the only ones that fail `doctor`), a `[[link]]` to no note, a lesson key that is not read, an unknown `resolves:` id, feedback notes that can never fire (`status --all` names them), a lesson not shown, `MEMORY.md` over its budget. `S01` and `S02`: a note names a path that changed in 3 or more commits since the note, or is gone. Each line says its fix; do it for the user only when they ask.
 

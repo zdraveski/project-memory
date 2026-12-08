@@ -200,7 +200,11 @@ All of it stays in `~/.claude/projects` on your computer:
   of every file Claude changed, and the commands it ran, each whole, up to
   20,000 characters for one command and 50,000 for a turn, newest first, with the time, the conversation's short tag
   and the git branch. When you answer one of Claude's multiple-choice
-  questions, your pick is saved with your message, as `Picked: ...`. A turn
+  questions, your pick is saved with your message, as `Picked: ...`. A message
+  of 3 words or fewer ("go", "yes") is saved with `[replying to: …]`: the last
+  200 characters of Claude's reply before it (up to its last question),
+  redacted; never from a private turn or one that ran a forget. Forgetting that
+  reply's entry takes the snippet out of the next entry too. A turn
   you stop with Escape, or one that ends in an API error, still keeps what
   it changed and ran; an API-error turn that ran and changed nothing keeps
   your message and `[stopped before a reply]`. Sessions run with `claude -p`
