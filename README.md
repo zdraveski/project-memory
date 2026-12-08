@@ -100,7 +100,7 @@ If you'd rather type a command, start with `/project-memory:memory`:
 | `/project-memory:memory measure` | Counts, over the last 30 days, how often you re-explain, what a compaction keeps, and how long each hook takes. It writes one numbers-only line, nothing else. |
 | `/project-memory:incognito`, `/project-memory:memory-off` | Stop saving a conversation, or a project (see [Turning it off](#turning-it-off)). |
 
-<p><img src="docs/page.webp" width="880" alt="The journal page that memory page writes: a week at a time with a count of exchanges per day, a card for each project, and below them the day's exchanges with what you asked, what Claude answered, the files it changed and a mark when it wrote a note. Search is at the top. The entries shown are made up."></p>
+<p><img src="docs/page.webp" width="880" alt="The journal page that memory page writes: a week at a time with a count of exchanges per day, a row of project chips, and below them the day's exchanges with what you asked, what Claude answered, the files it changed and a mark when it wrote a note. Search is at the top and shows a count and the matching words. The entries shown are made up."></p>
 
 To read your notes yourself, type `/memory` in Claude Code and open the auto
 memory folder; the journal is its `journal` folder, one file per day. Every
