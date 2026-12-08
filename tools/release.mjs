@@ -124,6 +124,10 @@ export const releaseStart = (v, headline, io, files) => {
   io.out(groupMerge(v));
   return 0;
 };
+// The test workflow's newest runs that `keep` takes. Filtered here, not by gh: GitHub's --branch, --event and --commit
+// filters leave out a run still queued (1.9.2: master's run, waiting for a macOS runner, read as "no master run", so
+// `after` took the pull request's run instead and said the publish had not run, for as long as the run stayed queued).
+const testRuns = (run, keep) => JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--limit', '50', '--json', 'databaseId,conclusion,headSha,headBranch,event') || '[]').filter(keep);
 // `ready` and `after` take their gh and git calls in io ({ run, show, sleep, err, out }), so a test can fake them; each returns the exit code.
 // run returns a command's output, show lets it print; both throw when the command fails.
 export const releaseReady = (v, validated, io) => {
@@ -139,7 +143,7 @@ export const releaseReady = (v, validated, io) => {
   if (!validated) { err('run `claude plugin validate . --strict` (it should exit 0), then: node tools/release.mjs ready ' + v + ' --validated'); return 1; }
   // The test matrix skips a draft: leaving draft starts the release's one full run. Then every check, not only the
   // required ones (auto-merge waits for those alone); a red one stops here, the pull request left open and out of draft.
-  const runsOf = () => JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--commit', head, '--event', 'pull_request', '--json', 'databaseId,conclusion') || '[]');
+  const runsOf = () => testRuns(run, (r) => r.headSha === head && r.event === 'pull_request');
   // Already out of draft (a rerun on the same head, or a fix push whose run began): `gh pr ready` starts nothing, so the run
   // already there is the one to watch, not only a new one.
   const draft = run('gh', 'pr', 'view', branch, '--json', 'isDraft', '--jq', '.isDraft').trim() === 'true';
@@ -173,13 +177,13 @@ export const releaseAfter = (v, io) => {
   if (!sha) { err(`${branch} is not merged yet`); return 1; }
   const files = () => { try { return JSON.parse(run('gh', 'release', 'view', tag, '--json', 'assets')).assets.map((a) => a.name); } catch { return []; } };
   // Master's test runs, newest first: the merge commit's own, and those after it (a fix pull request's, G118).
-  const masterRuns = () => JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--branch', 'master', '--event', 'push', '--limit', '30', '--json', 'databaseId,conclusion,headSha') || '[]');
+  const masterRuns = () => testRuns(run, (r) => r.headBranch === 'master' && r.event === 'push');
   const own = masterRuns().find((r) => r.headSha === sha);
   // The commit whose green test run is relied on, and whether that run is the release pull request's (R2): the merge may not have a master run yet.
   let tested = sha, viaPr = false;
   if (!own) {
     // No run on master (R2): the release pull request's own green run stands in when master's tree is the head's tree, so the same files were tested.
-    const green = JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--commit', pr.headRefOid, '--event', 'pull_request', '--json', 'databaseId,conclusion') || '[]').some((r) => r.conclusion === 'success');
+    const green = testRuns(run, (r) => r.headSha === pr.headRefOid && r.event === 'pull_request').some((r) => r.conclusion === 'success');
     const treeOf = (c) => run('gh', 'api', `repos/{owner}/{repo}/commits/${c}`, '--jq', '.commit.tree.sha');
     if (!green || treeOf(sha) !== treeOf(pr.headRefOid)) { err(`no test run on master for ${sha} yet: try again in a minute`); return 1; }
     viaPr = true;
