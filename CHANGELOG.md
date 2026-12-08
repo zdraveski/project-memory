@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.9.2 (2026-12-06)
+## 1.9.2 (2026-12-06): improvements
+
+A small release: the journal page reaches its entries faster and follows your text size, a short reply like "go" now says what it answered, and the release checks run sooner.
 
 ### The journal page
 
@@ -13,7 +15,7 @@
 
 ### Finding past decisions
 
-- **A short reply says what it answered**: about 4 in 10 asks are 3 words or fewer ("go", "yes"), and the journal kept only those words, so a search for the decision could not find it. The entry now adds `[replying to: …]`, the end of the reply before it (up to its last question, 200 characters at most, redacted). Search, `--asked` included, finds it, and `show` prints it. Nothing is taken from a private turn or one that ran a forget. A forget by words removes the short reply's entry too when the words are in that snippet. In a test, 8 decision questions went from 7 right in about 30 tool calls to 8 right in 5.
+- **A short reply says what it answered**: about 4 in 10 asks are 3 words or fewer ("go", "yes"), and the journal kept only those words, so a search for the decision could not find it. The entry now adds `[replying to: …]`, the end of the reply before it (up to its last question, 200 characters at most, redacted). Search, `--asked` included, finds it, and `show` prints it. Nothing is taken from a private turn or one that ran a forget. A forget by words removes the short reply's entry too when the words are in that snippet, and forgetting the reply it quotes takes the snippet out. In a test, 8 decision questions went from 7 right in about 30 tool calls to 8 right in 5.
 - **"Where did we end that day" has a recipe**: the recall helper and the memory skill now list the day's last asks (`search --since <day> --until <day> --limit 3`, no words) and open the newest. A word search found what the day talked about, not where it ended. In a test, 8 end-of-day questions went from about 3 right to 8 right.
 
 ### Release and repository checks
