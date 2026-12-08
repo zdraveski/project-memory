@@ -79,6 +79,18 @@ const answer = (text) => {
   if (all.length <= J_TEXT) return clip(all, J_TEXT);
   return clip(headTail(all, 20000, J_TEXT - 60 - 20000), J_TEXT);
 };
+// 1.9.2: an ask of 3 words or fewer gets the end of the reply before it: up to that reply's last question when one is in its last
+// 400 chars, its last 200 chars, redacted, on one line. Nothing from a turn kept private (a private tag, a freeze, a forget it ran).
+// shortcut: a later `forget --key` of only the turn before leaves its snippet here; a forget by words removes both (holds reads it).
+const REPLY_TO = 200, SHORT_WORDS = 3, STOPPED = '[stopped before a reply]';
+const SHORT = new RegExp(`^(\\S+(?: \\S+){0,${SHORT_WORDS - 1}}) \\[replying to: …(.*)\\]$`);
+const replyOf = (p, asked) => {
+  if (!p || !asked.trim() || asked.trim().split(/\s+/).length > SHORT_WORDS || p.frozen === true || PRIVATE.test(userText(p))
+    || (p.ran ?? []).some((c) => typeof c === 'string' && FORGETS.test(c)) || !p.did || p.did === STOPPED) return '';
+  const all = clip(p.did, Infinity).replace(/\s+/g, ' ').trim(), q = all.lastIndexOf('?');
+  return (q !== -1 && q >= all.length - 400 ? all.slice(0, q + 1) : all).slice(-REPLY_TO).replace(/^[\uDC00-\uDFFF]/, '').trim();
+};
+
 // `when`: the time of a turn whose own won't parse (a transcript another tool
 // wrote): NaN-NaN-Na.md was its day file, which nothing lists or sweeps.
 export function entryOf(turn, transcriptPath, when = local()) {
@@ -93,6 +105,7 @@ export function entryOf(turn, transcriptPath, when = local()) {
   let from = cmds.length;
   while (from > 0 && (room -= cmds[from - 1].length) >= 0) from--;
   const ran = quiet ? [] : [...(from ? [`[${from} earlier command${from > 1 ? 's' : ''} not kept]`] : []), ...cmds.slice(from)];
+  const asked = forgets ? '[private]' : clip(turn.ask + (!quiet && turn.picked?.length ? ` Picked: ${turn.picked.join('; ')}` : ''), J_TEXT);
   return {
     key: turn.id || `${s} ${turn.at} ${keyed(turn.raw ?? turn.ask, 12)}`,
     at: TIME.test(turn.at) ? turn.at : when, s,
@@ -100,7 +113,9 @@ export function entryOf(turn, transcriptPath, when = local()) {
     branch: clip(turn.branch || '', J_BRANCH),
     // Redacted, and squeezed to one line: a day file is one entry a line per field.
     // A pick (the answer to a multiple-choice question) goes into Asked, so search and forget reach it.
-    asked: forgets ? '[private]' : clip(turn.ask + (!quiet && turn.picked?.length ? ` Picked: ${turn.picked.join('; ')}` : ''), J_TEXT),
+    asked,
+    // 1.9.2: what a short ask ("go", "yes") replies to, so search finds the decision by its words (replyOf).
+    replyTo: quiet ? '' : replyOf(turn.prev, asked),
     // All the turn's text; past the cap the start and the end stay, with the middle counted (answer()).
     answered: quiet ? '[private]' : answer(turn.said || turn.did),
     changed: quiet ? [] : turn.changed.map((p) => keep(rel(p, turn.cwd), J_PATH)),
@@ -117,7 +132,7 @@ const items = (v, sep) => v.split(sep).map((x) => (x + ' ').replace(sepRe(sep, t
 export const render = (e) => [
   `<!-- j:${e.key} t:${e.t} d:${day(e.at)} -->`,
   `## ${e.at.slice(11)} · conversation ${e.s}${e.branch ? ` · branch ${e.branch}` : ''}`,
-  `**Asked:** ${e.asked}`,
+  `**Asked:** ${e.asked}${e.replyTo ? ` [replying to: …${e.replyTo}]` : ''}`,
   `**Answered:** ${e.answered}`,
   ...(e.changed.length ? [`**Changed:** ${joined(e.changed, ', ')}`] : []),
   ...(e.ran.length ? [`**Ran:** ${joined(e.ran, ' · ')}`] : []),
@@ -135,7 +150,7 @@ export function parseDay(text) {
   // An editor saves CRLF or a BOM: handoff.md lost its entries to both.
   for (const line of text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/^# Journal \d{4}-\d\d-\d\d\n*/, '').split('\n')) {
     const m = MARK.exec(line);
-    if (m) { e = { key: m[1], at: `${m[3]} 00:00`, s: '', t: m[2], branch: '', asked: '', answered: '', changed: [], ran: [] }; last = -1; entries.push(e); continue; }
+    if (m) { e = { key: m[1], at: `${m[3]} 00:00`, s: '', t: m[2], branch: '', asked: '', replyTo: '', answered: '', changed: [], ran: [] }; last = -1; entries.push(e); continue; }
     if (e && !line.trim()) continue;
     const h = e && HEAD.exec(line), f = e && !h && /^\*\*(Asked|Answered|Changed|Ran):\*\* ?(.*)$/.exec(line);
     // In render order, each once: a note shaped like a field, written under an
@@ -145,7 +160,8 @@ export function parseDay(text) {
     else if (at > last) {
       last = at;
       const [, k, v] = f;
-      if (k === 'Asked') e.asked = v; else if (k === 'Answered') e.answered = v;
+      // A short ask's snippet goes back to replyTo: every reader of `asked` (rulings, corrections, measure) wants the user's words only.
+      if (k === 'Asked') { const r = SHORT.exec(v); e.asked = r ? r[1] : v; e.replyTo = r ? r[2] : ''; } else if (k === 'Answered') e.answered = v;
       else if (k === 'Changed') e.changed = v ? items(v, ', ') : []; else e.ran = v ? items(v, ' · ') : [];
     } else { e = null; const up = entries.at(-1); (up ? (up.after ??= []) : prose).push(line); }
   }
@@ -545,7 +561,7 @@ export function unwritten(dir, keys, terms = null, seg = IMPORT_SEGMENT) {
 // from handoff.md too, which the next startup's briefing prints (R36).
 // An entry holds a word (lower case) when any of its fields does, in any case.
 // Both sides NFC, as search reads them: a composed "é" finds a decomposed one, in the entry or in the word.
-export const holds = (e, t) => [e.asked, e.answered, e.branch, ...e.changed, ...e.ran].some((v) => v.split(BLOCK).join('').normalize('NFC').toLowerCase().includes(t.normalize('NFC')));
+export const holds = (e, t) => [e.asked, e.replyTo ?? '', e.answered, e.branch, ...e.changed, ...e.ran].some((v) => v.split(BLOCK).join('').normalize('NFC').toLowerCase().includes(t.normalize('NFC')));
 // `rulings`: the cards that go with the matches (`cards`: their ids, as a look listed them, for --yes to take those and no others).
 export function forget(dir, terms, { since, until, conversation, keys: only, more = [], apply = false, failed = [], cards } = {}) {
   // The keys as a set: looked up in the list once an entry, a range forget of

@@ -11,6 +11,11 @@
 - **On a phone the day and its first entry are on the first screen**: at 390x844 the chips began about 810px down and the first entry about 1070px, so a phone opened on the week and showed no entry. The top bar, the hero and the day heading are slimmer below 480px, the chips sit in one row that scrolls sideways, and the first entry now starts about 710px down. Nothing is removed and the desktop page is unchanged.
 - **The page is quieter**: the logo's moon and sparks played for as long as the page stayed open, pulling the eye from the entries. They now play once after the page opens, then rest (still off when the system asks for less motion). The dotted grid behind the page is gone.
 
+### Finding past decisions
+
+- **A short reply says what it answered**: about 4 in 10 asks are 3 words or fewer ("go", "yes"), and the journal kept only those words, so a search for the decision could not find it. The entry now adds `[replying to: …]`, the end of the reply before it (up to its last question, 200 characters at most, redacted). Search, `--asked` included, finds it, and `show` prints it. Nothing is taken from a private turn or one that ran a forget. A forget by words removes the short reply's entry too when the words are in that snippet. In a test, 8 decision questions went from 7 right in about 30 tool calls to 8 right in 5.
+- **"Where did we end that day" has a recipe**: the recall helper and the memory skill now list the day's last asks (`search --since <day> --until <day> --limit 3`, no words) and open the newest. A word search found what the day talked about, not where it ended. In a test, 8 end-of-day questions went from about 3 right to 8 right.
+
 ### Release and repository checks
 
 - **CodeQL also runs on each push to `master`**, so the alerts a release fixes close when it lands: 1.9.1's stayed open until a scan was started by hand.
