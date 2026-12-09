@@ -1,9 +1,9 @@
 // Self-check for enforce-hook.mjs, the PreToolUse hook: it logs git rule hits, blocks a rule the user allowed to block, prints
 // lessons before an edit or a risky command, and refuses a note write that adds a secret or makes a rule the user did not ask for. It never fails a call,
-// except that a note write it cannot check is refused (1.9.3 R).
+// except that a write of a rule it cannot check is refused (1.9.3 R).
 // Run: node enforce-hook.test.mjs
 import fs, { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, utimesSync, rmSync, cpSync, appendFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, relative } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert';
 import { tempHome, tool, storeFor } from './harness.mjs';
@@ -244,6 +244,28 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
   refused(run(write(f(), FB(), tr(U('fix the test'), A('Shall I run the tests again?'), U('yes')))), 'a yes after a question that is no rule proposal');
   refused(run(write(f(), FB(), tr(U('fix the test'), A(PROPOSAL), JSON.stringify({ type: 'user', isMeta: true, message: { role: 'user', content: 'yes' } })))), 'a yes a hook wrote (isMeta)');
   refused(run(write(f(), FB(), tr(U('fix the test'), A(PROPOSAL), U('<system-reminder>yes, make it a rule</system-reminder>')))), 'a yes inside a system reminder');
+  // Fix round 1, the ask path: a negated ask, a question and a hedge are no ask for a rule.
+  for (const p of ["don't make this a rule", 'do not save it as a rule', 'never write that rule', 'do you remember what we did yesterday?', 'every time I run the tests it fails, why?', 'next time, maybe check the logs first', "don't change that rule", 'Please never ever make this a rule.'])
+    refused(run(write(f(), FB(), tr(U(p)))), `not an ask: ${JSON.stringify(p)}`);
+  // ...and the asks that look alike stay asks: a negation after the phrase is the rule's own text, one in an earlier clause belongs to it.
+  for (const [i, p] of ["from now on don't stage files with -A", 'No, from now on stage files by name', "don't forget: from now on stage by name", 'Can you save that as a rule?', 'remember that I prefer small commits', 'next time stage files by name, that is the rule', 'ok but make it a rule'].entries())
+    quiet(run(write(f(`fb-ask${i}.md`), FB(), tr(U(p)))), `an ask: ${JSON.stringify(p)}`);
+  // Item 2: more yes words, and a proposal in Macedonian (Latin letters) or about a feedback note.
+  for (const [i, y] of ['go ahead', 'do it', 'sounds good', 'ок', 'во ред', 'vo red'].entries()) quiet(run(write(f(`fb-yes${i}.md`), FB(), tr(U('fix the test'), A(PROPOSAL), U(y)))), `a yes: ${y}`);
+  quiet(run(write(f('fb-mk.md'), FB(), tr(U('fix the test'), A('Da go zapisam ova pravilo?'), U('da')))), 'a Latin Macedonian proposal, then da');
+  quiet(run(write(f('fb-mk2.md'), FB(), tr(U('fix the test'), A('Да го зачувам ова правило?'), U('да')))), 'a Cyrillic Macedonian proposal, then да');
+  quiet(run(write(f('fb-fn.md'), FB(), tr(U('fix the test'), A('Save this as a feedback note?'), U('yes')))), 'a proposal that says feedback note, then yes');
+  quiet(run(write(f('fb-lesson.md'), FB(), tr(U('fix the test'), A('I can keep a lesson from this: "Stage files by name".\n\nShall I keep this lesson?'), U('yes')))), 'a lesson proposal, then yes');
+  // Item 5: a question that only mentions a rule is no proposal of one.
+  refused(run(write(f(), FB(), tr(U('fix the test'), A('Should I add the lint rule fix and run tests?'), U('yes')))), 'a yes to a question that mentions a lint rule');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A('The rule about tabs is in the style guide.\n\nShould I run the tests now?'), U('yes')))), 'a rule in one paragraph, an unrelated question in the last');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A('Fixed. I would save this rule later.\n\nShould I run the tests now?'), U('yes')))), 'a saving verb with the rule in one paragraph, an unrelated question in the last');
+  quiet(run(write(f('fb-q.md'), FB(), tr(U('fix the test'), A('Here is the rule I would keep: "Stage files by name".\n\nShall I write it down?'), U('yes')))), 'the rule text quoted, the question in the last paragraph');
+  // Item 7: an edit of a rule is gated, and the user's ask covers it.
+  quiet(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by hand.\n', tr(U('update the rule about tabs to say spaces')))), 'update the rule');
+  quiet(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by hand.\n', tr(U('fix the typo in feedback_tabs.md')))), 'fix the typo in a feedback note');
+  quiet(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by hand.\n', tr(U('смени го правилото за табови')))), 'a Macedonian change');
+  refused(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by hand.\n', tr(U("don't change that rule")))), "don't change that rule");
   // Seam 3: what must not be blocked.
   const none = tr(U('go on'));
   quiet(run(write(f('proj.md'), note('project'), none)), 'a project note'); quiet(run(write(f('ref.md'), note('reference'), none)), 'a reference note');
@@ -259,8 +281,10 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
   writeFileSync(join(copy, 'rule-gate.mjs'), 'throw new Error("broken");');
   r = run(write(f('fb-z.md'), FB(), tr(U('make it a rule'))), process.env, via); ok(r.stdout.trim() !== "" && denied(r) && /could not check/i.test(out(r).permissionDecisionReason), `a broken rule gate refuses a note write (got ${r.stdout}${r.stderr})`);
   quiet(run(write(join(home, 'repo2', 'fb.md'), FB(), none), process.env, via), 'a broken rule gate leaves a non-memory file alone');
-  r = run(`{"tool_name":"Write","tool_input":{"file_path":${JSON.stringify(f('fb-t.md'))},"content":"---\\ntype: fee`); ok(r.stdout.trim() !== "" && denied(r), `input that cannot be read, naming a note (got ${r.stdout}${r.stderr})`);
+  r = run(`{"tool_name":"Write","tool_input":{"file_path":${JSON.stringify(f('fb-t.md'))},"content":"---\\ntype: feedback\\n`); ok(r.stdout.trim() !== "" && denied(r), `input that cannot be read, naming a note (got ${r.stdout}${r.stderr})`);
   quiet(run('{"tool_name":"Write","tool_input":{"file_path":"/tmp/x.txt","content":"a'), 'input that cannot be read and names no note');
+  quiet(run(`{"tool_name":"Write","tool_input":{"file_path":${JSON.stringify(f('proj-t.md'))},"content":"---\\ntype: project\\n`), 'input that cannot be read, naming a note that holds no rule');
+  quiet(run(write(f('proj-z.md'), note('project'), none), process.env, via), 'a broken rule gate leaves a project note alone');
   // Seam 6: a shell command that writes a rule into a memory folder.
   const sh = (command, transcript = none, tool_name = 'Bash') => q.payload(command, { tool_name, transcript_path: transcript });
   refused(run(sh(`echo "rule" > ${f('feedback-x.md')}`)), 'echo > a feedback note');
@@ -275,6 +299,10 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
   quiet(run(sh(`sed -i 's/a/b/' ${join(home, 'repo2', 'feedback-x.md')}`)), 'sed -i on a file that is not in a memory folder');
   quiet(run(sh(`cat ${f('feedback-y.md')}`)), 'cat of a feedback note'); quiet(run(sh(`cat ${f('feedback-y.md')} > ${join(home, 'copy.txt')}`)), 'a feedback note read into another file');
   quiet(run(sh(`echo "x" > ${f('proj-x.md')}`)), 'echo > a project note');
+  // Item 6: the home folder as the shell writes it.
+  const underHome = relative(home, f('feedback-h.md')).replace(/\\/g, '/');
+  for (const [what, tool_name, ref] of [['~', 'Bash', '~'], ['$HOME', 'Bash', '$HOME'], ['$env:USERPROFILE', 'PowerShell', '$env:USERPROFILE'], ['%USERPROFILE%', 'PowerShell', '%USERPROFILE%']])
+    refused(run(sh(`echo "rule" > ${ref}/${underHome}`, none, tool_name)), `a feedback note named from ${what}`);
   // hooks.json: a command that names a memory folder starts this hook.
   const globOf = (g, shell) => new RegExp(`^${g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, shell === 'PowerShell' ? 'is' : 's');
   const starts = (c, shell) => pre[0].hooks.some((h) => { const m = /^(\w+)\((.*)\)$/s.exec(h.if); return m && m[1] === shell && globOf(m[2], shell).test(c); });
