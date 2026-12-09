@@ -204,7 +204,7 @@ ok(readSession(p.session()).filter((l) => l.kind === 'asked').length === 2, 'and
 
 // The correction nudge (behind PROJECT_MEMORY_LESSONS=nudge): the pinned text; the session file keeps pattern ids, not the words.
 {
-  const NUDGE = 'project-memory: this reads like a correction that should last. If it is, save it now as a feedback note: the rule, why, and applies_to (files) or applies_when (push, merge, publish, release, deploy, destroy). If it is not, ignore this.';
+  const NUDGE = 'project-memory: this reads like a correction that should last. If it is, propose it to the user as a rule: say its exact text (the rule, why, and applies_to (files) or applies_when (push, merge, publish, release, deploy, destroy)) and which note it would go in, and ask them yes or no. Write the feedback note only after they say yes, never before. If it is not, ignore this.';
   const q = project(); mkdirSync(sessionsOf(q.store), { recursive: true }); writeFileSync(q.session(), sessionLine('asked', 'an earlier request'));
   r = run(ask(q, 'no, I said always stage by name'), { ...process.env, PROJECT_MEMORY_LESSONS: 'nudge' });
   ok(r.status === 0 && said(r).additionalContext === NUDGE, `a correction gets the pinned nudge (got ${r.stdout})`);

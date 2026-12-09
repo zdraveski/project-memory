@@ -246,7 +246,7 @@ const FILE = /[\w@.\\/-]*\w\.[A-Za-z][A-Za-z0-9]{0,7}(?!\w)/g;
 // The fixed words of the briefing (briefing.mjs, handoff-log.mjs's render, the shared lessons' lead): every start carries them, so a prompt that
 // shares "last session" with them has shared nothing the briefing told about this project. The `(log: <path>)` of the last-session line goes too.
 const TEMPLATE = `Earlier work in this project since is in its journal: when asked about the past, search it with the memory skill before saying you don't know.
-  When a note and the code disagree about what exists, the code wins. When the user corrects how you work, save it as a feedback note before going on.
+  When a note and the code disagree about what exists, the code wins. When the user corrects how you work, propose the rule to the user: its exact text and the note it goes in. Write it only after the user says yes.
   A decided, rejected or parked in a note is a session's summary. Before telling the user they decided it, check their own words: memory skill, search --asked KEYWORDS.
   Last session here ended on. Before the conversation just cleared, the last session here ended on. Its last exchanges, oldest first:
   earlier exchanges left out to fit this briefing: memory skill, search --conversation the journal. asked did changed

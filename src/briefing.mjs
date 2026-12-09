@@ -225,7 +225,7 @@ async function journalLine(dir) {
   return first ? [`Earlier work in this project since ${first} is in its journal: when asked about the past, search it with the memory skill before saying you don't know.`,
     // 1.6.0 headline 6: the routing line, opt-in until the eval measures it: only with PROJECT_MEMORY_RECALL=1.
     ...(process.env.PROJECT_MEMORY_RECALL !== '1' ? [] : ['For a question about the past that one search does not answer, hand it to the project-memory:recall agent.']),
-    'When a note and the code disagree about what exists, the code wins. When the user corrects how you work, save it as a feedback note before going on.',
+    'When a note and the code disagree about what exists, the code wins. When the user corrects how you work, propose the rule to the user: its exact text and the note it goes in. Write it only after the user says yes.',
     'A "decided", "rejected" or "parked" in a note is a session\'s summary. Before telling the user they decided it, check their own words: memory skill, search --asked KEYWORDS.'] : [];
 }
 

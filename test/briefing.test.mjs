@@ -272,6 +272,13 @@ const rec = (type, content, extra = {}) => JSON.stringify({ type, timestamp: new
   dropRuling(p.dir, readRulings(p.dir).find((c) => c.key === 'rk6').id);
   ok(!(await start(p)).includes('Ruled 11-06') && (await start(p)).includes('Ruled 11-03'), 'a dropped card is not shown; the next newest takes its place');
 }
+// 1.9.3 R: the standing line tells Claude to propose a rule and write it only after the user says yes.
+{
+  const p = project();
+  mkdirSync(join(p.dir, 'journal'), { recursive: true }); writeFileSync(join(p.dir, 'journal', '2026-11-01.md'), '# 2026-11-01\n\n<!-- j:k1 -->\n');
+  const out = await start(p);
+  ok(!out.includes('save it as a feedback note') && /propose the rule/i.test(out) && /only after the user says yes/i.test(out), `the standing line: propose, then write only on a yes (got ${JSON.stringify(out)})`);
+}
 
 // Auto memory off in the project's settings: one line at a startup, nothing briefed, and the conversation tagged so no
 // backfill imports it (P1 hunt, 2026-10-29). In a child process: settings are read once per process.

@@ -435,7 +435,7 @@ such as `edit,stuck` adds to the default (`-command` removes one).
 | `command` (on) | lessons before a risky command |
 | `edit` | lessons before an edit of a file |
 | `deadend`, `recurring` | dead ends and recurring errors in the startup briefing |
-| `nudge` | after a prompt that reads like a lasting correction, asks Claude to save a feedback note (never twice within 10 prompts, never more than 3 a conversation; the prompt's words are not stored) |
+| `nudge` | after a prompt that reads like a lasting correction, asks Claude to propose it to you as a rule and write the feedback note only after you say yes (never twice within 10 prompts, never more than 3 a conversation; the prompt's words are not stored) |
 | `stuck` | after the second failure in a row of one command, asks Claude to read the whole error and change one thing |
 | `claim`, `cochange` | at the end of a reply: a "tests pass" claim over a failed run, and a file changed without the one it usually changes with |
 
