@@ -74,7 +74,9 @@ imports nothing, so `store.mjs` and every writer can use it.
 memory folder (1.8.0). It judges only what the edit adds. A key, token or
 password (A01) or hidden characters (A02) are refused and nothing is kept;
 `PROJECT_MEMORY_BARRIER=watch` only says, `0` turns it off. A note written
-through the shell is not checked.
+through the shell is not checked for keys. 1.9.3: it also refuses a note that is a rule
+(type feedback or user, or a lesson key) unless the user's latest message asks for a
+rule or says yes to Claude's proposal (`src/rule-gate.mjs`); that part fails closed.
 
 **Audit**: `memory audit [--all] [--strict]`, a read-only check of every note
 for the same findings, with the journal for A04. It prints the rule and the
