@@ -49,7 +49,7 @@ const DAY = 86400000;
 // --- H1b: `.left` and `.ci`, the run records the Open block reads (open-work.mjs). Each is one JSON line, overwritten whole by rename
 // (last writer wins), one file a checkout (`.left-<12 hex>`: a worktree's Stops must not overwrite another's). They hold shas, branch names,
 // workflow names, URLs, times and the path of the checkout's git folder, never conversation text. A `.left` or `.ci` of 1.9.2 and before
-// has no checkout: it is no longer read, and left where it is.
+// has no checkout: it is no longer read, and the next Stop removes it (recordLeft).
 // The file of a checkout; the path is compared without case on Windows.
 export const recFile = (base, checkout) => `${base}-${createHash('sha1').update(process.platform === 'win32' ? String(checkout).toLowerCase() : String(checkout)).digest('hex').slice(0, 12)}`;
 const SHA = /^[0-9a-f]{40,64}$/;
@@ -109,6 +109,7 @@ const recordOf = (store, name) => { try { const r = JSON.parse(gitText(join(stor
 // caller has it already.
 export function recordLeft(store, cwd, { now = Date.now(), look = lookAt(cwd) } = {}) {
   const h = look.head;
+  for (const old of ['.left', '.ci']) try { unlinkSync(join(store, old)); } catch {} // the single records of 1.9.2 and before: nothing reads them, they hold a branch name and a sha; missing is fine
   if (h) putRecord(store, recFile('.left', h.checkout), { sha: h.sha, branch: h.branch, checkout: h.checkout, at: now });
 }
 const CI_OK = new Set(['success', 'skipped', 'neutral']), CI_EVERY = 10 * 60000, CI_TIMEOUT = 3000;

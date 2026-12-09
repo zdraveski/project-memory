@@ -2,7 +2,7 @@
 // for the session the last start should pick up, with `missing` naming what could not be read. Seam: io fakes.
 // Run: node test/open-work.test.mjs
 import assert from 'node:assert';
-import { writeFileSync, readFileSync, statSync } from 'node:fs';
+import { writeFileSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { openWork } from '../src/open-work.mjs';
 import { recordLeft, refreshCi, recFile } from '../src/memory-tier.mjs';
@@ -140,6 +140,12 @@ const at = (io) => run({ ...solid1, ...io });
   const old = JSON.stringify({ sha: A, branch: 'feat', at: 1 }) + '\n';
   writeFileSync(join(store, '.left'), old);
   ok(!from({ sha: B, branch: 'main', checkout: '/r/.git/worktrees/c' }).some((l) => /since you left/.test(l)) && readFileSync(join(store, '.left'), 'utf8') === old, 'an old .left is ignored, not rewritten');
+  // The next Stop removes them: nothing reads them any more, and they hold a branch name and a sha.
+  writeFileSync(join(store, '.ci'), old);
+  recordLeft(store, '/r', { look: { head: null } });
+  ok(!existsSync(join(store, '.left')) && !existsSync(join(store, '.ci')), 'a Stop removes the old .left and .ci, also with no repository');
+  recordLeft(store, '/r', { look: { head: null } }); // missing is fine
+  ok(existsSync(join(store, recFile('.left', wtA))), 'the per-checkout records stay');
   // Windows paths differ in case only: one checkout.
   if (process.platform === 'win32') {
     const store2 = tempDir('ow-case-');
