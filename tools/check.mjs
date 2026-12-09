@@ -22,7 +22,7 @@ import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
 import { srcFiles, pluginFiles, plan, pool, sourceSuites, testsOf } from './suites.mjs';
 import { decide } from './pretested.mjs';
-import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter, releaseStart, newerRuns, headingDate } from './release.mjs';
+import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter, releaseStart, newerRuns, headingDate, installedMismatch } from './release.mjs';
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
@@ -233,7 +233,7 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
     [/^gh run view 7 --json jobs/, jobsOf({ name: 'test (ubuntu-latest, 22)', conclusion: 'failure', databaseId: 5 })], [/^gh api .*annotations/, '[]']]);
   assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
   assert.match(f.outs.join('|'), /has its three files/);
-  assert.match(f.outs.join('|'), /commit is m2$/, 'the deploy line names the commit the green run tested, not the red merge commit');
+  assert.match(f.outs.join('|'), /commit must be m2\)$/, 'the deploy line names the commit the green run tested, not the red merge commit');
   assert.ok(!f.calls.some((c) => /rerun/.test(c)));
   // G118: the old run's tests were green but its publish job failed: a newer green run does not hide that; the job is re-run.
   f = fake([...base, master([{ databaseId: 8, conclusion: 'success', headSha: 'm2' }, { databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]),
@@ -288,6 +288,24 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
     assert.ok(!f.calls.some((c) => /^gh run rerun/.test(c)));
     assert.match(f.errs.join('|'), /master run failed in test \(macos-latest, 26\)/);
   }
+  // Item 11: after `claude plugin update`, `after --installed` compares project-memory's gitCommitSha in installed_plugins.json with the tag's commit.
+  const installedJson = (sha) => JSON.stringify({ version: 2, plugins: { 'other@x': [{ gitCommitSha: 'zzz' }], 'project-memory@project-memory': [{ scope: 'user', version: '1.8.9', gitCommitSha: sha }] } });
+  assert.equal(installedMismatch(installedJson('m1'), 'm1'), null);
+  assert.equal(installedMismatch(installedJson('m1aaaaaaaa'), 'm1aaaaaaaabbbb'.slice(0, 10)), null);
+  assert.match(installedMismatch(installedJson('afefd12'), '38953c8'), /installed afefd12, not the tag's 38953c8/);
+  assert.match(installedMismatch(JSON.stringify({ plugins: {} }), 'm1'), /no project-memory/);
+  assert.match(installedMismatch('not json', 'm1'), /could not read/);
+  const tagSha = [/^gh api repos\/\{owner\}\/\{repo\}\/commits\/v1\.8\.9 --jq \.sha/, 'm1'];
+  const greenMaster = [...base, master([{ databaseId: 7, conclusion: 'success', headSha: sha }]), watched(7, ['']), tagSha];
+  f = fake(greenMaster); f.io.installed = () => installedJson('m1');
+  assert.equal(releaseAfter('1.8.9', f.io, { installed: true }), 0, f.errs.join('|'));
+  assert.match(f.outs.join('|'), /installed commit m1 is the tag's/);
+  f = fake(greenMaster); f.io.installed = () => installedJson('afefd12');
+  assert.equal(releaseAfter('1.8.9', f.io, { installed: true }), 1);
+  assert.match(f.errs.join('|'), /installed afefd12, not the tag's m1/);
+  f = fake(greenMaster); f.io.installed = () => { throw new Error('ENOENT'); };
+  assert.equal(releaseAfter('1.8.9', f.io, { installed: true }), 1);
+  assert.match(f.errs.join('|'), /could not read/);
   // R2: no master run, but the pull request head's run is green and master's tree is the head's tree: accepted.
   const noMaster = [...base, master([], [{ databaseId: 3, conclusion: 'success' }])];
   const tree = (m, h) => [/^gh api repos\/\{owner\}\/\{repo\}\/commits\/(m1|h1) --jq/, (l) => (/commits\/m1/.test(l) ? m : h)];

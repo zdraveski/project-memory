@@ -15,9 +15,13 @@
 //                 watched, up to 3 times, a failed publish or assets job is re-run, a failed test or lint is named, and it stops; a newer green
 //                 master run (a fix pull request's) passes the old red one. No master run: the pull request's green run counts when
 //                 master's tree is the head's tree. Green: checks the release has its three files and prints the deploy command.
-// Run: node tools/release.mjs start|ready|after X.Y.Z [--headline "..."] [--validated]
+//   after X.Y.Z --installed
+//                 run by hand after `claude plugin update`: project-memory's gitCommitSha in installed_plugins.json (under
+//                 CLAUDE_CONFIG_DIR when set) must be the tag's commit; nothing is run or installed from here.
+// Run: node tools/release.mjs start|ready|after X.Y.Z [--headline "..."] [--validated] [--installed]
 import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -54,6 +58,16 @@ export const title = (v, text) => {
 };
 // The date in `## X.Y.Z (date)`, null when the heading has none: the release's day, which `ready` holds to today's.
 export const headingDate = (text, v) => text.match(new RegExp(`^## ${lit(v)} \\((\\d{4}-\\d\\d-\\d\\d)\\)`, 'm'))?.[1] ?? null;
+// installed_plugins.json's project-memory entry against the tag's commit: null when they agree, else what to say. 1.9.2 installed
+// afefd12 (the tag 38953c8 plus a pull request merged after it), as the marketplace install takes master's tip, and nobody looked.
+// A short sha and a full one agree when one starts with the other.
+export const installedMismatch = (json, tagSha) => {
+  let entries;
+  try { const plugins = JSON.parse(json).plugins ?? {}; entries = Object.entries(plugins).filter(([k]) => /^project-memory@/.test(k)).flatMap(([, v]) => v); } catch (e) { return `could not read installed_plugins.json (${e.message})`; }
+  const shas = entries.map((e) => e?.gitCommitSha).filter(Boolean);
+  if (!shas.length) return 'installed_plugins.json has no project-memory gitCommitSha: run claude plugin update project-memory@project-memory first';
+  return shas.every((s) => s.startsWith(tagSha) || tagSha.startsWith(s)) ? null : `installed ${shas.join(', ')}, not the tag's ${tagSha}: the install took another commit; do not ship`;
+};
 // The text under `## X.Y.Z`, as publish.yml's awk reads it: up to the next `## `.
 export const section = (text, v) => {
   const lines = text.split(/\r?\n/), i = lines.findIndex((l) => l === `## ${v}` || l.startsWith(`## ${v} `));
@@ -181,7 +195,7 @@ export const releaseReady = (v, validated, io) => {
   io.out(`${branch}: every check is green. Merge it with:  gh pr merge ${branch} --merge --match-head-commit ${head}`);
   return 0;
 };
-export const releaseAfter = (v, io) => {
+export const releaseAfter = (v, io, { installed = false } = {}) => {
   const { run, show, sleep, err, out } = io, branch = `patch-${v}`, tag = `v${v}`;
   const pr = JSON.parse(run('gh', 'pr', 'view', branch, '--json', 'mergeCommit,headRefOid')), sha = pr.mergeCommit?.oid;
   if (!sha) { err(`${branch} is not merged yet`); return 1; }
@@ -230,7 +244,16 @@ export const releaseAfter = (v, io) => {
   const missing = missingAssets(files(), tag);
   if (missing.length && viaPr) { err(`no master run yet, so the publish has not run yet: try again in a minute (${tag} lacks ${missing.join(', ')})`); return 1; }
   if (missing.length) { err(`${tag} lacks ${missing.join(', ')}, though master is green`); return 1; }
-  out(`${tag} has its three files. Deploy: claude plugin update project-memory@project-memory, then check the installed commit is ${tested.slice(0, 7)}`);
+  if (installed) {
+    // After `claude plugin update`: the installed copy must be the tag's commit (never run from here: only the file it wrote is read).
+    const tagSha = run('gh', 'api', `repos/{owner}/{repo}/commits/${tag}`, '--jq', '.sha').trim();
+    let json; try { json = io.installed(); } catch (e) { err(`could not read installed_plugins.json (${e.message})`); return 1; }
+    const bad = installedMismatch(json, tagSha);
+    if (bad) { err(bad); return 1; }
+    out(`installed commit ${tagSha.slice(0, 7)} is the tag's. Next: tools/try-hooks.mjs and tools/try-cli.mjs on the installed copy`);
+    return 0;
+  }
+  out(`${tag} has its three files. Deploy: claude plugin update project-memory@project-memory, then check it: node tools/release.mjs after ${v} --installed (the installed commit must be ${tested.slice(0, 7)})`);
   return 0;
 };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -260,6 +283,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     process.exit(releaseStart(v, headline, io, { read: (p) => readFileSync(p, 'utf8'), write: (p, t) => writeFileSync(p, t) }));
   } else {
     const io = { run, show, sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), err: (m) => console.error(m), out: (m) => console.log(m) };
-    process.exit(cmd === 'ready' ? releaseReady(v, process.argv.includes('--validated'), io) : releaseAfter(v, io));
+    io.installed = () => readFileSync(join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'plugins', 'installed_plugins.json'), 'utf8');
+    process.exit(cmd === 'ready' ? releaseReady(v, process.argv.includes('--validated'), io) : releaseAfter(v, io, { installed: process.argv.includes('--installed') }));
   }
 }
