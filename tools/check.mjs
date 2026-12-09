@@ -22,7 +22,7 @@ import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
 import { srcFiles, pluginFiles, plan, pool, sourceSuites, testsOf } from './suites.mjs';
 import { decide } from './pretested.mjs';
-import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter, releaseStart } from './release.mjs';
+import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter, releaseStart, newerRuns } from './release.mjs';
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
@@ -235,6 +235,10 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   f = fake([...base, master([{ databaseId: 8, conclusion: 'failure', headSha: 'm2' }, { databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]),
     [/^gh run view 7 --json jobs/, jobsOf({ name: 'test (ubuntu-latest, 22)', conclusion: 'failure', databaseId: 5 })], [/^gh api .*annotations/, '[]']]);
   assert.equal(releaseAfter('1.8.9', f.io), 1);
+  // Item 6: the runs after the merge commit's, newest first; a merge sha missing from the list leaves none, so an older green run never stands in for a red one.
+  assert.deepEqual(newerRuns([{ headSha: 'm2' }, { headSha: 'm1' }, { headSha: 'm0' }], 'm1'), [{ headSha: 'm2' }]);
+  assert.deepEqual(newerRuns([{ headSha: 'm1' }], 'm1'), []);
+  assert.deepEqual(newerRuns([{ headSha: 'm0', conclusion: 'success' }, { headSha: 'mz', conclusion: 'success' }], 'm1'), []);
   // R1: a job never started ("not acquired by Runner") is re-run once, the re-run watched, and master then green.
   f = fake([...base, master([{ databaseId: 7, conclusion: 'cancelled', headSha: sha }]), watched(7, [red, '']),
     [/^gh run view 7 --json jobs/, jobsOf(lostJob)], notAcq, [/^gh run view 7 --json status/, '{"status":"in_progress"}'], [/^gh run rerun 7 --failed/, '']]);

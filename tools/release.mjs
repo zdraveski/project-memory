@@ -127,6 +127,9 @@ export const releaseStart = (v, headline, io, files) => {
 // The test workflow's newest runs that `keep` takes. Filtered here, not by gh: GitHub's --branch, --event and --commit
 // filters leave out a run still queued (1.9.2: master's run, waiting for a macOS runner, read as "no master run", so
 // `after` took the pull request's run instead and said the publish had not run, for as long as the run stayed queued).
+// The runs newer than the merge commit's (the list is newest first): none when the commit is not in it (past gh's limit),
+// since splice(-1) would count all but the last as newer and an older green run could stand in for a red one.
+export const newerRuns = (runs, sha) => { const i = runs.findIndex((r) => r.headSha === sha); return i === -1 ? [] : runs.slice(0, i); };
 const testRuns = (run, keep) => JSON.parse(run('gh', 'run', 'list', '--workflow', 'test', '--limit', '50', '--json', 'databaseId,conclusion,headSha,headBranch,event') || '[]').filter(keep);
 // `ready` and `after` take their gh and git calls in io ({ run, show, sleep, err, out }), so a test can fake them; each returns the exit code.
 // run returns a command's output, show lets it print; both throw when the command fails.
@@ -196,7 +199,7 @@ export const releaseAfter = (v, io) => {
         const notStarted = jobs.filter((j) => j.conclusion === 'cancelled' && notAcquired(annotationsOr(() => JSON.parse(run('gh', 'api', `repos/{owner}/{repo}/check-runs/${j.databaseId}/annotations`) || '[]')))).map((j) => j.databaseId);
         const { rerun, red, lost } = toRerun(jobs, notStarted);
         // G118: a newer green run stands in only for a red test; a failed publish or assets job is re-run, since the newer run's publish finds the tag taken and skips.
-        const newer = masterRuns(); newer.splice(newer.findIndex((r) => r.headSha === sha));
+        const newer = newerRuns(masterRuns(), sha);
         const fixed = red.length ? newer.find((r) => r.conclusion === 'success') : undefined;
         if (fixed) { tested = fixed.headSha; err(`the master run for ${sha.slice(0, 7)} is red, but a newer one (${fixed.databaseId}, ${fixed.headSha.slice(0, 7)}) is green: carrying on`); break; }
         if (red.length) err(`the master run failed in ${red.join(', ')}: fix it in a new pull request (never re-run a red test)`);
