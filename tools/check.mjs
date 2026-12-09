@@ -208,6 +208,8 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   const red = new Error('run failed');
   const watched = (id, results) => { let n = 0; return [new RegExp(`^gh run watch ${id} --exit-status`), () => results[Math.min(n++, results.length - 1)]]; };
   const lostJob = { name: 'test (macos-latest, 26)', conclusion: 'cancelled', databaseId: 21 };
+  // gh run view --json attempt: each read answers the next number, the last one for good.
+  const attempts = (...n) => { let i = 0; return () => JSON.stringify({ attempt: n[Math.min(i++, n.length - 1)] }); };
   const notAcq = [/^gh api repos\/\{owner\}\/\{repo\}\/check-runs\/21\/annotations/, '[{"message":"The job was not acquired by Runner of type hosted"}]'];
   // after, green: the three files, then the deploy line.
   f = fake([...base, master([{ databaseId: 7, conclusion: 'success', headSha: sha }]), watched(7, [''])]);
@@ -241,13 +243,25 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.deepEqual(newerRuns([{ headSha: 'm0', conclusion: 'success' }, { headSha: 'mz', conclusion: 'success' }], 'm1'), []);
   // R1: a job never started ("not acquired by Runner") is re-run once, the re-run watched, and master then green.
   f = fake([...base, master([{ databaseId: 7, conclusion: 'cancelled', headSha: sha }]), watched(7, [red, '']),
-    [/^gh run view 7 --json jobs/, jobsOf(lostJob)], notAcq, [/^gh run view 7 --json status/, '{"status":"in_progress"}'], [/^gh run rerun 7 --failed/, '']]);
+    [/^gh run view 7 --json jobs/, jobsOf(lostJob)], notAcq, [/^gh run view 7 --json attempt/, attempts(1, 1, 1, 2)], [/^gh run rerun 7 --failed/, '']]);
   assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
   assert.equal(f.calls.filter((c) => /^gh run rerun/.test(c)).length, 1);
   assert.match(f.outs.join('|'), /has its three files/);
+  // Item 5: the wait after a re-run ends when the run's attempt rises, not after a fixed 60 s: 3 reads here (1, 1, then 2).
+  const polls = [];
+  f = fake([...base, master([{ databaseId: 7, conclusion: 'cancelled', headSha: sha }]), watched(7, [red, '']),
+    [/^gh run view 7 --json jobs/, jobsOf(lostJob)], notAcq, [/^gh run view 7 --json attempt/, (l) => { polls.push(l); return attempts(1, 1, 2)(); }], [/^gh run rerun 7 --failed/, '']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
+  assert.ok(polls.length >= 3, `waited for the attempt to rise: ${polls.length} reads`);
+  // ...and the wait has a cap: an attempt that never rises is read a bounded number of times, then the run is watched anyway.
+  polls.length = 0;
+  f = fake([...base, master([{ databaseId: 7, conclusion: 'cancelled', headSha: sha }]), watched(7, [red, '']),
+    [/^gh run view 7 --json jobs/, jobsOf(lostJob)], notAcq, [/^gh run view 7 --json attempt/, (l) => { polls.push(l); return '{"attempt":1}'; }], [/^gh run rerun 7 --failed/, '']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
+  assert.ok(polls.length > 3 && polls.length <= 40, `capped: ${polls.length} reads`);
   // R1: only once; a job lost again after the re-run stops.
   f = fake([...base, master([{ databaseId: 7, conclusion: 'cancelled', headSha: sha }]), watched(7, [red]),
-    [/^gh run view 7 --json jobs/, jobsOf(lostJob)], notAcq, [/^gh run view 7 --json status/, '{"status":"in_progress"}'], [/^gh run rerun 7 --failed/, '']]);
+    [/^gh run view 7 --json jobs/, jobsOf(lostJob)], notAcq, [/^gh run view 7 --json attempt/, attempts(1, 2)], [/^gh run rerun 7 --failed/, '']]);
   assert.equal(releaseAfter('1.8.9', f.io), 1);
   assert.equal(f.calls.filter((c) => /^gh run rerun/.test(c)).length, 1);
   // R1: a real red (failure, or a cancel without the annotation) is never re-run.

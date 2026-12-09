@@ -207,8 +207,11 @@ export const releaseAfter = (v, io) => {
           // R1: those jobs never started, so no test failed: re-run them once and watch the re-run.
           reran = true;
           err(`${lost.join(', ')} never started (cancelled: "not acquired by Runner"), not a red test; re-running once`);
+          // The re-run has started when the run's attempt rises (the old status read "completed" until GitHub caught up, or for good).
+          const attempt = () => Number(JSON.parse(run('gh', 'run', 'view', String(own.databaseId), '--json', 'attempt')).attempt);
+          const was = attempt();
           show('gh', 'run', 'rerun', String(own.databaseId), '--failed');
-          for (let i = 0; i < 12 && JSON.parse(run('gh', 'run', 'view', String(own.databaseId), '--json', 'status')).status === 'completed'; i++) sleep(5000);
+          for (let i = 0; i < 24 && attempt() <= was; i++) sleep(5000);
           continue;
         }
         if (lost.length) err(`${lost.join(', ')} never started again after the re-run: run: gh run rerun ${own.databaseId} --failed`);
