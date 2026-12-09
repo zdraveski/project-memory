@@ -5,7 +5,7 @@ import assert from 'node:assert';
 import { writeFileSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { openWork } from '../src/open-work.mjs';
-import { recordLeft, refreshCi } from '../src/memory-tier.mjs';
+import { recordLeft, refreshCi, recFile } from '../src/memory-tier.mjs';
 import { tempDir } from './harness.mjs';
 
 let n = 0;
@@ -122,26 +122,36 @@ const at = (io) => run({ ...solid1, ...io });
   at({ head: () => ({ sha: A, branch: 'main', checkout: CO }), left: () => ({ sha: A, branch: 'main', checkout: CO, at: 1 }), ci: () => null, log: () => { procs++; return []; } });
   ok(procs === 0, 'HEAD equals .left: no process started');
 }
-// One store serves every worktree of a repository: a record written from checkout A is not news in checkout B (1.9.3).
+// One store serves every worktree of a repository: each checkout keeps its own records, so Stops of B never overwrite A's (1.9.3).
 {
   const store = tempDir('ow-co-'), wtA = '/r/.git/worktrees/a', wtB = '/r/.git';
   const headA = { sha: A, branch: 'feat-a', checkout: wtA }, headB = { sha: B, branch: 'main', checkout: wtB };
-  recordLeft(store, '/r', { look: { head: headA } });
-  refreshCi(store, '/r', { force: true, now: NOW - 60000, look: { head: { ...headA, branch: 'main' }, github: true }, io: { run: () => JSON.stringify([{ conclusion: 'failure', name: 'test', url: '', headSha: B, updatedAt: new Date(NOW - 60000).toISOString() }]) } });
+  const red = (head, name) => ({ force: true, now: NOW - 60000, look: { head, github: true }, io: { run: () => JSON.stringify([{ conclusion: 'failure', name, url: '', headSha: head.sha, updatedAt: new Date(NOW - 60000).toISOString() }]) } });
   const from = (head) => openWork({ store, cwd: '/proj', now: NOW, io: { ...solid1, head: () => head, log: () => ['one'] } }).lines;
-  const other = from(headB);
-  ok(!other.some((l) => /since you left|^CI red/.test(l)), `records of another checkout are ignored (got ${JSON.stringify(other)})`);
-  recordLeft(store, '/r', { look: { head: { sha: A, branch: 'feat-a', checkout: wtB } } });
-  ok(from(headB).includes('1 commit since you left:'), 'the same checkout still gets its line');
-  // A record from before this fix has no checkout: unknown, ignored; the next Stop writes the field.
-  writeFileSync(join(store, '.left'), JSON.stringify({ sha: A, branch: 'feat', at: 1 }) + '\n');
-  ok(!from(headB).some((l) => /since you left/.test(l)), 'a record without a checkout is ignored, not a crash');
+  recordLeft(store, '/r', { look: { head: { ...headA, sha: B } } });
+  refreshCi(store, '/r', red(headA, 'test-a'));
+  recordLeft(store, '/r', { look: { head: { ...headB, sha: A } } });
+  refreshCi(store, '/r', red(headB, 'test-b'));
+  const a1 = from(headA), b1 = from(headB);
+  ok(a1.some((l) => /^CI red on feat-a: test-a/.test(l)) && a1.includes('1 commit since you left:') && !a1.some((l) => /test-b/.test(l)), `A keeps its own records after B's Stops (got ${JSON.stringify(a1)})`);
+  ok(b1.some((l) => /^CI red on main: test-b/.test(l)) && b1.includes('1 commit since you left:'), `B has its own (got ${JSON.stringify(b1)})`);
+  ok(!from({ sha: A, branch: 'x', checkout: '/r/.git/worktrees/c' }).some((l) => /since you left|^CI red/.test(l)), 'a checkout that wrote nothing gets nothing');
+  // Records from before this fix: one `.left`/`.ci` with no checkout. Unknown, ignored, left where they are.
+  const old = JSON.stringify({ sha: A, branch: 'feat', at: 1 }) + '\n';
+  writeFileSync(join(store, '.left'), old);
+  ok(!from({ sha: B, branch: 'main', checkout: '/r/.git/worktrees/c' }).some((l) => /since you left/.test(l)) && readFileSync(join(store, '.left'), 'utf8') === old, 'an old .left is ignored, not rewritten');
+  // Windows paths differ in case only: one checkout.
+  if (process.platform === 'win32') {
+    const store2 = tempDir('ow-case-');
+    recordLeft(store2, '/r', { look: { head: { sha: A, branch: 'main', checkout: 'c:\\x\\.git' } } });
+    ok(openWork({ store: store2, cwd: '/proj', now: NOW, io: { ...solid1, head: () => ({ sha: B, branch: 'main', checkout: 'C:\\x\\.git' }), log: () => ['one'] } }).lines.includes('1 commit since you left:'), 'c:\\x and C:\\x are one checkout on win32');
+  }
 }
 // refreshCi asks for a few runs of the branch: another workflow's newer green run does not hide a red one on HEAD's sha (1.9.3).
 {
   const store = tempDir('ow-gh-'), look = { head: { sha: B, branch: 'main', checkout: CO }, github: true };
   const run1 = (at, conclusion, name, headSha = B) => ({ conclusion, name, url: '', headSha, updatedAt: new Date(NOW - at).toISOString() });
-  const ci = (runs, args = []) => { refreshCi(store, '/r', { force: true, now: NOW, look, io: { run: (f, a) => { args.push(...a); return JSON.stringify(runs); } } }); return JSON.parse(readFileSync(join(store, '.ci'), 'utf8')); };
+  const ci = (runs, args = []) => { refreshCi(store, '/r', { force: true, now: NOW, look, io: { run: (f, a) => { args.push(...a); return JSON.stringify(runs); } } }); return JSON.parse(readFileSync(join(store, recFile('.ci', CO)), 'utf8')); };
   const args = [];
   let r = ci([run1(1000, 'success', 'codeql'), run1(5000, 'failure', 'test'), run1(9000, 'success', 'dco')], args);
   ok(r.conclusion === 'failure' && r.name === 'test' && r.sha === B, `red test run on HEAD shows past a newer green run (got ${JSON.stringify(r)})`);
@@ -158,8 +168,8 @@ const at = (io) => run({ ...solid1, ...io });
   const store = tempDir('ow-up-'), head = () => ({ sha: B, branch: 'main', checkout: CO });
   const r = openWork({ store, cwd: '/proj', now: NOW, io: { ...solid1, head } });
   ok(!r.lines.some((l) => /ince you left|Not checked|^CI /.test(l)) && r.missing.length === 0, 'no .left, no .ci: only the old lines');
-  writeFileSync(join(store, '.left'), JSON.stringify({ sha: A, branch: 'feat', checkout: CO, at: 1 }) + '\n');
-  writeFileSync(join(store, '.ci'), JSON.stringify({ checked: NOW, branch: 'main', checkout: CO, conclusion: 'failure', name: 'test', url: '', sha: B, at: NOW - 60000 }) + '\n');
+  writeFileSync(join(store, recFile('.left', CO)), JSON.stringify({ sha: A, branch: 'feat', checkout: CO, at: 1 }) + '\n');
+  writeFileSync(join(store, recFile('.ci', CO)), JSON.stringify({ checked: NOW, branch: 'main', checkout: CO, conclusion: 'failure', name: 'test', url: '', sha: B, at: NOW - 60000 }) + '\n');
   const full = openWork({ store, cwd: '/proj', now: NOW, io: { ...solid1, head, log: () => ['one'] } }).lines;
   ok(full.some((l) => /^CI red on main/.test(l)) && full.includes('1 commit since you left:'), `the real readers give the lines (got ${JSON.stringify(full)})`);
 }

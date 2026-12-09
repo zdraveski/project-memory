@@ -10,6 +10,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync, writeSync, unlinkSync, readdirSync, existsSync, statSync, realpathSync, openSync, readSync, closeSync, renameSync } from 'node:fs';
 import { join, dirname, basename, isAbsolute, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 import * as T from './timing.mjs';
@@ -46,7 +47,11 @@ const LINES = 200;   // of MEMORY.md, all Claude Code loads at a session's start
 const DAY = 86400000;
 
 // --- H1b: `.left` and `.ci`, the run records the Open block reads (open-work.mjs). Each is one JSON line, overwritten whole by rename
-// (last writer wins). They hold shas, branch names, workflow names, URLs and times, never conversation text.
+// (last writer wins), one file a checkout (`.left-<12 hex>`: a worktree's Stops must not overwrite another's). They hold shas, branch names,
+// workflow names, URLs, times and the path of the checkout's git folder, never conversation text. A `.left` or `.ci` of 1.9.2 and before
+// has no checkout: it is no longer read, and left where it is.
+// The file of a checkout; the path is compared without case on Windows.
+export const recFile = (base, checkout) => `${base}-${createHash('sha1').update(process.platform === 'win32' ? String(checkout).toLowerCase() : String(checkout)).digest('hex').slice(0, 12)}`;
 const SHA = /^[0-9a-f]{40,64}$/;
 // A .git file is small: one over 1 MB (a packed-refs of a huge repository, a planted file) reads as missing, never slurped into a Stop.
 const GIT_FILE_MAX = 1 << 20;
@@ -104,19 +109,20 @@ const recordOf = (store, name) => { try { const r = JSON.parse(gitText(join(stor
 // caller has it already.
 export function recordLeft(store, cwd, { now = Date.now(), look = lookAt(cwd) } = {}) {
   const h = look.head;
-  if (h) putRecord(store, '.left', { sha: h.sha, branch: h.branch, checkout: h.checkout, at: now });
+  if (h) putRecord(store, recFile('.left', h.checkout), { sha: h.sha, branch: h.branch, checkout: h.checkout, at: now });
 }
 const CI_OK = new Set(['success', 'skipped', 'neutral']), CI_EVERY = 10 * 60000, CI_TIMEOUT = 3000;
 // Whether refreshCi would ask gh: a branch, a github.com remote, and the last check over ten minutes ago.
 export function ciDue(store, cwd, now = Date.now(), look = lookAt(cwd)) {
   if (!look.head?.branch || !look.github) return false;
-  const last = recordOf(store, '.ci')?.checked;
+  const last = recordOf(store, recFile('.ci', look.head.checkout))?.checked;
   return !(Number.isFinite(last) && now - last < CI_EVERY && now >= last);
 }
 // The attempt, written before the child that makes it is started: `.ci` keeps what it held and takes the time, so the ten minutes count
 // from the attempt and a store that cannot be written is never asked again at every Stop. True when it is in place.
-export function touchCi(store, now = Date.now()) {
-  return putRecord(store, '.ci', { ...recordOf(store, '.ci'), checked: now });
+export function touchCi(store, now = Date.now(), checkout) {
+  const name = recFile('.ci', checkout);
+  return putRecord(store, name, { ...recordOf(store, name), checked: now });
 }
 // The newest runs on the current branch, from one `gh run list`. gh missing or failing is recorded in words (`why`), so the Open block
 // can say what it did not check and the next ten minutes do not ask again. `io.run(file, args, opts)` gives stdout or throws. `force`:
@@ -134,7 +140,7 @@ export function refreshCi(store, cwd, { io = {}, now = Date.now(), force = false
       const r = ofHead.find((x) => x.conclusion && !CI_OK.has(x.conclusion)) ?? ofHead[0] ?? runs[0];
       rec = r ? { checked: now, branch, checkout: look.head.checkout, conclusion: String(r.conclusion ?? ''), name: String(r.name ?? ''), url: String(r.url ?? ''), sha: String(r.headSha ?? ''), at: Date.parse(r.updatedAt) } : { checked: now, branch };
     } catch (e) { rec = { checked: now, branch, checkout: look.head.checkout, why: e?.code === 'ENOENT' ? 'gh not found' : 'gh failed' }; }
-    putRecord(store, '.ci', rec);
+    putRecord(store, recFile('.ci', look.head.checkout), rec);
   } catch {}
 }
 
@@ -745,9 +751,9 @@ export async function main(argv, input) {
   // before the child is started for it: the child is told (--ci), and a store that cannot take the record starts no child at every Stop.
   const look = mine && cwd ? lookAt(cwd) : null;
   // The Stop that finds a child already running spawns nothing: tidy() puts `.ci` back (undoCi), the check is still due next time.
-  const prevCi = look ? recordOf(own, '.ci') : null;
-  const ci = !!(look && handTo === own && ciDue(own, cwd, now, look) && touchCi(own, now));
-  const undoCi = ci ? () => { if (prevCi) putRecord(own, '.ci', prevCi); else try { unlinkSync(join(own, '.ci')); } catch {} } : null;
+  const ciFile = look?.head ? recFile('.ci', look.head.checkout) : null, prevCi = ciFile ? recordOf(own, ciFile) : null;
+  const ci = !!(look && handTo === own && ciDue(own, cwd, now, look) && touchCi(own, now, look.head.checkout));
+  const undoCi = ci ? () => { if (prevCi) putRecord(own, ciFile, prevCi); else try { unlinkSync(join(own, ciFile)); } catch {} } : null;
   const owes = !!(mine && handTo === own && (mistakesOwed(handTo, now) || ci));
   try {
     // Over 16 KB, the closed old sections of handoff.md go to handoff-archive.md. In the background --tidy child (or the hook itself under PROJECT_MEMORY_TIDY=inline), never in the Stop the user waits for; a failure costs the move only.

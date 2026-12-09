@@ -22,7 +22,7 @@ import { tag } from './store.mjs';
 import { parse, sectionOf, START, SUBSTANTIAL, handWritten } from './handoff-log.mjs';
 import { openTasks } from './todos.mjs';
 import { failuresOf, targetOf } from './mistakes.mjs';
-import { headOf } from './memory-tier.mjs';
+import { headOf, recFile } from './memory-tier.mjs';
 
 const TASKS = 5, TASK_MAX = 120, ASK_MAX = 200, FAILS = 3, FAIL_MAX = 150;
 const MISSING = 'open tasks, question and failures (transcript gone)';
@@ -52,8 +52,8 @@ const real = {
   handoff: (store) => handWritten(readFileSync(join(store, 'handoff.md'), 'utf8')),
   quiet: (store, s) => isQuiet(store, s, 1),
   head: (cwd) => headOf(cwd),
-  left: (store) => record(store, '.left'),
-  ci: (store) => record(store, '.ci'),
+  left: (store, checkout) => record(store, recFile('.left', checkout)),
+  ci: (store, checkout) => record(store, recFile('.ci', checkout)),
   log: (cwd, from) => String(execFileSync('git', ['log', '--format=%s', '--max-count=100', `${from}..HEAD`], { cwd, timeout: 1500, windowsHide: true, encoding: 'utf8', maxBuffer: 1 << 20, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, ...GIT } })).split(/\r?\n/).filter(Boolean),
 };
 const tryOr = (fn, none) => { try { return fn(); } catch { return none; } };
@@ -202,11 +202,12 @@ export function openWork({ store, cwd, now = Date.now(), io = {}, skip = [] } = 
 // line and nothing missing for it; the same for .ci.
 const DAY = 86400000, GREEN = new Set(['', 'success', 'skipped', 'neutral']), HEX = /^[0-9a-f]{7,64}$/;
 const hhmm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const same = (a, b) => typeof a === 'string' && typeof b === 'string' && (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
 function repo(out, { store, cwd, now, x }) {
-  // One store serves every worktree: a record counts only when this checkout wrote it. One from before the field (no `checkout`) is
+  // One store serves every worktree, a file of records each: a record counts only when this checkout wrote it. One from before the field (no `checkout`) is
   // unknown and read as none; the next Stop writes it afresh.
-  const head = tryOr(() => x.head(cwd), null), mine = (r) => (r && head?.checkout && r.checkout === head.checkout ? r : null);
-  const left = mine(tryOr(() => x.left(store), null)), ci = mine(tryOr(() => x.ci(store), null));
+  const head = tryOr(() => x.head(cwd), null), mine = (r) => (r && head?.checkout && same(r.checkout, head.checkout) ? r : null);
+  const left = mine(tryOr(() => x.left(store, head?.checkout), null)), ci = mine(tryOr(() => x.ci(store, head?.checkout), null));
   // CI: a run of the commit we are on, red, and under a day old (a red run of an older commit is not news once a fix is in).
   if (ci && head?.branch && ci.branch === head.branch && ci.sha === head.sha && typeof ci.conclusion === 'string' && !GREEN.has(ci.conclusion) && Number.isFinite(ci.at) && now - ci.at <= DAY) {
     const url = typeof ci.url === 'string' && /^https:\/\/\S+$/.test(ci.url) ? ` ${ci.url}` : '';
