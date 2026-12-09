@@ -14,6 +14,7 @@ Claude now writes a rule only when you ask for one or say yes to its proposal, t
 
 - **Each worktree keeps its own "CI red" and "Since you left"**: one `.ci` and one `.left` record served every worktree of a repository, so a session in one worktree overwrote and hid the other's lines. Each checkout now has its own `.ci-<id>` and `.left-<id>`, and its own 10-minute CI check.
 - **"CI red" shows only for the run of your HEAD commit**: the CI check reads up to 20 runs of the branch and keeps the runs of HEAD's commit, a red one first, so a newer green run on another commit no longer hides a red one, and a red run of an older commit is no longer shown as yours.
+- **The first start after upgrading shows no "Since you left" or "CI red"** until the next Stop writes the new per-checkout records. That Stop also deletes the old single `.left` and `.ci` (once per checkout).
 
 ### Release checks
 

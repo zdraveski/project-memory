@@ -1,5 +1,5 @@
 // Self-check for rulings.mjs: the ruling detector over fixture turns, the store (rulings.md), the Stop capture, status
-// changes, the cap, forget and the briefing's lines. Run: node test/rulings.test.mjs
+// changes, the cap and forget. Run: node test/rulings.test.mjs
 import assert from 'node:assert';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { tempHome, tool, storeFor } from './harness.mjs';
 
 const { home, env } = tempHome('rulings Дом  x-');
-const { rulingsOf, readRulings, writeRulings, captureRulings, addRuling, supersedeRuling, dropRuling, dropRulings, inPrompt, rulingLines, CAP } = await import('../src/rulings.mjs');
+const { rulingsOf, readRulings, writeRulings, captureRulings, addRuling, supersedeRuling, dropRuling, dropRulings, inPrompt, CAP } = await import('../src/rulings.mjs');
 const { turns } = await import('../src/transcript.mjs');
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -118,14 +118,6 @@ const mk = (name) => { const d = join(home, name); mkdirSync(join(d, 'journal'),
   eq([live.length, live[0].answer, arch.map((x) => x.answer)], [CAP, 'ans1', ['ans0']], 'the oldest active card moved to the archive');
   eq(dropRulings(d, (x) => x.key === 'k0' || x.key === 'k5'), 2, 'forget: one from each file');
   ok(!/ans0\b/.test(readFileSync(join(d, 'rulings-archive.md'), 'utf8')) && readRulings(d, { archive: true }).length === CAP - 1, 'neither file holds their words');
-}
-// The briefing's lines: newest 3 active, 400 characters for the three.
-{
-  const d = mk('store-lines'), long = 'Should the storage layer be kept as it is or changed? '.repeat(6);
-  writeRulings(d, { add: ['a', 'b', 'c', 'd', 'e'].map((k, i) => card({ key: k, answer: 'answer ' + k, question: long, at: `2026-12-0${i + 1} 10:00`, status: k === 'd' ? 'dropped' : 'active' })) });
-  const ls = rulingLines(d);
-  ok(ls.length === 3 && ls[0].startsWith('Ruled 12-05: answer e (to: ') && ls[1].startsWith('Ruled 12-03: answer c'), `newest 3 active, a dropped one skipped (got ${JSON.stringify(ls)})`);
-  ok(ls.join('\n').length + 1 <= 400, 'the three within 400');
 }
 
 console.log(`rulings.test.mjs: ${checks} checks passed`);

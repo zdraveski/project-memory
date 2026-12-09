@@ -381,19 +381,12 @@ export function listRulings(store) {
 const sq = (s) => String(s).replace(/\s+/g, ' ').trim();
 const cutHead = (s, n) => (s.length <= n ? s : `${s.slice(0, n - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}…`);
 const cutTail = (s, n) => (s.length <= n ? s : `…${s.slice(-(n - 1)).replace(/^[\uDC00-\uDFFF]/, '').trimStart()}`);
-// The briefing's line: "Ruled MM-DD: <answer> (to: <question, clipped>)", 132 characters at most, so three lines and their line ends are within 400.
+// A card's line in `memory ruling list`: "Ruled MM-DD: <answer> (to: <question, clipped>)", 132 characters at most.
 export const LINE_MAX = 132;
 export function rulingLine(c) {
   const day = /^\d{4}-(\d\d-\d\d)/.exec(c.at ?? '')?.[1] ?? (/^R-\d{4}(\d\d)(\d\d)-/.exec(c.id ?? '')?.slice(1).join('-') ?? '??-??');
   const head = `Ruled ${day}: `, ans = cutHead(sq(c.answer), 70), room = LINE_MAX - head.length - ans.length - ' (to: '.length - 1;
   return room >= 12 ? `${head}${ans} (to: ${cutTail(sq(c.question), room)})` : `${head}${ans}`;
-}
-// The newest `n` active cards of rulings.md, newest first (the briefing's pack cuts a block from its end, so the oldest goes first).
-export function rulingLines(store, n = 3) {
-  try {
-    return readRulings(store).map((c, i) => ({ c, i })).filter(({ c }) => c.status === 'active')
-      .sort((a, b) => (String(b.c.at) < String(a.c.at) ? -1 : String(b.c.at) > String(a.c.at) ? 1 : b.i - a.i)).slice(0, n).map(({ c }) => rulingLine(c));
-  } catch { return []; }
 }
 // `memory ruling scan --days N`: the cards the detector finds in this project's conversations of the last N days, never in a quiet
 // conversation or one asked while the project was off. Dry (`apply` false): written nothing. Returns { cards: the new ones, files, wrote }.

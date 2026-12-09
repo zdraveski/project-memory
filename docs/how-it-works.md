@@ -180,7 +180,7 @@ Windows device names such as `con` and `nul`.
 | `…/memory/.enforce-log`, `.enforce.json`, `.enforce-block` | the git-rule watcher's log (note name, conversation tag, sub-agent type, tool-call id and what it did, never the command), the rules you allowed to block (note names and rule hashes) and its cache of the rules (see [Checked lessons](#checked-lessons-experimental)) |
 | `…/memory/.private-sessions` | the tags of conversations marked private (the newest 999, and every one whose transcript is still on disk, up to 10,000) |
 | `…/memory/.hints` | the hint ledger: one line per hint, a time, a kind, 12 hex of its hashed key, its length, and `shown` or why it was dropped; no text or path; cut at 64 KB (see [The noise budget](#the-noise-budget)) |
-| `…/memory/.left-<id>`, `.ci-<id>` | one JSON line each for every checkout, written by a Stop: HEAD, branch, time as the session ended and the path of the checkout's git folder; and the runs of HEAD's commit (a red one first: conclusion, workflow name, URL, sha, time) or why it was not read. Repository facts only, never conversation text; the next start's Open block reads them |
+| `…/memory/.left-<id>`, `.ci-<id>` | one JSON line each for every checkout, written by a Stop: HEAD, branch, time as the session ended and the path of the checkout's git folder; and the runs of HEAD's commit (a red one first: conclusion, workflow name, URL, sha, time) or why it was not read. Repository facts only, never conversation text; the next start's Open block reads them. A checkout's first Stop also deletes the single `.left` and `.ci` of 1.9.2 and before |
 | `…/memory/.project-id` | the project id and the repository folder it was read from (see [A moved or re-cloned project](#a-moved-or-re-cloned-project)) |
 | `…/memory/rulings.md`, `rulings-archive.md` | the rulings, in your own words with the question (see [Rulings](#rulings)); `.rulings-since` keeps how far each conversation was read |
 | `…/memory/handoff-archive.md` | sections of a hand-written part of `handoff.md` moved out word for word when it passed 16 KB (see [The handoff](#the-handoff)); an archived note, so it takes no index line |
@@ -1522,14 +1522,20 @@ new kind, is refused.
   `resolves` in its front matter) is refused unless your latest message asks for a rule
   ("remember", "from now on", "make it a rule", "update the rule", and the Macedonian
   forms) or is a yes ("yes", "go ahead", "do it", "sounds good", "ок", "во ред") to a
-  rule Claude proposed in its message just before. A negated ask ("don't make this a
+  rule Claude proposed in its message just before (a question in the last paragraph that
+  names the saving of a rule, or follows a quoted rule text, or asks to save or keep
+  something when the message names a rule and a note's file), or
+  a "Yes" you pick in a question Claude asked with its choice tool. A negated ask ("don't make this a
   rule"), a question ("do you remember...?") and a bare "next time" or "every time"
   with no word for the rule are no ask. Claude is told to propose the rule (its exact
   text and the note it goes in) and ask yes or no. To tell, the hook reads the end of
   the conversation's transcript, only when a rule is about to be written; it keeps
-  nothing. A shell command (Bash or PowerShell) that names a memory folder and writes
-  into a note there is checked the same way, as a guard against mistakes and not a
-  wall (a path built in a variable or a script run from a file is not seen). Unlike the
+  nothing. A shell command (Bash or PowerShell) that names a `.md` file in a memory
+  folder (the `if` filters of hooks.json are `*memory*.md*`, so the plugin's own
+  `memory.mjs` calls start nothing) and writes into a note there is checked the same
+  way, with the same switches (`PROJECT_MEMORY_BARRIER=0` or `watch`, memory off, the
+  project off), as a guard against mistakes and not a wall (a path built in a variable
+  or a script run from a file is not seen). Unlike the
   checks above this one fails closed: if the hook cannot check a write that looks like
   a rule, it refuses; any other note goes on. Not under `PROJECT_MEMORY_BARRIER=0`;
   under `watch` it only says.

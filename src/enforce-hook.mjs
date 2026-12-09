@@ -168,7 +168,7 @@ try {
   } else {
     const enforce = await import('./enforce.mjs'), { ruleSet, hits, record, privateTurn, familyOf } = enforce; // inside the try: a missing sibling file fails open
     T.mark('load');
-    let deny = '', note = '', lesson = ''; // L11: the reason of the first deny; the instead lines of the rules that said; H2's lesson block
+    let deny = '', note = bar?.say ?? '', lesson = ''; // bar.say: the shell guard's word under PROJECT_MEMORY_BARRIER=watch // L11: the reason of the first deny; the instead lines of the rules that said; H2's lesson block
     // The `if` filter in hooks.json is a speed-up; this is the check. Most calls end here, before any file is read.
     if (typeof command === 'string' && command.includes('git')) {
       const { store, rules, off } = ruleSet(input);
