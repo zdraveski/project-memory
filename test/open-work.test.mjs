@@ -2,9 +2,10 @@
 // for the session the last start should pick up, with `missing` naming what could not be read. Seam: io fakes.
 // Run: node test/open-work.test.mjs
 import assert from 'node:assert';
-import { writeFileSync, statSync } from 'node:fs';
+import { writeFileSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { openWork } from '../src/open-work.mjs';
+import { recordLeft, refreshCi, recFile } from '../src/memory-tier.mjs';
 import { tempDir } from './harness.mjs';
 
 let n = 0;
@@ -100,33 +101,88 @@ const lines1 = (recs, extra) => run(world({ s1: recs }, solid('s1'), extra)).lin
 }
 
 // .ci and .left: a recent red run on the current branch shows; commits since you left are counted; HEAD unchanged starts no process.
-const A = 'a'.repeat(40), B = 'b'.repeat(40);
+const A = 'a'.repeat(40), B = 'b'.repeat(40), CO = '/r/.git';
 const solid1 = world({ s1: [user('go'), say('done')] }, solid('s1'));
 const at = (io) => run({ ...solid1, ...io });
 {
-  const ci = (conclusion, ago, branch = 'main') => () => ({ checked: NOW - 60000, branch, conclusion, name: 'test', url: 'https://github.com/o/r/actions/runs/9', sha: B, at: NOW - ago });
-  const head = () => ({ sha: B, branch: 'main' }), red = (c) => at({ head, left: () => null, ci: c }).lines.some((l) => /^CI red on main: test/.test(l));
+  const ci = (conclusion, ago, branch = 'main') => () => ({ checked: NOW - 60000, branch, checkout: CO, conclusion, name: 'test', url: 'https://github.com/o/r/actions/runs/9', sha: B, at: NOW - ago });
+  const head = () => ({ sha: B, branch: 'main', checkout: CO }), red = (c) => at({ head, left: () => null, ci: c }).lines.some((l) => /^CI red on main: test/.test(l));
   ok(red(ci('failure', 10 * 60000)) && red(ci('cancelled', 60000)), 'a failure or cancel 10 minutes old shows');
   ok(!red(ci('failure', 25 * 3600000)) && !red(ci('success', 60000)) && !red(ci('failure', 60000, 'other')), 'not when old, green or on another branch');
-  const r = at({ head, left: () => null, ci: () => ({ checked: NOW - 1000, why: 'gh not found' }) });
+  ok(!at({ head: () => ({ sha: A, branch: 'main', checkout: CO }), left: () => null, ci: ci('failure', 60000) }).lines.some((l) => /^CI red/.test(l)), 'a red run on an older commit than HEAD does not show');
+  const r = at({ head, left: () => null, ci: () => ({ checked: NOW - 1000, checkout: CO, why: 'gh not found' }) });
   ok(r.lines.includes('Not checked: CI (gh not found)') && r.missing.includes('CI (gh not found)'), 'gh absent: one Not checked line');
 }
 {
   let procs = 0;
-  const r = at({ head: () => ({ sha: B, branch: 'main' }), left: () => ({ sha: A, branch: 'feat', at: 1 }), ci: () => null, log: (cwd, from) => { procs++; ok(from === A, 'the log starts at the old sha'); return ['fix four', 'fix three', 'fix two', 'fix one']; } }).lines;
+  const r = at({ head: () => ({ sha: B, branch: 'main', checkout: CO }), left: () => ({ sha: A, branch: 'feat', checkout: CO, at: 1 }), ci: () => null, log: (cwd, from) => { procs++; ok(from === A, 'the log starts at the old sha'); return ['fix four', 'fix three', 'fix two', 'fix one']; } }).lines;
   ok(r.includes('4 commits since you left:') && r.includes('- fix two') && !r.includes('- fix one') && r.includes('Since you left: branch changed from feat'), `count, 3 subjects, the old branch (got ${JSON.stringify(r)})`);
-  ok(!at({ head: () => ({ sha: B, branch: 'main' }), left: () => ({ sha: A, branch: 'main', at: 1 }), ci: () => null, log: () => { throw new Error('git: timeout'); } }).lines.some((l) => /since you left/.test(l)), 'a log that fails gives no line, no throw');
+  ok(!at({ head: () => ({ sha: B, branch: 'main', checkout: CO }), left: () => ({ sha: A, branch: 'main', checkout: CO, at: 1 }), ci: () => null, log: () => { throw new Error('git: timeout'); } }).lines.some((l) => /since you left/.test(l)), 'a log that fails gives no line, no throw');
   procs = 0;
-  at({ head: () => ({ sha: A, branch: 'main' }), left: () => ({ sha: A, branch: 'main', at: 1 }), ci: () => null, log: () => { procs++; return []; }, run: () => { procs++; return ''; } });
+  at({ head: () => ({ sha: A, branch: 'main', checkout: CO }), left: () => ({ sha: A, branch: 'main', checkout: CO, at: 1 }), ci: () => null, log: () => { procs++; return []; } });
   ok(procs === 0, 'HEAD equals .left: no process started');
+}
+// One store serves every worktree of a repository: each checkout keeps its own records, so Stops of B never overwrite A's (1.9.3).
+{
+  const store = tempDir('ow-co-'), wtA = '/r/.git/worktrees/a', wtB = '/r/.git';
+  const headA = { sha: A, branch: 'feat-a', checkout: wtA }, headB = { sha: B, branch: 'main', checkout: wtB };
+  const red = (head, name) => ({ force: true, now: NOW - 60000, look: { head, github: true }, io: { run: () => JSON.stringify([{ conclusion: 'failure', name, url: '', headSha: head.sha, updatedAt: new Date(NOW - 60000).toISOString() }]) } });
+  const from = (head) => openWork({ store, cwd: '/proj', now: NOW, io: { ...solid1, head: () => head, log: () => ['one'] } }).lines;
+  recordLeft(store, '/r', { look: { head: { ...headA, sha: B } } });
+  refreshCi(store, '/r', red(headA, 'test-a'));
+  recordLeft(store, '/r', { look: { head: { ...headB, sha: A } } });
+  refreshCi(store, '/r', red(headB, 'test-b'));
+  const a1 = from(headA), b1 = from(headB);
+  ok(a1.some((l) => /^CI red on feat-a: test-a/.test(l)) && a1.includes('1 commit since you left:') && !a1.some((l) => /test-b/.test(l)), `A keeps its own records after B's Stops (got ${JSON.stringify(a1)})`);
+  ok(b1.some((l) => /^CI red on main: test-b/.test(l)) && b1.includes('1 commit since you left:'), `B has its own (got ${JSON.stringify(b1)})`);
+  ok(!from({ sha: A, branch: 'x', checkout: '/r/.git/worktrees/c' }).some((l) => /since you left|^CI red/.test(l)), 'a checkout that wrote nothing gets nothing');
+  // Records from before this fix: one `.left`/`.ci` with no checkout. Unknown, ignored, left where they are.
+  const old = JSON.stringify({ sha: A, branch: 'feat', at: 1 }) + '\n';
+  writeFileSync(join(store, '.left'), old);
+  ok(!from({ sha: B, branch: 'main', checkout: '/r/.git/worktrees/c' }).some((l) => /since you left/.test(l)) && readFileSync(join(store, '.left'), 'utf8') === old, 'an old .left is ignored, not rewritten');
+  // The first Stop of a checkout removes them: nothing reads them any more, and they hold a branch name and a sha. Only that first Stop: a 1.9.2 window
+  // that is still open writes them again, and removing them at every Stop would make it run its CI check each time.
+  writeFileSync(join(store, '.ci'), old);
+  const headD = { sha: A, branch: 'd', checkout: '/r/.git/worktrees/d' }, olds = () => [existsSync(join(store, '.left')), existsSync(join(store, '.ci'))];
+  recordLeft(store, '/r', { look: { head: null } });
+  eq(olds(), [true, true], 'a Stop with no repository removes nothing');
+  recordLeft(store, '/r', { look: { head: headD } });
+  eq(olds(), [false, false], 'the first Stop of a checkout removes the old .left and .ci');
+  recordLeft(store, '/r', { look: { head: headD } }); // missing is fine
+  writeFileSync(join(store, '.left'), old); writeFileSync(join(store, '.ci'), old);
+  recordLeft(store, '/r', { look: { head: headD } });
+  eq(olds(), [true, true], 'a later Stop of the same checkout leaves what an older window wrote');
+  ok(existsSync(join(store, recFile('.left', wtA))) && existsSync(join(store, recFile('.left', headD.checkout))), 'the per-checkout records stay');
+  // Windows paths differ in case only: one checkout.
+  if (process.platform === 'win32') {
+    const store2 = tempDir('ow-case-');
+    recordLeft(store2, '/r', { look: { head: { sha: A, branch: 'main', checkout: 'c:\\x\\.git' } } });
+    ok(openWork({ store: store2, cwd: '/proj', now: NOW, io: { ...solid1, head: () => ({ sha: B, branch: 'main', checkout: 'C:\\x\\.git' }), log: () => ['one'] } }).lines.includes('1 commit since you left:'), 'c:\\x and C:\\x are one checkout on win32');
+  }
+}
+// refreshCi asks for a few runs of the branch: another workflow's newer green run does not hide a red one on HEAD's sha (1.9.3).
+{
+  const store = tempDir('ow-gh-'), look = { head: { sha: B, branch: 'main', checkout: CO }, github: true };
+  const run1 = (at, conclusion, name, headSha = B) => ({ conclusion, name, url: '', headSha, updatedAt: new Date(NOW - at).toISOString() });
+  const ci = (runs, args = []) => { refreshCi(store, '/r', { force: true, now: NOW, look, io: { run: (f, a) => { args.push(...a); return JSON.stringify(runs); } } }); return JSON.parse(readFileSync(join(store, recFile('.ci', CO)), 'utf8')); };
+  const args = [];
+  let r = ci([run1(1000, 'success', 'codeql'), run1(5000, 'failure', 'test'), run1(9000, 'success', 'dco')], args);
+  ok(r.conclusion === 'failure' && r.name === 'test' && r.sha === B, `red test run on HEAD shows past a newer green run (got ${JSON.stringify(r)})`);
+  ok(!args.includes('--status') && !args.some((a) => /^--status/.test(a)), 'no status filter: a queued run is not dropped');
+  r = ci([run1(1000, '', 'test'), run1(9000, 'failure', 'test', A)]);
+  ok(r.conclusion === '' && r.sha === B, 'a queued run of HEAD stands, and an older commit red run does not');
+  r = ci([run1(1000, 'success', 'codeql'), run1(5000, 'success', 'test')]);
+  ok(r.conclusion === 'success' && r.name === 'codeql', 'all green: the newest on HEAD');
+  r = ci([run1(1000, 'failure', 'test', A)]);
+  ok(r.sha === A, 'no run on HEAD: the newest run is recorded with its own sha (openWork hides it)');
 }
 // Through the real readers: no .left or .ci gives no line for them; with both present the lines come.
 {
-  const store = tempDir('ow-up-'), head = () => ({ sha: B, branch: 'main' });
+  const store = tempDir('ow-up-'), head = () => ({ sha: B, branch: 'main', checkout: CO });
   const r = openWork({ store, cwd: '/proj', now: NOW, io: { ...solid1, head } });
   ok(!r.lines.some((l) => /ince you left|Not checked|^CI /.test(l)) && r.missing.length === 0, 'no .left, no .ci: only the old lines');
-  writeFileSync(join(store, '.left'), JSON.stringify({ sha: A, branch: 'feat', at: 1 }) + '\n');
-  writeFileSync(join(store, '.ci'), JSON.stringify({ checked: NOW, branch: 'main', conclusion: 'failure', name: 'test', url: '', sha: B, at: NOW - 60000 }) + '\n');
+  writeFileSync(join(store, recFile('.left', CO)), JSON.stringify({ sha: A, branch: 'feat', checkout: CO, at: 1 }) + '\n');
+  writeFileSync(join(store, recFile('.ci', CO)), JSON.stringify({ checked: NOW, branch: 'main', checkout: CO, conclusion: 'failure', name: 'test', url: '', sha: B, at: NOW - 60000 }) + '\n');
   const full = openWork({ store, cwd: '/proj', now: NOW, io: { ...solid1, head, log: () => ['one'] } }).lines;
   ok(full.some((l) => /^CI red on main/.test(l)) && full.includes('1 commit since you left:'), `the real readers give the lines (got ${JSON.stringify(full)})`);
 }

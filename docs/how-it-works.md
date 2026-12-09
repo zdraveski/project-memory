@@ -15,7 +15,7 @@ There is nothing to learn. Ask in your own words:
 | *"What did we decide about the logo in September?"* | Claude searches your notes and the journal, and answers with the date. |
 | *"What did I work on last week?"* | Claude lists what you asked each day, from the journal. |
 | *"Where did we leave off?"* | Claude already knows: each new conversation starts with what is still open from the last one (unfinished tasks, a question nobody answered, a failed command, red CI, commits since you left) and its latest exchanges, as many as fit in a short briefing. For more, it reads the record of your last conversation. |
-| *"What did I decide about the logo? Don't ask me again."* | Claude keeps your answer as a ruling, in your own words with the question it answered (`ruling add`); the startup briefing shows the newest three. |
+| *"What did I decide about the logo? Don't ask me again."* | Claude keeps your answer as a ruling, in your own words with the question it answered (`ruling add`); the startup briefing does not show them (1.9.3), but `ruling list` still lists them. |
 | *"Remember that I prefer short answers."* | Claude saves a note. |
 | *"I deleted the note about pricing by mistake. Bring it back."* | Claude restores it from the history. |
 | *"Forget the password I pasted yesterday."* | Claude lists the journal entries that match, and removes the ones you confirm from project-memory's files. Claude Code's own conversation files still hold them. |
@@ -180,7 +180,7 @@ Windows device names such as `con` and `nul`.
 | `…/memory/.enforce-log`, `.enforce.json`, `.enforce-block` | the git-rule watcher's log (note name, conversation tag, sub-agent type, tool-call id and what it did, never the command), the rules you allowed to block (note names and rule hashes) and its cache of the rules (see [Checked lessons](#checked-lessons-experimental)) |
 | `…/memory/.private-sessions` | the tags of conversations marked private (the newest 999, and every one whose transcript is still on disk, up to 10,000) |
 | `…/memory/.hints` | the hint ledger: one line per hint, a time, a kind, 12 hex of its hashed key, its length, and `shown` or why it was dropped; no text or path; cut at 64 KB (see [The noise budget](#the-noise-budget)) |
-| `…/memory/.left`, `.ci` | one JSON line each, written by a Stop: HEAD, branch and time as the session ended; and the newest CI run on that branch (conclusion, workflow name, URL, sha, time) or why it was not read. Repository facts only, never conversation text; the next start's Open block reads them |
+| `…/memory/.left-<id>`, `.ci-<id>` | one JSON line each for every checkout, written by a Stop: HEAD, branch, time as the session ended and the path of the checkout's git folder; and the runs of HEAD's commit (a red one first: conclusion, workflow name, URL, sha, time) or why it was not read. Repository facts only, never conversation text; the next start's Open block reads them. A checkout's first Stop also deletes the single `.left` and `.ci` of 1.9.2 and before |
 | `…/memory/.project-id` | the project id and the repository folder it was read from (see [A moved or re-cloned project](#a-moved-or-re-cloned-project)) |
 | `…/memory/rulings.md`, `rulings-archive.md` | the rulings, in your own words with the question (see [Rulings](#rulings)); `.rulings-since` keeps how far each conversation was read |
 | `…/memory/handoff-archive.md` | sections of a hand-written part of `handoff.md` moved out word for word when it passed 16 KB (see [The handoff](#the-handoff)); an archived note, so it takes no index line |
@@ -765,7 +765,7 @@ environment to turn the briefing off.
 
 The briefing stays under 3,500 characters, inside the 10,000 Claude Code
 passes on whole, at a start and after a compaction alike. It is built as ranked blocks
-(warnings, open work, work in flight, the last exchanges, rulings, the journal's pointer, the shared index, the rest),
+(warnings, open work, work in flight, the last exchanges, the journal's pointer, the shared index, the rest),
 each with a share that the blocks above it pass down when empty, and packed once by `src/budget.mjs`.
 The exchanges are packed newest first, so the oldest are left out first; each is a headline (the request,
 the first 100 characters of the answer and its last sentence, up to 160 in all; the request and the files are held to 160 too), and a line says how many were left out
@@ -784,8 +784,8 @@ project (the newest with at least 3 exchanges or a file change, else the newest
 at all). Each line is left out when empty: how long ago it ended and whether it
 stopped mid-task; the next task; up to 5 open tasks, replayed from the session's
 task lists; the question Claude asked that no prompt answered; up to 3 commands
-that failed and were not run again with success; CI when the newest run on the
-current branch is not green; the commits made since you left; and a line that
+that failed and were not run again with success; CI when a run of HEAD's
+commit (a red one first) is not green; the commits made since you left; and a line that
 names what could not be read (`Not checked: CI (gh not found)`). It is built
 from files the Stop wrote, so a start runs no `gh`, and runs `git log` only when
 HEAD is not where `.left` says it was. After a compaction the same block holds
@@ -795,7 +795,7 @@ only the open tasks.
 last line names the blocks that were left out whole (`Left out to fit: …; the
 memory skill finds them.`), and the highest-numbered block goes first.
 In the packed order, a block gets its share (warnings 400, the Open block
-1,000, exchanges 900, rulings 400, the journal pointer and rules 400, the shared
+1,000, exchanges 900, the journal pointer and rules 400, the shared
 index 300; after a compaction 300, 500, in-flight 1,400, exchanges 800, journal
 400). A share a block does not use passes down to the next.
 
@@ -835,8 +835,8 @@ rulings in earlier conversations (a dry list without `--yes`).
 The cards are in `rulings.md`, a note in the store (`tier: hot`), with the id
 (`R-<date>-<4 hex>`), the status, the question (400 characters), the answer (300),
 the time, the journal key and the source (`user-said` or `claude`). It keeps 200
-active cards; older ones move to `rulings-archive.md`. The startup briefing shows
-the newest 3 active ones within 400 characters. `forget` removes the cards of the
+active cards; older ones move to `rulings-archive.md`. The startup briefing no longer shows
+them (1.9.3: rules and decisions are written only on your yes); `forget` removes the cards of the
 exchanges it removes, and any card whose question or answer holds every word it was given; `incognito` sweeps
 them. Nothing blocks a command that contradicts a ruling.
 
@@ -1517,6 +1517,28 @@ new kind, is refused.
 - **Said, not refused:** a phrase that reads like an order to the model (A03).
   The write goes on, and Claude is told to take the phrase out if it came from a
   page, a file or a tool and not from you.
+- **Rules only on your yes (1.9.3):** a write that makes or changes a rule (a note
+  of type `feedback` or `user`, or one with `applies_to`, `applies_when`, `instead` or
+  `resolves` in its front matter) is refused unless your latest message asks for a rule
+  ("remember", "from now on", "make it a rule", "update the rule", and the Macedonian
+  forms) or is a yes ("yes", "go ahead", "do it", "sounds good", "ок", "во ред") to a
+  rule Claude proposed in its message just before (a question in the last paragraph that
+  names the saving of a rule, or follows a quoted rule text, or asks to save or keep
+  something when the message names a rule and a note's file), or
+  a "Yes" you pick in a question Claude asked with its choice tool. A negated ask ("don't make this a
+  rule"), a question ("do you remember...?") and a bare "next time" or "every time"
+  with no word for the rule are no ask. Claude is told to propose the rule (its exact
+  text and the note it goes in) and ask yes or no. To tell, the hook reads the end of
+  the conversation's transcript, only when a rule is about to be written; it keeps
+  nothing. A shell command (Bash or PowerShell) that names a `.md` file in a memory
+  folder (the `if` filters of hooks.json are `*memory*.md*`, so the plugin's own
+  `memory.mjs` calls start nothing) and writes into a note there is checked the same
+  way, with the same switches (`PROJECT_MEMORY_BARRIER=0` or `watch`, memory off, the
+  project off), as a guard against mistakes and not a wall (a path built in a variable
+  or a script run from a file is not seen). Unlike the
+  checks above this one fails closed: if the hook cannot check a write that looks like
+  a rule, it refuses; any other note goes on. Not under `PROJECT_MEMORY_BARRIER=0`;
+  under `watch` it only says.
 - **Left alone:** `handoff.md`, `journal.md`, a project switched off, and any
   file outside a memory folder.
 - **Too large to check (1.8.1):** a note that would be over 1 MiB, or an edit of
@@ -1527,7 +1549,10 @@ new kind, is refused.
   would refuse and lets the write go on; `0` turns it off. Any other value
   keeps it on.
 - **Not covered:** a note written through the shell (`echo >> note.md`) is not
-  checked. `memory audit` finds those.
+  checked for keys. `memory audit` finds those. A shell command that names a memory
+  folder and writes a rule into it (`echo`, `tee`, `sed -i`, `cp`, `Set-Content`,
+  `node -e`) is refused without your yes (1.9.3), as a guard against mistakes, not a
+  wall: it reads the command's text, so a path built in a variable is not seen.
 - **Doctor** writes a made-up token into a note path (nothing is created) and
   reports a PROBLEM if the barrier does not refuse it.
 

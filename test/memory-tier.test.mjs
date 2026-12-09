@@ -837,4 +837,11 @@ ok(Buffer.byteLength(readFileSync(join(sixD, 'MEMORY.md'), 'utf8')) > 3000, 'a p
 }
 rmSync(home, { recursive: true, force: true });
 
+// The CI check's ten minutes count per checkout: A's attempt leaves B due (1.9.3).
+{
+  const { ciDue, touchCi, recFile } = await import(pathToFileURL(TOOL).href), store = tempDir('ci-per-co-'), now = Date.now();
+  const lookOf = (checkout) => ({ head: { sha: 'a'.repeat(40), branch: 'main', checkout }, github: true });
+  ok(touchCi(store, now, '/r/.git/worktrees/a') && !ciDue(store, '/r', now, lookOf('/r/.git/worktrees/a')) && ciDue(store, '/r', now, lookOf('/r/.git')), 'touchCi for A: A is not due, B is');
+  ok(existsSync(join(store, recFile('.ci', '/r/.git/worktrees/a'))) && !existsSync(join(store, recFile('.ci', '/r/.git'))), 'only the file of A was written');
+}
 console.log(`memory-tier: ${checks} checks passed`);

@@ -289,7 +289,8 @@ A release, patch or minor or major, is one pull request, and merging it is the r
    pretested, publishes nothing: fix it in a new pull request, and the release
    follows that merge.
 5. `node tools/release.mjs after X.Y.Z` waits for the `master` run. A job cancelled with "not acquired by Runner" never started: it is not called a red test,
-   and the command `gh run rerun <id> --failed` is printed. If the run is
+   and it is re-run (`gh run rerun <id> --failed`) and watched, up to 3 times;
+   if it never starts, the command is printed. If the run is
    red, it re-runs only a failed `publish` or `assets` job (re-running finds the
    tag already made and skips it) and names any failed test or lint job, which
    is fixed, never re-run; either way it stops with no deploy line. If it is

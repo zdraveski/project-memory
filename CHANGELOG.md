@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.9.3 (2026-12-09): rules on your yes
+
+Claude now writes a rule only when you ask for one or say yes to its proposal, the "CI red" and "Since you left" lines work again in parallel worktrees, and the release tools catch four faults of the 1.9.2 release.
+
+### Rules only on your yes
+
+- **Claude proposes a rule and waits for your yes**: the session briefing, the correction nudge and the "Recurring errors" footer told Claude to save a feedback note at once, so a passing remark became a standing rule, and rules piled up and contradicted each other. They now tell Claude to show the exact rule and the note it goes in, ask yes or no, and write only after a yes.
+- **The write barrier holds Claude to it**: a Write or Edit that makes a memory note a rule (type `feedback` or `user`, or `applies_to:`, `applies_when:`, `instead:`, `resolves:`) is refused unless your newest prompt asks for a rule ("make it a rule", "from now on", "update the rule about…", in English or Macedonian) or says yes to Claude's proposal just before it. "Don't make this a rule", a question, or a yes to something else does not open it. Shell commands that write a rule note into a memory folder are checked the same way, as a guard against mistakes, not a wall.
+- **No "Ruled MM-DD" lines at session start**: the newest rulings were shown at every start and read as standing orders. `rulings.md` stays as the record.
+
+### Open work at session start
+
+- **Each worktree keeps its own "CI red" and "Since you left"**: one `.ci` and one `.left` record served every worktree of a repository, so a session in one worktree overwrote and hid the other's lines. Each checkout now has its own `.ci-<id>` and `.left-<id>`, and its own 10-minute CI check.
+- **"CI red" shows only for the run of your HEAD commit**: the CI check reads up to 20 runs of the branch and keeps the runs of HEAD's commit, a red one first, so a newer green run on another commit no longer hides a red one, and a red run of an older commit is no longer shown as yours.
+- **The first start after upgrading shows no "Since you left" or "CI red"** until the next Stop writes the new per-checkout records. That Stop also deletes the old single `.left` and `.ci` (once per checkout).
+
+### Release checks
+
+- **`after` waits for a re-run to start**, instead of a fixed 60 s, and re-runs a job that never got a runner up to 3 times.
+- **An older green run no longer stands in for a red one** when looking for a newer master run.
+- **`ready` refuses a changelog heading not dated today**, so the public page no longer shows a day the release did not happen (1.9.2 showed "6 Dec").
+- **`after X.Y.Z --installed` checks the installed plugin is the tag's commit.**
+- **macOS tests run on `macos-15`**, and the link check skips the nodejs.org front page, which refuses automated requests.
+
 ## 1.9.2 (2026-12-06): improvements
 
 A small release: the journal page reaches its entries faster and follows your text size, a short reply like "go" now says what it answered, and the release checks run sooner.

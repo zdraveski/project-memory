@@ -198,7 +198,7 @@ export function parseLesson(rest) {
 // { say, ids, why }: `say` is the text for Claude ('' for none), `why` the reason for none ('' when it fires), for `memory preview --prompt`.
 // Writes a `nudge fired:` or `nudge dropped:` line (pattern ids and a filter id, never the prompt's words) unless `dry`. The cooldown: none
 // within 10 prompts of the last nudge, none once 3 are in the file. The previous turn's end is read from the last 64 KB of the transcript.
-export const NUDGE_TEXT = 'project-memory: this reads like a correction that should last. If it is, save it now as a feedback note: the rule, why, and applies_to (files) or applies_when (push, merge, publish, release, deploy, destroy). If it is not, ignore this.';
+export const NUDGE_TEXT = 'project-memory: this reads like a correction that should last. If it is, propose it to the user as a rule: say its exact text (the rule, why, and applies_to (files) or applies_when (push, merge, publish, release, deploy, destroy)) and which note it would go in, and ask them yes or no. Write the feedback note only after they say yes, never before. If it is not, ignore this.';
 // correction.mjs (~45 unicode regexes, 11 ms to load) is read only once the switch is on, so a prompt with the nudge off pays nothing:
 // nudgeFor is the hook's async entry, nudgeWith the same with the module in hand (the memory command is sync and imports it itself).
 const noNudge = (why, ids = []) => ({ say: '', ids, why });

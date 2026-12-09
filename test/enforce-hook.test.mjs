@@ -1,8 +1,9 @@
 // Self-check for enforce-hook.mjs, the PreToolUse hook: it logs git rule hits, blocks a rule the user allowed to block, prints
-// lessons before an edit or a risky command, and refuses a note write that adds a secret. It never fails a call.
+// lessons before an edit or a risky command, and refuses a note write that adds a secret or makes a rule the user did not ask for. It never fails a call,
+// except that a write of a rule it cannot check is refused (1.9.3 R).
 // Run: node enforce-hook.test.mjs
 import fs, { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, utimesSync, rmSync, cpSync, appendFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, relative } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert';
 import { tempHome, tool, storeFor } from './harness.mjs';
@@ -187,6 +188,172 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
   { const b = bp(); quiet(run(b.payload('git add -A'), process.env, via), 'a block decision that throws'); ok(lines(b.store)[0]?.did === 'watched', 'is only watched, and the command runs'); }
   for (const m of ['sessions.mjs', 'lessons.mjs']) cpSync(tool(`src/${m}`), join(copy, m));
   rmSync(join(copy, 'note-checks.mjs')); quiet(run(write(f('gone.md'), key), process.env, via), 'note-checks.mjs missing: the write goes on'); }
+
+// 1.9.3 R, rules only on the user's yes. A Write or Edit that makes or changes a note of type feedback or user, or one with a lesson key, is denied unless
+// the user's latest prompt asks for a rule or is a yes to a proposal Claude made in its turn just before. The transcript shows the prompt.
+{
+  const q = project(), f = (name = 'fb-x.md') => join(q.store, name);
+  let tn = 0;
+  const rec = (type, content) => JSON.stringify({ type, message: { role: type, content } });
+  const U = (t) => rec('user', t), A = (t) => rec('assistant', [{ type: 'text', text: t }]);
+  const PROPOSAL = 'I can keep this as a rule: "Stage files by name", in the note stage-by-name.md. Save this rule? yes or no';
+  const tr = (...lines) => { const file = join(home, `tr${++tn}.jsonl`); writeFileSync(file, `${lines.join('\n')}\n`); return file; };
+  const FB = (extra = '') => `---\nname: Stage files by name\ndescription: Stage files by name.\ntype: feedback\n${extra}---\n\nStage files by name.\n`;
+  const note = (type, extra = '') => `---\nname: n\ndescription: d\ntype: ${type}\n${extra}---\n\nbody\n`;
+  const write = (file, content, transcript) => q.payload('', { tool_name: 'Write', tool_input: { file_path: file, content }, ...(transcript ? { transcript_path: transcript } : {}) });
+  const edit = (file, old_string, new_string, transcript) => q.payload('', { tool_name: 'Edit', tool_input: { file_path: file, old_string, new_string }, ...(transcript ? { transcript_path: transcript } : {}) });
+  const refused = (r, msg) => { ok(r.stdout.trim() !== '' && denied(r), `${msg}: a deny (got ${r.stdout}${r.stderr})`); return out(r).permissionDecisionReason; };
+  // Seam 1: the five cases.
+  let why = refused(run(write(f(), FB(), tr(U('please commit the work')))), 'a new feedback note with no ask for a rule');
+  ok(/propose the rule/i.test(why) && /yes or no|yes\/no/i.test(why) && why.includes('fb-x.md') && !existsSync(f()), `the deny tells Claude to propose the rule and ask (got ${why})`);
+  refused(run(write(f(), FB())), 'no transcript at all');
+  quiet(run(write(f(), FB(), tr(U('make it a rule: always stage files by name')))), 'the user asks for a rule');
+  quiet(run(write(f('fb-a.md'), FB(), tr(U('please fix the test'), A('Fixed.'), U('from now on stage files by name')))), 'from now on');
+  quiet(run(write(f('fb-b.md'), FB(), tr(U('запомни: секогаш по име'), A('ok')))), 'a Macedonian ask (and a transcript that ends on Claude)') ;
+  refused(run(write(f(), FB(), tr(U('fix the test'), A(PROPOSAL), U('no')))), 'a proposal, then no');
+  quiet(run(write(f('fb-c.md'), FB(), tr(U('fix the test'), A(PROPOSAL), U('yes')))), 'a proposal, then yes');
+  quiet(run(write(f('fb-d.md'), FB(), tr(U('fix the test'), A(PROPOSAL), U('да')))), 'a proposal, then да');
+  quiet(run(write(f('fb-e.md'), note('user'), tr(U('fix the test'), A(PROPOSAL), U('Yes, please.')))), 'a user note after a yes');
+  // Seam 2: ways round it.
+  writeFileSync(f('p.md'), note('project'));
+  refused(run(edit(f('p.md'), 'type: project', 'type: feedback', tr(U('go on')))), 'a project note turned into a feedback note');
+  refused(run(edit(f('p.md'), 'type: project', 'type: user', tr(U('go on')))), 'a project note turned into a user note');
+  quiet(run(edit(f('p.md'), 'body', 'other body', tr(U('go on')))), 'an Edit of a project note body');
+  for (const key of ['applies_to: [src/a.mjs]', 'applies_when: [push]', 'instead: git add by name', 'resolves: [abc]']) refused(run(write(f('k.md'), note('project', `${key}\n`), tr(U('go on')))), `a project note with ${key.split(':')[0]}`);
+  refused(run(write(f('k.md'), '---\nname: k\ndescription: d\napplies_to: [a]\n---\nbody\n', tr(U('go on')))), 'a note with no type but applies_to');
+  refused(run(write(f('k.md'), '---\nname: k\ndescription: d\nmetadata:\n  type: feedback\n---\nbody\n', tr(U('go on')))), 'a type under metadata');
+  refused(run(write(f('k.md'), FB().replace('type: feedback', 'type: "Feedback"'), tr(U('go on')))), 'a quoted type in capitals');
+  writeFileSync(f('fb-old.md'), FB());
+  refused(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by name, always.\n', tr(U('go on')))), 'a change to an existing feedback note');
+  quiet(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by name, always.\n', tr(U('remember to keep this rule short')))), 'the same change, the user asked');
+  refused(run(write(join(q.store, 'sub', '..', 'fb-dots.md'), FB(), tr(U('go on')))), 'a path with ..');
+  refused(run(write(`${f('fb-dots2.md')}/../fb-dots2.md`, FB(), tr(U('go on')))), 'a path through its own file name and ..');
+  if (process.platform === 'win32') refused(run(write(f('fb-bs.md').replace(/\//g, '\\'), FB(), tr(U('go on')))), 'backslashes');
+  if (process.platform !== 'linux') refused(run(write(join(dirname(q.store), 'MEMORY', 'fb-case.md'), FB(), tr(U('go on')))), 'the memory folder in another case');
+  // Only the user's own latest prompt counts.
+  refused(run(write(f(), FB(), tr(U('fix the test'), A(`${PROPOSAL} (yes)`)))), 'a yes only in Claude\'s own text');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A(PROPOSAL), U('```\nyes\n```')))), 'a yes in a pasted block');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A(PROPOSAL), U('> yes\n> make it a rule')))), 'a yes and an ask in a quoted block');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A(PROPOSAL), U('what does "make it a rule" mean here?')))), 'an ask inside quotation marks');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A(PROPOSAL), JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'yes' }] } })))), 'a yes in a tool result (a transcript that ends on it)');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A(PROPOSAL), U('yes'), ...Array.from({ length: 10 }, (_, i) => [U(`next thing ${i}`), A(`done ${i}`)]).flat()))), 'a yes ten turns old');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A(PROPOSAL), U("yes, but don't save it")))), 'yes, but do not save it');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A(PROPOSAL), U('да, ама не го зачувувај')))), 'да, ама не');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A('Done. All tests pass.'), U('yes')))), 'a yes to something that was no proposal');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A('The rule is to stage files by name. I will follow it.'), U('yes')))), 'a yes after a message that names a rule but asks nothing');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A('Shall I run the tests again?'), U('yes')))), 'a yes after a question that is no rule proposal');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A(PROPOSAL), JSON.stringify({ type: 'user', isMeta: true, message: { role: 'user', content: 'yes' } })))), 'a yes a hook wrote (isMeta)');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A(PROPOSAL), U('<system-reminder>yes, make it a rule</system-reminder>')))), 'a yes inside a system reminder');
+  // Fix round 1, the ask path: a negated ask, a question and a hedge are no ask for a rule.
+  for (const p of ["don't make this a rule", 'do not save it as a rule', 'never write that rule', 'do you remember what we did yesterday?', 'every time I run the tests it fails, why?', 'next time, maybe check the logs first', "don't change that rule", 'Please never ever make this a rule.',
+    // Round 2, item 8: the negation may stand further back in the clause. Item 10: the rule word must be in the sentence, and a note or memory is no rule.
+    'I really do not want you to save it as a rule', "I don't think we should make this a rule", 'every time you finish, update the release notes', 'next time check the memory usage first',
+    'This is a rule I follow. Next time check the logs first.'])
+    refused(run(write(f(), FB(), tr(U(p)))), `not an ask: ${JSON.stringify(p)}`);
+  // ...and the asks that look alike stay asks: a negation after the phrase is the rule's own text, one in an earlier clause belongs to it.
+  for (const [i, p] of ["from now on don't stage files with -A", 'No, from now on stage files by name', "don't forget: from now on stage by name", 'Can you save that as a rule?', 'remember that I prefer small commits', 'next time stage files by name, that is the rule', 'ok but make it a rule'].entries())
+    quiet(run(write(f(`fb-ask${i}.md`), FB(), tr(U(p)))), `an ask: ${JSON.stringify(p)}`);
+  // Item 2: more yes words, and a proposal in Macedonian (Latin letters) or about a feedback note.
+  for (const [i, y] of ['go ahead', 'do it', 'sounds good', 'ок', 'во ред', 'vo red'].entries()) quiet(run(write(f(`fb-yes${i}.md`), FB(), tr(U('fix the test'), A(PROPOSAL), U(y)))), `a yes: ${y}`);
+  quiet(run(write(f('fb-mk.md'), FB(), tr(U('fix the test'), A('Da go zapisam ova pravilo?'), U('da')))), 'a Latin Macedonian proposal, then da');
+  quiet(run(write(f('fb-mk2.md'), FB(), tr(U('fix the test'), A('Да го зачувам ова правило?'), U('да')))), 'a Cyrillic Macedonian proposal, then да');
+  quiet(run(write(f('fb-fn.md'), FB(), tr(U('fix the test'), A('Save this as a feedback note?'), U('yes')))), 'a proposal that says feedback note, then yes');
+  quiet(run(write(f('fb-lesson.md'), FB(), tr(U('fix the test'), A('I can keep a lesson from this: "Stage files by name".\n\nShall I keep this lesson?'), U('yes')))), 'a lesson proposal, then yes');
+  // Release review, item 1: a proposal in everyday words names the rule word and the note's file, and asks in its last paragraph.
+  for (const [i, p] of [
+    'Proposed rule for feedback_testing.md:\n\n**Never mock the database in integration tests.**\n\nShould I save it? (yes/no)',
+    'Shall I write that down as a rule in feedback_testing.md?',
+    'Want me to add this to memory as a rule? Never mock the database. Note: feedback_testing.md',
+    'Rule: never mock the database.\nNote: feedback_testing.md\n\nSave it? Yes or no.',
+    'Can I store this rule in feedback_style.md? Always use tabs.',
+    'Правило за feedback_tabs.md: секогаш табови.\n\nДа го запишам? (да/не)'].entries())
+    quiet(run(write(f(`fb-pr${i}.md`), FB(), tr(U('fix the test'), A(p), U(i === 5 ? 'да' : 'yes')))), `a proposal in everyday words, then yes (${i})`);
+  refused(run(write(f(), FB(), tr(U('fix the test'), A('Should I add the lint rule fix and run tests?'), U('yes')))), 'the lint rule question, again');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A('I changed notes.md. Should I run the tests now?'), U('yes')))), 'a note file but no rule word');
+  // Round 2: a rule word and a file named in the message are not enough; the last paragraph must also ask to save something.
+  for (const p of ['The rule about tabs is in CONTRIBUTING.md.\n\nShould I run the tests now?', 'I fixed the lint rules and updated README.md.\n\nWant me to commit?', 'Done: the no-unused-vars rule is off in docs/style.md now. Anything else?'])
+    refused(run(write(f(), FB(), tr(U('fix the test'), A(p), U('yes')))), `a yes to an unrelated question: ${JSON.stringify(p.slice(-30))}`);
+  refused(run(write(f(), FB(), tr(U('fix the test'), A('Commit README.md with the lint rule fix?'), U('yes')))), 'a typed yes to a commit question that names a rule and a file');
+  ok(/AskUserQuestion/.test(why) && /"Yes".*"No"/.test(why), `the deny says how to ask through AskUserQuestion (got ${why})`);
+  // Release review, item 2: a pick in AskUserQuestion is the user's answer (toolUseResult.answers).
+  const ASKQ = (q, id = 'tu1') => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions: [{ question: q, header: 'Rule', options: [{ label: 'Yes' }, { label: 'No' }], multiSelect: false }] } }] } });
+  const PICK = (q, v, id = 'tu1') => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `User has answered your questions: "${q}"="${v}".` }] }, toolUseResult: { questions: [], answers: { [q]: v } } });
+  const RQ = 'Save this as a rule: "Stage files by name"?';
+  quiet(run(write(f('fb-pick.md'), FB(), tr(U('fix the test'), ASKQ(RQ), PICK(RQ, 'Yes')))), 'a pick of Yes to a rule proposal');
+  refused(run(write(f(), FB(), tr(U('fix the test'), ASKQ(RQ), PICK(RQ, 'No')))), 'a pick of No to a rule proposal');
+  refused(run(write(f(), FB(), tr(U('fix the test'), ASKQ('Run the tests again?'), PICK('Run the tests again?', 'Yes')))), 'a pick of Yes to a question that is no rule proposal');
+  refused(run(write(f(), FB(), tr(U('fix the test'), ASKQ(RQ), PICK(RQ, 'Yes'), A('Done.'), U('go on')))), 'a pick of Yes, then a newer prompt');
+  refused(run(write(f(), FB(), tr(U('fix the test'), ASKQ(RQ, 'tu2'), PICK(RQ, 'Yes', 'tu9')))), 'a pick whose call is not the question asked');
+  refused(run(write(f(), FB(), tr(U('fix the test'), ASKQ('Commit README.md with the lint rule fix?'), PICK('Commit README.md with the lint rule fix?', 'Yes')))), 'a pick of Yes to a commit question that names a rule and a file');
+  // Round 2, item 9: a rule quoted in a blockquote line or in backticks is the rule text of a proposal.
+  quiet(run(write(f('fb-bq.md'), FB(), tr(U('fix the test'), A("I'd propose this rule for feedback_push.md:\n\n> Never push to main directly.\n\nSave it? Yes or no."), U('yes')))), 'a blockquoted rule text, then yes');
+  quiet(run(write(f('fb-bt.md'), FB(), tr(U('fix the test'), A('Proposed rule (feedback_push.md): `never push to main`.\n\nShould I save it?'), U('yes')))), 'a rule text in backticks, then yes');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A('Use `npm test` to check. Should I add the lint rule fix and run tests?'), U('yes')))), 'a backticked command and a lint rule question, then yes');
+  // Item 5: a question that only mentions a rule is no proposal of one.
+  refused(run(write(f(), FB(), tr(U('fix the test'), A('Should I add the lint rule fix and run tests?'), U('yes')))), 'a yes to a question that mentions a lint rule');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A('The rule about tabs is in the style guide.\n\nShould I run the tests now?'), U('yes')))), 'a rule in one paragraph, an unrelated question in the last');
+  refused(run(write(f(), FB(), tr(U('fix the test'), A('Fixed. I would save this rule later.\n\nShould I run the tests now?'), U('yes')))), 'a saving verb with the rule in one paragraph, an unrelated question in the last');
+  quiet(run(write(f('fb-q.md'), FB(), tr(U('fix the test'), A('Here is the rule I would keep: "Stage files by name".\n\nShall I write it down?'), U('yes')))), 'the rule text quoted, the question in the last paragraph');
+  // Item 7: an edit of a rule is gated, and the user's ask covers it.
+  quiet(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by hand.\n', tr(U('update the rule about tabs to say spaces')))), 'update the rule');
+  quiet(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by hand.\n', tr(U('fix the typo in feedback_tabs.md')))), 'fix the typo in a feedback note');
+  quiet(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by hand.\n', tr(U('смени го правилото за табови')))), 'a Macedonian change');
+  refused(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by hand.\n', tr(U("don't change that rule")))), "don't change that rule");
+  // Seam 3: what must not be blocked.
+  const none = tr(U('go on'));
+  quiet(run(write(f('proj.md'), note('project'), none)), 'a project note'); quiet(run(write(f('ref.md'), note('reference'), none)), 'a reference note');
+  quiet(run(write(f('handoff.md'), note('feedback'), none)), 'handoff.md'); quiet(run(write(f('MEMORY.md'), '- [a](a.md) - a\n', none)), 'MEMORY.md');
+  mkdirSync(join(q.store, 'journal'), { recursive: true }); quiet(run(write(join(q.store, 'journal', '2026-12-01.md'), note('feedback'), none)), 'a journal day');
+  mkdirSync(join(home, 'repo2', 'memory'), { recursive: true }); quiet(run(write(join(home, 'repo2', 'memory', 'fb.md'), FB(), none)), 'a memory folder that is no store');
+  quiet(run(write(join(home, 'repo2', 'fb.md'), FB(), none)), 'a feedback note outside every memory folder');
+  quiet(run(write(f('plain.md'), 'no front matter\n', none)), 'a note with no front matter');
+  quiet(run(write(f('fb-old.md'), readFileSync(f('fb-old.md'), 'utf8'), none)), 'a write that leaves a feedback note as it is');
+  { const o = project(); writeFileSync(join(o.store, PROJECT_OFF), JSON.stringify({ t: 1 })); quiet(run(o.payload('', { tool_name: 'Write', tool_input: { file_path: join(o.store, 'fb.md'), content: FB() }, transcript_path: none })), 'a project turned off'); }
+  // Seam 4: fail closed on a note write.
+  const copy = join(home, 'gate-copy'), via = join(copy, 'enforce-hook.mjs'); cpSync(tool('src'), copy, { recursive: true });
+  writeFileSync(join(copy, 'rule-gate.mjs'), 'throw new Error("broken");');
+  r = run(write(f('fb-z.md'), FB(), tr(U('make it a rule'))), process.env, via); ok(r.stdout.trim() !== "" && denied(r) && /could not check/i.test(out(r).permissionDecisionReason), `a broken rule gate refuses a note write (got ${r.stdout}${r.stderr})`);
+  quiet(run(write(join(home, 'repo2', 'fb.md'), FB(), none), process.env, via), 'a broken rule gate leaves a non-memory file alone');
+  r = run(`{"tool_name":"Write","tool_input":{"file_path":${JSON.stringify(f('fb-t.md'))},"content":"---\\ntype: feedback\\n`); ok(r.stdout.trim() !== "" && denied(r), `input that cannot be read, naming a note (got ${r.stdout}${r.stderr})`);
+  quiet(run('{"tool_name":"Write","tool_input":{"file_path":"/tmp/x.txt","content":"a'), 'input that cannot be read and names no note');
+  quiet(run(`{"tool_name":"Write","tool_input":{"file_path":${JSON.stringify(f('proj-t.md'))},"content":"---\\ntype: project\\n`), 'input that cannot be read, naming a note that holds no rule');
+  quiet(run(write(f('proj-z.md'), note('project'), none), process.env, via), 'a broken rule gate leaves a project note alone');
+  // Seam 6: a shell command that writes a rule into a memory folder.
+  const sh = (command, transcript = none, tool_name = 'Bash') => q.payload(command, { tool_name, transcript_path: transcript });
+  refused(run(sh(`echo "rule" > ${f('feedback-x.md')}`)), 'echo > a feedback note');
+  refused(run(sh(`echo "rule" >> "${f('feedback-x.md')}"`, none, 'Bash')), 'echo >> a quoted feedback note');
+  refused(run(sh(`printf 'type: feedback\\n' | tee ${f('lesson.md')}`)), 'tee of a note that says type: feedback');
+  refused(run(sh(`Set-Content -Path '${f('user-x.md')}' -Value 'x'`, none, 'PowerShell')), 'PowerShell Set-Content of a user note');
+  refused(run(sh(`cp ${f('fb-old.md')} ${f('lesson2.md')}`)), 'cp of a feedback note into the store');
+  writeFileSync(f('feedback-y.md'), FB());
+  refused(run(sh(`sed -i 's/by name/by hand/' ${f('feedback-y.md')}`)), 'sed -i on a feedback note');
+  quiet(run(sh(`echo "rule" > ${f('feedback-x.md')}`, tr(U('please make it a rule')))), 'echo > a feedback note, the user asked');
+  quiet(run(sh(`echo "rule" > ${join(home, 'repo2', 'feedback-x.md')}`)), 'echo > a file that is not in a memory folder');
+  quiet(run(sh(`sed -i 's/a/b/' ${join(home, 'repo2', 'feedback-x.md')}`)), 'sed -i on a file that is not in a memory folder');
+  quiet(run(sh(`cat ${f('feedback-y.md')}`)), 'cat of a feedback note'); quiet(run(sh(`cat ${f('feedback-y.md')} > ${join(home, 'copy.txt')}`)), 'a feedback note read into another file');
+  quiet(run(sh(`echo "x" > ${f('proj-x.md')}`)), 'echo > a project note');
+  // Item 6: the home folder as the shell writes it.
+  const underHome = relative(home, f('feedback-h.md')).replace(/\\/g, '/');
+  for (const [what, tool_name, ref] of [['~', 'Bash', '~'], ['$HOME', 'Bash', '$HOME'], ['$env:USERPROFILE', 'PowerShell', '$env:USERPROFILE'], ['%USERPROFILE%', 'PowerShell', '%USERPROFILE%']])
+    refused(run(sh(`echo "rule" > ${ref}/${underHome}`, none, tool_name)), `a feedback note named from ${what}`);
+  // Release review, item 3: the switches count for a shell command too.
+  const bad = `echo "rule" > ${f('feedback-sw.md')}`;
+  quiet(run(sh(bad), { ...process.env, PROJECT_MEMORY_BARRIER: '0' }), 'a shell write of a rule with the barrier off');
+  r = run(sh(bad), { ...process.env, PROJECT_MEMORY_BARRIER: 'watch' }); ok(r.status === 0 && !('permissionDecision' in out(r)) && /not written|would be a rule/.test(said(r)), `watch: said, not denied (got ${r.stdout})`);
+  quiet(run(sh(bad), { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }), 'a shell write of a rule with auto memory off');
+  { const o = project(); writeFileSync(join(o.store, PROJECT_OFF), JSON.stringify({ t: 1 })); quiet(run(o.payload(`echo "rule" > ${join(o.store, 'feedback-sw.md')}`, { tool_name: 'Bash', transcript_path: none })), 'a shell write of a rule in a project turned off'); }
+  // Release review, item 6: the marks count only where a line of the text starts, and an alias is a command only as the first word.
+  quiet(run(sh(`echo "Use pnpm instead: npm is slow" >> ${f('project_tools.md')}`)), 'prose with "instead:" in the middle of a line');
+  quiet(run(sh(`Select-String -Path ${f('feedback_x.md')} -Pattern "ac"`, none, 'PowerShell')), 'Select-String with "ac" as a pattern');
+  refused(run(sh(`sc ${f('feedback-sc.md')} 'x'`, none, 'PowerShell')), 'the alias sc first in the command');
+  refused(run(sh(`echo hi | ac ${f('feedback-ac.md')}`, none, 'PowerShell')), 'the alias ac first in the segment after a pipe');
+  // hooks.json: a command that names a memory folder starts this hook.
+  const globOf = (g, shell) => new RegExp(`^${g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, shell === 'PowerShell' ? 'is' : 's');
+  const starts = (c, shell) => pre[0].hooks.some((h) => { const m = /^(\w+)\((.*)\)$/s.exec(h.if); return m && m[1] === shell && globOf(m[2], shell).test(c); });
+  for (const shell of ['Bash', 'PowerShell']) for (const c of ['echo x > ~/.claude/projects/a/memory/feedback-x.md', 'sed -i s/a/b/ C:\\Users\\me\\.claude\\projects\\a\\memory\\feedback-x.md']) ok(starts(c, shell), `${shell}: \`${c}\` starts the hook`);
+  // Release review, item 5: not every call of the plugin's own memory.mjs starts a process.
+  for (const shell of ['Bash', 'PowerShell']) for (const c of ['node /p/src/memory.mjs search "memory"', 'node C:\\p\\src\\memory.mjs doctor', 'ls ~/.claude/projects/a/memory/']) ok(!starts(c, shell), `${shell}: \`${c}\` starts nothing`);
+}
 
 // No code path sets an exit code but 0.
 { const code = readFileSync(HOOK, 'utf8'), set = code.match(/exitCode\s*=\s*[^;\n]*/g) ?? [];

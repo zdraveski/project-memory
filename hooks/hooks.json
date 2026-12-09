@@ -61,7 +61,9 @@
         { "type": "command", "if": "Bash(*ower*hell*ri *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
         { "type": "command", "if": "Bash(*ower*hell*erase *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
         { "type": "command", "if": "Bash(*ower*hell*rd *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
-        { "type": "command", "if": "Bash(*ower*hell*rmdir *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 }
+        { "type": "command", "if": "Bash(*ower*hell*rmdir *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "Bash(*memory*.md*)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 },
+        { "type": "command", "if": "PowerShell(*memory*.md*)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 }
       ] },
       { "matcher": "Edit|Write|NotebookEdit|MultiEdit", "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/enforce-hook.mjs"], "timeout": 5 }] }
     ],
