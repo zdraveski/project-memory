@@ -253,7 +253,7 @@ export const releaseAfter = (v, io, { installed = false } = {}) => {
     out(`installed commit ${tagSha.slice(0, 7)} is the tag's. Next: tools/try-hooks.mjs and tools/try-cli.mjs on the installed copy`);
     return 0;
   }
-  out(`${tag} has its three files. Deploy: claude plugin update project-memory@project-memory, then check it: node tools/release.mjs after ${v} --installed (the installed commit must be ${tested.slice(0, 7)})`);
+  out(`${tag} has its three files. Deploy: claude plugin marketplace update project-memory, claude plugin update project-memory@project-memory, then: node tools/release.mjs after ${v} --installed`);
   return 0;
 };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };

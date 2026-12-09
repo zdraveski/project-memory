@@ -49,8 +49,9 @@ jobs:
             echo "::error::no release title for $TAG (see above)"; exit 1
           fi
           awk -v v="## $VER" 'index($0, v) == 1 && (length($0) == length(v) || substr($0, length(v) + 1, 1) == " ") {f = 1; next} /^## / {if (f) exit} f' CHANGELOG.md > notes.md
-          # The page shows the release's day (now), not the changelog heading's start date (1.9.2 showed "6 Dec"); `ready` holds the heading to its day.
-          DAY=$(date -u '+%-d %b %Y')
+          # The page shows the changelog heading's date, the author's day, not the runner's UTC one.
+          DAY=$(grep -m1 -oE "^## $VER \([0-9]{4}-[0-9]{2}-[0-9]{2}\)" CHANGELOG.md | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' || true)
+          DAY=$(date -u -d "${DAY:-now}" '+%-d %b %Y')
           if ! grep -q '[^[:space:]]' notes.md; then echo "::error::CHANGELOG.md has no text under ## $VER"; exit 1; fi
           # shellcheck disable=SC2016 # the backticks are Markdown for the notes, not a command
           printf '\nUpdate with `claude plugin update project-memory@project-memory`, then restart Claude Code.\n' >> notes.md

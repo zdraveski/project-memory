@@ -233,7 +233,8 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
     [/^gh run view 7 --json jobs/, jobsOf({ name: 'test (ubuntu-latest, 22)', conclusion: 'failure', databaseId: 5 })], [/^gh api .*annotations/, '[]']]);
   assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
   assert.match(f.outs.join('|'), /has its three files/);
-  assert.match(f.outs.join('|'), /commit must be m2\)$/, 'the deploy line names the commit the green run tested, not the red merge commit');
+  assert.match(f.outs.join('|'), /plugin marketplace update project-memory, claude plugin update project-memory@project-memory, then: node tools\/release\.mjs after 1\.8\.9 --installed$/, 'the deploy line names no sha: --installed compares with the tag\'s commit');
+  assert.doesNotMatch(f.outs.join('|'), /m2/);
   assert.ok(!f.calls.some((c) => /rerun/.test(c)));
   // G118: the old run's tests were green but its publish job failed: a newer green run does not hide that; the job is re-run.
   f = fake([...base, master([{ databaseId: 8, conclusion: 'success', headSha: 'm2' }, { databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]),
