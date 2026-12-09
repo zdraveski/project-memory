@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.9.4 (2026-12-09)
+
 ## 1.9.3 (2026-12-09): rules on your yes
 
 Claude now writes a rule only when you ask for one or say yes to its proposal, the "CI red" and "Since you left" lines work again in parallel worktrees, and the release tools catch four faults of the 1.9.2 release.
