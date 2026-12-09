@@ -119,7 +119,7 @@ const at = (io) => run({ ...solid1, ...io });
   ok(r.includes('4 commits since you left:') && r.includes('- fix two') && !r.includes('- fix one') && r.includes('Since you left: branch changed from feat'), `count, 3 subjects, the old branch (got ${JSON.stringify(r)})`);
   ok(!at({ head: () => ({ sha: B, branch: 'main', checkout: CO }), left: () => ({ sha: A, branch: 'main', checkout: CO, at: 1 }), ci: () => null, log: () => { throw new Error('git: timeout'); } }).lines.some((l) => /since you left/.test(l)), 'a log that fails gives no line, no throw');
   procs = 0;
-  at({ head: () => ({ sha: A, branch: 'main', checkout: CO }), left: () => ({ sha: A, branch: 'main', checkout: CO, at: 1 }), ci: () => null, log: () => { procs++; return []; }, run: () => { procs++; return ''; } });
+  at({ head: () => ({ sha: A, branch: 'main', checkout: CO }), left: () => ({ sha: A, branch: 'main', checkout: CO, at: 1 }), ci: () => null, log: () => { procs++; return []; } });
   ok(procs === 0, 'HEAD equals .left: no process started');
 }
 // One store serves every worktree of a repository: a record written from checkout A is not news in checkout B (1.9.3).
