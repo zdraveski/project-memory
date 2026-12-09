@@ -70,19 +70,19 @@ function gitOf(cwd) {
     }
   } catch { return null; }
 }
-// { sha, branch } of HEAD (branch '' when detached), or null: no repository, an unborn branch, a file that does not read. The packed refs
+// { sha, branch, checkout } of HEAD (branch '' when detached; `checkout` is this worktree's git dir, the key of `.left` and `.ci`), or null: no repository, an unborn branch, a file that does not read. The packed refs
 // are read only when the loose ref is not there.
 function headIn(g) {
   try {
     const head = g && gitText(join(g.dir, 'HEAD'));
     if (!head) return null;
     const ref = /^ref:\s*refs\/heads\/(\S+)\s*$/m.exec(head);
-    if (!ref) { const sha = head.trim(); return SHA.test(sha) ? { sha, branch: '' } : null; }
+    if (!ref) { const sha = head.trim(); return SHA.test(sha) ? { sha, branch: '', checkout: g.dir } : null; }
     const branch = ref[1];
     if (branch.split('/').includes('..')) return null;
     let sha = (gitText(join(g.common, 'refs', 'heads', ...branch.split('/'))) ?? '').trim();
     if (!SHA.test(sha)) sha = (gitText(join(g.common, 'packed-refs')) ?? '').split(/\r?\n/).map((l) => l.split(' ')).find((p) => p[1] === `refs/heads/${branch}`)?.[0];
-    return SHA.test(sha ?? '') ? { sha, branch } : null;
+    return SHA.test(sha ?? '') ? { sha, branch, checkout: g.dir } : null;
   } catch { return null; }
 }
 export const headOf = (cwd) => headIn(gitOf(cwd));
@@ -104,7 +104,7 @@ const recordOf = (store, name) => { try { const r = JSON.parse(gitText(join(stor
 // caller has it already.
 export function recordLeft(store, cwd, { now = Date.now(), look = lookAt(cwd) } = {}) {
   const h = look.head;
-  if (h) putRecord(store, '.left', { sha: h.sha, branch: h.branch, at: now });
+  if (h) putRecord(store, '.left', { sha: h.sha, branch: h.branch, checkout: h.checkout, at: now });
 }
 const CI_EVERY = 10 * 60000, CI_TIMEOUT = 3000;
 // Whether refreshCi would ask gh: a branch, a github.com remote, and the last check over ten minutes ago.
@@ -129,8 +129,8 @@ export function refreshCi(store, cwd, { io = {}, now = Date.now(), force = false
     try {
       const out = run('gh', ['run', 'list', `--branch=${branch}`, '--limit', '1', '--json', 'conclusion,name,url,headSha,updatedAt'], { cwd, timeout: CI_TIMEOUT, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GH_PROMPT_DISABLED: '1' } });
       const r = JSON.parse(String(out))[0];
-      rec = r ? { checked: now, branch, conclusion: String(r.conclusion ?? ''), name: String(r.name ?? ''), url: String(r.url ?? ''), sha: String(r.headSha ?? ''), at: Date.parse(r.updatedAt) } : { checked: now, branch };
-    } catch (e) { rec = { checked: now, branch, why: e?.code === 'ENOENT' ? 'gh not found' : 'gh failed' }; }
+      rec = r ? { checked: now, branch, checkout: look.head.checkout, conclusion: String(r.conclusion ?? ''), name: String(r.name ?? ''), url: String(r.url ?? ''), sha: String(r.headSha ?? ''), at: Date.parse(r.updatedAt) } : { checked: now, branch };
+    } catch (e) { rec = { checked: now, branch, checkout: look.head.checkout, why: e?.code === 'ENOENT' ? 'gh not found' : 'gh failed' }; }
     putRecord(store, '.ci', rec);
   } catch {}
 }

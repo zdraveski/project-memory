@@ -203,7 +203,10 @@ export function openWork({ store, cwd, now = Date.now(), io = {}, skip = [] } = 
 const DAY = 86400000, GREEN = new Set(['', 'success', 'skipped', 'neutral']), HEX = /^[0-9a-f]{7,64}$/;
 const hhmm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 function repo(out, { store, cwd, now, x }) {
-  const head = tryOr(() => x.head(cwd), null), left = tryOr(() => x.left(store), null), ci = tryOr(() => x.ci(store), null);
+  // One store serves every worktree: a record counts only when this checkout wrote it. One from before the field (no `checkout`) is
+  // unknown and read as none; the next Stop writes it afresh.
+  const head = tryOr(() => x.head(cwd), null), mine = (r) => (r && head?.checkout && r.checkout === head.checkout ? r : null);
+  const left = mine(tryOr(() => x.left(store), null)), ci = mine(tryOr(() => x.ci(store), null));
   // CI: the newest run on the branch we are on, red, and under a day old.
   if (ci && head?.branch && ci.branch === head.branch && typeof ci.conclusion === 'string' && !GREEN.has(ci.conclusion) && Number.isFinite(ci.at) && now - ci.at <= DAY) {
     const url = typeof ci.url === 'string' && /^https:\/\/\S+$/.test(ci.url) ? ` ${ci.url}` : '';
