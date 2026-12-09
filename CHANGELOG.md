@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.9.3 (2026-12-09)
+
 ## 1.9.2 (2026-12-06): improvements
 
 A small release: the journal page reaches its entries faster and follows your text size, a short reply like "go" now says what it answered, and the release checks run sooner.
