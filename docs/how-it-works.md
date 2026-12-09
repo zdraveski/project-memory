@@ -1520,12 +1520,19 @@ new kind, is refused.
 - **Rules only on your yes (1.9.3):** a write that makes or changes a rule (a note
   of type `feedback` or `user`, or one with `applies_to`, `applies_when`, `instead` or
   `resolves` in its front matter) is refused unless your latest message asks for a rule
-  ("remember", "from now on", "make it a rule", and the Macedonian forms) or is a yes to
-  a rule Claude proposed in its message just before. Claude is told to propose the
-  rule (its exact text and the note it goes in) and ask yes or no. To tell, the hook
-  reads the end of the conversation's transcript, only when a rule is about to be
-  written; it keeps nothing. Unlike the checks above this one fails closed: if the
-  hook cannot check, it refuses. Not under `PROJECT_MEMORY_BARRIER=0`; under `watch` it only says.
+  ("remember", "from now on", "make it a rule", "update the rule", and the Macedonian
+  forms) or is a yes ("yes", "go ahead", "do it", "sounds good", "ок", "во ред") to a
+  rule Claude proposed in its message just before. A negated ask ("don't make this a
+  rule"), a question ("do you remember...?") and a bare "next time" or "every time"
+  with no word for the rule are no ask. Claude is told to propose the rule (its exact
+  text and the note it goes in) and ask yes or no. To tell, the hook reads the end of
+  the conversation's transcript, only when a rule is about to be written; it keeps
+  nothing. A shell command (Bash or PowerShell) that names a memory folder and writes
+  into a note there is checked the same way, as a guard against mistakes and not a
+  wall (a path built in a variable or a script run from a file is not seen). Unlike the
+  checks above this one fails closed: if the hook cannot check a write that looks like
+  a rule, it refuses; any other note goes on. Not under `PROJECT_MEMORY_BARRIER=0`;
+  under `watch` it only says.
 - **Left alone:** `handoff.md`, `journal.md`, a project switched off, and any
   file outside a memory folder.
 - **Too large to check (1.8.1):** a note that would be over 1 MiB, or an edit of
