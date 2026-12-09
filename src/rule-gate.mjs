@@ -58,10 +58,12 @@ const QUOTED = /(?<![\p{L}\p{N}])(?:rules?(?![\p{L}\p{N}])|правил|pravil)[
 const PROPOSE = /(?<![\p{L}\p{N}])(?:(?:save|keep|write|record|store|add|make|turn|create|remember)\s+(?:(?:this|that|it|the|a|an|as|into|to|your|my)\s+){0,3}(?:rule|feedback|lesson)|(?:зачувам|запишам|додадам|направам|zacuvam|zapisam|dodadam|napravam)(?:\s+[\p{L}\p{N}]+){0,3}\s+(?:правил|pravil))/iu;
 // Or the message names the rule word and the note's file ("Shall I write that down as a rule in feedback_testing.md?"), the way a proposal is usually
 // worded: the question in the last paragraph, the rule word and the file anywhere in the last 1500 characters.
+// The last paragraph must also ask to save something (a saving verb): "Should I run the tests now?" after a message that names a rule and a file is no proposal.
 const RULE_ANY = /(?<![\p{L}\p{N}])rules?(?![\p{L}\p{N}])|правил|pravil/iu, NOTE_FILE = /[\w-]+\.md\b/;
+const SAVING = /(?<![\p{L}\p{N}])(?:save|keep|write|record|store|add|remember|запишам|зачувам|zapisam|zacuvam)/iu;
 export const proposed = (a) => {
   const last = a.trimEnd().split(/\n[ \t]*\n/).pop(), tail = a.slice(-1500);
-  return /[?？]/.test(last) && (PROPOSE.test(last) || QUOTED.test(tail) || (RULE_ANY.test(tail) && NOTE_FILE.test(tail)));
+  return /[?？]/.test(last) && (PROPOSE.test(last) || QUOTED.test(tail) || (RULE_ANY.test(tail) && NOTE_FILE.test(tail) && SAVING.test(last)));
 };
 
 // The user's newest prompt (what they typed) and the text of Claude's last message before it; null: no prompt in the transcript. The tail is
@@ -97,7 +99,7 @@ export async function allowed(input) {
   return asks(s.slice(0, 2000), GATE_B) || (!!got.before && proposed(got.before) && isYes(s));
 }
 
-export const WHY = (name) => `project-memory: not written. ${name} would be a rule (a note of type feedback or user, or one with applies_to, applies_when, instead or resolves). A rule is written only when the user asks for one or says yes to your proposal. Propose the rule to the user now: its exact text and the note it goes in, ask them yes or no, and write it only after they say yes.`;
+export const WHY = (name) => `project-memory: not written. ${name} would be a rule (a note of type feedback or user, or one with applies_to, applies_when, instead or resolves). A rule is written only when the user asks for one or says yes to your proposal. Propose the rule to the user now: its exact text and the note it goes in, ask them yes or no, and write it only after they say yes. If you ask through AskUserQuestion, label the options "Yes" and "No".`;
 
 // A Write or Edit's result: { deny } or null. `before` and `after` are the note's text. A note that is no rule after the write, or one the write leaves as
 // it is, is not this gate's. Throws when the transcript will not read; the caller turns that into a deny.

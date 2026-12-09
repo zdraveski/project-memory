@@ -140,12 +140,19 @@ const at = (io) => run({ ...solid1, ...io });
   const old = JSON.stringify({ sha: A, branch: 'feat', at: 1 }) + '\n';
   writeFileSync(join(store, '.left'), old);
   ok(!from({ sha: B, branch: 'main', checkout: '/r/.git/worktrees/c' }).some((l) => /since you left/.test(l)) && readFileSync(join(store, '.left'), 'utf8') === old, 'an old .left is ignored, not rewritten');
-  // The next Stop removes them: nothing reads them any more, and they hold a branch name and a sha.
+  // The first Stop of a checkout removes them: nothing reads them any more, and they hold a branch name and a sha. Only that first Stop: a 1.9.2 window
+  // that is still open writes them again, and removing them at every Stop would make it run its CI check each time.
   writeFileSync(join(store, '.ci'), old);
+  const headD = { sha: A, branch: 'd', checkout: '/r/.git/worktrees/d' }, olds = () => [existsSync(join(store, '.left')), existsSync(join(store, '.ci'))];
   recordLeft(store, '/r', { look: { head: null } });
-  ok(!existsSync(join(store, '.left')) && !existsSync(join(store, '.ci')), 'a Stop removes the old .left and .ci, also with no repository');
-  recordLeft(store, '/r', { look: { head: null } }); // missing is fine
-  ok(existsSync(join(store, recFile('.left', wtA))), 'the per-checkout records stay');
+  eq(olds(), [true, true], 'a Stop with no repository removes nothing');
+  recordLeft(store, '/r', { look: { head: headD } });
+  eq(olds(), [false, false], 'the first Stop of a checkout removes the old .left and .ci');
+  recordLeft(store, '/r', { look: { head: headD } }); // missing is fine
+  writeFileSync(join(store, '.left'), old); writeFileSync(join(store, '.ci'), old);
+  recordLeft(store, '/r', { look: { head: headD } });
+  eq(olds(), [true, true], 'a later Stop of the same checkout leaves what an older window wrote');
+  ok(existsSync(join(store, recFile('.left', wtA))) && existsSync(join(store, recFile('.left', headD.checkout))), 'the per-checkout records stay');
   // Windows paths differ in case only: one checkout.
   if (process.platform === 'win32') {
     const store2 = tempDir('ow-case-');

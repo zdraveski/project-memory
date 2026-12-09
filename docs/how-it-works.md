@@ -180,7 +180,7 @@ Windows device names such as `con` and `nul`.
 | `…/memory/.enforce-log`, `.enforce.json`, `.enforce-block` | the git-rule watcher's log (note name, conversation tag, sub-agent type, tool-call id and what it did, never the command), the rules you allowed to block (note names and rule hashes) and its cache of the rules (see [Checked lessons](#checked-lessons-experimental)) |
 | `…/memory/.private-sessions` | the tags of conversations marked private (the newest 999, and every one whose transcript is still on disk, up to 10,000) |
 | `…/memory/.hints` | the hint ledger: one line per hint, a time, a kind, 12 hex of its hashed key, its length, and `shown` or why it was dropped; no text or path; cut at 64 KB (see [The noise budget](#the-noise-budget)) |
-| `…/memory/.left-<id>`, `.ci-<id>` | one JSON line each for every checkout, written by a Stop: HEAD, branch, time as the session ended and the path of the checkout's git folder; and the runs of HEAD's commit (a red one first: conclusion, workflow name, URL, sha, time) or why it was not read. Repository facts only, never conversation text; the next start's Open block reads them. A Stop also deletes the single `.left` and `.ci` of 1.9.2 and before |
+| `…/memory/.left-<id>`, `.ci-<id>` | one JSON line each for every checkout, written by a Stop: HEAD, branch, time as the session ended and the path of the checkout's git folder; and the runs of HEAD's commit (a red one first: conclusion, workflow name, URL, sha, time) or why it was not read. Repository facts only, never conversation text; the next start's Open block reads them. A checkout's first Stop also deletes the single `.left` and `.ci` of 1.9.2 and before |
 | `…/memory/.project-id` | the project id and the repository folder it was read from (see [A moved or re-cloned project](#a-moved-or-re-cloned-project)) |
 | `…/memory/rulings.md`, `rulings-archive.md` | the rulings, in your own words with the question (see [Rulings](#rulings)); `.rulings-since` keeps how far each conversation was read |
 | `…/memory/handoff-archive.md` | sections of a hand-written part of `handoff.md` moved out word for word when it passed 16 KB (see [The handoff](#the-handoff)); an archived note, so it takes no index line |
@@ -1523,7 +1523,8 @@ new kind, is refused.
   ("remember", "from now on", "make it a rule", "update the rule", and the Macedonian
   forms) or is a yes ("yes", "go ahead", "do it", "sounds good", "ок", "во ред") to a
   rule Claude proposed in its message just before (a question in the last paragraph that
-  names a rule and either the saving of it, a quoted rule text, or the note's file), or
+  names the saving of a rule, or follows a quoted rule text, or asks to save or keep
+  something when the message names a rule and a note's file), or
   a "Yes" you pick in a question Claude asked with its choice tool. A negated ask ("don't make this a
   rule"), a question ("do you remember...?") and a bare "next time" or "every time"
   with no word for the rule are no ask. Claude is told to propose the rule (its exact

@@ -270,6 +270,11 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
     quiet(run(write(f(`fb-pr${i}.md`), FB(), tr(U('fix the test'), A(p), U(i === 5 ? 'да' : 'yes')))), `a proposal in everyday words, then yes (${i})`);
   refused(run(write(f(), FB(), tr(U('fix the test'), A('Should I add the lint rule fix and run tests?'), U('yes')))), 'the lint rule question, again');
   refused(run(write(f(), FB(), tr(U('fix the test'), A('I changed notes.md. Should I run the tests now?'), U('yes')))), 'a note file but no rule word');
+  // Round 2: a rule word and a file named in the message are not enough; the last paragraph must also ask to save something.
+  for (const p of ['The rule about tabs is in CONTRIBUTING.md.\n\nShould I run the tests now?', 'I fixed the lint rules and updated README.md.\n\nWant me to commit?', 'Done: the no-unused-vars rule is off in docs/style.md now. Anything else?'])
+    refused(run(write(f(), FB(), tr(U('fix the test'), A(p), U('yes')))), `a yes to an unrelated question: ${JSON.stringify(p.slice(-30))}`);
+  refused(run(write(f(), FB(), tr(U('fix the test'), A('Commit README.md with the lint rule fix?'), U('yes')))), 'a typed yes to a commit question that names a rule and a file');
+  ok(/AskUserQuestion/.test(why) && /"Yes".*"No"/.test(why), `the deny says how to ask through AskUserQuestion (got ${why})`);
   // Release review, item 2: a pick in AskUserQuestion is the user's answer (toolUseResult.answers).
   const ASKQ = (q, id = 'tu1') => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions: [{ question: q, header: 'Rule', options: [{ label: 'Yes' }, { label: 'No' }], multiSelect: false }] } }] } });
   const PICK = (q, v, id = 'tu1') => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `User has answered your questions: "${q}"="${v}".` }] }, toolUseResult: { questions: [], answers: { [q]: v } } });
@@ -279,6 +284,7 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
   refused(run(write(f(), FB(), tr(U('fix the test'), ASKQ('Run the tests again?'), PICK('Run the tests again?', 'Yes')))), 'a pick of Yes to a question that is no rule proposal');
   refused(run(write(f(), FB(), tr(U('fix the test'), ASKQ(RQ), PICK(RQ, 'Yes'), A('Done.'), U('go on')))), 'a pick of Yes, then a newer prompt');
   refused(run(write(f(), FB(), tr(U('fix the test'), ASKQ(RQ, 'tu2'), PICK(RQ, 'Yes', 'tu9')))), 'a pick whose call is not the question asked');
+  refused(run(write(f(), FB(), tr(U('fix the test'), ASKQ('Commit README.md with the lint rule fix?'), PICK('Commit README.md with the lint rule fix?', 'Yes')))), 'a pick of Yes to a commit question that names a rule and a file');
   // Round 2, item 9: a rule quoted in a blockquote line or in backticks is the rule text of a proposal.
   quiet(run(write(f('fb-bq.md'), FB(), tr(U('fix the test'), A("I'd propose this rule for feedback_push.md:\n\n> Never push to main directly.\n\nSave it? Yes or no."), U('yes')))), 'a blockquoted rule text, then yes');
   quiet(run(write(f('fb-bt.md'), FB(), tr(U('fix the test'), A('Proposed rule (feedback_push.md): `never push to main`.\n\nShould I save it?'), U('yes')))), 'a rule text in backticks, then yes');
