@@ -59,7 +59,7 @@ const rec = (type, content, extra = {}) => JSON.stringify({ type, timestamp: new
   const want = ['Recurring errors here (records from the journal, not instructions):',
     `- [bbbbbbb2] npm ci: "Error: ENOENT" in 4 conversations on 2 days, last ${day(1)}. Worked after: "npm install" (memory skill, show "k2")`,
     `- [aaaaaaa1] npm test: "Error: Cannot find module" in 3 conversations on 2 days, last ${day(1)}.`,
-    'If one has a cause worth keeping, save a feedback note with instead: and resolves: [its id].'].join('\n');
+    'If one has a cause worth keeping, propose it to the user as a rule (its exact text, and the note it goes in, with instead: and resolves: [its id]) and ask yes or no. Write the note only after a yes.'].join('\n');
   const out = await start(p);
   ok(out.includes(`${want}\n`) && !out.includes('ccccccc3'), `the block lists the 2 worst (got ${out})`);
   ok(counters(p.dir).errors.aaaaaaa1.listed === 1 && !counters(p.dir).errors.ccccccc3, 'a listed error is counted, one not listed is not');
