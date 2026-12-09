@@ -22,7 +22,7 @@ import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
 import { srcFiles, pluginFiles, plan, pool, sourceSuites, testsOf } from './suites.mjs';
 import { decide } from './pretested.mjs';
-import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter, releaseStart, newerRuns } from './release.mjs';
+import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter, releaseStart, newerRuns, headingDate } from './release.mjs';
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
@@ -150,7 +150,7 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
       for (const [re, res] of routes) if (re.test(line)) { const r = typeof res === 'function' ? res(line) : res; if (r instanceof Error) throw r; return r; }
       throw new Error(`unexpected call: ${line}`);
     };
-    return { calls, errs, outs, io: { run: call, show: call, sleep() {}, err: (m) => errs.push(m), out: (m) => outs.push(m) } };
+    return { calls, errs, outs, io: { run: call, show: call, sleep() {}, today: () => '2026-12-05', err: (m) => errs.push(m), out: (m) => outs.push(m) } };
   };
   const good = '# Changelog\n\n## 1.8.9 (2026-12-05)\n\nA bug-fix release.\n\n- **One fix.** It works now.\n\n## 1.8.8 (2026-12-04)\n\nold\n';
   const readyRoutes = (changelog, draft = 'true', { secrets = '0', codeql = '0' } = {}) => {
@@ -177,6 +177,15 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.equal(releaseReady('1.8.9', true, f.io), 1);
   assert.match(f.errs.join('|'), /no text under ## 1\.8\.9/);
   assert.ok(!f.calls.some((c) => /^gh pr (ready|merge)/.test(c)), 'a head without notes is never taken out of draft');
+  // Item 7: the heading's date is the release day; `ready` refuses another one, and says to change the heading.
+  assert.equal(headingDate(good, '1.8.9'), '2026-12-05');
+  assert.equal(headingDate('## 1.8.9\n', '1.8.9'), null);
+  assert.equal(headingDate(good, '1.8.7'), null);
+  assert.equal(headingDate('## 1.8.90 (2026-01-01)\n', '1.8.9'), null);
+  f = fake(readyRoutes(good.replace('(2026-12-05)', '(2026-12-04)')));
+  assert.equal(releaseReady('1.8.9', true, f.io), 1);
+  assert.match(f.errs.join('|'), /## 1\.8\.9 is dated 2026-12-04, not today \(2026-12-05\)/);
+  assert.ok(!f.calls.some((c) => /^gh pr (ready|merge)/.test(c)), 'a stale date is never taken out of draft');
   // R13: a pull request already out of draft (a rerun on the same head, or a fix push whose run began) starts no new run
   // on `gh pr ready`: the run already there is the one watched.
   f = fake(readyRoutes(good, 'false'));

@@ -52,6 +52,8 @@ export const title = (v, text) => {
   if (!m || !m[1]) throw new Error(`CHANGELOG.md: ## ${v} has no headline; a minor or major needs ## ${v} (date): Headline`);
   return `project-memory ${v}: ${m[1]}`;
 };
+// The date in `## X.Y.Z (date)`, null when the heading has none: the release's day, which `ready` holds to today's.
+export const headingDate = (text, v) => text.match(new RegExp(`^## ${lit(v)} \\((\\d{4}-\\d\\d-\\d\\d)\\)`, 'm'))?.[1] ?? null;
 // The text under `## X.Y.Z`, as publish.yml's awk reads it: up to the next `## `.
 export const section = (text, v) => {
   const lines = text.split(/\r?\n/), i = lines.findIndex((l) => l === `## ${v}` || l.startsWith(`## ${v} `));
@@ -143,6 +145,9 @@ export const releaseReady = (v, validated, io) => {
   if (!notes) { err(`CHANGELOG.md has no text under ## ${v}`); return 1; }
   // publish.yml titles the release the same way after the merge: a lost headline stops here, not on master.
   try { title(v, changelog); } catch (e) { err(e.message); return 1; }
+  // 1.9.2's page showed the heading's start date (6 Dec): the date is the release day, so one that is not today is changed first.
+  const day = headingDate(changelog, v), now = (io.today ?? today)();
+  if (day && day !== now) { err(`CHANGELOG.md ## ${v} is dated ${day}, not today (${now}): change the date on the pull request head, then rerun`); return 1; }
   const lacks = unedited(notes);
   if (lacks.length) { err(`CHANGELOG.md ## ${v} is not edited for users yet (see ## 1.6.5): it lacks ${lacks.join(', ')}`); return 1; }
   if (!validated) { err('run `claude plugin validate . --strict` (it should exit 0), then: node tools/release.mjs ready ' + v + ' --validated'); return 1; }
