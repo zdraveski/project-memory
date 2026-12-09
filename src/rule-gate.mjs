@@ -10,7 +10,7 @@
 import { resolve, dirname, basename } from 'node:path';
 import { existsSync, statSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { front, frontEnd, projectsRoot, same } from './store.mjs';
+import { front, frontEnd, projectsRoot, same, memoryOff } from './store.mjs';
 
 // A rule: type feedback or user, or a lesson key anywhere in the front matter (also indented, under metadata:).
 const KEYS = /^[ \t]*(?:applies_to|applies_when|instead|resolves)[ \t]*:/m;
@@ -56,26 +56,34 @@ export const isYes = (s) => s.length <= 60 && YES.test(s) && !NEG.test(s);
 // The quote must come after the rule word (within 300 characters), so a command in backticks before "the lint rule fix" is no rule text.
 const QUOTED = /(?<![\p{L}\p{N}])(?:rules?(?![\p{L}\p{N}])|правил|pravil)[\s\S]{0,300}?(?:["“][^"”\n]{6,}["”]|`[^`\n]{6,}`|^[ \t]*>[ \t]*\S.{5,}$)/imu;
 const PROPOSE = /(?<![\p{L}\p{N}])(?:(?:save|keep|write|record|store|add|make|turn|create|remember)\s+(?:(?:this|that|it|the|a|an|as|into|to|your|my)\s+){0,3}(?:rule|feedback|lesson)|(?:зачувам|запишам|додадам|направам|zacuvam|zapisam|dodadam|napravam)(?:\s+[\p{L}\p{N}]+){0,3}\s+(?:правил|pravil))/iu;
+// Or the message names the rule word and the note's file ("Shall I write that down as a rule in feedback_testing.md?"), the way a proposal is usually
+// worded: the question in the last paragraph, the rule word and the file anywhere in the last 1500 characters.
+const RULE_ANY = /(?<![\p{L}\p{N}])rules?(?![\p{L}\p{N}])|правил|pravil/iu, NOTE_FILE = /[\w-]+\.md\b/;
 export const proposed = (a) => {
   const last = a.trimEnd().split(/\n[ \t]*\n/).pop(), tail = a.slice(-1500);
-  return /[?？]/.test(last) && (PROPOSE.test(last) || QUOTED.test(tail));
+  return /[?？]/.test(last) && (PROPOSE.test(last) || QUOTED.test(tail) || (RULE_ANY.test(tail) && NOTE_FILE.test(tail)));
 };
 
 // The user's newest prompt (what they typed) and the text of Claude's last message before it; null: no prompt in the transcript. The tail is
 // read 512 KB at a time, growing 4x until both are in it. Throws when the file will not read: the caller counts that as no yes (a deny).
+// A pick in AskUserQuestion (transcript.mjs toolAnswers, the answers the user chose) newer than the newest typed prompt is the user's newest word:
+// then { picks: [[question, pick], ...] } and `ask` is empty (the older typed prompt asks for nothing now).
 export async function latest(path) {
-  const { readTail, TAIL, records, text, prompt } = await import('./transcript.mjs');
+  const { readTail, TAIL, records, text, prompt, toolAnswers } = await import('./transcript.mjs');
   for (let bytes = TAIL; ; bytes *= 4) {
     const { text: tail, whole } = readTail(path, bytes);
     const recs = [...records(tail, { types: ['user', 'assistant'] })];
     const typed = (r) => (r.type === 'user' ? prompt(r, text(r).trim()) : '');
     const i = recs.findLastIndex((r) => typed(r));
+    const heard = toolAnswers();
+    let at = -1, picks = [];
+    recs.forEach((r, k) => { heard(r); if (heard.picks.length) { at = k; picks = heard.picks; } });
     let before = null, seen = false;
     if (i !== -1) for (let k = i - 1; k >= 0 && !seen; k--) {
       if (typed(recs[k])) seen = true;
       else if (recs[k].type === 'assistant' && text(recs[k]).trim()) { before = text(recs[k]); seen = true; }
     }
-    if ((i !== -1 && seen) || whole || bytes >= 32e6) return i === -1 ? null : { ask: typed(recs[i]), before };
+    if ((i !== -1 && seen) || whole || bytes >= 32e6) return i === -1 ? null : at > i ? { ask: '', before: null, picks } : { ask: typed(recs[i]), before };
   }
 }
 // Whether the user's newest prompt lets a rule be written now.
@@ -84,6 +92,7 @@ export async function allowed(input) {
   if (typeof path !== 'string' || !path) return false;
   const got = await latest(path);
   if (!got) return false;
+  if (got.picks) return got.picks.some(([question, pick]) => proposed(question) && isYes(pick.trim()));
   const { strip, GATE_B } = await import('./correction.mjs'), s = strip(got.ask).trim();
   return asks(s.slice(0, 2000), GATE_B) || (!!got.before && proposed(got.before) && isYes(s));
 }
@@ -112,8 +121,11 @@ const unquote = (w) => w.replace(/^["']|["']$/g, '');
 // What puts text in a file: `>` and `>>` (the word after it), the copy verbs (the last word is the destination), the rest (any word of the segment).
 const REDIRECT = /(?<![0-9&<>])>>?\s*("[^"]+"|'[^']+'|[^\s;&|)<>]+)/g;
 const COPY = /(?<![\w.-])(?:cp|mv|install|ln|copy-item|move-item|cpi|mi)(?![\w-])/i;
-const WRITER = /(?<![\w.-])(?:tee|truncate|dd|out-file|set-content|add-content|new-item|ni|sc|ac)(?![\w-])|\bsed\b[^|;&\n]*?\s(?:-[A-Za-z]*i|--in-place)|\b(?:node|python3?|perl|ruby)\b[^|;&\n]*?\s-(?:e|c|pe|pi|ne|i)\b/i;
-const MARK = /type[ \t]*:[ \t]*["']?(?:feedback|user)\b|(?:applies_to|applies_when|instead|resolves)[ \t]*:/i;
+const WRITER = /(?<![\w.-])(?:tee|truncate|out-file|set-content|add-content|new-item)(?![\w-])|\bsed\b[^|;&\n]*?\s(?:-[A-Za-z]*i|--in-place)|\b(?:node|python3?|perl|ruby)\b[^|;&\n]*?\s-(?:e|c|pe|pi|ne|i)\b/i;
+// The short aliases (PowerShell's sc, ac, ni; dd) are a command only as the first word of a segment: `-Pattern "ac"` is no write.
+const ALIAS = /^\s*(?:sc|ac|ni|dd)(?![\w-])/i;
+// A front matter line in the text: the key opens a line, or follows the quote, the backtick or the echo that holds it ("Use pnpm instead: npm" is prose).
+const MARK = /(?:^|\n|\\n|["'`]|\b(?:echo|printf|write-output)\s+(?:-\w+\s+)*)[ \t]*(?:type[ \t]*:[ \t]*["']?(?:feedback|user)\b|(?:applies_to|applies_when|instead|resolves)[ \t]*:)/i;
 const HINT = /^(?:feedback|user)(?:[-_.]|$)/i; // Claude Code's own names for these notes
 const MAX = 1024 * 1024;
 const readRule = (p) => { try { return statSync(p).size <= MAX && isRule(readFileSync(p, 'utf8')); } catch { return false; } };
@@ -129,13 +141,22 @@ export async function shell(input) {
       if (!here.length) continue;
       for (const m of seg.matchAll(REDIRECT)) { const p = noteIn(unquote(m[1]), cwd); if (p) written.push(p); }
       if (COPY.test(seg)) { const p = noteIn(words.filter((w) => !w.startsWith('-')).at(-1) ?? '', cwd); if (p) written.push(p); }
-      if (WRITER.test(seg)) written.push(...here);
+      if (WRITER.test(seg) || ALIAS.test(seg)) written.push(...here);
     }
   } catch { return null; }
   if (!written.length) return null;
+  // The switches of the barrier count here too: it off, all memory off, or the project off. Under watch the refusal is only said.
+  let mode = 'deny';
+  try {
+    const { barrierMode } = await import('./switches.mjs'), { isOff } = await import('./privacy.mjs');
+    mode = barrierMode();
+    if (mode === 'off' || memoryOff({ cwd: typeof input?.cwd === 'string' ? input.cwd : undefined }) || isOff(dirname(written[0]))) return null;
+  } catch {}
   try {
     const rule = MARK.test(command) || written.some((p) => HINT.test(basename(p)) || readRule(p))
       || (command.match(WORDS) ?? []).some((w) => /\.md$/i.test(unquote(w)) && existsSync(resolve(cwd, unquote(w))) && readRule(resolve(cwd, unquote(w))));
-    return rule && !(await allowed(input)) ? { deny: WHY(basename(written[0])) } : null;
+    if (!rule || await allowed(input)) return null;
+    const why = WHY(basename(written[0]));
+    return mode === 'deny' ? { deny: why } : { say: why.replace(': not written.', ':') };
   } catch { return { deny: `project-memory: not written. The hook could not check this command that writes into a memory folder (an error inside project-memory). Try again; if it fails again, tell the user.` }; }
 }
