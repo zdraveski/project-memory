@@ -29,22 +29,20 @@ const LASTING = new Set(['B-from-now-on', 'B-remember', 'B-in-future', 'B-next-t
 // "next time" or "every time" opens counts only beside a word for the rule itself, and a negation in the clause just before the phrase cancels it
 // ("don't make this a rule"); one after the phrase is the rule's own text ("from now on don't stage with -A").
 const NEEDS_WORD = new Set(['B-next-time', 'B-every-time', 'B-mk-sekoj-pat', 'B-mk-sledniot-pat']); // a description as often as an order
-const RULE_WORD = /(?<![\p{L}\p{N}])(?:rules?|notes?|feedback|lessons?|memory)(?![\p{L}\p{N}])|правил|белешк|pravil/iu;
+const RULE_WORD = /(?<![\p{L}\p{N}])(?:rules?|feedback|lessons?)(?![\p{L}\p{N}])|правил|pravil/iu; // tested on the sentence of the phrase; a "note" or "memory" is no rule ("update the release notes")
 const OWN = [
   /(?<![\p{L}\p{N}])(?:(?:make|save|write|add|store|record|turn|update|change|fix|edit|rename|move)\s[^.!?\n]{0,40}?\b(?:rule|feedback|lesson)s?|as\s+a\s+rule|(?:направи|зачувај|запиши|додај|додади|смени|поправи|измени)\s[^.!?\n]{0,40}?правил|(?:napravi|zacuvaj|zapisi|smeni|popravi|izmeni)\s[^.!?\n]{0,40}?pravil)/iu,
 ];
 const NEG_ASK = /(?<![\p{L}\p{N}])(?:not|no|nope|never|don['’]?t|do\s+not|without|немој|nemoj|не|никогаш|nikogas|ne)(?![\p{L}\p{N}])/iu;
-// Whether a negation stands in the last three words of the clause (cut at , ; :) before `at` in the sentence; "don't forget" negates nothing after it.
-const negated = (sentence, at) => {
-  const clause = sentence.slice(0, at).split(/[,;:]/).pop().replace(/don['’]?t\s+forget/gi, ' ');
-  return NEG_ASK.test((clause.match(/[\p{L}\p{N}'’]+/gu) ?? []).slice(-3).join(' '));
-};
+// Whether a negation stands anywhere in the clause (cut at , ; :) before `at` in the sentence ("I don't think we should make this a rule"; the cut keeps
+// "no, make it a rule" an ask); "don't forget" negates nothing after it.
+const negated = (sentence, at) => NEG_ASK.test(sentence.slice(0, at).split(/[,;:]/).pop().replace(/don['’]?t\s+forget/gi, ' '));
 function asks(s, gateB) {
   const strong = gateB.filter(({ id }) => LASTING.has(id));
   for (const sentence of s.match(/[^.!?？\n]+[.!?？]*/gu) ?? []) {
     const question = /[?？]\s*$/.test(sentence);
     for (const re of OWN) { const m = re.exec(sentence); if (m && !negated(sentence, m.index)) return true; }
-    if (!question) for (const { id, re } of strong) { const m = re.exec(sentence); if (m && !negated(sentence, m.index) && (!NEEDS_WORD.has(id) || RULE_WORD.test(s))) return true; }
+    if (!question) for (const { id, re } of strong) { const m = re.exec(sentence); if (m && !negated(sentence, m.index) && (!NEEDS_WORD.has(id) || RULE_WORD.test(sentence))) return true; }
   }
   return false;
 }
@@ -54,11 +52,13 @@ const NEG = /(?<![\p{L}\p{N}])(?:not|no|nope|never|don['’]?t|do\s+not|without|
 export const isYes = (s) => s.length <= 60 && YES.test(s) && !NEG.test(s);
 // A proposal: the last paragraph of Claude's message holds a question about saving a rule: a saving verb, a few small words, then the rule (or feedback note,
 // lesson), as in "Save this as a feedback note?" or "Да го зачувам ова правило?" but not "Should I add the lint rule fix and run tests?". The rule may also
-// stand quoted earlier in the message ("Here is the rule: "..." ... Shall I write it down?").
+// stand quoted earlier in the message ("Here is the rule: "..." ... Shall I write it down?"): in double quotes, in backticks or as a `>` blockquote line.
+// The quote must come after the rule word (within 300 characters), so a command in backticks before "the lint rule fix" is no rule text.
+const QUOTED = /(?<![\p{L}\p{N}])(?:rules?(?![\p{L}\p{N}])|правил|pravil)[\s\S]{0,300}?(?:["“][^"”\n]{6,}["”]|`[^`\n]{6,}`|^[ \t]*>[ \t]*\S.{5,}$)/imu;
 const PROPOSE = /(?<![\p{L}\p{N}])(?:(?:save|keep|write|record|store|add|make|turn|create|remember)\s+(?:(?:this|that|it|the|a|an|as|into|to|your|my)\s+){0,3}(?:rule|feedback|lesson)|(?:зачувам|запишам|додадам|направам|zacuvam|zapisam|dodadam|napravam)(?:\s+[\p{L}\p{N}]+){0,3}\s+(?:правил|pravil))/iu;
 export const proposed = (a) => {
   const last = a.trimEnd().split(/\n[ \t]*\n/).pop(), tail = a.slice(-1500);
-  return /[?？]/.test(last) && (PROPOSE.test(last) || (/(?<![\p{L}\p{N}])rules?(?![\p{L}\p{N}])|правил|pravil/iu.test(tail) && /["“][^"”\n]{6,}["”]/.test(tail)));
+  return /[?？]/.test(last) && (PROPOSE.test(last) || QUOTED.test(tail));
 };
 
 // The user's newest prompt (what they typed) and the text of Claude's last message before it; null: no prompt in the transcript. The tail is
