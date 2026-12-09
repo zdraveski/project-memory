@@ -180,7 +180,7 @@ Windows device names such as `con` and `nul`.
 | `…/memory/.enforce-log`, `.enforce.json`, `.enforce-block` | the git-rule watcher's log (note name, conversation tag, sub-agent type, tool-call id and what it did, never the command), the rules you allowed to block (note names and rule hashes) and its cache of the rules (see [Checked lessons](#checked-lessons-experimental)) |
 | `…/memory/.private-sessions` | the tags of conversations marked private (the newest 999, and every one whose transcript is still on disk, up to 10,000) |
 | `…/memory/.hints` | the hint ledger: one line per hint, a time, a kind, 12 hex of its hashed key, its length, and `shown` or why it was dropped; no text or path; cut at 64 KB (see [The noise budget](#the-noise-budget)) |
-| `…/memory/.left`, `.ci` | one JSON line each, written by a Stop: HEAD, branch and time as the session ended; and the newest CI run on that branch (conclusion, workflow name, URL, sha, time) or why it was not read. Repository facts only, never conversation text; the next start's Open block reads them |
+| `…/memory/.left-<id>`, `.ci-<id>` | one JSON line each for every checkout, written by a Stop: HEAD, branch, time as the session ended and the path of the checkout's git folder; and the runs of HEAD's commit (a red one first: conclusion, workflow name, URL, sha, time) or why it was not read. Repository facts only, never conversation text; the next start's Open block reads them |
 | `…/memory/.project-id` | the project id and the repository folder it was read from (see [A moved or re-cloned project](#a-moved-or-re-cloned-project)) |
 | `…/memory/rulings.md`, `rulings-archive.md` | the rulings, in your own words with the question (see [Rulings](#rulings)); `.rulings-since` keeps how far each conversation was read |
 | `…/memory/handoff-archive.md` | sections of a hand-written part of `handoff.md` moved out word for word when it passed 16 KB (see [The handoff](#the-handoff)); an archived note, so it takes no index line |
@@ -784,8 +784,8 @@ project (the newest with at least 3 exchanges or a file change, else the newest
 at all). Each line is left out when empty: how long ago it ended and whether it
 stopped mid-task; the next task; up to 5 open tasks, replayed from the session's
 task lists; the question Claude asked that no prompt answered; up to 3 commands
-that failed and were not run again with success; CI when the newest run on the
-current branch is not green; the commits made since you left; and a line that
+that failed and were not run again with success; CI when a run of HEAD's
+commit (a red one first) is not green; the commits made since you left; and a line that
 names what could not be read (`Not checked: CI (gh not found)`). It is built
 from files the Stop wrote, so a start runs no `gh`, and runs `git log` only when
 HEAD is not where `.left` says it was. After a compaction the same block holds
