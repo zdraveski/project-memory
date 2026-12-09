@@ -207,8 +207,8 @@ function repo(out, { store, cwd, now, x }) {
   // unknown and read as none; the next Stop writes it afresh.
   const head = tryOr(() => x.head(cwd), null), mine = (r) => (r && head?.checkout && r.checkout === head.checkout ? r : null);
   const left = mine(tryOr(() => x.left(store), null)), ci = mine(tryOr(() => x.ci(store), null));
-  // CI: the newest run on the branch we are on, red, and under a day old.
-  if (ci && head?.branch && ci.branch === head.branch && typeof ci.conclusion === 'string' && !GREEN.has(ci.conclusion) && Number.isFinite(ci.at) && now - ci.at <= DAY) {
+  // CI: a run of the commit we are on, red, and under a day old (a red run of an older commit is not news once a fix is in).
+  if (ci && head?.branch && ci.branch === head.branch && ci.sha === head.sha && typeof ci.conclusion === 'string' && !GREEN.has(ci.conclusion) && Number.isFinite(ci.at) && now - ci.at <= DAY) {
     const url = typeof ci.url === 'string' && /^https:\/\/\S+$/.test(ci.url) ? ` ${ci.url}` : '';
     out.lines.push(`CI red on ${clip(head.branch, 60)}: ${clip(String(ci.name ?? ''), 60)} (as of ${hhmm(ci.at)})${url}`);
   }

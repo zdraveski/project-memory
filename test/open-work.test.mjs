@@ -109,6 +109,7 @@ const at = (io) => run({ ...solid1, ...io });
   const head = () => ({ sha: B, branch: 'main', checkout: CO }), red = (c) => at({ head, left: () => null, ci: c }).lines.some((l) => /^CI red on main: test/.test(l));
   ok(red(ci('failure', 10 * 60000)) && red(ci('cancelled', 60000)), 'a failure or cancel 10 minutes old shows');
   ok(!red(ci('failure', 25 * 3600000)) && !red(ci('success', 60000)) && !red(ci('failure', 60000, 'other')), 'not when old, green or on another branch');
+  ok(!at({ head: () => ({ sha: A, branch: 'main', checkout: CO }), left: () => null, ci: ci('failure', 60000) }).lines.some((l) => /^CI red/.test(l)), 'a red run on an older commit than HEAD does not show');
   const r = at({ head, left: () => null, ci: () => ({ checked: NOW - 1000, checkout: CO, why: 'gh not found' }) });
   ok(r.lines.includes('Not checked: CI (gh not found)') && r.missing.includes('CI (gh not found)'), 'gh absent: one Not checked line');
 }
