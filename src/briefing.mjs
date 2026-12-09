@@ -101,7 +101,7 @@ function shared() {
 // out is named in one line. The startup's and the compaction's shares are the spec's table (4: the briefing's budget); a rank no step fills
 // yet (Open tasks H1d, the in-flight note H2, rulings H3) is an empty block, so its share passes down to the exchanges.
 const BRIEF = 3500;
-const STARTUP = { safety: 400, open: 1000, inflight: 0, exchanges: 900, rulings: 400, journal: 400, shared: 300, extras: 0 };
+const STARTUP = { safety: 400, open: 1000, inflight: 0, exchanges: 900, rulings: 0, journal: 400, shared: 300, extras: 0 };
 const COMPACT = { safety: 300, open: 500, inflight: 1400, exchanges: 800, rulings: 0, journal: 400, shared: 0, extras: 0 };
 const RANK = { safety: 1, open: 2, inflight: 3, exchanges: 4, rulings: 5, journal: 6, shared: 7, extras: 8 };
 // At startup each exchange is a headline (G28): its request, the first 100 characters of its answer and the answer's last sentence, the whole
@@ -119,9 +119,8 @@ const gist = (did) => {
 };
 // The ask and the files are held to HEAD too. An ask that quotes [private] is left whole for render to hide it with its answer (clipped first, the mark could be lost).
 const headline = (t) => render({ ...t, ask: t.ask.includes('[private]') ? t.ask : clip(squeeze(t.ask), HEAD), did: gist(t.did), changed: t.changed ? clip(squeeze(t.changed), HEAD) : t.changed });
-// Rank 5 (H3b): the newest 3 active rulings, "Ruled MM-DD: <answer> (to: <question, clipped>)", 132 characters a line so three fit the 400.
-// Not in a rebuild of a past start (the cards of today); loaded here, apart: a copy without rulings.mjs shows none.
-const rulingsBlock = async (dir, past) => { if (past) return []; try { return (await import('./rulings.mjs')).rulingLines(dir, 3); } catch { return []; } };
+// Rank 5 (H3b) held the newest 3 rulings ("Ruled MM-DD: ..."); 1.9.3 (R, rules only on the user's yes) no longer shows them at a start. The record
+// (rulings.md, rulings.mjs) stays: forget and search read it. The rank keeps its place so the other ranks and shares do not move.
 // One block of the briefing: its builder may be async; one that throws is empty and named in the Left-out line (`failed`).
 // The safety block's share grows to its lines, up to SAFETY_MAX, each line clipped to WARNING (its start kept, ending in "…"): long
 // warnings are never cut for the blocks of a higher rank number. `pack` still holds the limit.
@@ -369,7 +368,6 @@ async function print(input, { dry = false, run, info, now: at, journal: byDay, o
       await block('inflight', STARTUP.inflight, () => []),
     ];
     const rest = [
-      await block('rulings', STARTUP.rulings, async () => rulingsBlock(dir, past)),
       await block('journal', STARTUP.journal, async () => { const j = await journalLine(dir); T.mark('journal'); return [...j, ...(past || !gitting ? [] : await gitting)]; }),
       await block('shared', STARTUP.shared, () => (past ? [] : shared())),
       // Not in a rebuild (`now` set): they read the notes and counters of today.

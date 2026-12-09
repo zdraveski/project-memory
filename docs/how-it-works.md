@@ -15,7 +15,7 @@ There is nothing to learn. Ask in your own words:
 | *"What did we decide about the logo in September?"* | Claude searches your notes and the journal, and answers with the date. |
 | *"What did I work on last week?"* | Claude lists what you asked each day, from the journal. |
 | *"Where did we leave off?"* | Claude already knows: each new conversation starts with what is still open from the last one (unfinished tasks, a question nobody answered, a failed command, red CI, commits since you left) and its latest exchanges, as many as fit in a short briefing. For more, it reads the record of your last conversation. |
-| *"What did I decide about the logo? Don't ask me again."* | Claude keeps your answer as a ruling, in your own words with the question it answered (`ruling add`); the startup briefing shows the newest three. |
+| *"What did I decide about the logo? Don't ask me again."* | Claude keeps your answer as a ruling, in your own words with the question it answered (`ruling add`); the startup briefing does not show them (1.9.3), but `ruling list` still lists them. |
 | *"Remember that I prefer short answers."* | Claude saves a note. |
 | *"I deleted the note about pricing by mistake. Bring it back."* | Claude restores it from the history. |
 | *"Forget the password I pasted yesterday."* | Claude lists the journal entries that match, and removes the ones you confirm from project-memory's files. Claude Code's own conversation files still hold them. |
@@ -765,7 +765,7 @@ environment to turn the briefing off.
 
 The briefing stays under 3,500 characters, inside the 10,000 Claude Code
 passes on whole, at a start and after a compaction alike. It is built as ranked blocks
-(warnings, open work, work in flight, the last exchanges, rulings, the journal's pointer, the shared index, the rest),
+(warnings, open work, work in flight, the last exchanges, the journal's pointer, the shared index, the rest),
 each with a share that the blocks above it pass down when empty, and packed once by `src/budget.mjs`.
 The exchanges are packed newest first, so the oldest are left out first; each is a headline (the request,
 the first 100 characters of the answer and its last sentence, up to 160 in all; the request and the files are held to 160 too), and a line says how many were left out
@@ -795,7 +795,7 @@ only the open tasks.
 last line names the blocks that were left out whole (`Left out to fit: …; the
 memory skill finds them.`), and the highest-numbered block goes first.
 In the packed order, a block gets its share (warnings 400, the Open block
-1,000, exchanges 900, rulings 400, the journal pointer and rules 400, the shared
+1,000, exchanges 900, the journal pointer and rules 400, the shared
 index 300; after a compaction 300, 500, in-flight 1,400, exchanges 800, journal
 400). A share a block does not use passes down to the next.
 
@@ -835,8 +835,8 @@ rulings in earlier conversations (a dry list without `--yes`).
 The cards are in `rulings.md`, a note in the store (`tier: hot`), with the id
 (`R-<date>-<4 hex>`), the status, the question (400 characters), the answer (300),
 the time, the journal key and the source (`user-said` or `claude`). It keeps 200
-active cards; older ones move to `rulings-archive.md`. The startup briefing shows
-the newest 3 active ones within 400 characters. `forget` removes the cards of the
+active cards; older ones move to `rulings-archive.md`. The startup briefing no longer shows
+them (1.9.3: rules and decisions are written only on your yes); `forget` removes the cards of the
 exchanges it removes, and any card whose question or answer holds every word it was given; `incognito` sweeps
 them. Nothing blocks a command that contradicts a ruling.
 

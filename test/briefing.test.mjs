@@ -260,23 +260,15 @@ const rec = (type, content, extra = {}) => JSON.stringify({ type, timestamp: new
   ok(!readdirSync(target).some((f) => /\.tmp\d+$/.test(f)) && [p1, p2].filter((x) => /Memory copied from /.test(JSON.parse(x.out).join('\n'))).length === 1, 'no temp file, and one of them said it copied');
 }
 
-// 11. H3b rulings: the newest 3 active cards, newest first, within 400 characters; a dropped card is not shown.
+// 11. 1.9.3 R: rules only on the user's yes. The "Ruled MM-DD" lines of the rulings record are no longer shown at a start (the record stays: forget and
+// search read it), and the standing line tells Claude to propose a rule and write it only after the user says yes.
 {
-  const { writeRulings, dropRuling, readRulings } = await import('../src/rulings.mjs');
-  const p = project();
-  ok(!(await start(p)).includes('Ruled '), 'no rulings: no block');
-  const long = 'Should the storage layer keep its current design for the next release or change it now, given the open risks and the cost? ';
-  writeRulings(p.dir, { add: [1, 2, 3, 4, 5].map((i) => ({ key: `rk${i}`, question: long.repeat(3), answer: `decision ${i} ` + 'word '.repeat(30), at: `2026-11-0${i} 10:00`, source: 'user-said', status: 'active' })).concat([{ key: 'rk6', question: 'Short question?', answer: 'B', at: '2026-11-06 10:00', source: 'user-said', status: 'active' }]) });
-  const ls = (await start(p)).split('\n').filter((l) => l.startsWith('Ruled '));
-  ok(ls.length === 3 && ls[0] === 'Ruled 11-06: B (to: Short question?)' && ls[1].startsWith('Ruled 11-05: decision 5 ') && ls.join('\n').length + 1 <= 400, `the newest 3, within 400 (got ${JSON.stringify(ls)})`);
-  dropRuling(p.dir, readRulings(p.dir).find((c) => c.key === 'rk6').id);
-  ok(!(await start(p)).includes('Ruled 11-06') && (await start(p)).includes('Ruled 11-03'), 'a dropped card is not shown; the next newest takes its place');
-}
-// 1.9.3 R: the standing line tells Claude to propose a rule and write it only after the user says yes.
-{
+  const { writeRulings } = await import('../src/rulings.mjs');
   const p = project();
   mkdirSync(join(p.dir, 'journal'), { recursive: true }); writeFileSync(join(p.dir, 'journal', '2026-11-01.md'), '# 2026-11-01\n\n<!-- j:k1 -->\n');
+  writeRulings(p.dir, { add: [1, 2, 3].map((i) => ({ key: `rk${i}`, question: 'Which option?', answer: `decision ${i}`, at: `2026-11-0${i} 10:00`, source: 'user-said', status: 'active' })) });
   const out = await start(p);
+  ok(!out.includes('Ruled ') && !out.includes('decision 3'), `no ruling lines at a start (got ${JSON.stringify(out)})`);
   ok(!out.includes('save it as a feedback note') && /propose the rule/i.test(out) && /only after the user says yes/i.test(out), `the standing line: propose, then write only on a yes (got ${JSON.stringify(out)})`);
 }
 

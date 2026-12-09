@@ -60,7 +60,7 @@ everything you did.
 | A note deleted or overwritten by mistake is gone. | **Old versions come back.** With Git installed, a snapshot of your notes is taken after a reply that changed a note, and Claude restores one when you ask. |
 | A very long conversation is shortened to a summary, and the task in progress can get lost. | **Long tasks stay on track.** Claude saves its notes first. Your ask, the open tasks, the last commands and the files changed are kept in the summary, and afterwards Claude is told what was in flight. The compaction is never held up. |
 | A new conversation starts without knowing what was left open. | **Since you left.** The briefing opens with the unfinished tasks, the question nobody answered, failed commands, red CI and the commits made since. |
-| You answer a question, and a week later Claude asks it again. | **Rulings.** What you decided when Claude asked is kept in your own words, with the question, and the briefing shows the newest. |
+| You answer a question, and a week later Claude asks it again. | **Rulings.** What you decided when Claude asked is kept in your own words, with the question, and `ruling list` shows them. |
 | A re-clone or a moved folder starts with an empty memory. | **Memory follows the project.** A fresh clone of the same repository opens with the earlier memory copied in, and nothing is overwritten. |
 | Habits that hold everywhere go in a CLAUDE.md in your home folder, kept by hand. | **Lessons shared across projects.** What applies everywhere goes in a notebook every project reads. |
 | Two windows open on one project can clash. | **Two windows are safe to use.** Each store has a lock. A hook waits up to 2 seconds for it, skips that part if it is still busy, and catches up after the next reply. |
