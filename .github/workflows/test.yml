@@ -31,7 +31,8 @@ jobs:
           # Each system once on a different Node; Ubuntu covers 22, the oldest the README promises.
           - { os: ubuntu-latest, node: 22 }
           - { os: windows-latest, node: 24 }
-          - { os: macos-latest, node: 26 }
+          # A pinned label: macos-latest moves on its own, and its runners were not acquired 3 times in 2 days (1.9.2). macos-15 is the macOS 15 image GitHub documents as GA (and what macos-latest pointed to).
+          - { os: macos-15, node: 26 }
           # The runners are all UTC, where a test of local midnight once checked nothing: every suite once more in New York.
           - { os: ubuntu-latest, node: 22, tz: America/New_York }
     runs-on: ${{ matrix.os }}
