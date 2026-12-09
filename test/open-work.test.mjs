@@ -2,7 +2,7 @@
 // for the session the last start should pick up, with `missing` naming what could not be read. Seam: io fakes.
 // Run: node test/open-work.test.mjs
 import assert from 'node:assert';
-import { writeFileSync, statSync } from 'node:fs';
+import { writeFileSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { openWork } from '../src/open-work.mjs';
 import { recordLeft, refreshCi } from '../src/memory-tier.mjs';
@@ -136,6 +136,22 @@ const at = (io) => run({ ...solid1, ...io });
   // A record from before this fix has no checkout: unknown, ignored; the next Stop writes the field.
   writeFileSync(join(store, '.left'), JSON.stringify({ sha: A, branch: 'feat', at: 1 }) + '\n');
   ok(!from(headB).some((l) => /since you left/.test(l)), 'a record without a checkout is ignored, not a crash');
+}
+// refreshCi asks for a few runs of the branch: another workflow's newer green run does not hide a red one on HEAD's sha (1.9.3).
+{
+  const store = tempDir('ow-gh-'), look = { head: { sha: B, branch: 'main', checkout: CO }, github: true };
+  const run1 = (at, conclusion, name, headSha = B) => ({ conclusion, name, url: '', headSha, updatedAt: new Date(NOW - at).toISOString() });
+  const ci = (runs, args = []) => { refreshCi(store, '/r', { force: true, now: NOW, look, io: { run: (f, a) => { args.push(...a); return JSON.stringify(runs); } } }); return JSON.parse(readFileSync(join(store, '.ci'), 'utf8')); };
+  const args = [];
+  let r = ci([run1(1000, 'success', 'codeql'), run1(5000, 'failure', 'test'), run1(9000, 'success', 'dco')], args);
+  ok(r.conclusion === 'failure' && r.name === 'test' && r.sha === B, `red test run on HEAD shows past a newer green run (got ${JSON.stringify(r)})`);
+  ok(!args.includes('--status') && !args.some((a) => /^--status/.test(a)), 'no status filter: a queued run is not dropped');
+  r = ci([run1(1000, '', 'test'), run1(9000, 'failure', 'test', A)]);
+  ok(r.conclusion === '' && r.sha === B, 'a queued run of HEAD stands, and an older commit red run does not');
+  r = ci([run1(1000, 'success', 'codeql'), run1(5000, 'success', 'test')]);
+  ok(r.conclusion === 'success' && r.name === 'codeql', 'all green: the newest on HEAD');
+  r = ci([run1(1000, 'failure', 'test', A)]);
+  ok(r.sha === A, 'no run on HEAD: the newest run is recorded with its own sha (openWork hides it)');
 }
 // Through the real readers: no .left or .ci gives no line for them; with both present the lines come.
 {

@@ -348,7 +348,7 @@ keeps its own transcript and its own auto memory may still save notes.
 project-memory itself opens no internet connection and has no server, and the
 git repository it keeps has no remote and is never pushed. The one thing that
 reaches GitHub is `gh`, your own installed tool: from 1.9.0 the tidy-up after a
-reply runs `gh run list --branch <branch> --limit 1` (at most once in 10 minutes,
+reply runs `gh run list --branch <branch> --limit 20` (at most once in 10 minutes,
 only when `gh` is on the path and the repository has a `github.com` remote) to
 see whether your CI is red, so the next briefing can say so. The branch name goes
 to GitHub in that request, with your own `gh` login, and nothing else of yours

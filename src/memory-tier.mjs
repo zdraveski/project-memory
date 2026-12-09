@@ -106,7 +106,7 @@ export function recordLeft(store, cwd, { now = Date.now(), look = lookAt(cwd) } 
   const h = look.head;
   if (h) putRecord(store, '.left', { sha: h.sha, branch: h.branch, checkout: h.checkout, at: now });
 }
-const CI_EVERY = 10 * 60000, CI_TIMEOUT = 3000;
+const CI_OK = new Set(['success', 'skipped', 'neutral']), CI_EVERY = 10 * 60000, CI_TIMEOUT = 3000;
 // Whether refreshCi would ask gh: a branch, a github.com remote, and the last check over ten minutes ago.
 export function ciDue(store, cwd, now = Date.now(), look = lookAt(cwd)) {
   if (!look.head?.branch || !look.github) return false;
@@ -118,7 +118,7 @@ export function ciDue(store, cwd, now = Date.now(), look = lookAt(cwd)) {
 export function touchCi(store, now = Date.now()) {
   return putRecord(store, '.ci', { ...recordOf(store, '.ci'), checked: now });
 }
-// The newest run on the current branch, from one `gh run list`. gh missing or failing is recorded in words (`why`), so the Open block
+// The newest runs on the current branch, from one `gh run list`. gh missing or failing is recorded in words (`why`), so the Open block
 // can say what it did not check and the next ten minutes do not ask again. `io.run(file, args, opts)` gives stdout or throws. `force`:
 // the Stop that started this process has just touched `.ci` and found the check due.
 export function refreshCi(store, cwd, { io = {}, now = Date.now(), force = false, look = lookAt(cwd) } = {}) {
@@ -127,8 +127,11 @@ export function refreshCi(store, cwd, { io = {}, now = Date.now(), force = false
     const { branch } = look.head, run = io.run ?? execFileSync;
     let rec;
     try {
-      const out = run('gh', ['run', 'list', `--branch=${branch}`, '--limit', '1', '--json', 'conclusion,name,url,headSha,updatedAt'], { cwd, timeout: CI_TIMEOUT, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GH_PROMPT_DISABLED: '1' } });
-      const r = JSON.parse(String(out))[0];
+      const out = run('gh', ['run', 'list', `--branch=${branch}`, '--limit', '20', '--json', 'conclusion,name,url,headSha,updatedAt'], { cwd, timeout: CI_TIMEOUT, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GH_PROMPT_DISABLED: '1' } });
+      // Newest first, any workflow: the runs of HEAD's commit, the first red one if there is one (a newer green codeql or dco run must not
+      // hide a red test run), else the newest of them; none on HEAD: the newest, which openWork sees is not HEAD's. No status filter: a queued run counts.
+      const runs = JSON.parse(String(out)), ofHead = runs.filter((x) => x?.headSha === look.head.sha);
+      const r = ofHead.find((x) => x.conclusion && !CI_OK.has(x.conclusion)) ?? ofHead[0] ?? runs[0];
       rec = r ? { checked: now, branch, checkout: look.head.checkout, conclusion: String(r.conclusion ?? ''), name: String(r.name ?? ''), url: String(r.url ?? ''), sha: String(r.headSha ?? ''), at: Date.parse(r.updatedAt) } : { checked: now, branch };
     } catch (e) { rec = { checked: now, branch, checkout: look.head.checkout, why: e?.code === 'ENOENT' ? 'gh not found' : 'gh failed' }; }
     putRecord(store, '.ci', rec);
