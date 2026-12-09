@@ -128,6 +128,9 @@ async function barrier(input) {
 // Written whole before the exit: on macOS a pipe is written asynchronously.
 const emit = (out) => new Promise((done) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...out } }) + '\n', done));
 let quiet = false; // an edit with its trigger off, or refused by the barrier: nothing runs, nothing is timed
+// 1.9.3 R: a shell command that names a memory folder and writes a rule into it (rule-gate.mjs `shell`). Best effort: a guard against mistakes, not a wall.
+// A rule-gate.mjs that will not load leaves the command alone; `shell` itself refuses a candidate write it cannot check.
+const guardShell = async (input) => { try { return await (await import('./rule-gate.mjs')).shell(input); } catch { return null; } };
 let text = '';
 try {
   process.stdin.setEncoding('utf8');
@@ -138,6 +141,7 @@ try {
   const edit = /^(?:Edit|Write|NotebookEdit|MultiEdit)$/.test(input?.tool_name); // MultiEdit no longer exists (probe P6); harmless in the matcher
   let bar = null;
   if (edit) { bar = await barrier(input); quiet = !!bar?.deny || !(await import('./switches.mjs')).lessonsOn('edit'); } // inside the try: a missing sibling file fails open
+  else if (typeof command === 'string' && /^(?:Bash|PowerShell)$/.test(input?.tool_name) && /memory/i.test(command)) { bar = await guardShell(input); quiet = !!bar?.deny; }
   if (bar?.deny) {
     await emit({ permissionDecision: 'deny', permissionDecisionReason: bar.deny }); // the lesson step does not run
   } else if (quiet) {

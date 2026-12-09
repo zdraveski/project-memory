@@ -261,6 +261,24 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
   quiet(run(write(join(home, 'repo2', 'fb.md'), FB(), none), process.env, via), 'a broken rule gate leaves a non-memory file alone');
   r = run(`{"tool_name":"Write","tool_input":{"file_path":${JSON.stringify(f('fb-t.md'))},"content":"---\\ntype: fee`); ok(r.stdout.trim() !== "" && denied(r), `input that cannot be read, naming a note (got ${r.stdout}${r.stderr})`);
   quiet(run('{"tool_name":"Write","tool_input":{"file_path":"/tmp/x.txt","content":"a'), 'input that cannot be read and names no note');
+  // Seam 6: a shell command that writes a rule into a memory folder.
+  const sh = (command, transcript = none, tool_name = 'Bash') => q.payload(command, { tool_name, transcript_path: transcript });
+  refused(run(sh(`echo "rule" > ${f('feedback-x.md')}`)), 'echo > a feedback note');
+  refused(run(sh(`echo "rule" >> "${f('feedback-x.md')}"`, none, 'Bash')), 'echo >> a quoted feedback note');
+  refused(run(sh(`printf 'type: feedback\\n' | tee ${f('lesson.md')}`)), 'tee of a note that says type: feedback');
+  refused(run(sh(`Set-Content -Path '${f('user-x.md')}' -Value 'x'`, none, 'PowerShell')), 'PowerShell Set-Content of a user note');
+  refused(run(sh(`cp ${f('fb-old.md')} ${f('lesson2.md')}`)), 'cp of a feedback note into the store');
+  writeFileSync(f('feedback-y.md'), FB());
+  refused(run(sh(`sed -i 's/by name/by hand/' ${f('feedback-y.md')}`)), 'sed -i on a feedback note');
+  quiet(run(sh(`echo "rule" > ${f('feedback-x.md')}`, tr(U('please make it a rule')))), 'echo > a feedback note, the user asked');
+  quiet(run(sh(`echo "rule" > ${join(home, 'repo2', 'feedback-x.md')}`)), 'echo > a file that is not in a memory folder');
+  quiet(run(sh(`sed -i 's/a/b/' ${join(home, 'repo2', 'feedback-x.md')}`)), 'sed -i on a file that is not in a memory folder');
+  quiet(run(sh(`cat ${f('feedback-y.md')}`)), 'cat of a feedback note'); quiet(run(sh(`cat ${f('feedback-y.md')} > ${join(home, 'copy.txt')}`)), 'a feedback note read into another file');
+  quiet(run(sh(`echo "x" > ${f('proj-x.md')}`)), 'echo > a project note');
+  // hooks.json: a command that names a memory folder starts this hook.
+  const globOf = (g, shell) => new RegExp(`^${g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, shell === 'PowerShell' ? 'is' : 's');
+  const starts = (c, shell) => pre[0].hooks.some((h) => { const m = /^(\w+)\((.*)\)$/s.exec(h.if); return m && m[1] === shell && globOf(m[2], shell).test(c); });
+  for (const shell of ['Bash', 'PowerShell']) for (const c of ['echo x > ~/.claude/projects/a/memory/feedback-x.md', 'sed -i s/a/b/ C:\\Users\\me\\.claude\\projects\\a\\memory\\feedback-x.md']) ok(starts(c, shell), `${shell}: \`${c}\` starts the hook`);
 }
 
 // No code path sets an exit code but 0.

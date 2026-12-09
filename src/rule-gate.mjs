@@ -5,7 +5,12 @@
 // (barrier) or a shell command that names a memory folder; a note that is no rule costs the text test of isRule and nothing more.
 // Read: what the user typed. A tool's result, a hook's text (isMeta), a system reminder, Claude's own words, and quoted, fenced or pasted text
 // (correction.mjs `strip`) are not the user's words. Only the newest prompt counts: a yes of ten turns ago is no yes.
-import { front, frontEnd } from './store.mjs';
+// The shell half (`shell`) is a guard against mistakes, not a wall: it reads the command's text, so a path built in a variable, a script run
+// from a file, or a store reached by a link it cannot see is not caught. The Write and Edit half has the real path.
+import { resolve, dirname, basename } from 'node:path';
+import { existsSync, statSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { front, frontEnd, projectsRoot, same } from './store.mjs';
 
 // A rule: type feedback or user, or a lesson key anywhere in the front matter (also indented, under metadata:).
 const KEYS = /^[ \t]*(?:applies_to|applies_when|instead|resolves)[ \t]*:/m;
@@ -64,4 +69,47 @@ export const WHY = (name) => `project-memory: not written. ${name} would be a ru
 export async function gate({ before, after, name, input }) {
   if (after === before || !isRule(after) || await allowed(input)) return null;
   return { deny: WHY(name) };
+}
+
+// ---- A shell command (Bash, PowerShell) that writes into a memory folder ----
+const fold = (s) => (process.platform === 'linux' ? s : s.toLowerCase());
+// A word of the command as a path of a note in a store (<projects>/<folder>/memory/<name>.md), else ''. `~`, `$HOME` and Git Bash's /c/ are read.
+function noteIn(word, cwd) {
+  let p = word.replace(/^(?:~|\$HOME|\$\{HOME\})(?=[\\/]|$)/, homedir());
+  if (process.platform === 'win32') p = p.replace(/^\/([A-Za-z])\//, '$1:/');
+  p = resolve(cwd, p);
+  const parent = dirname(p);
+  return /\.md$/i.test(p) && fold(basename(parent)) === 'memory' && same(dirname(dirname(parent)), projectsRoot()) ? p : '';
+}
+const WORDS = /"[^"]*"|'[^']*'|[^\s<>|;&()="']+/g;
+const unquote = (w) => w.replace(/^["']|["']$/g, '');
+// What puts text in a file: `>` and `>>` (the word after it), the copy verbs (the last word is the destination), the rest (any word of the segment).
+const REDIRECT = /(?<![0-9&<>])>>?\s*("[^"]+"|'[^']+'|[^\s;&|)<>]+)/g;
+const COPY = /(?<![\w.-])(?:cp|mv|install|ln|copy-item|move-item|cpi|mi)(?![\w-])/i;
+const WRITER = /(?<![\w.-])(?:tee|truncate|dd|out-file|set-content|add-content|new-item|ni|sc|ac)(?![\w-])|\bsed\b[^|;&\n]*?\s(?:-[A-Za-z]*i|--in-place)|\b(?:node|python3?|perl|ruby)\b[^|;&\n]*?\s-(?:e|c|pe|pi|ne|i)\b/i;
+const MARK = /type[ \t]*:[ \t]*["']?(?:feedback|user)\b|(?:applies_to|applies_when|instead|resolves)[ \t]*:/i;
+const HINT = /^(?:feedback|user)(?:[-_.]|$)/i; // Claude Code's own names for these notes
+const MAX = 1024 * 1024;
+const readRule = (p) => { try { return statSync(p).size <= MAX && isRule(readFileSync(p, 'utf8')); } catch { return false; } };
+
+// { deny } when the command writes a rule into a store's note without the user's yes, else null. Best effort, as the header says.
+export async function shell(input) {
+  const command = input?.tool_input?.command, cwd = typeof input?.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
+  if (typeof command !== 'string') return null;
+  const written = [];
+  try {
+    for (const seg of command.split(/[;&|\n]+/)) {
+      const words = (seg.match(WORDS) ?? []).map(unquote), here = words.map((w) => noteIn(w, cwd)).filter(Boolean);
+      if (!here.length) continue;
+      for (const m of seg.matchAll(REDIRECT)) { const p = noteIn(unquote(m[1]), cwd); if (p) written.push(p); }
+      if (COPY.test(seg)) { const p = noteIn(words.filter((w) => !w.startsWith('-')).at(-1) ?? '', cwd); if (p) written.push(p); }
+      if (WRITER.test(seg)) written.push(...here);
+    }
+  } catch { return null; }
+  if (!written.length) return null;
+  try {
+    const rule = MARK.test(command) || written.some((p) => HINT.test(basename(p)) || readRule(p))
+      || (command.match(WORDS) ?? []).some((w) => /\.md$/i.test(unquote(w)) && existsSync(resolve(cwd, unquote(w))) && readRule(resolve(cwd, unquote(w))));
+    return rule && !(await allowed(input)) ? { deny: WHY(basename(written[0])) } : null;
+  } catch { return { deny: `project-memory: not written. The hook could not check this command that writes into a memory folder (an error inside project-memory). Try again; if it fails again, tell the user.` }; }
 }

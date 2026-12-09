@@ -1536,7 +1536,10 @@ new kind, is refused.
   would refuse and lets the write go on; `0` turns it off. Any other value
   keeps it on.
 - **Not covered:** a note written through the shell (`echo >> note.md`) is not
-  checked. `memory audit` finds those.
+  checked for keys. `memory audit` finds those. A shell command that names a memory
+  folder and writes a rule into it (`echo`, `tee`, `sed -i`, `cp`, `Set-Content`,
+  `node -e`) is refused without your yes (1.9.3), as a guard against mistakes, not a
+  wall: it reads the command's text, so a path built in a variable is not seen.
 - **Doctor** writes a made-up token into a note path (nothing is created) and
   reports a PROBLEM if the barrier does not refuse it.
 
