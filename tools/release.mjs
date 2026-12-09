@@ -11,8 +11,8 @@
 //                 the version's changelog section (the pull request head's, not the local file's) has text; it leaves draft (which starts the one full test run), waits for
 //                 every check of the pull request (not only the required ones), and prints the merge command to run. `claude plugin validate . --strict` is run by hand first (--validated says so):
 //                 nothing in this repository runs the claude command (CONTRIBUTING).
-//   after X.Y.Z   waits for master's test run; red: a job that never started ("not acquired by Runner") is re-run once and
-//                 watched, a failed publish or assets job is re-run, a failed test or lint is named, and it stops; a newer green
+//   after X.Y.Z   waits for master's test run; red: a job that never started ("not acquired by Runner") is re-run and
+//                 watched, up to 3 times, a failed publish or assets job is re-run, a failed test or lint is named, and it stops; a newer green
 //                 master run (a fix pull request's) passes the old red one. No master run: the pull request's green run counts when
 //                 master's tree is the head's tree. Green: checks the release has its three files and prints the deploy command.
 // Run: node tools/release.mjs start|ready|after X.Y.Z [--headline "..."] [--validated]
@@ -73,6 +73,8 @@ export const unedited = (sec) => {
 export const missingAssets = (names, tag) => [`project-memory-${tag}.tar.gz`, `project-memory-${tag}.zip`, 'SHA256SUMS'].filter((n) => !names.includes(n));
 // A red master run's failed jobs: the publish and assets ones may be re-run (re-running finds the tag and skips it);
 // any other is a red test or lint, named and never re-run until a flake passes.
+// A job lost this many times in a row ("not acquired by Runner", 3 times in 2 days for 1.9.2) is left to the maintainer.
+const MAX_RERUNS = 3;
 const FAILED = ['failure', 'cancelled', 'timed_out', 'startup_failure'];
 // A job cancelled with GitHub's annotation "not acquired by Runner" never started: no test failed, a re-run of the
 // failed jobs is the answer. notStarted: the ids of the cancelled jobs that carry it (notAcquired(annotations)).
@@ -192,7 +194,7 @@ export const releaseAfter = (v, io) => {
     viaPr = true;
     err(`no test run on master: the release pull request's green run tested the same tree, accepting it`);
   } else {
-    let reran = false;
+    let reran = 0;
     for (;;) {
       try { show('gh', 'run', 'watch', String(own.databaseId), '--exit-status'); break; } catch {
         const jobs = JSON.parse(run('gh', 'run', 'view', String(own.databaseId), '--json', 'jobs')).jobs;
@@ -203,10 +205,10 @@ export const releaseAfter = (v, io) => {
         const fixed = red.length ? newer.find((r) => r.conclusion === 'success') : undefined;
         if (fixed) { tested = fixed.headSha; err(`the master run for ${sha.slice(0, 7)} is red, but a newer one (${fixed.databaseId}, ${fixed.headSha.slice(0, 7)}) is green: carrying on`); break; }
         if (red.length) err(`the master run failed in ${red.join(', ')}: fix it in a new pull request (never re-run a red test)`);
-        if (!red.length && lost.length && !reran) {
-          // R1: those jobs never started, so no test failed: re-run them once and watch the re-run.
-          reran = true;
-          err(`${lost.join(', ')} never started (cancelled: "not acquired by Runner"), not a red test; re-running once`);
+        if (!red.length && lost.length && reran < MAX_RERUNS) {
+          // R1: those jobs never started, so no test failed: re-run them and watch the re-run; again while they stay lost, up to MAX_RERUNS.
+          reran++;
+          err(`${lost.join(', ')} never started (cancelled: "not acquired by Runner"), not a red test; re-running (try ${reran} of ${MAX_RERUNS})`);
           // The re-run has started when the run's attempt rises (the old status read "completed" until GitHub caught up, or for good).
           const attempt = () => Number(JSON.parse(run('gh', 'run', 'view', String(own.databaseId), '--json', 'attempt')).attempt);
           const was = attempt();
@@ -214,7 +216,7 @@ export const releaseAfter = (v, io) => {
           for (let i = 0; i < 24 && attempt() <= was; i++) sleep(5000);
           continue;
         }
-        if (lost.length) err(`${lost.join(', ')} never started again after the re-run: run: gh run rerun ${own.databaseId} --failed`);
+        if (lost.length) err(`${lost.join(', ')} never started after ${reran} re-runs: run: gh run rerun ${own.databaseId} --failed`);
         if (!red.length && !lost.length) for (const j of rerun) { err(`re-running ${j.name}`); show('gh', 'run', 'rerun', '--job', String(j.databaseId)); }
         err('no deploy while master is red'); return 1;
       }

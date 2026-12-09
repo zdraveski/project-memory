@@ -259,11 +259,18 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
     [/^gh run view 7 --json jobs/, jobsOf(lostJob)], notAcq, [/^gh run view 7 --json attempt/, (l) => { polls.push(l); return '{"attempt":1}'; }], [/^gh run rerun 7 --failed/, '']]);
   assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
   assert.ok(polls.length > 3 && polls.length <= 40, `capped: ${polls.length} reads`);
-  // R1: only once; a job lost again after the re-run stops.
+  // Item 10: a job lost again is re-run again, up to 3 times, the clear message naming the try; here lost twice, then it runs.
+  f = fake([...base, master([{ databaseId: 7, conclusion: 'cancelled', headSha: sha }]), watched(7, [red, red, '']),
+    [/^gh run view 7 --json jobs/, jobsOf(lostJob)], notAcq, [/^gh run view 7 --json attempt/, attempts(1, 2, 2, 3)], [/^gh run rerun 7 --failed/, '']]);
+  assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
+  assert.equal(f.calls.filter((c) => /^gh run rerun/.test(c)).length, 2);
+  assert.match(f.errs.join('|'), /re-running \(try 2 of 3\)/);
+  // R1: capped; a job lost on every try stops after 3 re-runs and says how to go on.
   f = fake([...base, master([{ databaseId: 7, conclusion: 'cancelled', headSha: sha }]), watched(7, [red]),
-    [/^gh run view 7 --json jobs/, jobsOf(lostJob)], notAcq, [/^gh run view 7 --json attempt/, attempts(1, 2)], [/^gh run rerun 7 --failed/, '']]);
+    [/^gh run view 7 --json jobs/, jobsOf(lostJob)], notAcq, [/^gh run view 7 --json attempt/, attempts(1, 2, 2, 3, 3, 4)], [/^gh run rerun 7 --failed/, '']]);
   assert.equal(releaseAfter('1.8.9', f.io), 1);
-  assert.equal(f.calls.filter((c) => /^gh run rerun/.test(c)).length, 1);
+  assert.equal(f.calls.filter((c) => /^gh run rerun/.test(c)).length, 3);
+  assert.match(f.errs.join('|'), /never started after 3 re-runs/);
   // R1: a real red (failure, or a cancel without the annotation) is never re-run.
   for (const job of [{ name: 'test (macos-latest, 26)', conclusion: 'failure', databaseId: 21 }, lostJob]) {
     f = fake([...base, master([{ databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]),
