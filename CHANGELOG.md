@@ -2,6 +2,12 @@
 
 ## 1.9.4 (2026-12-09)
 
+### Release checks
+
+- **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.
+- **An edited test always runs in the local check**: 7 of the 46 test files were on no source file's list, so the check passed without running them.
+- **The check reads files with a non-English name**: git quotes such a name, so a broken `café.mjs` or `.json` passed unread.
+
 ## 1.9.3 (2026-12-09): rules on your yes
 
 Claude now writes a rule only when you ask for one or say yes to its proposal, the "CI red" and "Since you left" lines work again in parallel worktrees, and the release tools catch four faults of the 1.9.2 release.

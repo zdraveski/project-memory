@@ -19,4 +19,6 @@ const failed = await runOne('fail.test.mjs', dir, 30);
 ok(failed.failure?.includes('boom') && !failed.failure.startsWith('timed out'), 'a failing suite shows its output, not a timeout');
 // The command reader feeds the hook and the golden replay, so a change to it runs their suites.
 for (const t of ['test/enforce-hook.test.mjs', 'test/golden.test.mjs']) ok(sourceSuites['src/command.mjs'].includes(t), `src/command.mjs runs ${t}`);
+// B81: enforce-hook.test.mjs reads the hooks' `if` filters out of hooks.json, so a change to it runs that suite.
+ok(sourceSuites['hooks/hooks.json'].includes('test/enforce-hook.test.mjs'), 'hooks/hooks.json runs test/enforce-hook.test.mjs');
 console.log(`suites: ${checks} checks pass`);

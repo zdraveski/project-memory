@@ -20,7 +20,7 @@ import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
-import { srcFiles, pluginFiles, plan, pool, sourceSuites, testsOf } from './suites.mjs';
+import { srcFiles, suiteFiles, pluginFiles, plan, pool, sourceSuites, testsOf } from './suites.mjs';
 import { decide } from './pretested.mjs';
 import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter, releaseStart, newerRuns, headingDate, installedMismatch } from './release.mjs';
 
@@ -28,7 +28,7 @@ const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
 // What every suite stands on (SHARED): changed, every suite runs. The list is deploy.mjs's own, so the quick check and the deploy agree
 // (audit #16); handoff-log.mjs is left out on purpose: store.mjs and memory-tier.mjs do not import it, so it is not under every suite.
-const ALL = [...new Set(Object.values(sourceSuites).flatMap(testsOf))];
+const ALL = suiteFiles().map((f) => `test/${f}`);
 
 // The suites a set of changed files needs: a source's own, a suite itself,
 // or all of them after a change to what they share. A builder runs this same set: --own skipped the shared case and hid two
@@ -38,7 +38,9 @@ export const suitesFor = (changed) => (changed.some((f) => SHARED.includes(f)) ?
   : [...new Set(changed.flatMap((f) => (ALL.includes(f) ? [f] : suiteOf[f] ?? [])))]);
 assert.deepEqual(suitesFor(['README.md']), []);
 assert.deepEqual(suitesFor(['src/journal.mjs', 'test/memory-cli.test.mjs']), ['test/journal.test.mjs', 'test/memory-cli.test.mjs']);
-assert.equal(suitesFor(['test/harness.mjs']).length, ALL.length);
+// B82: ALL once held only the suites a source names, so 7 of 46 never ran here, not even when edited.
+assert.deepEqual(suitesFor(['test/isolation.test.mjs']), ['test/isolation.test.mjs']);
+assert.deepEqual([...suitesFor(['test/harness.mjs'])].sort(), suiteFiles().map((f) => `test/${f}`));
 assert.equal(suitesFor(['src/store.mjs']).length, ALL.length);
 assert.equal(suitesFor(['src/secrets.mjs']).length, ALL.length);   // 1.6.6 item 31: memory-switch and handoff-log broke on it
 // The one list kept by hand: a new src/ module needs its tests named in suites.mjs's sourceSuites, or its changes run nothing.
@@ -402,7 +404,14 @@ export const baseOf = (argv) => {
   return ref;
 };
 // What changed from `base` to the working tree, as a Map of new path -> the path it had at base. -M pairs a rename, so a moved file counts only its real edits.
-export const changesOf = (git, base) => new Map(git('diff', '-M', '--name-status', base).split('\n').filter(Boolean).map((l) => { const [st, a, b] = l.split('\t'); return st[0] === 'R' ? [b, a] : [a, a]; }));
+// -z: a status, its path and, for a rename, the new path, each ended by a NUL.
+export const changesOf = (git, base) => {
+  const out = new Map(), f = git('diff', '-M', '--name-status', '-z', base).split('\0').filter(Boolean);
+  for (let i = 0; i < f.length; i += 2) { const a = f[i + 1]; if (f[i][0] === 'R') i++; out.set(f[i + 1], a); }
+  return out;
+};
+// The paths `git ls-files` lists, as they are on disk: -z keeps git from quoting a non-ASCII one.
+export const listed = (git, ...args) => git('ls-files', '-z', ...args).split('\0').filter(Boolean);
 // The 1-based lines of a text that start a merge-conflict marker (<<<<<<<, >>>>>>>, diff3's |||||||), CRLF or not.
 export const markersOf = (text) => text.split('\n').flatMap((l, i) => (/^(?:<{7}|>{7}|\|{7})(?: |\r?$)/.test(l) ? [i + 1] : []));
 assert.equal(baseOf(['--full']), 'HEAD');
@@ -426,6 +435,11 @@ assert.deepEqual(markersOf('a\r\n<<<<<<< HEAD\r\nm\r\n=======\r\n>>>>>>> b\r\n||
     g('init', '-q'); writeFileSync(join(d, 'a.mjs'), 'one\ntwo\nthree\nfour\nfive\nsix\n'); g('add', 'a.mjs'); g('commit', '-qm', 'a'); g('tag', 'base');
     mkdirSync(join(d, 'sub')); g('mv', 'a.mjs', 'sub/b.mjs'); writeFileSync(join(d, 'sub', 'b.mjs'), 'one\ntwo\nTHREE\nfour\nfive\nsix\n'); g('add', '-A'); g('commit', '-qm', 'b');
     assert.deepEqual([...changesOf(g, 'base')], [['sub/b.mjs', 'a.mjs']]);
+    // B83: git quotes a non-ASCII path ("caf\303\251.mjs") unless asked for -z; the quoted name was no file on disk, so it was skipped unread.
+    writeFileSync(join(d, 'café.mjs'), 'x\n');
+    assert.deepEqual(listed(g, '-o', '--exclude-standard'), ['café.mjs']);
+    g('add', 'café.mjs'); g('mv', 'sub/b.mjs', 'sub/é b.mjs');
+    assert.deepEqual([...changesOf(g, 'base')].sort(), [['café.mjs', 'café.mjs'], ['sub/é b.mjs', 'a.mjs']]);
   } finally { rmSync(d, { recursive: true, force: true }); }
 }
 // The release .tar.gz/.zip leave out what .gitattributes marks export-ignore; what the plugin runs must stay in:
@@ -478,8 +492,8 @@ const WIDTH = plan([], availableParallelism()).width;
 
 // A tracked file deleted but not staged is still listed: skip it, or it reads as a FAIL.
 const present = (f) => f && existsSync(join(repo, f));
-const files = git('ls-files', '-co', '--exclude-standard', '*.mjs').split('\n').filter(present);
-const untracked = git('ls-files', '-o', '--exclude-standard').split('\n').filter(Boolean);
+const files = listed(git, '-co', '--exclude-standard', '*.mjs').filter(present);
+const untracked = listed(git, '-o', '--exclude-standard');
 let base;
 try { base = baseOf(process.argv); } catch (e) { console.error(e.message); process.exit(2); }
 if (base !== 'HEAD') { try { base = git('merge-base', base, 'HEAD').trim(); } catch { console.error(`--base ${base}: not a commit in this repo`); process.exit(2); } }
@@ -489,8 +503,8 @@ console.log(`changed since ${base === 'HEAD' ? 'the last commit' : base}: ${chan
 
 // 0. No conflict marker left in any file of the tree, not only the changed ones, so CI's run (where nothing has
 // changed) catches a merge committed with its markers. A file that is gone or not text (a NUL byte) is skipped.
-// A fixture or doc that needs a marker at a line's start builds it, e.g. '<'.repeat(7). -z keeps non-ASCII paths unquoted.
-step('no conflict markers in the tree', git('ls-files', '-z', '-co', '--exclude-standard').split('\0').filter(Boolean).flatMap((f) => {
+// A fixture or doc that needs a marker at a line's start builds it, e.g. '<'.repeat(7).
+step('no conflict markers in the tree', listed(git, '-co', '--exclude-standard').flatMap((f) => {
   let b; try { b = readFileSync(join(repo, f)); } catch { return []; }
   return b.includes(0) ? [] : markersOf(b.toString('utf8')).map((n) => `${f}:${n}`);
 }));
@@ -498,7 +512,7 @@ step('no conflict markers in the tree', git('ls-files', '-z', '-co', '--exclude-
 // 1. Every file parses.
 step('every .mjs parses', (await pool(files, WIDTH, (f) => new Promise((done) => execFile(process.execPath, ['--check', join(repo, f)], (e, _o, err) => done(e ? `${f}: ${String(err).trim().split('\n').slice(0, 4).join(' | ')}` : null))))).filter(Boolean));
 // 1b. Every .json parses: a broken hooks.json turns the plugin off without a word.
-step('every .json parses', git('ls-files', '-co', '--exclude-standard', '*.json').split('\n').filter(present).flatMap((f) => {
+step('every .json parses', listed(git, '-co', '--exclude-standard', '*.json').filter(present).flatMap((f) => {
   try { JSON.parse(readFileSync(join(repo, f), 'utf8')); return []; } catch (e) { return [`${f}: ${e.message}`]; }
 }));
 
