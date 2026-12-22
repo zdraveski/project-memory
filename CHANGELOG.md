@@ -53,6 +53,15 @@
 - **A leftover copy of a note named `.Md` or `.MD` is swept too**; it could hold text that forget had removed (B56).
 - **The table of repeated mistakes is rebuilt after the clock was once set ahead**; it stood still until that date (B57).
 
+### Commands and forget
+
+- **A `forget --yes` that is refused removes nothing**: it still deleted the page, the session files and the table of repeated mistakes (B62).
+- **A failing command after a redirect is recognised**: the `&` in `2>&1` and `&>` was read as the end of a command, so its failure was counted under no name or a wrong one (B60).
+- **`npm.cmd`, `pnpm.cmd` and `yarn.cmd` are read as the programs they start**, so a rule about publishing holds for them (B61).
+- **`command -v x` is no longer counted as running `x`** (B63).
+- **A command after a PowerShell block comment is seen** (B64), and so is one after bash's `$'it\'s'` quotes (B66).
+- **The text of a heredoc stays text when an indented line holds its closing word**; what followed was read as commands (B65).
+
 ### Release checks
 
 - **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.

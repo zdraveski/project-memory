@@ -52,6 +52,33 @@ const TABLE = [
   ['cd "C:\\repo\\"; git push --force', 'PowerShell', 'cd C:\\repo\\ | git push --force'],
   ['git push `\n--force', 'PowerShell', 'git push --force'],
   ['cd "C:\\repo\\"; git push', '', 'cd C:\\repo"; git push'],
+  // B60: the & of a redirect ends no command; a lone & does.
+  ['cd app >/dev/null 2>&1 && npm test', '', 'cd app >/dev/null 2>&1 | npm test'],
+  ['cd app &>/dev/null && pytest -q', '', 'cd app &>/dev/null | pytest -q'],
+  ['git push 2>&1 | tee log', '', 'git push 2>&1 | tee log'],
+  ['npm start & git push', '', 'npm start | git push'],
+  ['cat x 2>&1; git push', 'PowerShell', 'cat x 2>&1 | git push'],
+  // B61: npm's Windows shims; a script of the user's keeps its name.
+  ['& "C:\\Program Files\\nodejs\\npm.cmd" publish', 'PowerShell', 'npm publish'],
+  ['pnpm.cmd publish', '', 'pnpm publish'],
+  ['.\\deploy.cmd prod', 'PowerShell', 'deploy.cmd prod'],
+  // B63: a lookup runs nothing.
+  ['command -v npm >/dev/null && npm test', '', 'command -v npm >/dev/null | npm test'],
+  ['command -p git push', '', 'git push'],
+  // B64: a PowerShell block comment, on one line or over several; under bash it is none, and one never closed hides nothing.
+  ['Write-Host a <# one; two #>; git push', 'PowerShell', 'write-host a | git push'],
+  ['git <# a\nrm x\n#> push\ngit status', 'PowerShell', 'git push | git status'],
+  ['Write-Host "<#"; git push', 'PowerShell', 'write-host <# | git push'],
+  ['Write-Host <# a; git push', 'PowerShell', 'write-host <# a | git push'],
+  // B65: a plain heredoc closes at its word alone, <<- after tabs too.
+  ['cat <<EOF\nplan:\n  EOF\ngit push --force\nEOF\nls', '', 'cat <<EOF | ls'],
+  ['cat <<-EOF\n\tplan\n\tEOF\ngit push', '', 'cat <<-EOF | git push'],
+  ['cat <<EOF\n\tEOF\ngit push\nEOF', '', 'cat <<EOF'],
+  // B66: bash's $'...' takes \' as a quote in it; after an escaped $, and under PowerShell, it is a plain quote.
+  ["echo $'it\\'s done'; git push", '', "echo it's done | git push"],
+  ["git push $'--force'", '', 'git push --force'],
+  ["echo \\$'a\\'; git push", '', 'echo $a\\ | git push'],
+  ["echo $'a\\'; git push", 'PowerShell', 'echo $a\\ | git push'],
 ];
 for (const [line, tool, want] of TABLE) { const got = show(commandsIn(line, tool)); ok(got === want, `${tool || 'Bash'}: ${JSON.stringify(line)} reads as [${want}] (got [${got}])`); }
 { const [c] = commandsIn('"C:\\Program Files\\Git\\bin\\GIT.EXE" push'); ok(c.prog === 'git' && c.word === 'C:\\Program Files\\Git\\bin\\GIT.EXE', 'prog is the basename, lowercase, no .exe; word stays as written'); }
@@ -64,7 +91,8 @@ ok(tokens('echo "a\\\\b" "\\$x"').join('|') === 'echo|a\\b|$x' && tokens('cd "C:
   ok(hits(forced, `pwsh -c 'git commit -m "a b"; git push -f'`, 'Bash').hit, 'the words after pwsh -c are one command line, its ; a break'); }
 
 // targetOf (the failure target) goes through the same reader.
-for (const [c, want] of [['if npm test; then echo ok; fi', 'npm test'], ['cmd /c npm test', 'npm test'], ["$env:NODE_ENV = 'test'; npm test", 'npm test'], ['while true; do npm test; done', 'npm test']])
+for (const [c, want] of [['if npm test; then echo ok; fi', 'npm test'], ['cmd /c npm test', 'npm test'], ["$env:NODE_ENV = 'test'; npm test", 'npm test'], ['while true; do npm test; done', 'npm test'],
+  ['cd app >/dev/null 2>&1 && npm test', 'npm test'], ['cd app &>/dev/null && pytest -q', 'pytest'], ['command -v npm >/dev/null && npm test', 'npm test'], ['command -V git && git status', 'git status'], ['npm.cmd publish', 'npm publish']])
   ok(targetOf(c) === want, `targetOf(${JSON.stringify(c)}) is ${want} (got ${targetOf(c)})`);
 
 // F12: the Stop judge reads each command under the tool that ran it, so a PowerShell here-string that only quotes a force push is no force push.

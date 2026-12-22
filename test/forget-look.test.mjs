@@ -36,6 +36,11 @@ const has = (st, k) => readRulings(st, { archive: true }).some((c) => c.key === 
 
 let r = await forget(word);
 ok(r.status === 0 && copies() === 'true,true,true' && has(store, 'lk1'), `a look leaves the page, session file, mistakes cache and cards (got ${copies()}; ${r.stdout})`);
+// B62: a refused --yes changes nothing either: --all, no words, a key this store never had.
+for (const args of [['--yes', '--all'], ['--yes'], ['--key', 'nosuchkey', '--yes']]) {
+  r = await forget(...args);
+  ok(r.status === 1 && copies() === 'true,true,true' && has(store, 'lk1'), `forget ${args.join(' ')} is refused and leaves the page, session file and mistakes cache (got ${r.status} ${copies()}; ${r.stdout})`);
+}
 r = await forget(word, '--yes');
 ok(r.status === 0 && /removed 1/.test(r.stdout) && copies() === 'false,false,false', `--yes removes the page, session file and mistakes cache (got ${copies()}; ${r.stdout})`);
 ok(!has(store, 'lk1') && has(store, 'other') && !(existsSync(join(store, 'journal', '2020-01-02.md')) && readFileSync(join(store, 'journal', '2020-01-02.md'), 'utf8').includes(word)), 'the entry and its card go; another card stays');
