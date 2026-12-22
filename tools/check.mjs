@@ -20,7 +20,7 @@ import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
-import { srcFiles, pluginFiles, plan, pool, sourceSuites, testsOf } from './suites.mjs';
+import { srcFiles, suiteFiles, pluginFiles, plan, pool, sourceSuites, testsOf } from './suites.mjs';
 import { decide } from './pretested.mjs';
 import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter, releaseStart, newerRuns, headingDate, installedMismatch } from './release.mjs';
 
@@ -28,7 +28,7 @@ const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
 // What every suite stands on (SHARED): changed, every suite runs. The list is deploy.mjs's own, so the quick check and the deploy agree
 // (audit #16); handoff-log.mjs is left out on purpose: store.mjs and memory-tier.mjs do not import it, so it is not under every suite.
-const ALL = [...new Set(Object.values(sourceSuites).flatMap(testsOf))];
+const ALL = suiteFiles().map((f) => `test/${f}`);
 
 // The suites a set of changed files needs: a source's own, a suite itself,
 // or all of them after a change to what they share. A builder runs this same set: --own skipped the shared case and hid two
@@ -38,7 +38,9 @@ export const suitesFor = (changed) => (changed.some((f) => SHARED.includes(f)) ?
   : [...new Set(changed.flatMap((f) => (ALL.includes(f) ? [f] : suiteOf[f] ?? [])))]);
 assert.deepEqual(suitesFor(['README.md']), []);
 assert.deepEqual(suitesFor(['src/journal.mjs', 'test/memory-cli.test.mjs']), ['test/journal.test.mjs', 'test/memory-cli.test.mjs']);
-assert.equal(suitesFor(['test/harness.mjs']).length, ALL.length);
+// B82: ALL once held only the suites a source names, so 7 of 46 never ran here, not even when edited.
+assert.deepEqual(suitesFor(['test/isolation.test.mjs']), ['test/isolation.test.mjs']);
+assert.deepEqual([...suitesFor(['test/harness.mjs'])].sort(), suiteFiles().map((f) => `test/${f}`));
 assert.equal(suitesFor(['src/store.mjs']).length, ALL.length);
 assert.equal(suitesFor(['src/secrets.mjs']).length, ALL.length);   // 1.6.6 item 31: memory-switch and handoff-log broke on it
 // The one list kept by hand: a new src/ module needs its tests named in suites.mjs's sourceSuites, or its changes run nothing.
