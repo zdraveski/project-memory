@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // A release's steps (CONTRIBUTING "Releasing"), so none is done by hand or forgotten:
-//   start X.Y.Z [--headline "..."]
+//   start X.Y.Z --retro "<path to retro-<last release>.md>" [--headline "..."]
 //                 patch-X.Y.Z from origin/master with the version
 //                 bumped and the changelog heading, signed off, pushed, and a draft pull request. The test matrix skips a draft;
 //                 a group pull request into patch-X.Y.Z runs it too, and the release one when `ready` takes it out of draft.
+//                 --retro is the last release's retrospective (`/retro` writes it): missing, or another release's, nothing is made.
 //                 Prints the merge command for group pull requests into patch-X.Y.Z.
 //                 A minor or major (Z is 0) needs --headline: it goes into the heading, `## X.Y.0 (date): Headline`,
 //                 and from there into the release's title (title(), which publish.yml calls too).
@@ -18,11 +19,11 @@
 //   after X.Y.Z --installed
 //                 run by hand after `claude plugin update`: project-memory's gitCommitSha in installed_plugins.json (under
 //                 CLAUDE_CONFIG_DIR when set) must be the tag's commit; nothing is run or installed from here.
-// Run: node tools/release.mjs start|ready|after X.Y.Z [--headline "..."] [--validated] [--installed]
+// Run: node tools/release.mjs start|ready|after X.Y.Z [--retro <file>] [--headline "..."] [--validated] [--installed]
 import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -96,7 +97,8 @@ const FAILED = ['failure', 'cancelled', 'timed_out', 'startup_failure'];
 // failed jobs is the answer. notStarted: the ids of the cancelled jobs that carry it (notAcquired(annotations)).
 export const notAcquired = (annotations) => (annotations ?? []).some((a) => /not acquired by Runner/i.test(a?.message ?? ''));
 export const toRerun = (jobs, notStarted = []) => {
-  const failed = jobs.filter((j) => FAILED.includes(j.conclusion));
+  // `pretested` only decides whether to publish before master's own run: failed, the publish after that run still ships, so it is neither a red test nor a job to re-run (B84).
+  const failed = jobs.filter((j) => FAILED.includes(j.conclusion) && j.name !== 'pretested');
   const ours = (j) => /^(publish|assets)/.test(j.name);
   const lost = (j) => !ours(j) && j.conclusion === 'cancelled' && notStarted.includes(j.databaseId);
   return { rerun: failed.filter(ours), red: failed.filter((j) => !ours(j) && !lost(j)).map((j) => j.name), lost: failed.filter(lost).map((j) => j.name) };
@@ -112,15 +114,20 @@ export const groupMerge = (v) => `Group pull requests (into patch-${v}) run dco 
 // request into master. A patch branch already on origin (1.9.1's was made by hand, with gh api) is taken over: its commits
 // kept, bumped on top, its open pull request kept. Twice is once: nothing left to bump makes no commit.
 // files: { read(path), write(path, text) }, so a test can fake them. Returns the exit code.
-export const releaseStart = (v, headline, io, files) => {
+// retro: the path of retro-<the last release>.md, that release's retrospective: read before the next one is planned, or its lessons are lost (retro 1.9.3).
+export const releaseStart = (v, headline, retro, io, files) => {
   const branch = `patch-${v}`;
   // git switch carries uncommitted changes along, into the release: commit them first.
   if (io.run('git', 'status', '--porcelain')) { io.err('the working tree has changes: commit them first'); return 1; }
   io.run('git', 'fetch', 'origin', 'master');
   // The title from master's changelog before the branch is touched: a heading made earlier without the headline stops
   // here with nothing changed, so start can simply be run again once master is fixed.
+  const log = io.run('git', 'show', 'origin/master:CHANGELOG.md');
   let name;
-  try { name = title(v, heading(io.run('git', 'show', 'origin/master:CHANGELOG.md'), v, today(), headline)); } catch (e) { io.err(`${e.message}: fix it on master first`); return 1; }
+  try { name = title(v, heading(log, v, today(), headline)); } catch (e) { io.err(`${e.message}: fix it on master first`); return 1; }
+  const last = [...log.matchAll(/^## (\d+\.\d+\.\d+)(?![\w.-])/gm)].map((m) => m[1]).find((x) => x !== v);
+  if (last && basename(retro) !== `retro-${last}.md`) { io.err(`--retro ${retro}: the last release is ${last}, give its retro-${last}.md (made by /retro ${last})`); return 1; }
+  try { files.read(retro); } catch (e) { io.err(`could not read --retro ${retro} (${e.message}): write it first, /retro ${last ?? ''}`.trim()); return 1; }
   const onOrigin = io.run('git', 'ls-remote', '--heads', 'origin', `refs/heads/${branch}`) !== '';
   if (onOrigin) {
     io.run('git', 'fetch', 'origin', branch);
@@ -219,6 +226,9 @@ export const releaseAfter = (v, io, { installed = false } = {}) => {
         const jobs = JSON.parse(run('gh', 'run', 'view', String(own.databaseId), '--json', 'jobs')).jobs;
         const notStarted = jobs.filter((j) => j.conclusion === 'cancelled' && notAcquired(annotationsOr(() => JSON.parse(run('gh', 'api', `repos/{owner}/{repo}/check-runs/${j.databaseId}/annotations`) || '[]')))).map((j) => j.databaseId);
         const { rerun, red, lost } = toRerun(jobs, notStarted);
+        if (!rerun.length && !red.length && !lost.length && jobs.some((j) => j.name === 'pretested' && FAILED.includes(j.conclusion))) {
+          err('only pretested failed, which decides whether to publish early: every test passed, carrying on'); break;
+        }
         // G118: a newer green run stands in only for a red test; a failed publish or assets job is re-run, since the newer run's publish finds the tag taken and skips.
         const newer = newerRuns(masterRuns(), sha);
         const fixed = red.length ? newer.find((r) => r.conclusion === 'success') : undefined;
@@ -250,10 +260,10 @@ export const releaseAfter = (v, io, { installed = false } = {}) => {
     let json; try { json = io.installed(); } catch (e) { err(`could not read installed_plugins.json (${e.message})`); return 1; }
     const bad = installedMismatch(json, tagSha);
     if (bad) { err(bad); return 1; }
-    out(`installed commit ${tagSha.slice(0, 7)} is the tag's. Next: tools/try-hooks.mjs and tools/try-cli.mjs on the installed copy`);
+    out(`installed commit ${tagSha.slice(0, 7)} is the tag's. Next: tools/try-hooks.mjs and tools/try-cli.mjs on the installed copy, then /retro ${v}`);
     return 0;
   }
-  out(`${tag} has its three files. Deploy: claude plugin marketplace update project-memory, claude plugin update project-memory@project-memory, then: node tools/release.mjs after ${v} --installed`);
+  out(`${tag} has its three files. Deploy: claude plugin marketplace update project-memory, claude plugin update project-memory@project-memory, then: node tools/release.mjs after ${v} --installed, then /retro ${v}`);
   return 0;
 };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -262,25 +272,28 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 // (a review probe once made a real branch and pull request titled "project-memory 1.8.0: --validated").
 export const options = (args) => {
   const [cmd, v] = args;
-  if (!['start', 'ready', 'after'].includes(cmd) || !isVersion(v ?? '')) return { error: 'usage: node tools/release.mjs start|ready|after X.Y.Z [--headline "..."] [--validated]  (--headline for a minor or major)' };
+  if (!['start', 'ready', 'after'].includes(cmd) || !isVersion(v ?? '')) return { error: 'usage: node tools/release.mjs start|ready|after X.Y.Z [--retro retro-<last release>.md] [--headline "..."] [--validated]  (start needs --retro; --headline for a minor or major)' };
   const h = args.indexOf('--headline'), headline = h === -1 ? '' : (args[h + 1] ?? '').trim();
   if (h !== -1 && (!headline || headline.startsWith('--'))) return { error: '--headline needs a value: --headline "Notes you can trust"' };
   if (/[\r\n]/.test(headline)) return { error: 'the headline must be one line' };
   if (h !== -1 && cmd !== 'start') return { error: `--headline belongs to start; ${cmd} reads it from CHANGELOG.md` };
   if (cmd === 'start' && !isPatch(v) && !headline) return { error: `${v} is a minor or major: name its headline, node tools/release.mjs start ${v} --headline "..."` };
   if (cmd === 'start' && isPatch(v) && headline) return { error: 'a patch is a bug fix: it takes no --headline' };
-  return { cmd, v, headline };
+  const r = args.indexOf('--retro'), retro = r === -1 ? '' : (args[r + 1] ?? '').trim();
+  if (r !== -1 && cmd !== 'start') return { error: `--retro belongs to start, not ${cmd}` };
+  if (cmd === 'start' && (!retro || retro.startsWith('--'))) return { error: 'start needs the last release\'s retrospective, read before this one is planned: --retro "<path to retro-<last release>.md>"' };
+  return { cmd, v, headline, retro };
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  const { cmd, v, headline, error } = options(process.argv.slice(2));
+  const { cmd, v, headline, retro, error } = options(process.argv.slice(2));
   if (error) { console.error(error); process.exit(2); }
   const run = (bin, ...a) => execFileSync(bin, a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
   const show = (bin, ...a) => execFileSync(bin, a, { cwd: repo, stdio: 'inherit' });
   const branch = `patch-${v}`;
   if (cmd === 'start') {
     const io = { run, show, sleep() {}, err: (m) => console.error(m), out: (m) => console.log(m) };
-    process.exit(releaseStart(v, headline, io, { read: (p) => readFileSync(p, 'utf8'), write: (p, t) => writeFileSync(p, t) }));
+    process.exit(releaseStart(v, headline, retro, io, { read: (p) => readFileSync(p, 'utf8'), write: (p, t) => writeFileSync(p, t) }));
   } else {
     const io = { run, show, sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), err: (m) => console.error(m), out: (m) => console.log(m) };
     io.installed = () => readFileSync(join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'plugins', 'installed_plugins.json'), 'utf8');

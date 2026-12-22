@@ -52,7 +52,8 @@ export const gitWhy = (e) => redact((e.code === 'ENOENT' && String(e.syscall).st
 // Every store under the projects root, by every path that reaches one: the
 // snapshot's .gitignore needs the junctions. Tiering walks allStores(), each
 // store once -- the same store twice doubled every number reported about it.
-const stores = (root) => readdirSync(root).map((p) => join(root, p, 'memory')).filter((d) => existsSync(join(d, 'MEMORY.md')));
+// One whose index was deleted too (B59): its junction, not ignored any more, put every note in the history a second time.
+const stores = (root) => readdirSync(root).map((p) => join(root, p, 'memory')).filter((d) => existsSync(d));
 
 // The corpus is months of lessons in one directory on one machine, with no copy
 // anywhere -- the same shape as a store that once had no backup at all. A git repo tracking ONLY the memory markdown
@@ -62,6 +63,27 @@ const stores = (root) => readdirSync(root).map((p) => join(root, p, 'memory')).f
 // paths is committed twice -- 186 files became 372, and a restore could bring
 // back the stale copy. allStores() already knows which paths are the same
 // store; ignore every path that is not the resolved one.
+// A note's bytes as text, each way they can be read. UTF-16 (PowerShell 5.1's `>` and Out-File) has a NUL in every ASCII character, so read as UTF-8 a
+// key in it was seen by no pattern and went into the history for good (B43). Without the NULs too: `>>` adds UTF-16 to a UTF-8 note.
+const swapped = (b) => Buffer.from(b.subarray(0, b.length & ~1)).swap16();
+const readings = (b) => [b.toString('utf8'), ...(b.includes(0) ? [b.toString('utf8').replaceAll('\0', ''), b.toString('utf16le'), swapped(b).toString('utf16le')] : [])];
+// Bytes put through `scrub` (text -> [text, hits]): [bytes, hits], the same buffer when nothing was found. Read as UTF-8 first (as latin1 when it is not
+// valid, which keeps every byte), then, when a NUL is in it, as UTF-16 in both byte orders from the first and the second byte: a whole UTF-16 note, or a
+// UTF-16 end that `>>` added to a UTF-8 one. No guess at the encoding: a UTF-8 note padded with NULs was taken for UTF-16 and its key left in.
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+export function scrubBytes(b, scrub) {
+  let to = b, hits = 0, text, as = 'utf8';
+  try { text = UTF8.decode(b); } catch { text = b.toString('latin1'); as = 'latin1'; }
+  const [s, c] = scrub(text);
+  if (c) { to = Buffer.from(s, as); hits = c; }
+  if (to.includes(0)) for (const from of [0, 1]) for (const be of [false, true]) {
+    const end = to.length - (to.length - from) % 2, part = to.subarray(from, end), [t, n] = scrub((be ? swapped(part) : part).toString('utf16le'));
+    if (!n) continue;
+    const back = Buffer.from(t, 'utf16le');
+    to = Buffer.concat([to.subarray(0, from), be ? back.swap16() : back, to.subarray(end)]); hits += n;
+  }
+  return [to, hits];
+}
 const within = (base, p) => { const r = relative(base, p); return r !== '' && !r.startsWith('..') && !isAbsolute(r); };
 export function gitignore() {
   const root = projectsRoot(), real = realPath(root), elsewhere = new Set();
@@ -284,21 +306,21 @@ function take(gitWait, batch) {
         for (const f of lined) {
           const eol = out.indexOf(10, at), line = out.toString('utf8', at, eol), head = line.split(' ');
           at = eol + 1;
-          if (head.length === 3 && head[1] === 'blob' && /^\d+$/.test(head[2])) { const n = Number(head[2]); blobs.set(f, out.toString('utf8', at, at + n)); at += n + 1; }
+          if (head.length === 3 && head[1] === 'blob' && /^\d+$/.test(head[2])) { const n = Number(head[2]); blobs.set(f, readings(out.subarray(at, at + n))); at += n + 1; }
           else if (!line.endsWith(' missing')) throw new Error(`cat-file reply out of step at ${redact(f)}`);   // a throw commits nothing; the path, not the line, which may be a note's text
         }
         if (at !== out.length) throw new Error('cat-file reply out of step');
       }
       // Only a path gone from the index (a staged deletion) falls back to the working file; a timeout or other failure throws, and a throw commits nothing.
       for (const f of staged.filter((x) => /[\n\r]/.test(x))) {
-        try { blobs.set(f, git('show', `:${f}`)); } catch (e) { if (!/does not exist|not in the index/.test(String(e.stderr))) throw e; }
+        try { blobs.set(f, readings(exec('git', gitArgs('show', `:${f}`), { stdio: ['pipe', 'pipe', 'pipe'], timeout: gitWait, maxBuffer: 256 << 20 }))); } catch (e) { if (!/does not exist|not in the index/.test(String(e.stderr))) throw e; }
       }
       for (const f of staged) {
         // the staged blob is what a commit keeps, not the working file a session may have cleaned since the add
-        const t = blobs.has(f) ? blobs.get(f) : raw(join(root, f));
+        const t = blobs.get(f) ?? [raw(join(root, f))];
         // Only the note's own name: the slug joins a folder named pk/sk/rk to the rest of the path into a key-like run.
         const cut = f.lastIndexOf('/') + 1, name = f.slice(cut);
-        if (redact(name) !== name || t === null || holdsSecret(t)) { git('reset', '-q', '--', `:(literal)${f}`); held.push(f.slice(0, cut) + redact(name)); heldRaw.add(f); }
+        if (redact(name) !== name || t.some((x) => x === null || holdsSecret(x))) { git('reset', '-q', '--', `:(literal)${f}`); held.push(f.slice(0, cut) + redact(name)); heldRaw.add(f); }
       }
       // Tracked files changed and not added, a held note (it stays modified, for good) not counted: what is still owed.
       const owed = () => git('diff', '--name-only', '-z', ...(offs.length ? ['--', '.', ...offs] : [])).split(' ').filter((x) => x && !heldRaw.has(x)).length;
@@ -321,7 +343,8 @@ function take(gitWait, batch) {
       }
       // git's clean-up, once a commit is made, in this process and waited for: with gc.auto=0 above it never runs on its own. 6700 loose
       // objects is git's own limit, after the 0 so it wins. Best effort: a failed or killed gc is not a failed snapshot.
-      try { git('-c', 'gc.auto=6700', 'gc', '--auto', '--no-detach'); } catch {}
+      // Not detached by the setting, which every git has: the option `--no-detach` is git 2.47's, and an older one refused the whole command (B44).
+      try { git('-c', 'gc.auto=6700', '-c', 'gc.autoDetach=false', 'gc', '--auto'); } catch {}
       // Changed since the add (another session's write, whose own snapshot went busy): still owed, or its pending mark is
       // cleared by this success and the file stays out of every snapshot until it changes again.
       // `diff --name-only`, not `status`: tracked files only, no scan of untracked ones (80-300 ms), and a path `add -A` can never add (nul.md) never shows.
@@ -534,11 +557,11 @@ export const dropDays = (dir, days, files = []) => {
   rewrite((copy) => fastImportTo(copy, dropPaths(fastExportOf(copy), paths)), (text) => days.some((d) => text.startsWith(`# Journal ${d}`)) || (files.length > 0 && /(project-memory rulings)/.test(text)));
 };
 
-// A git fast-export stream with every text blob, commit and tag message put through `scrub` (text -> [text, hits]) and its length
-// prefix recomputed; a blob that is not UTF-8 stays as it is. The scrub is the CLI's: what counts as a secret is not this module's.
+// A git fast-export stream with every blob, commit and tag message put through `scrub` (scrubBytes: text -> [text, hits]) and its length
+// prefix recomputed. The scrub is the CLI's: what counts as a secret is not this module's.
 // shortcut: file names in the stream are not scanned; a secret in a file name stays.
 const walk = (buf, scrub) => {
-  const out = [], dec = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }), changed = new Set(), files = new Set();
+  const out = [], changed = new Set(), files = new Set();
   let at = 0, hits = 0, blobs = 0, commits = 0, hit = false, blob = false, mark = null;
   while (at < buf.length) {
     let e = buf.indexOf(10, at); if (e < 0) e = buf.length - 1;
@@ -551,9 +574,7 @@ const walk = (buf, scrub) => {
       if (mm && changed.has(mm[1])) { hit = true; files.add(mm[2]); }
       out.push(line); continue;
     }
-    const body = buf.subarray(at, at + +d[1]); at += +d[1];
-    let to = body, n = 0;
-    try { const [s, c] = scrub(dec.decode(body)); if (c) { to = Buffer.from(s); n = c; } } catch {}
+    const [to, n] = scrubBytes(buf.subarray(at, at + +d[1]), scrub); at += +d[1];
     if (n) { hits += n; if (blob) { blobs++; changed.add(mark); } else hit = true; }
     out.push(Buffer.from(`data ${to.length}\n`), to);
   }
@@ -563,9 +584,9 @@ const walk = (buf, scrub) => {
 export const scanHistory = (scrub) => walk(fastExport(), scrub);
 export const scrubHistory = (scrub) => rewrite((copy) => fastImportTo(copy, walk(fastExportOf(copy), scrub).out));
 
-// restore keeps the note it replaces under a ref that names a blob, which fast-export skips: the copies `scrub` finds a hit in, with their text.
+// restore keeps the note it replaces under a ref that names a blob, which fast-export skips: the copies `scrub` finds a hit in, with their bytes.
 export const keptCopies = (scrub) => git('for-each-ref', '--format=%(objecttype) %(objectname) %(refname)').split('\n').map((l) => l.split(' ')).filter((p) => p[0] === 'blob').flatMap(([, sha, ref]) => {
-  try { const text = git('cat-file', 'blob', sha), [to, c] = scrub(text); return c ? [{ ref, text, to, c }] : []; } catch { return []; }
+  try { const text = gitBytes('cat-file', 'blob', sha), [to, c] = scrubBytes(text, scrub); return c ? [{ ref, text, to, c }] : []; } catch { return []; }
 });
 // `text` written as a blob and kept under `ref` (by default a new one for it): a blob nothing refers to is dangling, and gc deletes it.
 // Returns the blob's id.

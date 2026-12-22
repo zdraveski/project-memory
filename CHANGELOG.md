@@ -19,11 +19,39 @@
 - **A password after a long dash or an arrow is hidden** (`My password — …`, `password -> …`, `пароль — …`), as one after `-` or `=>` was (B45).
 - **A note with `<private>tag p@ssW0rd!</private>` counts as holding a secret.** It was read as a sentence about the tag, because the digit stands after a symbol (B46).
 
+### Rules on your yes
+
+- **An ask about a lint rule or a feedback button is no ask for a memory rule**: "fix the eslint rule", "make the feedback button blue" and "change the ruler width" let Claude write a rule. "Make it a rule", "add a new rule about commits" and "update the rule about tabs" still do (B74).
+- **Your "yes" to another question no longer counts as a yes to a rule**, as after "The lint rule `no-unused-vars` fails. Should I fix it?" or "Should I add the lint rule fix to README.md?". "Should I add this to memory as a rule?" now counts as a proposal, so your yes to it works (B75).
+- **An edit of a rule in a note with Windows line ends or curly quotes needs your yes too**: Claude Code finds the text to replace there all the same, but the check did not, so the edit passed (B73).
+- **A rule written by code on the command line needs your yes too**, as with `node -e "…writeFileSync(…)"`, `python -c "open(…, 'w')…"` or PowerShell's `[IO.File]::WriteAllText(…)` (B76).
+
+### Handoff
+
+- **The note of a turn cut by a compaction respects forget**: when the forget list named that turn, or could not be read, the turn's request and last words were still written into `handoff.md` (B40).
+- **A handoff section is archived whole**: a `## ` line inside a code block cut it in two, and half of a section still open could move to the archive (B50).
+- **`compact-gate --state` hides a password typed alone** in every field it prints; one field still showed it (B51).
+
+### The start of a conversation
+
+- **Work left open in a worktree or a subfolder shows at the next start**: its tasks, its open question and its failed commands were missing, since the start looked only in the repository's own transcript folder (B41).
+- **The open lines you wrote in `handoff.md` show even when the last conversation's transcript is gone**, and a "Not read" line says what could not be read (B42).
+- **"Open failures:" no longer stands with nothing under it** when the start's text is cut to fit (B52).
+
+### The index and the snapshots
+
+- **A key or password in a note saved as UTF-16 stays out of the history**, as in any other note: PowerShell 5.1's `>` and `Out-File` write such notes, and they were committed unread. `rescan` now finds and redacts one already in the snapshots, and names a UTF-16 file that holds one, to fix by hand (B43).
+- **The snapshot repository is packed on every git**: before git 2.47 the clean-up after a commit was refused, so its loose files only grew (B44).
+- **An index with Windows line ends and wrapped lines keeps every pointer that fits**: one more than needed was moved to the archive (B58).
+- **A store reached through a link is not committed twice** when its `MEMORY.md` is deleted (B59).
+
 ### Release checks
 
 - **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.
 - **An edited test always runs in the local check**: 7 of the 46 test files were on no source file's list, so the check passed without running them.
 - **The check reads files with a non-English name**: git quotes such a name, so a broken `café.mjs` or `.json` passed unread.
+- **`after` no longer calls a failed `pretested` job a red test**: that job only decides whether to publish early, so with every test green the release goes on (B84).
+- **`start` asks for the last release's retrospective** (`--retro`), and `after` ends by naming the next one, so what went wrong is read before the next release is planned.
 
 ## 1.9.3 (2026-12-09): rules on your yes
 

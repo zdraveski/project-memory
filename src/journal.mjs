@@ -713,6 +713,15 @@ const near = (dir, f) => { const me = pathKey(basename(dirname(dir))); return pa
 const folders = (dir) => listOf(raw(join(dir, JOURNAL, FOLDERS)));
 // The project folders that may hold the store's conversations: its own, its subfolders' and those noted. Throws when the projects folder won't list.
 const looked = (dir) => { const noted = new Set(folders(dir).map(pathKey)); return readdirSync(projectsRoot()).filter((f) => f !== '_shared' && (near(dir, f) || noted.has(pathKey(f)))); };
+// Conversation `s`'s transcript as transcripts() lists one, from any of those folders, the newest if two hold it; undefined: none does. For a conversation
+// known to be this store's (its handoff names it), so no folder's other transcripts are taken for the project's.
+export function transcriptIn(dir, s) {
+  const got = [];
+  for (const f of looked(dir)) {
+    try { for (const n of readdirSync(join(projectsRoot(), f))) if (n.endsWith('.jsonl') && tag(n) === s) { const p = join(projectsRoot(), f, n); got.push({ s, p, m: statSync(p).mtimeMs }); } } catch {}
+  }
+  return got.sort((x, y) => y.m - x.m)[0];
+}
 // The list as `edit` makes it of the one there; given back the same, no write.
 function refold(dir, edit) {
   const file = join(dir, JOURNAL, FOLDERS);

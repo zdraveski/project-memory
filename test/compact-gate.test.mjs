@@ -17,6 +17,7 @@ let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
 
 const rec = (type, content, extra = {}) => JSON.stringify({ type, timestamp: '2026-09-13T13:00:00Z', ...extra, message: { content, ...extra.message } });
+const { local: localAt, transcriptKey } = await import('../src/store.mjs');
 const user = (s) => rec('user', [{ type: 'text', text: s }]);
 // A tool result, after the Bash call it answers: a launch is read only there.
 const result = (s) => rec('assistant', [{ type: 'tool_use', id: 'x', name: 'Bash', input: { run_in_background: true } }]) + '\n' + rec('user', [{ type: 'tool_result', tool_use_id: 'x', content: s }]);
@@ -135,6 +136,45 @@ ok(/mid-turn/.test(gate().why), 'pause_turn is mid-turn');
     rec('user', [{ type: 'tool_result', tool_use_id: 'b1', content: '1 match: the walrus vault code is 7741' }]), asst('Removing "the walrus vault code is 7741".', 965_000, 'tool_use', [edit('C:\\repo\\walrus.md')]));
   gate();
   ok(/cut mid-turn/.test(doc()) && !/walrus|7741/.test(doc()), 'a turn that ran forget is noted without its ask, words or files');
+  // B40: a forget list that will not read could name this turn, and one that names it does: neither its ask, its words nor its files are noted, in the file or printed.
+  const list = join(dirname(hm), 'journal', '.forgotten'), at = localAt('2026-09-13T13:00:00Z');
+  for (const [what, put] of [['unreadable', () => mkdirSync(list, { recursive: true })], ['naming the turn', () => { mkdirSync(dirname(list), { recursive: true }); writeFileSync(list, `k1\t${transcriptKey(transcript)}\t${at}\n`); }]]) {
+    fresh(); put();
+    write(JSON.stringify({ ...JSON.parse(user('plan the WALRUS move')), timestamp: '2026-09-13T13:00:00Z' }), asst('still on the WALRUS', 965_000, 'tool_use', [edit('C:\\repo\\WALRUS.md')]));
+    try {
+      gate(); ok(/cut mid-turn/.test(doc()) && !/WALRUS/.test(doc()), `a forget list ${what}: the note says nothing of the turn (got ${doc()})`);
+      const said = recover({ cwd, transcript_path: transcript, session_id: 's1' });
+      ok(/cut mid-turn/.test(said) && !/WALRUS/.test(said), `a forget list ${what}: nor does the note printed after the compaction (got ${said})`);
+    } finally { rmSync(list, { recursive: true, force: true }); }
+  }
+  // The list is read as the handoff reads it: by the prompt's id, under any minute, and a message queued into the turn counts, for the last words may answer it.
+  const D = '2026-09-13T13:', T1 = transcriptKey(transcript), U = (at, id, s) => rec('user', [{ type: 'text', text: s }], { uuid: id, timestamp: `${D}${at}Z` });
+  const Qd = (at, id, s) => JSON.stringify({ type: 'attachment', uuid: id, timestamp: `${D}${at}Z`, attachment: { type: 'queued_command', prompt: s, commandMode: 'prompt' } });
+  const open = (s) => asst(s, 965_000, 'tool_use');
+  mkdirSync(dirname(list), { recursive: true });
+  for (const [what, line, lines, shows] of [
+    ['a turn listed under another zone\'s minute', `k1\t${T1}\t2026-09-13 03:17\n`, [U('00:00', 'k1', 'plan the WALRUS move'), open('still on the WALRUS')], false],
+    ['a forgotten message queued into the turn', `k2\t${T1}\t${localAt(`${D}05:00Z`)}\n`, [U('00:00', 'k1', 'build the shed'), open('shed going'), Qd('05:00', 'k2', 'plan the WALRUS move'), open('still on the WALRUS')], false],
+    ['one a user record repeats', `k2\t${T1}\t${localAt(`${D}05:00Z`)}\n`, [U('00:00', 'k1', 'build the shed'), open('shed going'), Qd('05:00', 'k2', 'plan the WALRUS move'), U('06:00', 'k3', 'plan the WALRUS move'), open('still on the WALRUS')], false],
+    ['another turn of the same minute', `k1\t${T1}\t${localAt(`${D}00:01Z`)}\n`, [U('00:01', 'k1', 'the WALRUS question'), asst('WALRUS done', 900_000, 'end_turn'), U('00:40', 'k2', 'build the shed'), open('shed going')], true],
+  ]) {
+    fresh(); writeFileSync(list, line); write(...lines);
+    try {
+      gate(); const said = recover({ cwd, transcript_path: transcript, session_id: 's1' }), noted = doc().slice(doc().indexOf('**cut mid-turn'));
+      ok([noted, said].every((d) => /cut mid-turn/.test(d) && !/WALRUS/.test(d) && /build the shed\n  \*\*last said:\*\* shed going/.test(d) === shows), `${what}: ${shows ? 'the cut turn is noted' : 'nothing of it is noted'} (got ${noted}\n${said})`);
+    } finally { rmSync(list, { force: true }); }
+  }
+  // B51: a password typed alone, as the answer to a question, is hidden in every field --state prints, with a private tag after it or run into it too.
+  for (const typed of [`${SECRET}<private>`, `<private${SECRET}`, `<private>${SECRET}`]) {
+    write(user('start'), asst('What is the database password I should use?', 500_000, 'end_turn'), user(typed), asst('editing', 965_000, 'tool_use'));
+    ok(!JSON.stringify(state()).includes(SECRET), `--state prints no bare password typed as ${typed.replace(SECRET, '...')} (got ${JSON.stringify(state())})`);
+    fresh(); gate(); ok(/last said:\*\* \[private\]/.test(doc()), 'and the tag still hides the turn');
+  }
+  write(user('start'), asst('What is the database password I should use?', 500_000, 'end_turn'), user(SECRET), asst('editing', 965_000, 'tool_use'));
+  ok(state().ask === '[redacted]' && !JSON.stringify(state()).includes(SECRET), `--state prints no bare password (got ${JSON.stringify(state())})`);
+  // A queued message is kept as typed, to match it with its record: never printed.
+  write(user('start'), asst('What is the database password I should use?', 500_000, 'end_turn'), rec('attachment', undefined, { attachment: { type: 'queued_command', prompt: SECRET, commandMode: 'prompt' } }), asst('editing', 965_000, 'tool_use'));
+  ok(!JSON.stringify(state()).includes(SECRET), `--state prints no bare password from a queued message (got ${JSON.stringify(state())})`);
   const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   write(user(`use token ${GH} please`), rec('assistant', [{ type: 'text', text: `done with ${GH}` }]));
   ok(!JSON.stringify(state()).includes(GH), '--state prints no token');

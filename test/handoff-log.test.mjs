@@ -267,6 +267,27 @@ const project = (name, id = 'aaaaaaaa-1') => {
   const read = (d, f) => (existsSync(join(d, f)) ? readFileSync(join(d, f), 'utf8') : null);
   const LINE = 'moved from handoff.md on 2026-12-05\n\n';
 
+  // B50: a `## ` line inside a code fence starts no section: an open section is kept whole, and a closed one moves whole.
+  const fenced = (mark, line, eol = '\n') => ['## Release notes draft 2026-10-01', 'The template:', `${mark}markdown`, '## Highlights', line, mark, 'Shipped.', '', ''].join(eol);
+  for (const [i, [mark, eol]] of [['```', '\n'], ['~~~', '\n'], ['````', '\r\n']].entries()) {
+    const f = fresh(`fence${i}`, doc(fill(700), fenced(mark, 'TODO: fill in per release', eol), CLOSED, AUTO));
+    ok(archiveHandoff(f, { now: NOW }) === 1 && read(f, 'handoff.md') === doc(fill(700), fenced(mark, 'TODO: fill in per release', eol), AUTO), `an open section with a heading in a ${mark} fence stays whole`);
+    const g = fresh(`shut${i}`, doc(fill(700), fenced(mark, 'the fixes', eol), AUTO));
+    ok(archiveHandoff(g, { now: NOW }) === 1 && read(g, 'handoff-archive.md').endsWith(LINE + fenced(mark, 'the fixes', eol)), `a closed one moves whole (${mark})`);
+  }
+
+  // A fence in a quote ends with the quote, and an unquoted line closes none in it.
+  const quote = '## A 2026-10-01\n> ```\n> ## x\n\n## Rules\nkeep me\n\n```\nx\n```\n\n', quoted = fresh('fence-quote', doc(fill(700), quote, AUTO));
+  ok(archiveHandoff(quoted, { now: NOW }) === 1 && read(quoted, 'handoff.md').includes('## Rules\nkeep me') && !read(quoted, 'handoff.md').includes('## A 2026-10-01'), 'a fence opened in a quote hides no section after the quote');
+  const many = fresh('fence-many', doc(fill(700), '````\n'.repeat(20_000) + '~~~\n```\n'.repeat(20_000), AUTO)), t0 = performance.now(); archiveHandoff(many, { now: NOW });
+  ok(performance.now() - t0 < 3000, `40,000 fence marks cost no scan each (${Math.round(performance.now() - t0)} ms)`);
+  // A closing fence carries no word: "```js" inside "```md" closes nothing. A fence never closed, in one section, is none for the sections after it.
+  const nested = ['## Release notes draft 2026-10-01', '', '```md', '```js', '## Highlights', 'TODO: fill in', '```', 'Shipped.', '', ''].join('\n');
+  const inner = fresh('inner', doc(fill(700), nested, CLOSED, AUTO));
+  ok(archiveHandoff(inner, { now: NOW }) === 1 && read(inner, 'handoff.md') === doc(fill(700), nested, AUTO), 'a fence line with a word closes no fence');
+  const ajar = '## Notes\n\n~~~\nnever closed\n\n', torn = fresh('ajar', doc(fill(700), ajar, CLOSED, AUTO));
+  ok(archiveHandoff(torn, { now: NOW }) === 1 && read(torn, 'handoff.md') === doc(fill(700), ajar, AUTO), 'a fence never closed hides no later section');
+
   let d = fresh('a', doc(fill(700), CLOSED, OPEN, RECENT, AUTO));
   ok(archiveHandoff(d, { now: NOW }) === 1 && read(d, 'handoff.md') === doc(fill(700), OPEN, RECENT, AUTO), 'one closed old section moves; open, recent and auto sections stay');
   ok(read(d, 'handoff-archive.md').includes(LINE + CLOSED) && /tier: archived/.test(read(d, 'handoff-archive.md')), 'the archive holds it word for word under a dated line');

@@ -30,8 +30,26 @@ const LASTING = new Set(['B-from-now-on', 'B-remember', 'B-in-future', 'B-next-t
 // ("don't make this a rule"); one after the phrase is the rule's own text ("from now on don't stage with -A").
 const NEEDS_WORD = new Set(['B-next-time', 'B-every-time', 'B-mk-sekoj-pat', 'B-mk-sledniot-pat']); // a description as often as an order
 const RULE_WORD = /(?<![\p{L}\p{N}])(?:rules?|feedback|lessons?)(?![\p{L}\p{N}])|правил|pravil/iu; // tested on the sentence of the phrase; a "note" or "memory" is no rule ("update the release notes")
+// 1.9.4 (B74, B75): a rule of the memory, or the project's own? Any word may stand before "rule" ("the second rule", "a commit rule"), but one that names
+// a tool or a part of the project ("eslint rule", "firewall rule"); the word after it does not make it another thing ("rule engine", "rule fix", "feedback
+// button", "lesson plan"), it ends there ("ruler"), and no place in the project follows ("the rule in eslint.config.js"). Asks (OWN) and proposals read the same.
+// The review of a first form, a closed list of the words allowed before it: 70 of 119 ordinary asks were refused ("save both rules", "add a style rule").
+const EDGE = '(?<![\\p{L}\\p{N}])', END = '(?![\\p{L}\\p{N}])';
+const TOOL = '(?:es|style|ts|py|has?do|html)?lint(?:er|ing)?|prettier|biome|ruff|flake8|rubocop|clippy|semgrep|sonar\\w*|s?css|sass|html|tsconfig|babel|webpack|makefile|regex|firewall|nginx|apache|iptables|ufw|waf|csp|cors|iam|robots|gitignore|routing|rout(?:er|e)|redirect|rewrite|validation|firestore|prometheus|grafana|alert(?:ing)?|pricing|discount|tax|линтер|фајрвол';
+const PROJECT = `(?:${TOOL}|build|parser)`;
+// "a build rule: always clean first" gives its text, so there it is a rule of the memory; a tool's stays the tool's ("the eslint rule: ...").
+const TOLD = `rules?[ \\t]*:[ \\t]*\\S`, OURS = `(?:(?<!${EDGE}${PROJECT}[ \\t-]+)|(?<!${EDGE}(?:${TOOL})[ \\t-]+)(?=${TOLD}))`;
+// "in eslint", "to the config", "to .eslintrc", "во eslint": where the project's own rules are. "to lint before a push" is a rule's text, so a bare verb is no place.
+// After "for" stands what the rule is about ("a rule for .ts files", "for our code", "for regex"), so only a tool that holds rules of its own is a place there.
+const PLACE = `[ \\t]+(?:[\\w-]+[ \\t]+)?(?:for[ \\t]+(?:(?:the|my|our)[ \\t]+)?(?!(?:lint|regex|html|s?css|sass|pricing|discount|tax|alert(?:ing)?|validation)${END})(?:${TOOL})(?:s|rc)?${END}|(?:in|into|to|во|vo)[ \\t]+(?:(?:the|my|our)[ \\t]+)?(?:(?!lint${END})(?:${TOOL})(?:s|rc)?${END}|(?:the|my|our)[ \\t]+(?:lint|build|config(?:uration)?|ignore[ \\t]+list|parser|form|code|app|database)${END}|(?:config|code)${END}|[\\w./\\\\-]*\\.(?!md${END})[A-Za-z]\\w*))`;
+const THING = `${OURS}(?:rules?${END}(?![-_.][\\p{L}\\p{N}]|[ \\t]+(?:fix(?:es)?|engines?|sets?|gates?|parsers?|checkers?|editors?|lists?|tables?|pages?|buttons?|tests?|violations?|errors?|names?|ids?|configs?|columns?|fields?|class(?:es)?|functions?|components?|builders?|based|matchers?|runners?|loaders?|schemas?|types?)${END}|${PLACE})`
+  + `|(?<!${EDGE}(?:users?|customers?|haptic|visual)[ \\t]+)(?:feedback|lessons?)${END}(?=[-_][\\w-]*\\.md${END}|\\.(?![\\p{L}\\p{N}])|[ \\t]*(?:$|[\\n,;:!?？)("'\`*])|[ \\t]+(?:notes?|rules?|files?|memory|memories|lessons?|learned|learnt|you|we|i|above|below|about|from|that|to[ \\t]+memory|please|permanently|again|here|and|now|too|in|for(?![ \\t]+(?:the|users?)${END})|on(?![ \\t]+(?:the[ \\t]+)?(?:form|page|screen|button|submit|ui)${END}))${END}))`;
+const MK_THING = `(?<!${EDGE}${PROJECT}[ \\t-]+)(?:правил(?:о|ото|а|ата)|pravil(?:o|oto|a|ata))${END}(?!${PLACE})`;
+// The words between the verb and the rule: up to 8, a quoted text counted as one, none of them one that makes the rule only a side thing ("add a test for the rule").
+const MID = `(?:(?:["“][^"”\\n]{1,200}["”]|\`[^\`\\n]{1,200}\`|(?!(?:tests?|fix|for|of|about|against|and|if|whether|by|per|under|sure|follows?|breaks?|за|${TOOL}|(?:build|parser)(?![ \\t]+${TOLD}))${END})[^\\s"“”\`.!?？]+),?\\s+){0,8}?`;
 const OWN = [
-  /(?<![\p{L}\p{N}])(?:(?:make|save|write|add|store|record|turn|update|change|fix|edit|rename|move)\s[^.!?\n]{0,40}?\b(?:rule|feedback|lesson)s?|as\s+a\s+rule|(?:направи|зачувај|запиши|додај|додади|смени|поправи|измени)\s[^.!?\n]{0,40}?правил|(?:napravi|zacuvaj|zapisi|smeni|popravi|izmeni)\s[^.!?\n]{0,40}?pravil)/iu,
+  new RegExp(`${EDGE}(?:(?:make|save|write|add|create|put|store|record|turn|update|change|fix|edit|rename|move)\\s+${MID}${THING}|as\\s+a\\s+rule${END}`
+    + `|(?:направи|зачувај|запиши|додај|додади|смени|поправи|измени|napravi|zacuvaj|zapisi|dodaj|dodadi|smeni|popravi|izmeni)\\s+${MID}${MK_THING})`, 'iu'),
 ];
 const NEG_ASK = /(?<![\p{L}\p{N}])(?:not|no|nope|never|don['’]?t|do\s+not|without|немој|nemoj|не|никогаш|nikogas|ne)(?![\p{L}\p{N}])/iu;
 // Whether a negation stands anywhere in the clause (cut at , ; :) before `at` in the sentence ("I don't think we should make this a rule"; the cut keeps
@@ -39,7 +57,7 @@ const NEG_ASK = /(?<![\p{L}\p{N}])(?:not|no|nope|never|don['’]?t|do\s+not|with
 const negated = (sentence, at) => NEG_ASK.test(sentence.slice(0, at).split(/[,;:]/).pop().replace(/don['’]?t\s+forget/gi, ' '));
 function asks(s, gateB) {
   const strong = gateB.filter(({ id }) => LASTING.has(id));
-  for (const sentence of s.match(/[^.!?？\n]+[.!?？]*/gu) ?? []) {
+  for (const sentence of s.match(/(?:[^.!?？\n]|\.(?=[\p{L}\p{N}]))+[.!?？]*/gu) ?? []) {
     const question = /[?？]\s*$/.test(sentence);
     for (const re of OWN) { const m = re.exec(sentence); if (m && !negated(sentence, m.index)) return true; }
     if (!question) for (const { id, re } of strong) { const m = re.exec(sentence); if (m && !negated(sentence, m.index) && (!NEEDS_WORD.has(id) || RULE_WORD.test(sentence))) return true; }
@@ -54,16 +72,32 @@ export const isYes = (s) => s.length <= 60 && YES.test(s) && !NEG.test(s);
 // lesson), as in "Save this as a feedback note?" or "Да го зачувам ова правило?" but not "Should I add the lint rule fix and run tests?". The rule may also
 // stand quoted earlier in the message ("Here is the rule: "..." ... Shall I write it down?"): in double quotes, in backticks or as a `>` blockquote line.
 // The quote must come after the rule word (within 300 characters), so a command in backticks before "the lint rule fix" is no rule text.
-const QUOTED = /(?<![\p{L}\p{N}])(?:rules?(?![\p{L}\p{N}])|правил|pravil)[\s\S]{0,300}?(?:["“][^"”\n]{6,}["”]|`[^`\n]{6,}`|^[ \t]*>[ \t]*\S.{5,}$)/imu;
-const PROPOSE = /(?<![\p{L}\p{N}])(?:(?:save|keep|write|record|store|add|make|turn|create|remember)\s+(?:(?:this|that|it|the|a|an|as|into|to|your|my)\s+){0,3}(?:rule|feedback|lesson)|(?:зачувам|запишам|додадам|направам|zacuvam|zapisam|dodadam|napravam)(?:\s+[\p{L}\p{N}]+){0,3}\s+(?:правил|pravil))/iu;
+const NAMED = `(?:${EDGE}${THING}|${EDGE}${MK_THING})`;
+const QUOTED = new RegExp(`${NAMED}[\\s\\S]{0,300}?(?:["“][^"”\\n]{6,}["”]|\`[^\`\\n]{6,}\`|^[ \\t]*>[ \\t]*\\S.{5,}$)`, 'imu');
+const PROPOSE = new RegExp(`${EDGE}(?:(?:save|keep|write|record|note|store|add|make|turn|create|remember|update|change|become)\\s+${MID}${THING}`
+  + `|(?:зачувам|запишам|додадам|направам|сменам|изменам|zacuvam|zapisam|dodadam|napravam|smenam|izmenam)\\s+${MID}${MK_THING})`, 'iu');
 // Or the message names the rule word and the note's file ("Shall I write that down as a rule in feedback_testing.md?"), the way a proposal is usually
 // worded: the question in the last paragraph, the rule word and the file anywhere in the last 1500 characters.
-// The last paragraph must also ask to save something (a saving verb): "Should I run the tests now?" after a message that names a rule and a file is no proposal.
-const RULE_ANY = /(?<![\p{L}\p{N}])rules?(?![\p{L}\p{N}])|правил|pravil/iu, NOTE_FILE = /[\w-]+\.md\b/;
-const SAVING = /(?<![\p{L}\p{N}])(?:save|keep|write|record|store|add|remember|запишам|зачувам|zapisam|zacuvam)/iu;
+// The last paragraph must also ask to save it (a saving verb, then "it", "this" or the rule): "Should I run the tests now?" or "Should I add a test?" after
+// a message that names a rule and a file is no proposal. The same holds for a quoted rule: "The lint rule `no-unused-vars` fails. Should I fix it?" (B75).
+const RULE_ANY = new RegExp(NAMED, 'imu'), NOTE_FILE = /[\w-]+\.md\b/;
+const SAVING = new RegExp(`${EDGE}(?:(?:save|keep|write|record|store|add|remember|create|put)(?:\\s+(?:(?:it|this|that|these|them|both|all|down|as|with)${END}(?!${PLACE})|(?:the|a)\\s+(?:notes?${END}|${THING})|(?:to|in)\\s+(?:the\\s+)?memory${END})|\\s*[?？,(])|(?:it|this|that|them)\\s+saved${END}|(?:запишам|зачувам|додадам|сменам|направам|zapisam|zacuvam|dodadam|smenam|napravam)${END}(?![^?？\\n]{0,40}${PLACE}))`, 'iu');
+// The refusal (WHY) has Claude give the rule's text and note, then ask yes or no. A message headed as a proposal ("Proposed rule: ...") needs no saving verb
+// in its question: after "Proposed rule", "Rule to save" or "I'd write this rule" any question will do ("Shall I go ahead?", "May I?"), but one about other
+// work ("Should I run the tests now?"). "New rule", "Updated rule" or "Rule" alone may be the project's: there a colon (or the note's name) must follow and
+// the question must be a plain one ("Yes or no?", "Is that ok?").
+const HEADED = new RegExp(`${EDGE}(?:(?:propos\\w*|suggest\\w*|предл\\p{L}*|predl\\p{L}*)${END}[^.!?\\n]{0,40}?${NAMED}|(?:I['’]?d|I\\s+would|I['’]?ll|I\\s+will)\\s+(?:save|write|add|record|note|store)\\s+${MID}${THING}|rules?\\s+to\\s+(?:save|write|add|record|store)${END})`, 'iu');
+const TITLED = new RegExp(`(?:${EDGE}(?:new|updated|ново|novo)${END}[^.!?\\n]{0,40}?|^[ \\t>*#-]*)${NAMED}(?:[^.!?:\\n]{0,60}:|[^!?\\n]{0,60}(?:feedback|user)[\\w-]*\\.md|[ \\t*]*$)`, 'imu');
+const CONFIRM = /(?<![\p{L}\p{N}])(?:ok(?:ay)?|yes\s*(?:or|\/)\s*no|yes|agreed?|good|right|fine|approved?|confirm|go\s+ahead|proceed|work\s+for\s+you|may\s+I|want\s+(?:this|the|that)|да\s+или\s+не|во\s+ред|важи|може|се\s+согласуваш|da\s+ili\s+ne|vo\s+red|vazi|moze)(?![\p{L}\p{N}])[^?？\n]{0,20}[?？]|\((?:yes\s*\/\s*no|y\/n|да\/не)\)/iu;
+const OTHER = /(?<![\p{L}\p{N}])(?:run|re-?run|tests?|fix|commit(?![^?？]*memory)|build|push|merge|deploy|install|refactor|delete|remove|disable|apply|start|continue|else|next)(?![\p{L}\p{N}])/iu;
+// The questions of a paragraph, without the text it quotes: the rule's own words may name a test or a commit.
+const questions = (p) => (p.replace(/["“][^"”\n]*["”]|`[^`\n]*`|^[ \t]*>.*$/gm, ' ').match(/[^.!?？\n]*[?？]/g) ?? []).join(' ');
 export const proposed = (a) => {
   const last = a.trimEnd().split(/\n[ \t]*\n/).pop(), tail = a.slice(-1500);
-  return /[?？]/.test(last) && (PROPOSE.test(last) || QUOTED.test(tail) || (RULE_ANY.test(tail) && NOTE_FILE.test(tail) && SAVING.test(last)));
+  if (!/[?？]/.test(last)) return false;
+  if (PROPOSE.test(last)) return true;
+  const named = QUOTED.test(tail) || (RULE_ANY.test(tail) && NOTE_FILE.test(tail));
+  return named && (SAVING.test(last) || (!OTHER.test(questions(last)) && (HEADED.test(tail) || (TITLED.test(tail) && CONFIRM.test(last)))));
 };
 
 // The user's newest prompt (what they typed) and the text of Claude's last message before it; null: no prompt in the transcript. The tail is
@@ -128,6 +162,35 @@ const WRITER = /(?<![\w.-])(?:tee|truncate|out-file|set-content|add-content|new-
 const ALIAS = /^\s*(?:sc|ac|ni|dd)(?![\w-])/i;
 // A front matter line in the text: the key opens a line, or follows the quote, the backtick or the echo that holds it ("Use pnpm instead: npm" is prose).
 const MARK = /(?:^|\n|\\n|["'`]|\b(?:echo|printf|write-output)\s+(?:-\w+\s+)*)[ \t]*(?:type[ \t]*:[ \t]*["']?(?:feedback|user)\b|(?:applies_to|applies_when|instead|resolves)[ \t]*:)/i;
+// 1.9.4 B76: code on the line, for an interpreter (`node -e "…"`, `python - <<EOF`) or PowerShell's .NET. Its note paths stand inside the code's own quotes, so
+// the code is cut at every quote; only code that writes counts (`fs.writeFileSync(`, `open(p, 'w')`), not one that prints.
+const INLINE = /\b(?:node|deno|bun|python[\d.]*|py|perl|ruby)(?:\.exe)?["']?\s[^|;&\n]{0,200}?(?:(?<=\s)-(?:[A-Za-z]{0,2}[ec]|p)\b|--eval\b|--print\b|<<)/i;
+const NET_WRITE = /\[(?:System\.)?IO\.(?:File\]::(?:Write|Append|Create|Copy|Move|Replace|Open(?!Read|Text))|StreamWriter\])/i;
+const OPEN_W = String.raw`(?:,\s*(?:mode\s*=\s*)?["'\x60](?:[wax][bt]?\+?|r[bt]?\+)["'\x60])`;
+const CODE_WRITE = new RegExp(String.raw`(?<!\b(?:stdout|stderr)(?:\.buffer)?\.)\b(?:write\w*|append(?:File|All)\w*|copyFile\w*|cp(?:Sync)?|(?:rename|link|symlink)\w*|createWriteStream|os\.replace|shutil\.\w+)\s*\(|\bopen\b[^\n]{0,400}?(?:${OPEN_W}|["'\x60]\s*\+?>)`, 'i');
+// The path is only read there: the argument of a reader, of an `open(` with no writing mode in it, of a `Path(` that a reader follows at once (one kept in
+// a variable may be written later), the source of a copy, or a word of `cat`.
+const READS = /(?:\bread\w*|::(?:Open)?Read\w*|\bcreateReadStream|\b(?:exists|stat|access)\w*|\bcopyFile\w*|\bcp(?:Sync)?|\bshutil\.copy\w*|::Copy)\s*\(\s*r?$|(?<![\w.-])(?:cat|head|tail|less|wc|grep|rg|type|gc|get-content)\s[^|;&\n]*$/i;
+const OPENS = /\bopen\s*\(\s*r?$/i, WRITES_AFTER = new RegExp(`^[^)]*?${OPEN_W}`, 'i');
+const PATHS = /\bPath\s*\(\s*r?$/, READS_AFTER = /^\s*\)\s*\.\s*(?:read_\w+|exists|is_file|stat|open)\s*\(\s*(?:["']r[bt]?["']\s*)?(?:\)|(?=encoding))/;
+// The notes that code writes: from where the interpreter (or the .NET call) starts, so a `cat "note"; ` before it is no write.
+function inCode(command, cwd) {
+  const got = [], net = NET_WRITE.exec(command), code = INLINE.exec(command);
+  const from = Math.min(net ? net.index : Infinity, code && CODE_WRITE.test(command.slice(code.index)) ? code.index : Infinity);
+  if (from === Infinity) return got;
+  const text = command.slice(from);
+  let at = 0;
+  for (const piece of text.split(/(\\?["'`])/)) {
+    const start = at; at += piece.length;
+    if (piece.length >= 1000 || !/\.md\s*$/i.test(piece)) continue;
+    const p = noteIn(piece.replace(/^\s*\+?>{1,2}\s*/, '').trim(), cwd);
+    if (!p) continue;
+    const before = text.slice(Math.max(0, start - 200), start).replace(/\\?["'`]$/, ''), after = text.slice(at, at + 300).replace(/^\\?["'`]/, '');
+    if (READS.test(before) || (OPENS.test(before) && !WRITES_AFTER.test(after)) || (PATHS.test(before) && READS_AFTER.test(after))) continue;
+    got.push(p);
+  }
+  return got;
+}
 const HINT = /^(?:feedback|user)(?:[-_.]|$)/i; // Claude Code's own names for these notes
 const MAX = 1024 * 1024;
 const readRule = (p) => { try { return statSync(p).size <= MAX && isRule(readFileSync(p, 'utf8')); } catch { return false; } };
@@ -145,6 +208,7 @@ export async function shell(input) {
       if (COPY.test(seg)) { const p = noteIn(words.filter((w) => !w.startsWith('-')).at(-1) ?? '', cwd); if (p) written.push(p); }
       if (WRITER.test(seg) || ALIAS.test(seg)) written.push(...here);
     }
+    written.push(...inCode(command, cwd));
   } catch { return null; }
   if (!written.length) return null;
   // The switches of the barrier count here too: it off, all memory off, or the project off. Under watch the refusal is only said.

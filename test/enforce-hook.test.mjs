@@ -299,6 +299,21 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
   quiet(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by hand.\n', tr(U('fix the typo in feedback_tabs.md')))), 'fix the typo in a feedback note');
   quiet(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by hand.\n', tr(U('смени го правилото за табови')))), 'a Macedonian change');
   refused(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by hand.\n', tr(U("don't change that rule")))), "don't change that rule");
+  // The kept cases of the reviews: the user's prompt, Claude's message before it (or none), and what the gate must say. A case with `gap` records an
+  // answer that is wrong today and says what is right; the fix flips `want` and drops the mark. A review's new probe goes into the file.
+  const { allowed } = await import('../src/rule-gate.mjs'), cases = JSON.parse(readFileSync(new URL('./rule-gate-cases.json', import.meta.url), 'utf8'));
+  ok(cases.length > 40 && cases.every((c) => c.prompt && /^(?:allow|deny)$/.test(c.want)), 'the case file holds its cases');
+  for (const c of cases) {
+    const got = (await allowed({ transcript_path: tr(...(c.claude ? [U('fix the test'), A(c.claude)] : []), U(c.prompt)) })) ? 'allow' : 'deny';
+    ok(got === c.want, `rule-gate-cases.json: ${JSON.stringify(c.prompt)}${c.claude ? ` after ${JSON.stringify(c.claude)}` : ''} is ${c.want}${c.gap ? ' (known gap)' : ''} (got ${got})`);
+  }
+  // 1.9.4 B73: Claude Code applies an old_string with LF ends to a CRLF note, and one with straight quotes to curly ones; the gate judged only the new piece then.
+  const go = tr(U('go on')), CR = (t) => t.replace(/\n/g, '\r\n');
+  writeFileSync(f('fb-crlf.md'), CR(`${FB()}Always.\n`)); refused(run(edit(f('fb-crlf.md'), 'Stage files by name.\nAlways.', 'Stage files by hand.\nNever.', go)), 'an LF old_string on a CRLF feedback note');
+  writeFileSync(f('fb-curly.md'), `${FB()}Don’t use -A.\n`); refused(run(edit(f('fb-curly.md'), "Don't use -A.", 'Use -A.', go)), 'a straight quote for a curly one');
+  writeFileSync(f('p-curly.md'), note('project').replace('name: n', 'name: the “n” note')); refused(run(edit(f('p-curly.md'), 'name: the "n" note\ndescription: d\ntype: project', 'name: n\ndescription: d\ntype: feedback', go)), 'a project note with curly quotes turned into a feedback note');
+  writeFileSync(f('p-crlf.md'), CR(note('project'))); quiet(run(edit(f('p-crlf.md'), 'body\n', 'other\nbody\n', go)), 'an LF edit of a CRLF project note');
+  { const o = edit(f('fb-crlf.md'), 'by name.\n', 'by hand.\n', go); o.tool_input.replace_all = true; refused(run(o), 'replace_all with LF ends on a CRLF feedback note'); }
   // Seam 3: what must not be blocked.
   const none = tr(U('go on'));
   quiet(run(write(f('proj.md'), note('project'), none)), 'a project note'); quiet(run(write(f('ref.md'), note('reference'), none)), 'a reference note');
@@ -332,6 +347,43 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
   quiet(run(sh(`sed -i 's/a/b/' ${join(home, 'repo2', 'feedback-x.md')}`)), 'sed -i on a file that is not in a memory folder');
   quiet(run(sh(`cat ${f('feedback-y.md')}`)), 'cat of a feedback note'); quiet(run(sh(`cat ${f('feedback-y.md')} > ${join(home, 'copy.txt')}`)), 'a feedback note read into another file');
   quiet(run(sh(`echo "x" > ${f('proj-x.md')}`)), 'echo > a project note');
+  // 1.9.4 B76: code given to an interpreter on the line, and PowerShell's .NET writers; the path stands inside the code's own quotes.
+  const jp = f('feedback_js.md').replace(/\\/g, '/');
+  for (const [c, tool_name] of [[`node -e "require('fs').writeFileSync('${jp}', '---\\ntype: feedback\\n---\\nx\\n')"`], [`node -e 'require("fs").appendFileSync("${jp}", "x")'`], [`node --input-type=module -e "import fs from 'fs'; fs.writeFileSync(\\"${jp}\\", 'x')"`],
+    [`python -c "open('${jp}','w').write('---\\ntype: feedback\\n---\\nx')"`], [`python3 - <<'PY'\nfrom pathlib import Path\nPath("${jp}").write_text("x")\nPY`], [`perl -e "open(F, '>${jp}'); print F 'x'"`],
+    [`[IO.File]::WriteAllText('${jp}', "---\ntype: feedback\n---\nx")`, 'PowerShell'], [`[System.IO.File]::AppendAllText("${jp}", 'x')`, 'PowerShell']])
+    refused(run(sh(c, none, tool_name ?? 'Bash')), `inline code that writes a rule note: ${c.slice(0, 40)}`);
+  quiet(run(sh(`node -e "require('fs').writeFileSync('${jp}', 'x')"`, tr(U('make it a rule')))), 'inline code that writes a rule note, the user asked');
+  const { shell } = await import('../src/rule-gate.mjs');   // in this process: the hook's own path is shown by the cases above
+  // The review of B76: code that only reads the note (F), copies it elsewhere or writes another file is let through; one that writes it by any of these is not.
+  for (const [want, c, tool_name] of [
+    ["allow","python3 - <<'EOF'\nout=[]\nfor l in open('F'):\n  out.append(l)\nEOF"],
+    ["allow","python3 -c \"d={}; e=d.copy(); print(open('F').read())\""],
+    ["allow","python3 -c \"import sys; sys.stdout.buffer.write(open('F','rb').read())\""],
+    ["allow","node -e \"const fs=require('fs');fs.writeFileSync('out.txt',fs.readFileSync('F','utf8'))\""],
+    ["allow","python3 -c \"import shutil; shutil.copy('F','/tmp/b.md')\""],
+    ["allow","cat \"F\"; node -e \"require('fs').writeFileSync('a.txt','x')\""],
+    ["allow","cat \"F\" | python3 -c \"import sys; open('a.txt','w').write(sys.stdin.read())\""],
+    ["allow","node -e \"require('fs').writeFileSync('a.txt','x')\"; cat \"F\""],
+    ["allow","[IO.File]::WriteAllText('out.txt',[IO.File]::ReadAllText('F'))","PowerShell"],
+    ["allow","Get-Content 'F'; [IO.File]::WriteAllText('out.txt','x')","PowerShell"],
+    ["allow","python3 - <<'EOF'\nfrom pathlib import Path\nt=Path('F').read_text()\nopen('o.txt','w').write(t)\nEOF"],
+    ["deny","python3 -c \"p='F'; open(p,'w').write('x')\""],
+    ["deny","python3 -c \"import shutil; shutil.copy('/tmp/b.md','F')\""],
+    ["deny","python3 - <<'EOF'\nfrom pathlib import Path\np = Path('F')\np.write_text(p.read_text()+'x')\nEOF"],
+    ["deny","python3 -c \"open('F', encoding='utf-8', mode='w').write('x')\""],
+    ["deny","node -e \"const fs=require('fs');const p='F';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace('a','b'))\""],
+    ["deny","node -e \"const fs=require('fs');fs.writeFileSync('F',fs.readFileSync('F','utf8').replace('a','b'))\""],
+    ["deny","python3 -c \"f=open('F','r+'); f.write('x')\""],
+    ["deny","python3 -c \"f=open('F', mode='a'); f.write('x')\""],
+    ["deny","python3 - <<'EOF'\nwith open(r'F', 'w', encoding='utf8') as f:\n  f.write('x')\nEOF"],
+    ["deny","node -e \"require('fs').copyFileSync('a.md','F')\""],
+    ["deny","[System.IO.File]::Copy('a.md','F')","PowerShell"],
+    ["deny","$w=[IO.StreamWriter]::new('F'); $w.Write('x')","PowerShell"],
+  ]) ok(((await shell(sh(c.replaceAll("'F'", `'${jp}'`).replaceAll('"F"', `"${jp}"`), none, tool_name ?? 'Bash')))?.deny ? 'deny' : 'allow') === want, `inline code, ${want}: ${c.slice(0, 90)}`);
+  for (const [c, tool_name] of [[`node -e "console.log(require('fs').readFileSync('${jp}', 'utf8').replace('a', 'b'))"`], [`python -c "print(open('${jp}').read())"`], [`node -e "process.stdout.write(require('fs').readFileSync('${jp}', 'utf8'))"`],
+    [`node -e "require('fs').writeFileSync('${join(home, 'repo2', 'feedback_js.md').replace(/\\/g, '/')}', 'x')"`], [`node -e "require('fs').writeFileSync('${f('proj-js.md').replace(/\\/g, '/')}', 'x')"`], [`[IO.File]::ReadAllText('${jp}')`, 'PowerShell']])
+    quiet(run(sh(c, none, tool_name ?? 'Bash')), `inline code that writes no rule note: ${c.slice(0, 60)}`);
   // Item 6: the home folder as the shell writes it.
   const underHome = relative(home, f('feedback-h.md')).replace(/\\/g, '/');
   for (const [what, tool_name, ref] of [['~', 'Bash', '~'], ['$HOME', 'Bash', '$HOME'], ['$env:USERPROFILE', 'PowerShell', '$env:USERPROFILE'], ['%USERPROFILE%', 'PowerShell', '%USERPROFILE%']])

@@ -2,11 +2,14 @@
 // for the session the last start should pick up, with `missing` naming what could not be read. Seam: io fakes.
 // Run: node test/open-work.test.mjs
 import assert from 'node:assert';
-import { writeFileSync, readFileSync, statSync, existsSync } from 'node:fs';
+import { writeFileSync, readFileSync, statSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { openWork } from '../src/open-work.mjs';
+import { openWork as open } from '../src/open-work.mjs';
 import { recordLeft, refreshCi, recFile } from '../src/memory-tier.mjs';
-import { tempDir } from './harness.mjs';
+import { tempDir, tempHome, slug } from './harness.mjs';
+
+// As the briefing prints them: a header comes in one line with its first item (B52).
+const openWork = (o) => { const r = open(o); return { ...r, lines: r.lines.flatMap((l) => l.split('\n')) }; };
 
 let n = 0;
 const ok = (cond, msg) => { assert(cond, msg); n++; };
@@ -29,6 +32,7 @@ const world = (sessions, entries, extra = {}) => ({
   entries: () => entries,
   transcripts: () => Object.keys(sessions).map((s, k) => ({ s, p: `/t/${s}.jsonl`, m: NOW - k * 1000 })),
   read: (p) => { const s = /\/t\/(\w+)\.jsonl/.exec(p)[1]; if (sessions[s] === null) throw new Error('ENOENT'); return text(sessions[s]); },
+  elsewhere: () => undefined,
   handoff: () => '',
   quiet: () => false,
   ...extra,
@@ -96,7 +100,10 @@ const lines1 = (recs, extra) => run(world({ s1: recs }, solid('s1'), extra)).lin
 // Unreadable input costs the line, not the call.
 {
   const r = run(world({ s1: null }, solid('s1')));
-  ok(r.lines.length === 1 && r.missing.join() === 'open tasks, question and failures (transcript gone)', 'a cleaned-away transcript: only the Gap line, named in missing');
+  const gone = 'todo list, question and failures (transcript gone)', gap = 'Last session [s1] ended 3 days ago';
+  eq([r.lines, r.missing], [[gap, `Not read: ${gone}`], [gone]], 'a cleaned-away transcript: the Gap line and what could not be read');
+  // B42: the handoff's hand-written lines need no transcript.
+  eq(run(world({ s1: null }, solid('s1'), { handoff: () => '## NEXT\n- ship the pricing page\n' })).lines, [gap, 'Next: ship the pricing page', 'Open tasks:', '- ship the pricing page', `Not read: ${gone}`], 'and the handoff\'s open lines still show');
   eq(run(world({ s1: [user('go')] }, solid('s1'), { entries: () => { throw new Error('boom'); }, transcripts: () => { throw new Error('boom'); } })), { lines: [], missing: [] }, 'io that throws gives nothing, no throw');
 }
 
@@ -185,6 +192,43 @@ const at = (io) => run({ ...solid1, ...io });
   writeFileSync(join(store, recFile('.ci', CO)), JSON.stringify({ checked: NOW, branch: 'main', checkout: CO, conclusion: 'failure', name: 'test', url: '', sha: B, at: NOW - 60000 }) + '\n');
   const full = openWork({ store, cwd: '/proj', now: NOW, io: { ...solid1, head, log: () => ['one'] } }).lines;
   ok(full.some((l) => /^CI red on main/.test(l)) && full.includes('1 commit since you left:'), `the real readers give the lines (got ${JSON.stringify(full)})`);
+}
+
+// B41: the last session ran in a worktree or a subfolder: its transcript is in that folder's project folder, its handoff in the repository's store.
+{
+  const { home } = tempHome('open-work-wt-'), { storeOf, projectsRoot } = await import('../src/store.mjs');
+  const main = join(home, 'repo'), wt = join(home, 'wt'), gd = join(main, '.git', 'worktrees', 'wt'), web = join(main, 'web');
+  for (const d of [gd, wt, web]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(wt, '.git'), `gitdir: ${gd}\n`);
+  writeFileSync(join(gd, 'commondir'), '../..\n');
+  writeFileSync(join(gd, 'gitdir'), join(wt, '.git') + '\n');
+  const store = join(projectsRoot(), slug(main), 'memory');
+  mkdirSync(join(store, 'journal'), { recursive: true });
+  writeFileSync(join(store, 'journal', '.folders'), `${slug(wt)}\n`);   // a live Stop notes a folder not named like the store's
+  const said = (s, cwd) => {
+    const dir = join(projectsRoot(), slug(cwd)), p = join(dir, `${s}-0000-0000-0000-000000000000.jsonl`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(p, text([user('go'), todo(['wire the login page', 'in_progress']), say('Which one do you want, A or B?')].flat().map((r) => ({ ...r, cwd }))));
+    ok(storeOf({ transcript_path: p, cwd }) === store, `${cwd}: the store is the repository's`);
+    writeFileSync(join(store, 'handoff.md'), `# Handoff\n\n<!-- auto:start -->\n${[1, 2, 3].map((m) => `- **asked** 2026-12-01 10:0${m} [${s}]: ask ${m}\n  **did:** did ${m}\n  **changed:** a.js\n`).join('')}<!-- auto:end -->\n`);
+    return openWork({ store, cwd: main, now: NOW, io: { head: () => null } }).lines.slice(1);
+  };
+  for (const [s, cwd] of [['aaaa1111', wt], ['bbbb2222', web]]) eq(said(s, cwd), ['Next: wire the login page', 'Open tasks:', '- wire the login page', 'Unanswered: Which one do you want, A or B?'], `${cwd}: its tasks and question`);
+  // Another project's transcripts are never picked for this one: with no handoff entry only the store's own folder is looked in.
+  writeFileSync(join(store, 'handoff.md'), '# Handoff\n');
+  eq(openWork({ store, cwd: main, now: NOW, io: { head: () => null } }).lines, [], 'no entry names a session: a neighbour folder\'s is not taken');
+}
+// B52: under a tight budget a header never stands alone.
+{
+  const { pack } = await import('../src/budget.mjs');
+  const fails = ['alpha', 'beta', 'gamma'].flatMap((w) => bash(`${w} ${w.repeat(20)}`, `Exit code 1\nerror: ${w.repeat(40)}`, true));
+  const { lines } = open({ store: '/store', cwd: '/proj', now: NOW, io: world({ s1: [user('go'), todo(...[1, 2, 3, 4, 5].map((i) => [String(i).repeat(110), 'pending'])), ...fails, say('stuck')] }, solid('s1')) });
+  ok(lines.some((l) => l.startsWith('Open tasks:\n- 1')) && lines.some((l) => l.startsWith('Open failures:\n- alpha')), `a header holds its first item (got ${JSON.stringify(lines)})`);
+  for (let share = 20; share < 1400; share += 5) {
+    const got = pack([{ id: 'open', rank: 2, share, lines }], share).text.split('\n');
+    got.forEach((l, i) => { if (/^Open \w+:$/.test(l)) assert(got[i + 1]?.startsWith('- '), `share ${share}: "${l}" stands alone`); });
+  }
+  n++;
 }
 
 console.log(`open-work.test.mjs: ${n} checks passed`);

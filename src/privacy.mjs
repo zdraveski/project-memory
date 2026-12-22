@@ -159,6 +159,12 @@ export const forgotten = (text) => listOf(text).map((l) => l.split('\t'));
 export function forgottenIn(dir) {
   try { return { listed: forgotten(readFileSync(join(dir, FORGOTTEN), 'utf8')), shut: false }; } catch (e) { return e.code === 'ENOENT' ? { listed: [], shut: false } : { listed: [], shut: true, code: e.code || e.message }; }
 }
+// Whether a turn ({ id, at }) is one of `listed`, by one rule for every reader: by its key, the prompt's id, alone when it has one, for the minute it was
+// listed under, in another zone's clock, can be another turn's minute here (fuzz, 2026-10-30); else by its minute in conversation `s`.
+export function takenOut(listed, s) {
+  const keys = new Set(listed.map(([k]) => k)), minutes = new Set(listed.filter(([, t]) => t && tag(basename(t)) === s).map(([, , at]) => at));
+  return ({ id, at }) => (id ? keys.has(id) : !!at && minutes.has(at));
+}
 // Adds the exchanges ({key, t, at}) to the forget list, under the store's lock, which the caller holds. Listed only while its
 // transcript is on disk: one gone is never read again, so nothing brings its entry back, and forgetting everything listed every
 // key, read at every Stop (final review). A line with no transcript (older) stays; so does one whose stat fails but for its absence.
