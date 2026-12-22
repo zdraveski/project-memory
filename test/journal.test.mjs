@@ -566,5 +566,25 @@ const small = { segment: 1024, budgetMs: 0 };
   const saved = days(d).flatMap((x) => parseDay(readFileSync(dayFile(d, x), 'utf8')).entries).filter((e) => e.asked.startsWith('Subagent'));
   ok(saved.length === 1 && saved[0].answered === 'tapir cache is clean', `a killed helper's handback is saved once by the next look (got ${JSON.stringify(saved)})`);
 }
+{
+  // B34: a helper started while the project was off, or in a turn asked then, is not saved by a later look; one from before the period is.
+  const [r, d] = repo('offhelper'), me = sid('h'), subs = join(projects, slug(r), me, 'subagents');
+  const at = (hm) => `2026-09-01T${hm}:00Z`, side = (type, content, ts) => JSON.stringify({ type, isSidechain: true, uuid: `s${++uuid}`, timestamp: ts, cwd: r, message: { role: type, content } });
+  const main = join(projects, slug(r), `${me}.jsonl`);
+  mkdirSync(subs, { recursive: true });
+  writeFileSync(main, [['07:00', 'the on ask'], ['10:00', 'the off ask']].flatMap(([t, a]) => [rec('user', me, at(t), a, r), rec('assistant', me, at(t), `${a}: done`, r)]).join('\n') + '\n');
+  const helper = (name, hm, more = []) => {
+    const p = join(subs, `agent-${name}.jsonl`);
+    writeFileSync(p, [side('user', `Task ${name}`, at(hm)), ...more, side('assistant', [{ type: 'tool_use', id: `h-${name}`, name: 'SubagentHandback', input: { message: `report ${name}` } }], at(hm))].join('\n') + '\n');
+    writeFileSync(join(subs, `agent-${name}.meta.json`), JSON.stringify({ agentType: 'general-purpose' }));
+    utimesSync(p, ago(5), ago(5));
+  };
+  helper('before', '07:01'); helper('during', '10:01'); helper('after', '12:30');
+  utimesSync(main, ago(5), ago(5));
+  writeFileSync(join(d, '.off-periods'), `${Date.parse(at('09:00'))} ${Date.parse(at('12:00'))}\n`);
+  for (let i = 0; i < 4; i++) { due(d); fill(d); }
+  const got = asks(d).join();
+  ok(got === 'Subagent general-purpose: Task before,the on ask', `only the helper of a turn asked while the project was on is saved (got ${got})`);
+}
 
 console.log(`journal: ${checks} checks passed`);

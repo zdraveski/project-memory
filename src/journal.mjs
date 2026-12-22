@@ -328,10 +328,14 @@ export function subagent(input, { held = false, at: when } = {}) {
       if (isQuiet(dir, s)) return false;
       // The parent's open turn is private: so is its subagent's report. So is a scripted `claude -p` turn's (1.8.3 G42).
       if (hush || lost || ts.some((x) => x.frozen === true || x.headless === true || PRIVATE.test(userText(x)))) return false;
+      // Started, or sent a later message, while the project was off, or by a turn asked then: not saved, as that turn is not. When no
+      // time is known, NaN keeps it out of a project that was ever off (wasOff).
+      const off = wasOff(dir), at = [start, ...starts, ...ts.map((x) => x.ms)].filter(Number.isFinite), ms = at[0] ?? NaN;
+      if ([ms, ...at].some((x) => off({ ms: x }))) return false;
       // Past the cap of a reply, the start and the end stay: the end usually holds the result. 30,000 + 19,900 + the mark stay under J_TEXT.
       const all = clip(report, Infinity), rep = all.length <= J_TEXT ? all : headTail(all, 30000, 19900);
       const n = record(dir, tp, [{ at: when ?? local(), id: `subagent-${String(id ?? '').replace(/[^\w-]/g, '').slice(0, 64) || keyed(rep, 12)}`, ask: `Subagent ${clip(type, 80)}: ${clip(ask, 500)}`.replace(/: $/, ''),
-        raw: rep, said: rep, did: rep, changed, ran: [], cwd: input.cwd, report: true }]);
+        raw: rep, said: rep, did: rep, changed, ran: [], cwd: input.cwd, report: true, ms }]);
       T.mark('write');
       return n > 0;
     };

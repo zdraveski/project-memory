@@ -2,6 +2,10 @@
 
 ## 1.9.4 (2026-12-09)
 
+### What is saved
+
+- **A helper's report from a time memory was off stays out of the journal**: after `memory on`, a later look at old conversations skipped the conversation's own turns from that time but saved the reports of the helpers it had started. A helper's start, and the turn that started it, are now checked against the off periods too.
+
 ### Release checks
 
 - **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.

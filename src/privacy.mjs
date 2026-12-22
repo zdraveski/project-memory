@@ -55,8 +55,8 @@ export const OFF_PERIODS = '.off-periods';
 export function wasOff(dir) {
   // A read error throws: the Stop records it and writes nothing.
   const periods = listOf(raw(join(dir, OFF_PERIODS))).map((l) => l.split(' ').map(Number));
-  // A turn of unknown time (NaN: its record had no timestamp) is placed in none, so it is kept out once the project has been off.
-  return (t) => Number.isNaN(t.ms) ? periods.length > 0 : periods.some(([from, to]) => t.ms >= from && t.ms <= to);
+  // A turn of unknown time (NaN: its record had no timestamp; or none given) is placed in none, so it is kept out once the project has been off.
+  return (t) => !Number.isFinite(t.ms) ? periods.length > 0 : periods.some(([from, to]) => t.ms >= from && t.ms <= to);
 }
 
 // The conversations marked private, by tag: one per line. Kept as .memory-off's are (off() below): a tag whose transcript is still on
