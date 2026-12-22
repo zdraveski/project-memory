@@ -9,7 +9,7 @@ import { clip, keep } from './text.mjs';
 import { tag, unsay } from './handoff-log.mjs';
 import { text, readTail, readHead, openFile, records, chunk, markFrom, userText, FORGETS, turns, TAIL, NUDGE_TAG, promptBefore, BLOCK } from './transcript.mjs';
 import { PRIVATE, hushed, isHushed, isQuiet, QUIET, FORGOTTEN, forgotten, forgottenIn, listForgotten, OFF, unreadable, wasOff } from './privacy.mjs';
-import { keyed, replaceIfUnchanged, raw, listOf, local, storeOf, projectsRoot, same, pathKey, transcriptKey, inProjects, withLock, lockBudget, sleep, sweepTemps, utf8Only, foldCase, dropPage, dropMistakes } from './store.mjs';
+import { keyed, replaceIfUnchanged, raw, listOf, local, storeOf, projectsRoot, same, pathKey, transcriptKey, oneSlash, inProjects, withLock, lockBudget, sleep, sweepTemps, utf8Only, foldCase, dropPage, dropMistakes } from './store.mjs';
 import { fault, failures, clear } from './run-records.mjs';
 import * as T from './timing.mjs';
 import { dropSessions, ACTIVE } from './sessions.mjs';
@@ -61,8 +61,6 @@ function each(ds, fn) {
 // A path inside the turn's folder reads shorter relative to it. In any case
 // only where the disk ignores case (Windows, macOS): on Linux /home/USER is
 // not /home/user (final review).
-// A Windows path (a drive, a share) is one path with either slash: an Edit's C:/proj/a.ts lies in the cwd C:\proj (B49).
-const oneSlash = (p) => foldCase(/^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(p) ? p.replaceAll('/', '\\') : p);
 export const rel = (p, cwd) => {
   const c = cwd ? cwd.replace(/[\\/]+$/, '') : '';
   return c && p.length > c.length + 1 && /[\\/]/.test(p[c.length]) && oneSlash(p.slice(0, c.length + 1)).slice(0, -1) === oneSlash(c + p[c.length]).slice(0, -1) ? p.slice(c.length + 1) : p;
@@ -277,7 +275,9 @@ const taskLine = (path) => {
 // starts: when each of its tasks came, the first and every resume's (a message sent to it later, in its own file too), oldest first.
 const helperFiles = (path) => {
   const opened = turns(readTail(path, 32_000_000).text, { sidechain: true }).opened, all = opened.flatMap((t) => t.changed);
-  return { changed: all.filter((f, i) => all.lastIndexOf(f) === i), starts: opened.map((t) => t.ms).filter(Number.isFinite) };
+  // One file in two spellings, over two tasks, is one file: the last edit's place, the first spelling (B49).
+  const last = new Map(); for (const f of all) { const k = oneSlash(f), name = last.get(k) ?? f; last.delete(k); last.set(k, name); }
+  return { changed: [...last.values()], starts: opened.map((t) => t.ms).filter(Number.isFinite) };
 };
 // 1.8.3 G38: what a helper last said, for one killed before it sent a handback: its newest text, its own records only.
 const lastText = (path) => {

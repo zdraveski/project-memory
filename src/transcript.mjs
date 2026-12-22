@@ -10,7 +10,7 @@ import { openSync, readSync, closeSync, fstatSync, readdirSync, statSync } from 
 import { join, dirname } from 'node:path';
 import { clip } from './text.mjs';
 import { PRIVATE, PRIVATE_SESSION } from './privacy.mjs';
-import { tag, same, inProjects, local, norm } from './store.mjs';
+import { tag, same, oneSlash, inProjects, local, norm } from './store.mjs';
 import { BARE } from './secrets.mjs';
 
 // ---- Records ----
@@ -582,7 +582,7 @@ function walk(recs, seen = null) {
   // A turn with edits or commands but no reply (Escape, an API error) is still saved: what it changed is true.
   // tools: the tool of each ran command, in memory only (the Stop judge reads a PowerShell command as PowerShell; the journal does not keep it).
   // A refused call is nulled in ran/base/ids/tools (indexes stay put for `look`) and filtered out once at the end.
-  const look = new WeakMap(), slot = (p) => look.get(p) ?? look.set(p, { id: new Map(), cmd: new Map() }).get(p);
+  const look = new WeakMap(), slot = (p) => look.get(p) ?? look.set(p, { id: new Map(), cmd: new Map(), file: new Map() }).get(p);
   // `failed`: the turn ended in an API error (1.8.3 G02), so it is kept with its ask though it ran and changed nothing.
   const keep = (p, failed = false) => { if (p && !p.frozen && (failed || p.changed.length || p.ran.some((c) => c !== null)) && out[out.length - 1] !== p) { p.did ||= '[stopped before a reply]'; out.push(p); } };
   // Private here: hush, a frozen turn, or a turn whose words hold <private> (tested once a turn: its words are set when it opens).
@@ -601,8 +601,8 @@ function walk(recs, seen = null) {
         if (cmd && (!pending.frozen || FORGETS.test(cmd))) { const m = slot(pending), n = pending.ids.push(b.id) - 1; pending.ran.push(cmd); pending.base.push(cmd); pending.tools.push(b.name); if (!m.id.has(b.id)) m.id.set(b.id, n); (m.cmd.get(cmd) ?? m.cmd.set(cmd, []).get(cmd)).push(n); }
         const path = pending.frozen ? null : editedFile(b);
         if (!path) continue;
-        // In the spelling it was first edited by: C:/p/a.ts and C:\p\a.ts are one file (B49).
-        const f = pending.changed.find((x) => x === String(path) || same(x, String(path))) ?? String(path);
+        // In the spelling it was first edited by: C:/p/a.ts and C:\p\a.ts are one file (B49). Looked up by key: a turn may edit thousands.
+        const names = slot(pending).file, k = oneSlash(String(path)), f = names.get(k) ?? names.set(k, String(path)).get(k);
         pending.edits.set(b.id, f);
         // The newest edit last, and by path: two index.ts files are two, and
         // a file edited first and last is one of the turn's last.

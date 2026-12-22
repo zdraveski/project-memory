@@ -366,6 +366,9 @@ function diskFolds() {
 export const foldCase = (p) => ((diskFolds() ?? (process.platform === 'win32' || process.platform === 'darwin')) ? p.toLowerCase() : p);
 // A real path as a key: Windows and macOS spell one folder in any case. Only ever compared in memory, never written to disk.
 export const pathKey = (p) => foldCase(p);
+// An edited file's path as a key: a Windows path (a drive, a share) is one path with either slash: an Edit's C:/proj/a.ts lies in the
+// cwd C:\proj (B49). Anywhere else a backslash is a letter of the name.
+export const oneSlash = (p) => foldCase(/^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(p) ? p.replaceAll('/', '\\') : p);
 // A transcript as .forgotten, .imported and .checked name it: `<folder>/<session>`.
 // Compared through pathKey: a payload spelt the folder `c--x`, the disk `C--x`.
 export const transcriptKey = (p) => `${basename(dirname(p))}/${basename(p, '.jsonl')}`;
