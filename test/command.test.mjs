@@ -8,7 +8,7 @@ import { turns } from '../src/transcript.mjs';
 import { carriedOver } from '../src/journal.mjs';
 import { atStop, readCounters, lessonLine } from '../src/lessons.mjs';
 import { sessionsOf, sessionLine } from '../src/sessions.mjs';
-import { tempHome, tempDir, storeFor } from './harness.mjs';
+import { tempHome, tempDir, storeFor, quick } from './harness.mjs';
 import { mkdirSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -98,8 +98,8 @@ ok(tokens('echo "a\\\\b" "\\$x"').join('|') === 'echo|a\\b|$x' && tokens('cd "C:
 { const all = { on: 'add', has: ['--all'], unless: [] }; ok(['git add --all&>log', 'git add --all &>log', 'git add --all 2>&1'].every((c) => hits(all, c).hit), 'a flag beside a redirect is seen by a rule'); }
 // Openers no line closes cost no scan each, whatever the last line looks like.
 for (const [open, end] of [['<<-EOF', '-EOF'], ['<<EOF', '-EOF'], ['<<-EOF', ' x EOF'], ['<# a', '#'], ["$'", "$$'"]]) for (const tool of ['', 'PowerShell']) {
-  const line = `${open}\n`.repeat(Math.ceil(100_000 / (open.length + 1))) + end, t0 = performance.now(); segments(line, tool);
-  ok(performance.now() - t0 < 1500, `100 KB of ${JSON.stringify(open)} before ${JSON.stringify(end)} (${tool || 'Bash'}) is read in one pass (${Math.round(performance.now() - t0)} ms)`);
+  const line = `${open}\n`.repeat(Math.ceil(100_000 / (open.length + 1))) + end;
+  ok(quick(() => segments(line, tool), 1500), `100 KB of ${JSON.stringify(open)} before ${JSON.stringify(end)} (${tool || 'Bash'}) is read in one pass`);
 }
 // Three bash -c deep with escaped quotes is still read: the rules and families see the forced push.
 { const forced = { on: 'push', has: ['--force', '-f'], unless: [] }, deep = 'bash -c "bash -c \\"bash -c \\\\\\"git push -f\\\\\\"\\""';

@@ -2,6 +2,7 @@
 // Run: node test/note-checks.test.mjs
 import assert from 'node:assert';
 import { findings, adds, scan } from '../src/note-checks.mjs';
+import { quick } from './harness.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -74,7 +75,7 @@ eq(adds(note('a'), note(`a ${flag}`), 'n.md'), [], 'a flag adds nothing');
     eq([rules(findings(fm(d))), rules(adds(fm('description: x'), fm(d)))], [['encoded'], ['encoded']], `an encoded run is found in ${JSON.stringify(d.slice(0, 30))}`);
   }
   eq(rules(findings(fm(`metadata:\n  description: x\n  source: ${run}`))), [], 'a run under another key is left');
-  const t0 = performance.now(); findings(fm('description: >\n' + '  a\n'.repeat(30_000) + 'name:\n'.repeat(30_000))); ok(performance.now() - t0 < 3000, 'long fields cost one pass');
+  const long = fm('description: >\n' + '  a\n'.repeat(30_000) + 'name:\n'.repeat(30_000)); ok(quick(() => findings(long), 3000), 'long fields cost one pass');
 }
 ok(!JSON.stringify(adds(note(KEY), note(KEY2))).includes('Hunt3r'), 'the finding never holds the text');
 

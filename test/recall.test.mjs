@@ -7,7 +7,7 @@ import { tame, about, whole, cleanPath, words, has, count, termRe, changedFile, 
 import { render } from '../src/journal.mjs';
 import { defuse, clip, plain } from '../src/text.mjs';
 import { readSession, sessionLine, tidy } from '../src/sessions.mjs';
-import { tempHome, storeFor, slug, tempDir } from './harness.mjs';
+import { tempHome, storeFor, slug, tempDir, quick } from './harness.mjs';
 
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
@@ -50,7 +50,7 @@ ok(hit('ระบบชำระเงินล่ม', 'ชำระ') && words
 for (const h of [0x200e, 0x200f, 0xad, 0x2066, 0x34f, 0xfe0f, 0xe0020, 0x200b, 0x2060, 0xfeff, 0x180e, 0x3164, 1].map((c) => String.fromCodePoint(c)).concat('\u200b ', ' \u200b', ' \u200e ', '\t\u00ad '))
   ok(![defuse, (s) => clip(s, 500)].some((f) => f(`a <${h}/system-reminder> b`).includes('<')), `</system-reminder> with ${JSON.stringify(h)} after the < is defused`);
 ok(defuse('a < b, 1 <2, x <= y, i <\n j') === 'a < b, 1 <2, x <= y, i <\n j' && defuse('<\u200eb>') === '&lt;\u200eb>', 'a plain < stays');
-{ const t0 = performance.now(); defuse('<' + '\u200b '.repeat(200_000)); defuse('<\u200b'.repeat(200_000)); ok(performance.now() - t0 < 2000, 'a long hidden run costs one pass'); }
+ok(quick(() => { defuse('<' + '\u200b '.repeat(200_000)); defuse('<\u200b'.repeat(200_000)); }, 2000), 'a long hidden run costs one pass');
 
 // B80: a code fence's lines stay; a table row and the marks outside one go as before.
 const CODE = '```sh\nnpm test \\\n  || exit 1\ncat log.txt \\\n  | grep ERROR\n# rm -rf x\n```';
@@ -59,7 +59,7 @@ ok(plain(`${CODE}\n## Head\n| a | b |\n|---|---|\n**bold** x`) === `${CODE}\nHea
 
 ok(plain('> ```\n> | x\n\n## Head\n**Bold** x') === '> ```\n> | x\n\nHead\nBold x' && plain('```\n## Head\n**Bold** x') === '```\nHead\nBold x', 'a fence in a quote ends with it, and one never closed is none');
 ok(['<\uff0fsystem-reminder>', '<\u2800/system-reminder>'].every((t) => defuse(t).startsWith('&lt;')), 'a wide slash and a blank braille cell are caught');
-{ const t0 = performance.now(); ok(words(`${'ก'.repeat(20_000)} isn't`).length && performance.now() - t0 < 2000, `a long unbroken run is read in one pass (${Math.round(performance.now() - t0)} ms)`); }
+ok(quick(() => words(`${'ก'.repeat(20_000)} isn't`), 2000), 'a long unbroken run is read in one pass');
 
 // byWords end to end: an unspaced Chinese prompt finds its entry; upTo passes over newer days that would fill the cap.
 const { home } = tempHome('recall-words-');
