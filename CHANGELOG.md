@@ -75,6 +75,12 @@
 - **No tag passes with any hidden character in it**: some, such as a soft hyphen after the `<`, were not known (B67).
 - **A code block in a reply keeps its lines as written**: `| grep x` and `|| exit 1` lost their pipes and `# comment` its mark (B80).
 
+### Your answers and your notes
+
+- **An answer with an unusual line break in it is saved once and whole**: it was cut there, and written again after every reply (B77).
+- **A `#` comment after `enforce:` is dropped as YAML drops it**: the rule was reported as wrong and never held (B78).
+- **A long run of encoded text in a `description: >` block is found by the audit and stopped at the write**, as on one line (B79).
+
 ### Release checks
 
 - **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.
