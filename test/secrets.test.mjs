@@ -352,5 +352,17 @@ for (const t of ['password — required', 'password — SHA-256 hashed', 'passwo
 // 1.9.4 B46: a private value that starts with "tag" is a mention only when its next word holds no digit, past a symbol too.
 holds(`Bank: ${O}tag p@ssW0rd!${C}`); holds(`Bank: ${O}tag 4821${C}`); holds(`The ${O}tag is new in 1.4.2${C}`, false);
 { const t0 = Date.now(); holdsSecret(`${O}tag ${'!'.repeat(1e5)}${C}`); holdsSecret(`${O}tag ${'a@'.repeat(5e4)}${C}`); ok(Date.now() - t0 < 5000, 'a long private value is judged in one pass'); }
+// 1.9.4 review of B35 to B45. A password of letters before `= "…"` is no type; more ways to write a type; a comment at the parent's indent; a cookie value with a backtick.
+for (const [t, w] of [['password: hunterhunter = "${DB_PASSWORD}"', 'password: [redacted] = "${DB_PASSWORD}"'], ["db_password: correcthorse = '<your password>'", "db_password: [redacted] = '<your password>'"],
+  ['token: abcdefghijklmnop = "string"', 'token: [redacted] = "string"'], [`val password: String? = "${V}"`, 'val password: String? = "[redacted]"'], [`var password: String! = "${V}"`, 'var password: String! = "[redacted]"'],
+  ['token: String? = "abcd1234efgh5678ijkl"', 'token: String? = "[redacted]"'], [`password: str = """${V}"""`, 'password: str = """[redacted]"""'], [`password: SecretStr = SecretStr("x")\npassword: Annotated[str, "db"] = "${V}"`, 'password: SecretStr = SecretStr("x")\npassword: Annotated[str, "db"] = "[redacted]"'],
+  [`secrets:\n# production\n  db: ${V}\n`, 'secrets:\n# production\n  db: [redacted]\n'], [`secrets:\n  db: ${V}\n# api part\n  api: Zx9!kLm2pQ\n`, 'secrets:\n  db: [redacted]\n# api part\n  api: [redacted]\n'],
+  ['[Cookie: session=abcd1234efgh5678ijkl', '[Cookie: [redacted]']]) { exact(t, w); holds(t); }
+cut('const token: string = `abcd1234efgh5678ijkl`', 'abcd1234'); cut('Cookie: a=`x`; session=abcd1234efgh5678ijkl', 'abcd1234'); cut('Cookie: session=abc`!def1234567890', 'def1234'); cut('password: SecretStr = """Hunt3r!x9q"""', 'Hunt3r');
+stays('secrets:\n  db: production\n# next\nother: Hunt3rx9q');
+for (const t of ['password — 8-character minimum', 'password — 10-to-64 characters', 'password — 2FA-protected', 'password — PBKDF2-hashed', 'password -> password_v2', 'password -> users.password_hash2', 'Forgot password -> step2-confirm',
+  'Passwort - 2026-12-10 geändert', 'Passwort – 12-stellig', 'пароль — 8-символьный', 'contraseña — soporte@example.com para recuperar', '登录密码 admin@example.com 已发送', '重置密码 PR#1234 已合并', '密码 src/auth/v2/login.ts:120', '密码 `password_v2` 字段', '密码 100000 次', 'パスワードは2026-12-10に変更しました']) stays(t);
+cut(`密码 ${V}`, V); cut('пароль - 123456', '123456');
+{ const t0 = Date.now(); same('secrets: #\r'.repeat(6000)); same('password: ' + 'str | '.repeat(20000)); holdsSecret('password: ' + 'a.'.repeat(50000)); ok(Date.now() - t0 < 5000, 'a bare \\r, a long union and a long dotted name are read in bounded time'); }
 
 console.log(`secrets.test.mjs:${checks} checks passed`);
