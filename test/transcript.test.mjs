@@ -185,6 +185,9 @@ const work = (id) => a([txt('working'), use(id, 'Bash', { command: 'echo hi' })]
   ok(typedMark(put(u('work'), a('working', 'tool_use'), queued(`and ${P}`))) === true, 'a mark queued while Claude worked');
   ok(typedMark(put(u('<private​-session>'))) === true, 'a mark with a hidden character');
   ok(typedMark(put(u([res('t1', `the log says ${P}`)]), a(P), u(`x ${P}`, { isSidechain: true }))) === false, "a tool's output, Claude's words and a helper's record do not mark");
+  // B47: a tab or a line break after the `<` is written as an escape in the transcript's line; a backslash typed there is no blank.
+  ok(['<\tprivate-session>', '<\nprivate-session>', '<\r\n private_session x>'].every((m) => typedMark(put(u(`${m} my pay`))) === true), 'a mark with a tab or a line break after the <');
+  ok(typedMark(put(u('<\\tprivate-session> my pay'))) === false, 'a typed backslash is no blank');
   ok(typedMark(join(home, 'gone.jsonl')) === true, 'an unreadable transcript counts as marked');
   put(u('one'), u('two'), u(`three ${P}`));
   const fd = openSync(f, 'r'), size = statSync(f).size;
