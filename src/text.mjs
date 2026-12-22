@@ -7,14 +7,16 @@ import { redact } from './secrets.mjs';
 // the next run and strand every entry before it as prose, and a tag printed at
 // startup (`</system-reminder>`) could end the wrapper Claude Code puts the
 // briefing in and pose as its own text. No tag survives: `<` before a letter,
-// `/`, `!` or `?` is written `&lt;`, and so is one with spaces or hidden
-// characters before it (`< /system-reminder>`), or in another width (＜, ﹤).
+// `/`, `!` or `?` is written `&lt;`, and so is one with hidden characters
+// before it, or spaces and hidden characters in any mix before a `/`
+// (`< /system-reminder>`), or in another width (＜, ﹤). Hidden is what Unicode
+// says shows nothing, and control characters: a list of 5 let the others by.
 // A line break that is not \n (a lone \r, U+2028, U+0085) is a space: in a
 // shared index line or a health message it started a line of its own, and
 // posed as one.
 // Never half an emoji, and no lone surrogate: one is written as U+FFFD, the
 // entry read back no longer matched its turn, and the turn was added again every Stop.
-export const defuse = (s) => s.replace(/[<\uFF1C\uFE64](?=[\u200B-\u200D\u2060\uFEFF]*[A-Za-z/!?]|\s+\/)/g, '&lt;')
+export const defuse = (s) => s.replace(/[<\uFF1C\uFE64](?=[\p{DI}\p{Cf}\0-\x08\x0E-\x1F\x7F-\x84\x86-\x9F]*[A-Za-z!?]|[\s\p{DI}\p{Cf}\0-\x1F\x7F-\x9F]*\/)/gu, '&lt;')
   .replace(/\r(?!\n)|[\u2028\u2029\u0085]/g, ' ');
 // Cut until a cut changes nothing, so an entry as written (clipped again by render) is the turn as read, to latest() and to forget, and
 // what the journal stores (clipped once) is what handoff.md shows (F15, F19, R36, R44). One more cut was not enough: a cut can leave a
@@ -77,11 +79,19 @@ const cut = (s, n, extra = 0) => {
 // Only marks are dropped: `2**32 and 2**64`, `**kwargs`, `__init__.py` and
 // `a || b` keep their meaning. Bold opens after a space or the line start and
 // closes before a space, punctuation or the line end, hugging its words.
-export const plain = (s) => s.split('\n')
-  .filter((l) => !(l.includes('-') && /^[ \t|:-]*$/.test(l)))   // a table rule, or a horizontal one
-  .map((l) => (l.trimStart().startsWith('|') ? l.replace(/\|/g, ' ') : l).replace(/^#{1,6}[ \t]+/, '')
-    .replace(/(^|[ \t(])\*\*(?=[^\s*])([^*]*?[^\s*])\*\*(?=$|[\s).,:;!?])/g, '$1$2'))
-  .join('\n');
+// A code fence's lines stay as they are: `| grep x` and `|| exit 1` there are
+// a command's next line, no table row, and `# rm x` is a comment.
+export const plain = (s) => {
+  let fence = '';
+  return s.split('\n').flatMap((l) => {
+    const m = /^[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*(`{3,}|~{3,})(.*)$/.exec(l);
+    if (fence) { if (m && m[1].startsWith(fence) && !m[2].trim()) fence = ''; return [l]; }
+    if (m && !(m[1][0] === '`' && m[2].includes('`'))) { fence = m[1]; return [l]; }
+    if (l.includes('-') && /^[ \t|:-]*$/.test(l)) return [];   // a table rule, or a horizontal one
+    return [(l.trimStart().startsWith('|') ? l.replace(/\|/g, ' ') : l).replace(/^#{1,6}[ \t]+/, '')
+      .replace(/(^|[ \t(])\*\*(?=[^\s*])([^*]*?[^\s*])\*\*(?=$|[\s).,:;!?])/g, '$1$2')];
+  }).join('\n');
+};
 
 // Claude Code passes a hook's text whole up to 10,000 characters; past that,
 // a preview and a file, and the shared lessons at the end were what was cut.

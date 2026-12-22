@@ -68,6 +68,13 @@
 - **More options that take a value are known**, for `npm`, `git`, `pip`, `pnpm`, `yarn` and others: `npm --loglevel silent test` counted as `npm silent` (B71).
 - **A script counts as a test run only when `test` or `spec` is a word of its path**: `fetch-latest.mjs` and `inspect-db.mjs` counted too (B72).
 
+### Search and pointers
+
+- **Thai, Lao, Khmer and Burmese are searched by word**: a sentence with no spaces was one word, so a prompt in one found no past exchange (B69).
+- **A title or prompt that starts with `agent:<word>` is kept whole**: its start was read as a helper's name, and the title was written again at every prompt (B68).
+- **No tag passes with any hidden character in it**: some, such as a soft hyphen after the `<`, were not known (B67).
+- **A code block in a reply keeps its lines as written**: `| grep x` and `|| exit 1` lost their pipes and `# comment` its mark (B80).
+
 ### Release checks
 
 - **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.

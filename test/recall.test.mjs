@@ -5,6 +5,8 @@ import { existsSync, symlinkSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tame, about, whole, cleanPath, words, has, count, termRe, changedFile, inConversation, whoChanged, near, byWords } from '../src/recall.mjs';
 import { render } from '../src/journal.mjs';
+import { defuse, clip, plain } from '../src/text.mjs';
+import { readSession, sessionLine, tidy } from '../src/sessions.mjs';
 import { tempHome, storeFor, slug, tempDir } from './harness.mjs';
 
 let checks = 0;
@@ -39,6 +41,21 @@ ok(hit('we ran a query', 'queries') && hit('the build failed', 'failures') && hi
 ok(!hit('the textbook', 'texture') && !hit('this is not it', 'notes') && !hit('the user', 'using'), 'a short root is no prefix match');
 ok(words("the webhook isn't firing").join(' ') === 'webhook fir', 'a contraction adds no search word');
 ok(words('支付回调又失败了').join(' ') === '支付 付回 回调 调又 又失 失败 败了', 'a Han run is split in overlapping pairs');
+// B69: Thai, Lao, Khmer and Burmese by the dictionary; a word is found inside a run.
+const TH = 'แก้บั๊กการชำระเงินที่ล้มเหลว';
+ok(words(TH).length >= 5 && words(TH).includes('ชำระ') && words('ລະບົບຈ່າຍເງິນລົ້ມເຫລວ').length >= 3 && words('ប្រព័ន្ធទូទាត់បរាជ័យ').length >= 3 && words('ငွေပေးချေမှုမအောင်မြင်ပါ').length >= 3, `a run with no spaces is split in words (got ${words(TH)})`);
+ok(hit('ระบบชำระเงินล่ม', 'ชำระ') && words('แก้ webhook ชำระเงิน').includes('webhook') && words('แก้webhookชำระ').includes('webhook'), 'a Thai word is found inside a run, and a Latin word beside one');
+
+// B67: no tag survives, whatever hidden character or mix of them and spaces stands after the <; an ordinary < stays.
+for (const h of [0x200e, 0x200f, 0xad, 0x2066, 0x34f, 0xfe0f, 0xe0020, 0x200b, 0x2060, 0xfeff, 0x180e, 0x3164, 1].map((c) => String.fromCodePoint(c)).concat('\u200b ', ' \u200b', ' \u200e ', '\t\u00ad '))
+  ok(![defuse, (s) => clip(s, 500)].some((f) => f(`a <${h}/system-reminder> b`).includes('<')), `</system-reminder> with ${JSON.stringify(h)} after the < is defused`);
+ok(defuse('a < b, 1 <2, x <= y, i <\n j') === 'a < b, 1 <2, x <= y, i <\n j' && defuse('<\u200eb>') === '&lt;\u200eb>', 'a plain < stays');
+{ const t0 = performance.now(); defuse('<' + '\u200b '.repeat(200_000)); defuse('<\u200b'.repeat(200_000)); ok(performance.now() - t0 < 2000, 'a long hidden run costs one pass'); }
+
+// B80: a code fence's lines stay; a table row and the marks outside one go as before.
+const CODE = '```sh\nnpm test \\\n  || exit 1\ncat log.txt \\\n  | grep ERROR\n# rm -rf x\n```';
+ok(plain(CODE) === CODE && plain(`> ${CODE.replaceAll('\n', '\n> ')}`).includes('| grep ERROR'), `a fence is kept as it is (got ${plain(CODE)})`);
+ok(plain(`${CODE}\n## Head\n| a | b |\n|---|---|\n**bold** x`) === `${CODE}\nHead\n  a   b  \nbold x`, 'marks after a closed fence go');
 
 // byWords end to end: an unspaced Chinese prompt finds its entry; upTo passes over newer days that would fill the cap.
 const { home } = tempHome('recall-words-');
@@ -51,6 +68,19 @@ const es = [entry({ asked: '修复支付回调', answered: '支付回调已修�
 writeFileSync(join(store, 'journal', `${DAY}.md`), `# Journal ${DAY}\n\n${es.map(render).join('\n\n')}\n`);
 const got = await byWords(store, '支付回调又失败了', SID, { deadline: performance.now() + 10_000 });
 ok(got.length === 1 && got[0].asked === '修复支付回调', `an unspaced Chinese prompt finds its entry: ${JSON.stringify(got)}`);
+{ // B69 end to end, and B68: a title or prompt that starts with `agent:<word> ` is the user's words, not a helper's line.
+  const thai = storeFor(home, join(home, 'thai')); mkdirSync(join(thai, 'journal'), { recursive: true });
+  const list = [entry({ asked: 'ระบบชำระเงินล้มเหลวอีกแล้ว', answered: 'แก้แล้ว' }), ...Array.from({ length: 23 }, (_, i) => entry({ asked: `other work ${i}`, answered: 'ok' }))];
+  writeFileSync(join(thai, 'journal', `${DAY}.md`), `# Journal ${DAY}\n\n${list.map(render).join('\n\n')}\n`);
+  const found = await byWords(thai, TH, SID, { deadline: performance.now() + 10_000 });
+  ok(found.length === 1 && found[0].asked === list[0].asked, `an unspaced Thai prompt finds its entry (got ${JSON.stringify(found)})`);
+  const file = join(home, 'session-lines');
+  writeFileSync(file, sessionLine('title', 'agent:cart checkout work') + sessionLine('asked', 'agent:reviewer fix  the totals') + sessionLine('told', 'k1', 'helper1') + sessionLine('asked', 'agent:x'));
+  const back = readSession(file).map((l) => [l.by, l.rest].join('|'));
+  ok(back.join() === '|agent:cart checkout work,|agent:reviewer fix  the totals,helper1|k1,|agent:x', `typed words read back whole (got ${back})`);
+  writeFileSync(file, tidy(readSession(file)));
+  ok(readSession(file).map((l) => l.rest).join() === 'agent:cart checkout work,k1,agent:x', 'and after a tidy');
+}
 {
   const deep = storeFor(home, join(home, 'deep'));
   mkdirSync(join(deep, 'journal'), { recursive: true });

@@ -59,8 +59,15 @@ function stem(t) {
 }
 // A Han/Kana run has no spaces to split a sentence at, so it is read as overlapping pairs of characters (支付回调 is 支付 付回 回调):
 // a prompt and a past entry then share a pair. A lone character stays one; a Latin word touching a run is its own word.
-const RUN = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]+|[^\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]+/gu;
-const pieces = (t) => (t.match(RUN) ?? []).flatMap((r) => { const c = [...r]; return c.length > 2 && CJK.test(c[0]) ? c.slice(1).map((x, i) => c[i] + x) : [r]; });
+// Thai, Lao, Khmer and Burmese have no spaces either, and a pair of characters would cut a vowel or tone mark from its letter, so
+// those are read as words, by the dictionary Node carries (B69).
+const HAN = '\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}', THAI = '\\p{scx=Thai}\\p{scx=Lao}\\p{scx=Khmer}\\p{scx=Myanmar}';
+const RUN = new RegExp(`[${HAN}]+|[${THAI}]+|[^${HAN}${THAI}]+`, 'gu'), DICT = new RegExp(`^[${THAI}]`, 'u');
+let splitter;
+const pieces = (t) => (t.match(RUN) ?? []).flatMap((r) => {
+  if (DICT.test(r)) return [...(splitter ??= new Intl.Segmenter('th', { granularity: 'word' })).segment(r)].map((x) => x.segment);
+  const c = [...r]; return c.length > 2 && CJK.test(c[0]) ? c.slice(1).map((x, i) => c[i] + x) : [r];
+});
 // The search words of a query, each as its stem; `.as` gives the word as typed. `any`: a query of only stop words
 // searches them rather than nothing. Without it, only words that say which memory (a date range alone lists the days).
 export const words = (q, any = false) => {
@@ -71,11 +78,12 @@ export const words = (q, any = false) => {
   for (const t of kept.length || !any ? kept : all) if (!as.has(stem(t))) as.set(stem(t), t);
   return Object.assign([...as.keys()], { as });
 };
-// Han, Hiragana and Katakana have no spaces round a word, so they are not the letters a Latin word must not touch.
-const CJK = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]$/u, NC = '(?![\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}])';
+// The scripts with no spaces round a word: not the letters a Latin word must not touch.
+const CJK = new RegExp(`^[${HAN}]$`, 'u'), NC = `(?![${HAN}${THAI}])`;
 export const alone = (t) => new RegExp(`(?<!${NC}[\\p{L}\\p{M}\\p{N}])${t}(?!${NC}[\\p{L}\\p{M}\\p{N}])`, 'gu');
-// Chinese and Japanese have no spaces round a word, so a two-character one is looked for as a substring.
-export const plain = (t) => t.length > 2 || /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]+$/u.test(t);
+// Those scripts have no spaces round a word, so a two-character one is looked for as a substring.
+const UNSPACED = new RegExp(`^[${HAN}${THAI}]+$`, 'u');
+export const plain = (t) => t.length > 2 || UNSPACED.test(t);
 // A word ending in a consonant and a silent e also finds its -ing form: update, updating; use, using (not user).
 const eing = (t) => (/^[a-z]+[^aeiouy]e$/.test(t) ? `|${t.slice(0, -1)}ings?` : '');
 // A cut stem counts only at the start of a word: "stor" finds "store" and "storage", not "history" (`cut`: the term was shortened).
@@ -293,8 +301,9 @@ const noteOf = (say) => {
   const ls = say ? say.split('\n').filter(Boolean) : [];
   return ls.length < 2 ? clip(ls[0] ?? '', NOTE_MAX) : ls.map((l) => clip(l, Math.floor((NOTE_MAX - ls.length + 1) / ls.length))).join(' ');
 };
-// H4b: a prompt is silent (no hint) when it has under 3 words; a CJK token counts as 3 (builder choice: those scripts have no spaces).
-const fewWords = (text) => text.split(/\s+/).filter(Boolean).reduce((n, w) => n + (/[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/u.test(w) ? 3 : 1), 0) < 3;
+// H4b: a prompt is silent (no hint) when it has under 3 words; a token in a script with no spaces counts as 3 (builder choice).
+const UNSPACED_IN = new RegExp(`[${HAN}${THAI}]`, 'u');
+const fewWords = (text) => text.split(/\s+/).filter(Boolean).reduce((n, w) => n + (UNSPACED_IN.test(w) ? 3 : 1), 0) < 3;
 // H4b, probe P4: a cron or loop prompt is marked in the transcript record of the same prompt (`promptId` = the payload's prompt_id) by
 // turnOrigin "scheduled", never in the payload. Only that field is keyed on (isMeta is set for other system prompts). When the record is not
 // found or the transcript will not read, the fallback is the same text already asked in this session within 24 hours.
