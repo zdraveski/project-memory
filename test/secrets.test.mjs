@@ -325,5 +325,44 @@ for (const t of ['log in `reports/hunt_dir-1.6.4`', 'log in `a_b/c_d.e-2.0.1`', 
 for (const t of ['tokens: input, ' + 'a'.repeat(60) + '1~', 'tokens: input, 1' + 'a'.repeat(60) + '~']) exact(t, 'tokens: input, [redacted]');
 // Its neighbours: a word with a short number is still no secret.
 for (const t of ['tokens: input, ab-cd.ef2-gh', 'tokens: input, v1.2.3', 'tokens: input, build-12-final', 'tokens: input, -ab1']) same(t);
+// 1.9.4 B35: a type between the name and the `=` hid the value from every rule. The type alone, and a reference after it, stay.
+for (const [t, w] of [[`db_password: str = "${V}"`, 'db_password: str = "[redacted]"'], [`const dbPassword: string = "${V}";`, 'const dbPassword: string = "[redacted]";'],
+  ['api_key: str = "abcd1234efgh5678ijkl9012"', 'api_key: str = "[redacted]"'], [`val password: String = "${V}"`, 'val password: String = "[redacted]"'],
+  [`password: Optional[str] = "${V}"`, 'password: Optional[str] = "[redacted]"'], [`password: str | None = '${V}'`, "password: str | None = '[redacted]'"],
+  [`private password?: string = '${V}'`, "private password?: string = '[redacted]'"], ['token: str = "abcd1234efgh5678ijkl"', 'token: str = "[redacted]"']]) { exact(t, w); holds(t); }
+for (const t of ['password: string', 'password: string;\n  name: string = "Robert99"', 'password: string = process.env.DB_PASSWORD', 'password: str = Field(min_length=8)', 'tokenType: string = "Bearer"', 'password: string = "Enter your password"', 'session_id: str = "", transcript: str = "") -> dict:\n  mode = read("mode")', 'token: str = "", other: str = "abc12345"']) stays(t);
+// 1.9.4 B36: a comment, a blank line or a quoted name ended a YAML secrets block, and the entries after it were kept.
+for (const [t, w] of [[`secrets:\n  # production values\n  db: ${V}\n  api: Zx9kLm2pQrStUvWx3y\n`, 'secrets:\n  # production values\n  db: [redacted]\n  api: [redacted]\n'],
+  [`secrets:  # keep out of git\n  db: ${V}`, 'secrets:  # keep out of git\n  db: [redacted]'], [`secrets:\n  db: ${V}\n\n  api: Zx9!kLm2pQ`, 'secrets:\n  db: [redacted]\n\n  api: [redacted]'],
+  [`secrets:\n  "db": ${V}`, 'secrets:\n  "db": [redacted]'], [`secrets:\r\n  # c\r\n\r\n  'db': ${V}\r\n`, "secrets:\r\n  # c\r\n\r\n  'db': [redacted]\r\n"]]) { exact(t, w); holds(t); }
+for (const t of ['secrets: # from CI\n  token: ${{ secrets.TOKEN }}\n\nruns-on: ubuntu-22.04', 'secrets:\n  # db first\n  db: production\n\nname: app-v1.2.3']) stays(t);
+{ const t0 = Date.now(); same('secrets:\n' + '  # x\n'.repeat(20000)); same('secrets:\n' + '\n'.repeat(50000)); ok(Date.now() - t0 < 5000, 'a long block of comments or blank lines is read in one pass'); }
+// 1.9.4 B37: a Cookie header in backticks or brackets, as chat shows one, was kept whole.
+for (const [t, w] of [['Use `Cookie: session=eyJ1c2VyIjoxfQ.ZxYw.abcDEF123ghi` to log in', 'Use `Cookie: [redacted]` to log in'], ['`Cookie: auth=abcd1234efgh5678ijkl`', '`Cookie: [redacted]`'],
+  ['`Set-Cookie: session=abcd1234efgh5678ijkl; Path=/`', '`Set-Cookie: [redacted]`']]) { exact(t, w); holds(t); }
+cut('(Cookie: session=abcd1234efgh5678ijkl)', 'abcd1234'); stays('`Cookie: theme=dark; lang=en`');
+// 1.9.4 B38: passwords typed in the languages PRIVACY.md names, as people write them: another verb, a definite form, a particle, a colon after the verb, a PIN.
+for (const [t, w] of [[`hasło jest ${V}`, 'hasło jest [redacted]'], [`moje hasło to ${V}`, 'moje hasło to [redacted]'], [`lösenordet är ${V}`, 'lösenordet är [redacted]'], [`adgangskoden er ${V}`, 'adgangskoden er [redacted]'],
+  [`パスワードは ${V}`, 'パスワードは [redacted]'], [`パスワードは「${V}」です`, 'パスワードは「[redacted]」です'], [`密码是${V}`, '密码是[redacted]'], [`我的密码是${V}，谢谢`, '我的密码是[redacted]，谢谢'], [`비밀번호는 ${V}`, '비밀번호는 [redacted]'],
+  [`la contraseña es: ${V}`, 'la contraseña es: [redacted]'], ['der PIN ist 4821', 'der PIN ist [redacted]'], ['o PIN é 4821', 'o PIN é [redacted]'], ['mój PIN to 4821', 'mój PIN to [redacted]']]) { exact(t, w); holds(t); }
+for (const t of ['パスワードは8文字以上です', '密码是SHA-256加密的', '密码是 bcrypt 哈希', 'hasło to sekret', 'pin to 2024', 'PIN ist falsch', 'das Passwort ist falsch']) stays(t);
+// 1.9.4 B45: a long dash or an arrow between the word and the password.
+for (const [t, w] of [[`My password — ${V}`, 'My password — [redacted]'], [`password – ${V}`, 'password – [redacted]'], [`password -> ${V}`, 'password -> [redacted]'], [`пароль — ${V}`, 'пароль — [redacted]'], [`Passwort - ${V}`, 'Passwort - [redacted]']]) { exact(t, w); holds(t); }
+for (const t of ['password — required', 'password — SHA-256 hashed', 'password -> read-only', 'reset the password — v1.2.3 fixes it', 'password — 2026-12-10', 'пароль — SHA-256']) stays(t);
+// 1.9.4 B46: a private value that starts with "tag" is a mention only when its next word holds no digit, past a symbol too.
+holds(`Bank: ${O}tag p@ssW0rd!${C}`); holds(`Bank: ${O}tag 4821${C}`); holds(`The ${O}tag is new in 1.4.2${C}`, false);
+{ const t0 = Date.now(); holdsSecret(`${O}tag ${'!'.repeat(1e5)}${C}`); holdsSecret(`${O}tag ${'a@'.repeat(5e4)}${C}`); ok(Date.now() - t0 < 5000, 'a long private value is judged in one pass'); }
+// 1.9.4 review of B35 to B45. A password of letters before `= "…"` is no type; more ways to write a type; a comment at the parent's indent; a cookie value with a backtick.
+for (const [t, w] of [['password: hunterhunter = "${DB_PASSWORD}"', 'password: [redacted] = "${DB_PASSWORD}"'], ["db_password: correcthorse = '<your password>'", "db_password: [redacted] = '<your password>'"],
+  ['token: abcdefghijklmnop = "string"', 'token: [redacted] = "string"'], [`val password: String? = "${V}"`, 'val password: String? = "[redacted]"'], [`var password: String! = "${V}"`, 'var password: String! = "[redacted]"'],
+  ['token: String? = "abcd1234efgh5678ijkl"', 'token: String? = "[redacted]"'], [`password: str = """${V}"""`, 'password: str = """[redacted]"""'], [`password: SecretStr = SecretStr("x")\npassword: Annotated[str, "db"] = "${V}"`, 'password: SecretStr = SecretStr("x")\npassword: Annotated[str, "db"] = "[redacted]"'],
+  [`secrets:\n# production\n  db: ${V}\n`, 'secrets:\n# production\n  db: [redacted]\n'], [`secrets:\n  db: ${V}\n# api part\n  api: Zx9!kLm2pQ\n`, 'secrets:\n  db: [redacted]\n# api part\n  api: [redacted]\n'],
+  ['[Cookie: session=abcd1234efgh5678ijkl', '[Cookie: [redacted]']]) { exact(t, w); holds(t); }
+cut('const token: string = `abcd1234efgh5678ijkl`', 'abcd1234'); cut('Cookie: a=`x`; session=abcd1234efgh5678ijkl', 'abcd1234'); cut('Cookie: session=abc`!def1234567890', 'def1234'); cut('password: SecretStr = """Hunt3r!x9q"""', 'Hunt3r');
+stays('secrets:\n  db: production\n# next\nother: Hunt3rx9q');
+for (const t of ['password — 8-character minimum', 'password — 10-to-64 characters', 'password — 2FA-protected', 'password — PBKDF2-hashed', 'password -> password_v2', 'password -> users.password_hash2', 'Forgot password -> step2-confirm',
+  'Passwort - 2026-12-10 geändert', 'Passwort – 12-stellig', 'пароль — 8-символьный', 'contraseña — soporte@example.com para recuperar', '登录密码 admin@example.com 已发送', '重置密码 PR#1234 已合并', '密码 src/auth/v2/login.ts:120', '密码 `password_v2` 字段', '密码 100000 次', 'パスワードは2026-12-10に変更しました']) stays(t);
+cut(`密码 ${V}`, V); cut('пароль - 123456', '123456');
+{ const t0 = Date.now(); same('secrets: #\r'.repeat(6000)); same('password: ' + 'str | '.repeat(20000)); holdsSecret('password: ' + 'a.'.repeat(50000)); ok(Date.now() - t0 < 5000, 'a bare \\r, a long union and a long dotted name are read in bounded time'); }
 
 console.log(`secrets.test.mjs:${checks} checks passed`);

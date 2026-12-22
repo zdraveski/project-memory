@@ -10,6 +10,15 @@
 - **A very long turn keeps your picks**: in an old conversation read in several parts, an answer you picked from Claude's question ("Picked: Postgres") was lost when the turn ran on past the first part.
 - **A Windows path written with forward slashes is shortened too**: an edit of `C:/proj/src/a.ts` in `C:\proj` showed its full path, and a file edited once with each kind of slash was listed twice.
 
+### Hidden secrets
+
+- **A password in a typed assignment is hidden**: `db_password: str = "…"` (Python), `const dbPassword: string = "…"` (TypeScript) and `val password: String = "…"` (Kotlin) were saved as typed, because the type stands between the name and the value. The type on its own stays (B35).
+- **Every entry under `secrets:` or `passwords:` is hidden** in a YAML file, also after a comment, a blank line or a name in quotes. Each of those ended the block, and the values after it were saved as typed (B36).
+- **A session cookie shown in backticks or brackets is hidden**, as in `` `Cookie: session=…` ``. Only one after a space, a quote or a line start was (B37).
+- **More ways to type a password in another language are hidden**: `hasło jest …`, `lösenordet är …`, `adgangskoden er …`, `パスワードは…`, `密码是…`, `비밀번호는 …`, `la contraseña es: …`, and a PIN as in `der PIN ist 4821` (B38).
+- **A password after a long dash or an arrow is hidden** (`My password — …`, `password -> …`, `пароль — …`), as one after `-` or `=>` was (B45).
+- **A note with `<private>tag p@ssW0rd!</private>` counts as holding a secret.** It was read as a sentence about the tag, because the digit stands after a symbol (B46).
+
 ### Release checks
 
 - **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.
