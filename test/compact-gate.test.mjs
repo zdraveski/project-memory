@@ -147,7 +147,29 @@ ok(/mid-turn/.test(gate().why), 'pause_turn is mid-turn');
       ok(/cut mid-turn/.test(said) && !/WALRUS/.test(said), `a forget list ${what}: nor does the note printed after the compaction (got ${said})`);
     } finally { rmSync(list, { recursive: true, force: true }); }
   }
-  // B51: a password typed alone, as the answer to a question, is hidden in every field --state prints.
+  // The list is read as the handoff reads it: by the prompt's id, under any minute, and a message queued into the turn counts, for the last words may answer it.
+  const D = '2026-09-13T13:', T1 = transcriptKey(transcript), U = (at, id, s) => rec('user', [{ type: 'text', text: s }], { uuid: id, timestamp: `${D}${at}Z` });
+  const Qd = (at, id, s) => JSON.stringify({ type: 'attachment', uuid: id, timestamp: `${D}${at}Z`, attachment: { type: 'queued_command', prompt: s, commandMode: 'prompt' } });
+  const open = (s) => asst(s, 965_000, 'tool_use');
+  mkdirSync(dirname(list), { recursive: true });
+  for (const [what, line, lines, shows] of [
+    ['a turn listed under another zone\'s minute', `k1\t${T1}\t2026-09-13 03:17\n`, [U('00:00', 'k1', 'plan the WALRUS move'), open('still on the WALRUS')], false],
+    ['a forgotten message queued into the turn', `k2\t${T1}\t${localAt(`${D}05:00Z`)}\n`, [U('00:00', 'k1', 'build the shed'), open('shed going'), Qd('05:00', 'k2', 'plan the WALRUS move'), open('still on the WALRUS')], false],
+    ['one a user record repeats', `k2\t${T1}\t${localAt(`${D}05:00Z`)}\n`, [U('00:00', 'k1', 'build the shed'), open('shed going'), Qd('05:00', 'k2', 'plan the WALRUS move'), U('06:00', 'k3', 'plan the WALRUS move'), open('still on the WALRUS')], false],
+    ['another turn of the same minute', `k1\t${T1}\t${localAt(`${D}00:01Z`)}\n`, [U('00:01', 'k1', 'the WALRUS question'), asst('WALRUS done', 900_000, 'end_turn'), U('00:40', 'k2', 'build the shed'), open('shed going')], true],
+  ]) {
+    fresh(); writeFileSync(list, line); write(...lines);
+    try {
+      gate(); const said = recover({ cwd, transcript_path: transcript, session_id: 's1' }), noted = doc().slice(doc().indexOf('**cut mid-turn'));
+      ok([noted, said].every((d) => /cut mid-turn/.test(d) && !/WALRUS/.test(d) && /build the shed\n  \*\*last said:\*\* shed going/.test(d) === shows), `${what}: ${shows ? 'the cut turn is noted' : 'nothing of it is noted'} (got ${noted}\n${said})`);
+    } finally { rmSync(list, { force: true }); }
+  }
+  // B51: a password typed alone, as the answer to a question, is hidden in every field --state prints, with a private tag after it or run into it too.
+  for (const typed of [`${SECRET}<private>`, `<private${SECRET}`, `<private>${SECRET}`]) {
+    write(user('start'), asst('What is the database password I should use?', 500_000, 'end_turn'), user(typed), asst('editing', 965_000, 'tool_use'));
+    ok(!JSON.stringify(state()).includes(SECRET), `--state prints no bare password typed as ${typed.replace(SECRET, '...')} (got ${JSON.stringify(state())})`);
+    fresh(); gate(); ok(/last said:\*\* \[private\]/.test(doc()), 'and the tag still hides the turn');
+  }
   write(user('start'), asst('What is the database password I should use?', 500_000, 'end_turn'), user(SECRET), asst('editing', 965_000, 'tool_use'));
   ok(state().ask === '[redacted]' && !JSON.stringify(state()).includes(SECRET), `--state prints no bare password (got ${JSON.stringify(state())})`);
   const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');

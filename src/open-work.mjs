@@ -15,12 +15,11 @@
 // and each may throw: that costs its lines, never the call.
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join, basename } from 'node:path';
+import { join } from 'node:path';
 import { clip } from './text.mjs';
 import { PRIVATE, PRIVATE_SESSION, isQuiet } from './privacy.mjs';
 import { records, turns, transcripts, readTail, turnBefore, text, prompt, queuedText, turnStates, userText, goesOn, FORGETS, TAIL } from './transcript.mjs';
-import { forgottenIn } from './privacy.mjs';
-import { tag } from './store.mjs';
+import { forgottenIn, takenOut } from './privacy.mjs';
 import { parse, sectionOf, START, SUBSTANTIAL, handWritten } from './handoff-log.mjs';
 import { openTasks } from './todos.mjs';
 import { failuresOf, targetOf } from './mistakes.mjs';
@@ -140,12 +139,12 @@ function from(cmd, target) {
   }
   return cmd;
 }
-function failures(tail, gone = new Set(), s = '') {
+function failures(tail, gone = () => false) {
   const t = turns(tail), all = [...t, ...(t.open && !t.includes(t.open) ? [t.open] : [])];
   if (t.hush === true) return [];
   const open = new Map();   // target -> the failure line
   for (const turn of all) {
-    if (turn.frozen || gone.has(`${s} ${turn.at}`) || hidden(userText(turn)) || turn.ran.some((c) => typeof c === 'string' && FORGETS.test(c))) continue;
+    if (turn.frozen || gone(turn) || hidden(userText(turn)) || turn.ran.some((c) => typeof c === 'string' && FORGETS.test(c))) continue;
     const bad = new Map(failuresOf(turn).map((f) => [f.i, f]));
     turn.ran.forEach((c, i) => {
       if (typeof c !== 'string') return;
@@ -174,12 +173,12 @@ export function openWork({ store, cwd, now = Date.now(), io = {}, skip = [] } = 
   if (file) tailText = tryOr(() => x.read(file.p), null);
   const recs = tailText === null ? [] : tryOr(() => [...records(tailText, { types: TYPES })], []);
   if (tailText === null) out.missing.push(MISSING);
-  // Forgotten exchanges, by conversation and minute as briefing.mjs keys them (F20). A list that will not read could name any: none shows.
-  const { listed, shut } = forgottenIn(store), gone = new Set(listed.filter(([, t]) => t).map(([, t, at]) => `${tag(basename(t))} ${at}`));
-  // One flag a record, read once for every reader below: private (privacy.mjs's rules), or in a turn forget took out. The turn's
-  // minute is turns()'s own (turnStates), the key failures() and the journal use: a queued message's turn by its minute.
-  const { quiet, at } = turnStates(recs);
-  const flags = quiet.map((q, k) => q || (at[k] !== '' && gone.has(`${s} ${at[k]}`)));
+  // Forgotten exchanges, by the prompt's id, else its minute (privacy.mjs takenOut). A list that will not read could name any: none shows.
+  const { listed, shut } = forgottenIn(store), gone = takenOut(listed, s);
+  // One flag a record, read once for every reader below: private (privacy.mjs's rules), or in a turn forget took out. The turn is
+  // turns()'s own (turnStates), as failures() and the journal read it: a queued message's turn is its own.
+  const { quiet, at, id } = turnStates(recs);
+  const flags = quiet.map((q, k) => q || gone({ id: id[k], at: at[k] }));
   const handoff = tryOr(() => x.handoff(store), '');
   // The handoff's hand-written lines are the user's own and need no transcript (B42).
   const tasks = shut ? [] : openTasks({ records: recs, flags, handoff }).filter((t) => !hidden(t.text));
@@ -196,7 +195,7 @@ export function openWork({ store, cwd, now = Date.now(), io = {}, skip = [] } = 
   if (tailText !== null && !shut) {
     const q = unanswered(recs, flags);
     if (q) out.lines.push(`Unanswered: ${q}`);
-    const bad = tryOr(() => failures(tailText, gone, s), []);
+    const bad = tryOr(() => failures(tailText, gone), []);
     if (bad.length) out.lines.push(...under('Open failures:', bad));
   }
   if (tailText === null) out.lines.push(`Not read: ${MISSING}`);

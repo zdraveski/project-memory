@@ -18,15 +18,15 @@
 // changed (answer()), and every entry of a conversation marked
 // <private-session> (hushed(), in privacy.mjs).
 import { readFileSync, existsSync, openSync, closeSync, statSync, statfsSync, mkdirSync, copyFileSync, renameSync, rmSync, utimesSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as T from './timing.mjs';
 import { clip, plain } from './text.mjs';
 import { readTail, turns, promptBefore, TAIL, FORGETS, userText, tailOf, joined, lastTurn } from './transcript.mjs';
-import { PRIVATE, QUIET, OFF, wasOff, hushed, unreadable, forgottenIn } from './privacy.mjs';
-import { tag, storeOf, withLock, replaceIfUnchanged, projectsRoot, local, same, pathKey, transcriptKey, raw, inProjects, norm } from './store.mjs';
+import { PRIVATE, QUIET, OFF, wasOff, hushed, unreadable, forgottenIn, takenOut } from './privacy.mjs';
+import { tag, storeOf, withLock, replaceIfUnchanged, projectsRoot, local, same, transcriptKey, raw, inProjects, norm } from './store.mjs';
 import { stopRan } from './run-records.mjs';
-import { proseAt } from './note-checks.mjs';
+
 
 const TURNS = 10;         // how many exchanges to keep, per session
 const SESSIONS = 3;       // how many sessions: parallel work keeps the depth one session had alone
@@ -388,11 +388,7 @@ export function handoff(input, sink = null, keptUnder = null, note = null) {
     // and by its key, the prompt's id: a clock moved to another time zone gave
     // it another minute, and it came back.
     // A list that won't read could name any of this turn's exchanges: none goes in, the startup line's rule (below).
-    const { listed, shut } = forgottenIn(dir), me = pathKey(transcriptKey(input.transcript_path));
-    const keys = new Set(listed.map(([k]) => k)), out = new Set(listed.filter(([, t]) => t && pathKey(t) === me).map(([, , at]) => at));
-    // A turn with a key goes by it alone: the minute it was listed under, in
-    // another zone's clock, can be another turn's minute here (fuzz, 2026-10-30).
-    const forgot = (t) => (t.id ? keys.has(t.id) : out.has(t.at));
+    const { listed, shut } = forgottenIn(dir), forgot = takenOut(listed, tag(basename(input.transcript_path)));
     // One already listed goes too, by what it says: forget took it out of
     // handoff.md by minute, and one listed under another zone's minute stayed (fuzz, 2026-10-30).
     const gone = fresh.filter(forgot);
@@ -470,6 +466,22 @@ const closedAndOld = (text, now) => {
   });
   return days.length > 0 && days.every((t) => now - t >= OLD);
 };
+// Where the text's `## ` lines start, but for those inside a code fence (B50: a template's `## ` line cut the section in two, and half of an open one was
+// archived). A fence closes at a line of its own mark, as long or longer, with nothing after it: "```js" inside one opens nothing. One never closed is no fence.
+const MARK = /^[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*(`{3,}|~{3,})(.*)$/;
+function headings(doc) {
+  const lines = [...doc.matchAll(/[^\n]*(?:\n|$)/g)].map((m) => ({ at: m.index, text: m[0].trimEnd(), m: MARK.exec(m[0].trimEnd()) }));
+  const closers = lines.flatMap(({ m }, i) => (m && !m[2] ? [i] : [])), at = [];
+  for (let i = 0; i < lines.length; i++) {
+    const { m, text } = lines[i];
+    if (m && !(m[1][0] === '`' && m[2].includes('`'))) {
+      const end = closers.find((k) => k > i && lines[k].m[1].startsWith(m[1]));
+      if (end !== undefined) { i = end; continue; }
+    }
+    if (/^## /.test(`${text} `)) at.push(lines[i].at);
+  }
+  return at;
+}
 // Returns how many sections moved, null when the store stayed busy, 'changed' when another write landed first (nothing moved).
 export function archiveHandoff(store, { now = Date.now() } = {}) {
   const file = join(store, 'handoff.md'), dest = join(store, ARCHIVE_FILE);
@@ -479,8 +491,7 @@ export function archiveHandoff(store, { now = Date.now() } = {}) {
     const before = raw(file);
     if (before === null || Buffer.byteLength(before) <= BIG) return 0;
     const bom = before.startsWith('﻿') ? '﻿' : '', doc = before.slice(bom.length);
-    // Not one inside a code fence (B50): a template's `## ` line cut the section in two, and half of an open one was archived.
-    const at = [...proseAt(doc).matchAll(/^## /gm)].map((m) => m.index);
+    const at = headings(doc);
     const chunks = at.map((s, i) => doc.slice(s, at[i + 1] ?? doc.length));
     const gone = chunks.filter((c) => !c.includes(START) && !c.includes(END) && closedAndOld(c, now));
     if (!gone.length) return 0;

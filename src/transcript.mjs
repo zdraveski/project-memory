@@ -544,7 +544,7 @@ export function turns(tail, { sidechain = false } = {}) {
 export function privacyStates(recs, opts) { return turnStates(recs, opts).quiet; }
 
 // privacyStates and, for each record, the minute of the turn it fell in (turn.at, as turns() and the journal key it: a queued
-// message's minute for the turn it opened), '' before any turn or past a reading that threw: { quiet, at }.
+// message's minute for the turn it opened), '' before any turn or past a reading that threw, and its id (the prompt's): { quiet, at, id }.
 export function turnStates(recs, { sidechain = false } = {}) {
   const list = [];
   try { for (const r of recs ?? []) list.push(r); } catch { /* a reader that failed midway: what it gave so far */ }
@@ -566,7 +566,7 @@ export function turnStates(recs, { sidechain = false } = {}) {
     // record before the freeze was read as it came, with the turn not yet frozen.
     if (p.frozen === true) quiet[k] = true;
   }
-  return { quiet, at: turnOf.map((p) => p?.at ?? '') };
+  return { quiet, at: turnOf.map((p) => p?.at ?? ''), id: turnOf.map((p) => p?.id ?? '') };
 }
 
 // The turns of records already read. seen(quiet, turn), when given: called after each record, with whether the conversation is

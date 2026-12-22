@@ -276,6 +276,13 @@ const project = (name, id = 'aaaaaaaa-1') => {
     ok(archiveHandoff(g, { now: NOW }) === 1 && read(g, 'handoff-archive.md').endsWith(LINE + fenced(mark, 'the fixes', eol)), `a closed one moves whole (${mark})`);
   }
 
+  // A closing fence carries no word: "```js" inside "```md" closes nothing. A fence never closed, in one section, is none for the sections after it.
+  const nested = ['## Release notes draft 2026-10-01', '', '```md', '```js', '## Highlights', 'TODO: fill in', '```', 'Shipped.', '', ''].join('\n');
+  const inner = fresh('inner', doc(fill(700), nested, CLOSED, AUTO));
+  ok(archiveHandoff(inner, { now: NOW }) === 1 && read(inner, 'handoff.md') === doc(fill(700), nested, AUTO), 'a fence line with a word closes no fence');
+  const ajar = '## Notes\n\n~~~\nnever closed\n\n', torn = fresh('ajar', doc(fill(700), ajar, CLOSED, AUTO));
+  ok(archiveHandoff(torn, { now: NOW }) === 1 && read(torn, 'handoff.md') === doc(fill(700), ajar, AUTO), 'a fence never closed hides no later section');
+
   let d = fresh('a', doc(fill(700), CLOSED, OPEN, RECENT, AUTO));
   ok(archiveHandoff(d, { now: NOW }) === 1 && read(d, 'handoff.md') === doc(fill(700), OPEN, RECENT, AUTO), 'one closed old section moves; open, recent and auto sections stay');
   ok(read(d, 'handoff-archive.md').includes(LINE + CLOSED) && /tier: archived/.test(read(d, 'handoff-archive.md')), 'the archive holds it word for word under a dated line');
