@@ -299,6 +299,14 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
   quiet(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by hand.\n', tr(U('fix the typo in feedback_tabs.md')))), 'fix the typo in a feedback note');
   quiet(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by hand.\n', tr(U('смени го правилото за табови')))), 'a Macedonian change');
   refused(run(edit(f('fb-old.md'), 'Stage files by name.\n', 'Stage files by hand.\n', tr(U("don't change that rule")))), "don't change that rule");
+  // The kept cases of the reviews: the user's prompt, Claude's message before it (or none), and what the gate must say. A case with `gap` records an
+  // answer that is wrong today and says what is right; the fix flips `want` and drops the mark. A review's new probe goes into the file.
+  const { allowed } = await import('../src/rule-gate.mjs'), cases = JSON.parse(readFileSync(new URL('./rule-gate-cases.json', import.meta.url), 'utf8'));
+  ok(cases.length > 40 && cases.every((c) => c.prompt && /^(?:allow|deny)$/.test(c.want)), 'the case file holds its cases');
+  for (const c of cases) {
+    const got = (await allowed({ transcript_path: tr(...(c.claude ? [U('fix the test'), A(c.claude)] : []), U(c.prompt)) })) ? 'allow' : 'deny';
+    ok(got === c.want, `rule-gate-cases.json: ${JSON.stringify(c.prompt)}${c.claude ? ` after ${JSON.stringify(c.claude)}` : ''} is ${c.want}${c.gap ? ' (known gap)' : ''} (got ${got})`);
+  }
   // Seam 3: what must not be blocked.
   const none = tr(U('go on'));
   quiet(run(write(f('proj.md'), note('project'), none)), 'a project note'); quiet(run(write(f('ref.md'), note('reference'), none)), 'a reference note');
