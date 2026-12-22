@@ -26,6 +26,7 @@ import { readTail, turns, promptBefore, TAIL, FORGETS, userText, tailOf, joined,
 import { PRIVATE, QUIET, OFF, wasOff, hushed, unreadable, forgottenIn } from './privacy.mjs';
 import { tag, storeOf, withLock, replaceIfUnchanged, projectsRoot, local, same, pathKey, transcriptKey, raw, inProjects, norm } from './store.mjs';
 import { stopRan } from './run-records.mjs';
+import { proseAt } from './note-checks.mjs';
 
 const TURNS = 10;         // how many exchanges to keep, per session
 const SESSIONS = 3;       // how many sessions: parallel work keeps the depth one session had alone
@@ -478,7 +479,8 @@ export function archiveHandoff(store, { now = Date.now() } = {}) {
     const before = raw(file);
     if (before === null || Buffer.byteLength(before) <= BIG) return 0;
     const bom = before.startsWith('﻿') ? '﻿' : '', doc = before.slice(bom.length);
-    const at = [...doc.matchAll(/^## /gm)].map((m) => m.index);
+    // Not one inside a code fence (B50): a template's `## ` line cut the section in two, and half of an open one was archived.
+    const at = [...proseAt(doc).matchAll(/^## /gm)].map((m) => m.index);
     const chunks = at.map((s, i) => doc.slice(s, at[i + 1] ?? doc.length));
     const gone = chunks.filter((c) => !c.includes(START) && !c.includes(END) && closedAndOld(c, now));
     if (!gone.length) return 0;

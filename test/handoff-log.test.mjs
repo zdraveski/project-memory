@@ -267,6 +267,15 @@ const project = (name, id = 'aaaaaaaa-1') => {
   const read = (d, f) => (existsSync(join(d, f)) ? readFileSync(join(d, f), 'utf8') : null);
   const LINE = 'moved from handoff.md on 2026-12-05\n\n';
 
+  // B50: a `## ` line inside a code fence starts no section: an open section is kept whole, and a closed one moves whole.
+  const fenced = (mark, line, eol = '\n') => ['## Release notes draft 2026-10-01', 'The template:', `${mark}markdown`, '## Highlights', line, mark, 'Shipped.', '', ''].join(eol);
+  for (const [i, [mark, eol]] of [['```', '\n'], ['~~~', '\n'], ['````', '\r\n']].entries()) {
+    const f = fresh(`fence${i}`, doc(fill(700), fenced(mark, 'TODO: fill in per release', eol), CLOSED, AUTO));
+    ok(archiveHandoff(f, { now: NOW }) === 1 && read(f, 'handoff.md') === doc(fill(700), fenced(mark, 'TODO: fill in per release', eol), AUTO), `an open section with a heading in a ${mark} fence stays whole`);
+    const g = fresh(`shut${i}`, doc(fill(700), fenced(mark, 'the fixes', eol), AUTO));
+    ok(archiveHandoff(g, { now: NOW }) === 1 && read(g, 'handoff-archive.md').endsWith(LINE + fenced(mark, 'the fixes', eol)), `a closed one moves whole (${mark})`);
+  }
+
   let d = fresh('a', doc(fill(700), CLOSED, OPEN, RECENT, AUTO));
   ok(archiveHandoff(d, { now: NOW }) === 1 && read(d, 'handoff.md') === doc(fill(700), OPEN, RECENT, AUTO), 'one closed old section moves; open, recent and auto sections stay');
   ok(read(d, 'handoff-archive.md').includes(LINE + CLOSED) && /tier: archived/.test(read(d, 'handoff-archive.md')), 'the archive holds it word for word under a dated line');
