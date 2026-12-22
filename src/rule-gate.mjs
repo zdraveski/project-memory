@@ -183,7 +183,7 @@ const V_WORD = /(?<![\w.$-])(?:cat|head|tail|less|wc|grep|rg|type|gc|get-content
 const V_OPEN = /^\s*(?:,\s*(?:(?:mode\s*=\s*)?\\?["']r[bt]?\\?["']|(?:encoding|errors|newline)\s*=\s*\\?["'][\w-]*\\?["'])\s*)*\)/, V_PATH = /^\s*\)\s*\.\s*(?:read_(?:text|bytes)|exists|is_file|stat)\s*\(/;
 const readsVar = (name, before, after) => V_CALL.test(before) || (name[0] === '$' && V_WORD.test(before)) || (/(?<!\bos\.)\bopen\s*\(\s*$/.test(before) && V_OPEN.test(after)) || (PATHS.test(before) && V_PATH.test(after));
 // A `$p` set before a .NET call is written only as the file that call writes: its first argument, or any of a copy or a move; not `"$p.bak"`.
-const NET_ARG = /\[(?:System\.)?IO\.(?:File\]::(?:(?:Write|Append|Create|Open(?!Read|Text))\w*\s*\([^,;\n]*|(?:Copy|Move|Replace)\s*\([^;\n]*)|StreamWriter\]::new\s*\([^,;\n]*)$/i;
+const NET_ARG = /\[(?:System\.)?IO\.(?:File\]::(?:(?:Write|Append|Create|Open(?!Read|Text))\w*\s*\(\s*[^,;\n]*|(?:Copy|Move|Replace)\s*\(\s*[^;\n]*(?:,[ \t\r]*\n[^;\n]*)*)|StreamWriter\]::new\s*\(\s*[^,;\n]*)$/i;
 const writesNet = (name, before, after) => NET_ARG.test(before) && !readsVar(name, before, after) && !/^(?:\.\w+["']|\s*\+\s*["'])/.test(after);
 // The notes that code writes: from where the interpreter (or the .NET call) starts, so a `cat "note"; ` before it is no write. Before a .NET call only a
 // path in a variable that the call, or what follows it, uses.

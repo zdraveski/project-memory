@@ -380,6 +380,7 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
     ...["open(p,'r+b').write(b'x')", "open(p,'w+b').write(b'x')", "m='w'; open(p, m).write('x')", "open(p, encoding='utf8', mode='w').write('x')", "open(p.strip(),'w').write('x')", "os.write(os.open(p, os.O_WRONLY|os.O_TRUNC), b'x')", "read_and_fix(p); open('o','w').write('x')"].map((c) => ["deny", `python - <<'E'\np='F'\n${c}\nE`]),
     ["deny","node - <<'E'\nconst p = 'F';\n/* the type of note */ fs.writeFileSync(p,'x')\nE"],
     ["deny","$p='F'; $t=gc $p; [IO.File]::Copy('a.md',$p,$true)","PowerShell"],
+    ["deny","$p='F'; [IO.File]::WriteAllText(\n  $p,\n  'x')","PowerShell"], ["deny","$p='F'; [IO.File]::Copy(\r\n  'a.md',\r\n  $p)","PowerShell"],
     ["deny","$p='F'; [IO.File]::WriteAllText($p,'x')","PowerShell"],
     ["deny","$P = \"F\"\n$t=[IO.File]::ReadAllText($p)\n[System.IO.File]::WriteAllText($p,$t+'x')","PowerShell"],
     ["deny","python - <<'E'\np='F'\nd=open(p).read()\nopen(p,'w').write(d+'x')\nE"],
