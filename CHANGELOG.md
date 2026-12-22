@@ -19,6 +19,11 @@
 - **A password after a long dash or an arrow is hidden** (`My password — …`, `password -> …`, `пароль — …`), as one after `-` or `=>` was (B45).
 - **A note with `<private>tag p@ssW0rd!</private>` counts as holding a secret.** It was read as a sentence about the tag, because the digit stands after a symbol (B46).
 
+### Rules on your yes
+
+- **An ask about a lint rule or a feedback button is no ask for a memory rule**: "fix the eslint rule", "make the feedback button blue" and "change the ruler width" let Claude write a rule. "Make it a rule", "add a new rule about commits" and "update the rule about tabs" still do (B74).
+- **Your "yes" to another question no longer counts as a yes to a rule**, as after "The lint rule `no-unused-vars` fails. Should I fix it?" or "Should I add the lint rule fix to README.md?". "Should I add this to memory as a rule?" now counts as a proposal, so your yes to it works (B75).
+
 ### Release checks
 
 - **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.
