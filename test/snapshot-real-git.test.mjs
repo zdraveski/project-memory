@@ -108,14 +108,22 @@ test('a key in a UTF-16 note is held out of the history as in a UTF-8 one, and r
   assert.ok(files.includes('fine.md') && !Object.keys(notes).some((f) => files.includes(f)), 'in the history: ' + files);
   const { held } = JSON.parse(readFileSync(join(root, '.snapshot-health'), 'utf8'));
   assert.ok(Object.keys(notes).every((f) => held.some((h) => h.endsWith(f))), 'held: ' + held);
-  // One an older version let in.
-  for (const f of Object.keys(notes)) if (f !== 'added.md') execFileSync('git', S.gitArgs('add', '-f', '--', `C--wide/memory/${f}`));
+  // One an older version let in; and ones no guess at the encoding would find: a UTF-8 note padded with NULs, a UTF-16 one cut in a character or mostly Cyrillic.
+  const odd = { 'padded.md': Buffer.concat([Buffer.from(KEY), Buffer.alloc(401)]), 'padded2.md': Buffer.concat([Buffer.from(KEY), Buffer.alloc(400)]), 'cut.md': Buffer.concat([le('\ufeff' + KEY), Buffer.from('x')]), 'cyr.md': le('\u0436'.repeat(400) + '\n' + KEY),
+    'latin.md': Buffer.concat([Buffer.from([0xe9, 10]), Buffer.from(KEY)]) };
+  for (const [f, b] of Object.entries(odd)) writeFileSync(join(d, f), b);
+  Object.assign(notes, odd);
+  for (const f of Object.keys(notes)) execFileSync('git', S.gitArgs('add', '-f', '--', `C--wide/memory/${f}`));
   execFileSync('git', S.gitArgs('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'as 1.9.3 did'));
   const scrub = (t) => (t.includes('sk-ant-api03') ? [t.replace(/sk-ant-\S+/g, '[redacted]'), 1] : [t, 0]);
-  assert.equal(S.scanHistory(scrub).hits, 3, 'rescan finds the three');
+  assert.equal(S.scanHistory(scrub).hits, 9, 'rescan finds the nine');
   S.scrubHistory(scrub);
   const blob = (f) => execFileSync('git', S.gitArgs('cat-file', 'blob', `HEAD:C--wide/memory/${f}`));
   assert.ok(blob('le.md').equals(le('\ufeffapi key: [redacted]\n')) && blob('be.md').equals(be('\ufeffapi key: [redacted]\n')) && blob('bare.md').equals(le('api key: [redacted]\n')), 'scrubbed, each in its own encoding');
+  const RED = 'api key: [redacted]\n';
+  assert.ok(blob('added.md').equals(Buffer.concat([Buffer.from('dd\n'), le(RED)])) && blob('cut.md').equals(Buffer.concat([le('\ufeff' + RED), Buffer.from('x')])) && blob('cyr.md').equals(le('\u0436'.repeat(400) + '\n' + RED))
+    && blob('padded.md').equals(Buffer.concat([Buffer.from(RED), Buffer.alloc(401)])) && blob('latin.md').equals(Buffer.concat([Buffer.from([0xe9, 10]), Buffer.from(RED)])), 'and no other byte changed');
+  assert.equal(S.scanHistory(scrub).hits, 0, 'nothing left');
   assert.ok(blob('fine.md').equals(readFileSync(join(d, 'fine.md'))), 'a clean UTF-16 note untouched');
 });
 

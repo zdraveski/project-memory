@@ -276,6 +276,11 @@ const project = (name, id = 'aaaaaaaa-1') => {
     ok(archiveHandoff(g, { now: NOW }) === 1 && read(g, 'handoff-archive.md').endsWith(LINE + fenced(mark, 'the fixes', eol)), `a closed one moves whole (${mark})`);
   }
 
+  // A fence in a quote ends with the quote, and an unquoted line closes none in it.
+  const quote = '## A 2026-10-01\n> ```\n> ## x\n\n## Rules\nkeep me\n\n```\nx\n```\n\n', quoted = fresh('fence-quote', doc(fill(700), quote, AUTO));
+  ok(archiveHandoff(quoted, { now: NOW }) === 1 && read(quoted, 'handoff.md').includes('## Rules\nkeep me') && !read(quoted, 'handoff.md').includes('## A 2026-10-01'), 'a fence opened in a quote hides no section after the quote');
+  const many = fresh('fence-many', doc(fill(700), '````\n'.repeat(20_000) + '~~~\n```\n'.repeat(20_000), AUTO)), t0 = performance.now(); archiveHandoff(many, { now: NOW });
+  ok(performance.now() - t0 < 3000, `40,000 fence marks cost no scan each (${Math.round(performance.now() - t0)} ms)`);
   // A closing fence carries no word: "```js" inside "```md" closes nothing. A fence never closed, in one section, is none for the sections after it.
   const nested = ['## Release notes draft 2026-10-01', '', '```md', '```js', '## Highlights', 'TODO: fill in', '```', 'Shipped.', '', ''].join('\n');
   const inner = fresh('inner', doc(fill(700), nested, CLOSED, AUTO));

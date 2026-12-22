@@ -172,6 +172,9 @@ ok(/mid-turn/.test(gate().why), 'pause_turn is mid-turn');
   }
   write(user('start'), asst('What is the database password I should use?', 500_000, 'end_turn'), user(SECRET), asst('editing', 965_000, 'tool_use'));
   ok(state().ask === '[redacted]' && !JSON.stringify(state()).includes(SECRET), `--state prints no bare password (got ${JSON.stringify(state())})`);
+  // A queued message is kept as typed, to match it with its record: never printed.
+  write(user('start'), asst('What is the database password I should use?', 500_000, 'end_turn'), rec('attachment', undefined, { attachment: { type: 'queued_command', prompt: SECRET, commandMode: 'prompt' } }), asst('editing', 965_000, 'tool_use'));
+  ok(!JSON.stringify(state()).includes(SECRET), `--state prints no bare password from a queued message (got ${JSON.stringify(state())})`);
   const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   write(user(`use token ${GH} please`), rec('assistant', [{ type: 'text', text: `done with ${GH}` }]));
   ok(!JSON.stringify(state()).includes(GH), '--state prints no token');

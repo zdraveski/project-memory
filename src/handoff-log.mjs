@@ -467,16 +467,23 @@ const closedAndOld = (text, now) => {
   return days.length > 0 && days.every((t) => now - t >= OLD);
 };
 // Where the text's `## ` lines start, but for those inside a code fence (B50: a template's `## ` line cut the section in two, and half of an open one was
-// archived). A fence closes at a line of its own mark, as long or longer, with nothing after it: "```js" inside one opens nothing. One never closed is no fence.
-const MARK = /^[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*(`{3,}|~{3,})(.*)$/;
+// archived). A fence closes at a line of its own mark, as long or longer, with nothing after it: "```js" inside one opens nothing. One never closed is no fence;
+// one in a quote ends with the quote.
+const MARK = /^[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*(`{3,}|~{3,})(.*)$/, QUOTED = /^[ \t]*>/;
 function headings(doc) {
   const lines = [...doc.matchAll(/[^\n]*(?:\n|$)/g)].map((m) => ({ at: m.index, text: m[0].trimEnd(), m: MARK.exec(m[0].trimEnd()) }));
-  const closers = lines.flatMap(({ m }, i) => (m && !m[2] ? [i] : [])), at = [];
+  const at = [], open = { '`': Infinity, '~': Infinity };   // open: the shortest mark no later line closes, so many unclosed ones cost one look each, not a scan
   for (let i = 0; i < lines.length; i++) {
     const { m, text } = lines[i];
     if (m && !(m[1][0] === '`' && m[2].includes('`'))) {
-      const end = closers.find((k) => k > i && lines[k].m[1].startsWith(m[1]));
-      if (end !== undefined) { i = end; continue; }
+      const quoted = QUOTED.test(text), closes = (l) => l.m && !l.m[2] && l.m[1].startsWith(m[1]) && QUOTED.test(l.text) === quoted;
+      let k = i + 1;
+      if (quoted) { while (k < lines.length && QUOTED.test(lines[k].text) && !closes(lines[k])) k++; i = k < lines.length && closes(lines[k]) ? k : k - 1; continue; }
+      if (m[1].length < open[m[1][0]]) {
+        while (k < lines.length && !closes(lines[k])) k++;
+        if (k < lines.length) { i = k; continue; }
+        open[m[1][0]] = m[1].length;
+      }
     }
     if (/^## /.test(`${text} `)) at.push(lines[i].at);
   }

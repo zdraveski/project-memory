@@ -82,7 +82,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { storeOf, sharedStore, isShared, projectsRoot, opener, withLock, replaceIfUnchanged, utf8Only, budgetOf, POINTER, ARCHIVE, isIndex, isNoteFile, frontEnd, pointerLine, eolOf, wraps, unmark, overflowWaiting, staleLock, raw, reason, front, allStores, pathKey, same, configDir, autoMemory, local, startCwd, offSince, transcriptKey, writePage, dropPage, dropMistakes, MISTAKES, claimPage, appendCapped } from './store.mjs';
 import { readText, readJson, plugins, healthOf, lostHandoff, unsaved, stopRan, stopRuns, deployed, deployedCommit, edited, DEPLOYED, moved, movedText } from './run-records.mjs';
-import { snapshot, busy, BUSY, packOrphans, gitWhy, git, gitBytes, real, tracked, ever, unsnapped, missing, gitInstalled, verdict, isOurs, versionsOf, changedLately, dropDays, daysHolding, scanHistory, scrubHistory, keptCopies, keepReplaced, leftoverPurges } from './snapshot.mjs';
+import { snapshot, busy, BUSY, packOrphans, gitWhy, git, gitBytes, real, tracked, ever, unsnapped, missing, gitInstalled, verdict, isOurs, versionsOf, changedLately, dropDays, daysHolding, scanHistory, scrubHistory, keptCopies, keepReplaced, leftoverPurges, scrubBytes } from './snapshot.mjs';
 import { gate, PRIVATE, PRIVATE_SESSION, isOff, switchOff, switchOn, hushed, isHushed, QUIET, forgotten, FORGOTTEN } from './privacy.mjs';
 import { pageHtml, addDays } from './page.mjs';
 import { adopt, doctorLines as projectLines } from "./project-id.mjs";
@@ -561,14 +561,15 @@ const scrub = (s) => {
   return n > 0 ? [t, n] : [s, 0];
 };
 const rescan = (stores, apply, yes) => {
-  const root = projectsRoot(), found = [];
+  const root = projectsRoot(), found = [], wide = [];
   for (const dir of stores) for (const sub of ['', 'journal']) {
     let names = []; try { names = readdirSync(join(dir, sub)); } catch {}
     for (const n of names.filter((x) => isNoteFile(x) || (!sub && x === 'handoff.md.prev'))) {
-      const f = join(dir, sub, n); let text;
-      try { text = readFileSync(f, 'utf8'); } catch { continue; }   // a folder named x.md, or a file that cannot be read
-      const [to, c] = scrub(text);
+      const f = join(dir, sub, n); let bytes;
+      try { bytes = readFileSync(f); } catch { continue; }   // a folder named x.md, or a file that cannot be read
+      const text = bytes.toString('utf8'), [to, c] = scrub(text);
       if (c) found.push({ dir, f, text, to, c });
+      else if (bytes.includes(0) && scrubBytes(bytes, scrub)[1]) wide.push(relative(root, f).replace(/\\/g, '/'));
     }
   }
   let hist = null, kept = [];
@@ -576,8 +577,10 @@ const rescan = (stores, apply, yes) => {
   catch (e) { return no(`the snapshots could not be read (${reason(e.stderr ? { message: String(e.stderr).trim() } : e)}); nothing changed`); }
   const nf = found.reduce((a, x) => a + x.c, 0), nh = (hist?.hits ?? 0) + kept.reduce((a, x) => a + x.c, 0), s = (n) => (n === 1 ? '' : 's');
   const lines = [`files now: ${nf} secret${s(nf)} in ${found.length} file${s(found.length)}${found.length ? `: ${more(found.map((x) => `${relative(root, x.f).replace(/\\/g, '/')} (${x.c})`), 20)}` : ''}`,
-    hist ? `snapshots: ${nh} secret${s(nh)} in ${hist.blobs} saved version${s(hist.blobs)} of ${hist.files.size} file${s(hist.files.size)}, in ${hist.commits} snapshot${s(hist.commits)}${kept.length ? `, and ${kept.length} kept copies of replaced notes` : ""}${hist.files.size ? `: ${more([...hist.files], 20)}` : ''}` : 'snapshots: none to scan'];
-  if (!nf && !nh) return { ok: true, lines: [...lines, 'nothing found; nothing changed'] };
+    hist ? `snapshots: ${nh} secret${s(nh)} in ${hist.blobs} saved version${s(hist.blobs)} of ${hist.files.size} file${s(hist.files.size)}, in ${hist.commits} snapshot${s(hist.commits)}${kept.length ? `, and ${kept.length} kept copies of replaced notes` : ""}${hist.files.size ? `: ${more([...hist.files], 20)}` : ''}` : 'snapshots: none to scan',
+    // Only a UTF-8 file is rewritten here; the snapshots hold these out until then.
+    ...(wide.length ? [`${wide.length} file${s(wide.length)} in UTF-16 hold${wide.length === 1 ? 's' : ''} a secret and will not be rewritten: remove it by hand, or save the file as UTF-8 and run this again: ${more(wide, 20)}`] : [])];
+  if (!nf && !nh) return { ok: !wide.length, lines: [...lines, wide.length ? 'nothing changed' : 'nothing found; nothing changed'] };
   if (!apply) return { ok: true, lines: [...lines, 'nothing has been changed (dry run); rescan --apply --yes redacts them'] };
   const backup = join(configDir(), `project-memory-rescan-backup-${new Date().toISOString().replace(/[:.]/g, '-')}`);
   const warn = ['Before you go on, revoke or rotate each secret with the service that issued it. Rewriting does not take back a copy made elsewhere.',
@@ -592,7 +595,7 @@ const rescan = (stores, apply, yes) => {
   for (const x of found) { const to = join(backup, 'files', relative(root, x.f)); mkdirSync(dirname(to), { recursive: true }); writeFileSync(to, x.text, { mode: 0o600 }); }
   kept.forEach((x) => writeFileSync(join(backup, 'files', `kept-${basename(x.ref)}.md`), x.text, { mode: 0o600 }));
   const out = [];
-  let left = 0;
+  let left = wide.length;
   // Files first: a snapshot taken while the history is rewritten then commits redacted text.
   for (const dir of new Set(found.map((x) => x.dir))) {
     // A note that will not read back as UTF-8 throws: report it as left, go on, so the other notes and the history are still redacted.

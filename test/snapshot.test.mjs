@@ -213,11 +213,11 @@ mkdirSync(root, { recursive: true });
   ok(dels.includes(kept) && !dels.includes(other), 'forget --purge deletes the kept copies of the dropped days only');
 
   const scrub = (t) => (t.includes('SECRET') ? [t.replaceAll('SECRET', '[redacted]'), 1] : [t, 0]);
-  const odd = Buffer.from([0xff, 0xfe, 0x53, 0x45, 0x43, 0x52, 0x45, 0x54]);   // "SECRET" after two bytes that are not UTF-8
+  const bad = Buffer.from([0xff, 0xfe]), odd = Buffer.concat([bad, Buffer.from('SECRET')]);   // "SECRET" after two bytes that are not UTF-8
   rewriting(Buffer.concat([stream('key=SECRET\n', 'proj-h/memory/k.md'), Buffer.from(`blob\nmark :3\ndata ${odd.length}\n`), odd, Buffer.from('\n')]));
-  ok(scanHistory(scrub).hits === 1, 'scanHistory counts the hit');
+  ok(scanHistory(scrub).hits === 2, 'scanHistory counts the hits');
   scrubHistory(scrub);
-  ok(fed.includes(Buffer.from('data 15\nkey=[redacted]\n')) && fed.includes(Buffer.concat([Buffer.from(`data ${odd.length}\n`), odd])) && !fed.toString().includes('key=SECRET'), 'scrubHistory: the text scrubbed with its new length, a non-UTF-8 blob untouched');
+  ok(fed.includes(Buffer.from('data 15\nkey=[redacted]\n')) && fed.includes(Buffer.concat([Buffer.from('data 12\n'), bad, Buffer.from('[redacted]')])) && !fed.includes('SECRET'), 'scrubHistory: the text scrubbed with its new length, and in a non-UTF-8 blob too, its other bytes kept');
 }
 
 useGit();

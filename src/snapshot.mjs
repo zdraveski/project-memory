@@ -67,14 +67,22 @@ const stores = (root) => readdirSync(root).map((p) => join(root, p, 'memory')).f
 // key in it was seen by no pattern and went into the history for good (B43). Without the NULs too: `>>` adds UTF-16 to a UTF-8 note.
 const swapped = (b) => Buffer.from(b.subarray(0, b.length & ~1)).swap16();
 const readings = (b) => [b.toString('utf8'), ...(b.includes(0) ? [b.toString('utf8').replaceAll('\0', ''), b.toString('utf16le'), swapped(b).toString('utf16le')] : [])];
-// 'le' or 'be' for a whole UTF-16 text: by its byte order mark, else by where the NULs stand when a quarter of the bytes are.
-function wide(b) {
-  if (b.length < 2 || b.length % 2) return '';
-  if (b[0] === 0xff && b[1] === 0xfe) return 'le';
-  if (b[0] === 0xfe && b[1] === 0xff) return 'be';
-  let even = 0, odd = 0;
-  for (let i = b.indexOf(0); i !== -1; i = b.indexOf(0, i + 1)) { if (i % 2) odd++; else even++; }
-  return (even + odd) * 4 < b.length ? '' : odd > even ? 'le' : 'be';
+// Bytes put through `scrub` (text -> [text, hits]): [bytes, hits], the same buffer when nothing was found. Read as UTF-8 first (as latin1 when it is not
+// valid, which keeps every byte), then, when a NUL is in it, as UTF-16 in both byte orders from the first and the second byte: a whole UTF-16 note, or a
+// UTF-16 end that `>>` added to a UTF-8 one. No guess at the encoding: a UTF-8 note padded with NULs was taken for UTF-16 and its key left in.
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+export function scrubBytes(b, scrub) {
+  let to = b, hits = 0, text, as = 'utf8';
+  try { text = UTF8.decode(b); } catch { text = b.toString('latin1'); as = 'latin1'; }
+  const [s, c] = scrub(text);
+  if (c) { to = Buffer.from(s, as); hits = c; }
+  if (to.includes(0)) for (const from of [0, 1]) for (const be of [false, true]) {
+    const end = to.length - (to.length - from) % 2, part = to.subarray(from, end), [t, n] = scrub((be ? swapped(part) : part).toString('utf16le'));
+    if (!n) continue;
+    const back = Buffer.from(t, 'utf16le');
+    to = Buffer.concat([to.subarray(0, from), be ? back.swap16() : back, to.subarray(end)]); hits += n;
+  }
+  return [to, hits];
 }
 const within = (base, p) => { const r = relative(base, p); return r !== '' && !r.startsWith('..') && !isAbsolute(r); };
 export function gitignore() {
@@ -549,11 +557,11 @@ export const dropDays = (dir, days, files = []) => {
   rewrite((copy) => fastImportTo(copy, dropPaths(fastExportOf(copy), paths)), (text) => days.some((d) => text.startsWith(`# Journal ${d}`)) || (files.length > 0 && /(project-memory rulings)/.test(text)));
 };
 
-// A git fast-export stream with every text blob, commit and tag message put through `scrub` (text -> [text, hits]) and its length
-// prefix recomputed; a UTF-16 one is read and written back as such, and a blob in no such encoding stays as it is. The scrub is the CLI's: what counts as a secret is not this module's.
+// A git fast-export stream with every blob, commit and tag message put through `scrub` (scrubBytes: text -> [text, hits]) and its length
+// prefix recomputed. The scrub is the CLI's: what counts as a secret is not this module's.
 // shortcut: file names in the stream are not scanned; a secret in a file name stays.
 const walk = (buf, scrub) => {
-  const out = [], dec = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }), changed = new Set(), files = new Set();
+  const out = [], changed = new Set(), files = new Set();
   let at = 0, hits = 0, blobs = 0, commits = 0, hit = false, blob = false, mark = null;
   while (at < buf.length) {
     let e = buf.indexOf(10, at); if (e < 0) e = buf.length - 1;
@@ -566,12 +574,7 @@ const walk = (buf, scrub) => {
       if (mm && changed.has(mm[1])) { hit = true; files.add(mm[2]); }
       out.push(line); continue;
     }
-    const body = buf.subarray(at, at + +d[1]); at += +d[1];
-    let to = body, n = 0;
-    try {
-      const w = blob ? wide(body) : '', [s, c] = scrub(w ? (w === 'be' ? swapped(body) : body).toString('utf16le') : dec.decode(body));
-      if (c) { to = w ? Buffer.from(s, 'utf16le') : Buffer.from(s); if (w === 'be') to.swap16(); n = c; }
-    } catch {}
+    const [to, n] = scrubBytes(buf.subarray(at, at + +d[1]), scrub); at += +d[1];
     if (n) { hits += n; if (blob) { blobs++; changed.add(mark); } else hit = true; }
     out.push(Buffer.from(`data ${to.length}\n`), to);
   }
@@ -581,9 +584,9 @@ const walk = (buf, scrub) => {
 export const scanHistory = (scrub) => walk(fastExport(), scrub);
 export const scrubHistory = (scrub) => rewrite((copy) => fastImportTo(copy, walk(fastExportOf(copy), scrub).out));
 
-// restore keeps the note it replaces under a ref that names a blob, which fast-export skips: the copies `scrub` finds a hit in, with their text.
+// restore keeps the note it replaces under a ref that names a blob, which fast-export skips: the copies `scrub` finds a hit in, with their bytes.
 export const keptCopies = (scrub) => git('for-each-ref', '--format=%(objecttype) %(objectname) %(refname)').split('\n').map((l) => l.split(' ')).filter((p) => p[0] === 'blob').flatMap(([, sha, ref]) => {
-  try { const text = git('cat-file', 'blob', sha), [to, c] = scrub(text); return c ? [{ ref, text, to, c }] : []; } catch { return []; }
+  try { const text = gitBytes('cat-file', 'blob', sha), [to, c] = scrubBytes(text, scrub); return c ? [{ ref, text, to, c }] : []; } catch { return []; }
 });
 // `text` written as a blob and kept under `ref` (by default a new one for it): a blob nothing refers to is dangling, and gc deletes it.
 // Returns the blob's id.

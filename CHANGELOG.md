@@ -40,7 +40,7 @@
 
 ### The index and the snapshots
 
-- **A key or password in a note saved as UTF-16 stays out of the history**, as in any other note: PowerShell 5.1's `>` and `Out-File` write such notes, and they were committed unread. `rescan` now finds and redacts one already there (B43).
+- **A key or password in a note saved as UTF-16 stays out of the history**, as in any other note: PowerShell 5.1's `>` and `Out-File` write such notes, and they were committed unread. `rescan` now finds and redacts one already in the snapshots, and names a UTF-16 file that holds one, to fix by hand (B43).
 - **The snapshot repository is packed on every git**: before git 2.47 the clean-up after a commit was refused, so its loose files only grew (B44).
 - **An index with Windows line ends and wrapped lines keeps every pointer that fits**: one more than needed was moved to the archive (B58).
 - **A store reached through a link is not committed twice** when its `MEMORY.md` is deleted (B59).
