@@ -370,6 +370,8 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
     ["allow","python3 - <<'EOF'\nfrom pathlib import Path\nt=Path('F').read_text()\nopen('o.txt','w').write(t)\nEOF"],
     ["deny","python3 -c \"p='F'; open(p,'w').write('x')\""],
     ["deny","python3 -c \"import shutil; shutil.copy('/tmp/b.md','F')\""],
+    ["deny","python3 - <<'EOF'\nfrom pathlib import Path\np = Path('F')\np.write_text(p.read_text()+'x')\nEOF"],
+    ["deny","python3 -c \"open('F', encoding='utf-8', mode='w').write('x')\""],
     ["deny","node -e \"const fs=require('fs');const p='F';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace('a','b'))\""],
     ["deny","node -e \"const fs=require('fs');fs.writeFileSync('F',fs.readFileSync('F','utf8').replace('a','b'))\""],
     ["deny","python3 -c \"f=open('F','r+'); f.write('x')\""],
