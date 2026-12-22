@@ -15,6 +15,7 @@
 - **A password in a typed assignment is hidden**: `db_password: str = "…"` (Python), `const dbPassword: string = "…"` (TypeScript) and `val password: String = "…"` (Kotlin) were saved as typed, because the type stands between the name and the value. The type on its own stays (B35).
 - **Every entry under `secrets:` or `passwords:` is hidden** in a YAML file, also after a comment, a blank line or a name in quotes. Each of those ended the block, and the values after it were saved as typed (B36).
 - **A session cookie shown in backticks or brackets is hidden**, as in `` `Cookie: session=…` ``. Only one after a space, a quote or a line start was (B37).
+- **More ways to type a password in another language are hidden**: `hasło jest …`, `lösenordet är …`, `adgangskoden er …`, `パスワードは…`, `密码是…`, `비밀번호는 …`, `la contraseña es: …`, and a PIN as in `der PIN ist 4821` (B38).
 
 ### Release checks
 

@@ -341,5 +341,10 @@ for (const t of ['secrets: # from CI\n  token: ${{ secrets.TOKEN }}\n\nruns-on: 
 for (const [t, w] of [['Use `Cookie: session=eyJ1c2VyIjoxfQ.ZxYw.abcDEF123ghi` to log in', 'Use `Cookie: [redacted]` to log in'], ['`Cookie: auth=abcd1234efgh5678ijkl`', '`Cookie: [redacted]`'],
   ['`Set-Cookie: session=abcd1234efgh5678ijkl; Path=/`', '`Set-Cookie: [redacted]`']]) { exact(t, w); holds(t); }
 cut('(Cookie: session=abcd1234efgh5678ijkl)', 'abcd1234'); stays('`Cookie: theme=dark; lang=en`');
+// 1.9.4 B38: passwords typed in the languages PRIVACY.md names, as people write them: another verb, a definite form, a particle, a colon after the verb, a PIN.
+for (const [t, w] of [[`hasło jest ${V}`, 'hasło jest [redacted]'], [`moje hasło to ${V}`, 'moje hasło to [redacted]'], [`lösenordet är ${V}`, 'lösenordet är [redacted]'], [`adgangskoden er ${V}`, 'adgangskoden er [redacted]'],
+  [`パスワードは ${V}`, 'パスワードは [redacted]'], [`パスワードは「${V}」です`, 'パスワードは「[redacted]」です'], [`密码是${V}`, '密码是[redacted]'], [`我的密码是${V}，谢谢`, '我的密码是[redacted]，谢谢'], [`비밀번호는 ${V}`, '비밀번호는 [redacted]'],
+  [`la contraseña es: ${V}`, 'la contraseña es: [redacted]'], ['der PIN ist 4821', 'der PIN ist [redacted]'], ['o PIN é 4821', 'o PIN é [redacted]'], ['mój PIN to 4821', 'mój PIN to [redacted]']]) { exact(t, w); holds(t); }
+for (const t of ['パスワードは8文字以上です', '密码是SHA-256加密的', '密码是 bcrypt 哈希', 'hasło to sekret', 'pin to 2024', 'PIN ist falsch', 'das Passwort ist falsch']) stays(t);
 
 console.log(`secrets.test.mjs:${checks} checks passed`);
