@@ -202,7 +202,7 @@ function inCode(command, cwd) {
     if (start < from && !kept?.startsWith('$')) continue;
     if (onlyRead(before, a.replace(/^\\?["'`]/, ''))) continue;
     if (kept) {
-      const uses = [...command.slice(at).matchAll(new RegExp(`(?<![\\w$])${kept.replace('$', '\\$')}(?!\\w)`, 'gi'))].map((m) => around(at + m.index, at + m.index + kept.length));
+      const uses = [...command.slice(at).matchAll(new RegExp(`(?<![\\w$])${kept.replaceAll('$', '\\$')}(?!\\w)`, 'gi'))].map((m) => around(at + m.index, at + m.index + kept.length));
       if (start < from) {
         const again = uses.findIndex(([, after]) => /^\s*=(?!=)/.test(after));   // the name given another value
         if (!(again === -1 ? uses : uses.slice(0, again)).some((u) => writesNet(kept, ...u))) continue;
