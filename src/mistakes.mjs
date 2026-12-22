@@ -28,12 +28,23 @@ const SETUP = new Set(['cd', 'sleep', 'true', 'false', ':', 'export', 'set', 'pu
   'command']);   // `command -v x`: any other `command` is a wrapper, already off
 const WITH_SUB = new Set(['git', 'npm', 'pnpm', 'yarn', 'gh', 'docker', 'cargo', 'go', 'pip', 'kubectl', 'dotnet']);
 const INTERPRETERS = new Set(['node', 'python', 'bash', 'sh', 'pwsh', 'powershell', 'ruby', 'deno', 'bun']);
-// Options that take their value in the next word, before the subcommand (`pnpm --filter web build`); `--opt=value` is one word.
+// Options that take their value in the next word, before the subcommand (`pnpm --filter web build`) or the script (`node -r x server.js`);
+// `--opt=value` is one word. PowerShell's are read in lower case.
+const PS_VALUE = ['-executionpolicy', '-exec', '-ex', '-ep', '-windowstyle', '-w', '-version', '-inputformat', '-outputformat', '-configurationname', '-workingdirectory', '-wd'];
 const SUB_VALUE = {
-  git: ['-C', '-c'], npm: ['--prefix', '-C', '--workspace', '-w', '--registry', '--cache', '--userconfig'], pnpm: ['--filter', '--filter-prod', '-F', '-C', '--dir', '--workspace-dir'], yarn: ['--cwd'],
-  gh: ['-R', '--repo'], docker: ['-H', '--host', '--context', '-c', '--config', '-l', '--log-level'], cargo: ['--manifest-path', '-C', '--config', '--target-dir'], go: ['-C'], pip: ['--python', '--proxy', '--cache-dir'],
-  kubectl: ['-n', '--namespace', '--context', '--kubeconfig', '-s', '--server'],
+  git: ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env'],
+  npm: ['--prefix', '-C', '--workspace', '-w', '--registry', '--cache', '--userconfig', '--globalconfig', '--loglevel', '--script-shell', '--node-options', '--cafile', '--omit', '--include'],
+  pnpm: ['--filter', '--filter-prod', '-F', '-C', '--dir', '--workspace-dir', '--loglevel', '--reporter', '--registry', '--store-dir', '--workspace-concurrency'],
+  yarn: ['--cwd', '--registry', '--cache-folder', '--modules-folder', '--mutex'],
+  gh: ['-R', '--repo'], docker: ['-H', '--host', '--context', '-c', '--config', '-l', '--log-level'], cargo: ['--manifest-path', '-C', '--config', '--target-dir', '--color', '-Z'], go: ['-C'],
+  pip: ['--python', '--proxy', '--cache-dir', '--timeout', '--log', '--cert', '--client-cert', '--retries', '--trusted-host', '--exists-action', '--use-feature', '--use-deprecated'],
+  kubectl: ['-n', '--namespace', '--context', '--kubeconfig', '-s', '--server', '--cluster', '--user', '--token', '--as', '--as-group', '--request-timeout', '-v', '--cache-dir'],
+  node: ['-r', '--require', '--import', '--loader', '--experimental-loader', '--env-file', '--env-file-if-exists', '-C', '--conditions', '--test-reporter', '--test-reporter-destination', '--test-name-pattern', '--test-concurrency', '--test-timeout'],
+  python: ['-X', '-W'], ruby: ['-r', '-I', '-C'], bun: ['--cwd', '--env-file', '-r', '--preload'], bash: ['-O', '--rcfile', '--init-file'], pwsh: PS_VALUE, powershell: PS_VALUE,
 };
+const valued = (prog, w) => !!SUB_VALUE[prog]?.includes(SUB_VALUE[prog] === PS_VALUE ? w.toLowerCase() : w) || (/^(?:ba)?sh$/.test(prog) && /^-[a-z]*o$/.test(w));   // `bash -euo pipefail x.sh`
+// Where the program's own options and their values end: the index of the subcommand or the script.
+const past = (prog, rest) => { let j = 0; while (rest[j]?.startsWith('-')) j += valued(prog, rest[j]) ? 2 : 1; return j; };
 const INLINE = new Set(['-c', '-e', '--eval']);
 // Inline code: the flag of any interpreter above, a shell's joined flags (`-lc`), and pwsh's `-Command`.
 const inline = (prog, w) => INLINE.has(w) || (/^(?:ba|z|da|k)?sh$/.test(prog) && /^-[a-z]*c$/.test(w)) || (/^(?:pwsh|powershell)$/.test(prog) && /^-(?:c|command|encodedcommand)$/i.test(w));
@@ -45,16 +56,14 @@ export function targetOf(command) {
     if (SETUP.has(prog)) continue;
     if (/<<-?\s*["']?\w/.test(seg) || !/^[a-z][\w.+-]*$/.test(prog)) return null;
     if (INTERPRETERS.has(prog)) {
-      const lead = rest.findIndex((w) => !w.startsWith('-'));
-      if ((lead === -1 ? rest : rest.slice(0, lead)).some((w) => inline(prog, w))) return null;
-      return lead === -1 ? prog : `${prog} ${rest[lead].replaceAll('\\', '/').replace(/^(\.\/)+/, '')}`;
+      const lead = past(prog, rest);
+      if (rest.slice(0, lead).some((w) => inline(prog, w))) return null;
+      return rest[lead] === undefined ? prog : `${prog} ${rest[lead].replaceAll('\\', '/').replace(/^(\.\/)+/, '')}`;
     }
     const runs = prog === 'npx' ? 'npx' : prog === 'pnpm' && rest[0] === 'dlx' ? 'pnpm dlx' : null;   // a package runner: the package is the target
     if (runs) { const pkg = rest.slice(runs === 'npx' ? 0 : 1).find((w) => !w.startsWith('-')); return pkg ? `${runs} ${pkg}` : runs; }
     if (!WITH_SUB.has(prog)) return prog;
-    let j = 0;
-    while (rest[j]?.startsWith('-')) j += SUB_VALUE[prog]?.includes(rest[j]) ? 2 : 1;
-    const sub = rest[j];
+    const j = past(prog, rest), sub = rest[j];
     if (sub === undefined) return prog;
     const script = ['run', 'run-script'].includes(sub) ? rest.slice(j + 1).find((w) => !w.startsWith('-')) : undefined;
     return script ? `${prog} run ${script}` : `${prog} ${sub}`;
@@ -188,8 +197,10 @@ const CLAIMS = [[/\btests? (?:all )?pass(?:es|ing)?/gi, 'test'], [/\ball green\b
 // Only directly before it: "no regressions and tests pass" is a claim.
 const NEGATED = /\b(?:not all|none of|no|not)\s+(?:the\s+|of the\s+)?$/i;
 const HEDGE = /\b(?:but|if|will|once|should|still|expected|except)\b|fail|not yet|\?/i;
+// A script whose path names tests: `test` or `spec` as a word of it (run-tests.mjs, a.spec.ts, runTests.js), not inside one (fetch-latest, inspect-db: B72).
+const TEST_SCRIPT = /^(?:node|python|deno|ruby|bun) \S*?(?:(?<![A-Za-z])(?:[Tt]est|TEST|[Ss]pec|SPEC)|(?<=[a-z])(?:Test|Spec)|\b(?:py|unit|doc|smoke|self|e2e)test)(?:s|S|ing|er)?(?![a-z])/;
 const KINDS = {
-  test: (t, cmd) => (/^node\b/.test(t) && /(?:^|\s)--test(?:\s|$)/.test(cmd)) || /^(?:npm|pnpm|yarn|bun) (?:run )?test$/.test(t) || /^(?:go|cargo|dotnet) test$/.test(t) || /^(?:(?:npx|pnpm dlx) )?(?:pytest|vitest|jest|mocha)$/.test(t) || /^(?:node|python|deno|ruby|bun) \S*(?:test|spec)/i.test(t),
+  test: (t, cmd) => (/^node\b/.test(t) && /(?:^|\s)--test(?:\s|$)/.test(cmd)) || /^(?:npm|pnpm|yarn|bun) (?:run )?test$/.test(t) || /^(?:go|cargo|dotnet) test$/.test(t) || /^(?:(?:npx|pnpm dlx) )?(?:pytest|vitest|jest|mocha)$/.test(t) || TEST_SCRIPT.test(t),
   lint: (t) => /^(?:(?:npx|pnpm dlx) )?(?:eslint|tsc|ruff|mypy)$/.test(t) || (t.includes(' ') && /^(?:check|lint|verify)$/.test(t.split(' ').pop().split('/').pop().replace(/\.\w+$/, ''))),
   build: (t) => /^(?:npm|pnpm|yarn|bun) (?:run )?build$/.test(t) || /^(?:cargo|go) build$/.test(t) || t === 'make',
 };

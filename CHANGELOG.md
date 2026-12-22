@@ -62,6 +62,12 @@
 - **A command after a PowerShell block comment is seen** (B64), and so is one after bash's `$'it\'s'` quotes (B66).
 - **The text of a heredoc stays text when an indented line holds its closing word**; what followed was read as commands (B65).
 
+### Repeated failures
+
+- **The value of an option is no longer taken for the script**: `node -r dotenv/config server.js` counted as `node dotenv/config`, so different scripts shared one count (B70).
+- **More options that take a value are known**, for `npm`, `git`, `pip`, `pnpm`, `yarn` and others: `npm --loglevel silent test` counted as `npm silent` (B71).
+- **A script counts as a test run only when `test` or `spec` is a word of its path**: `fetch-latest.mjs` and `inspect-db.mjs` counted too (B72).
+
 ### Release checks
 
 - **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.
