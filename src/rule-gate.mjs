@@ -141,6 +141,11 @@ const WRITER = /(?<![\w.-])(?:tee|truncate|out-file|set-content|add-content|new-
 const ALIAS = /^\s*(?:sc|ac|ni|dd)(?![\w-])/i;
 // A front matter line in the text: the key opens a line, or follows the quote, the backtick or the echo that holds it ("Use pnpm instead: npm" is prose).
 const MARK = /(?:^|\n|\\n|["'`]|\b(?:echo|printf|write-output)\s+(?:-\w+\s+)*)[ \t]*(?:type[ \t]*:[ \t]*["']?(?:feedback|user)\b|(?:applies_to|applies_when|instead|resolves)[ \t]*:)/i;
+// 1.9.4 B76: code on the line, for an interpreter (`node -e "…"`, `python - <<EOF`) or PowerShell's .NET. Its note paths stand inside the code's own quotes, so
+// the whole command is cut at every quote; only code that writes counts (`fs.writeFileSync(`, `open(p, 'w')`), not one that reads or prints.
+const INLINE = /\b(?:node|deno|bun|python[\d.]*|py|perl|ruby)(?:\.exe)?["']?\s[^|;&\n]{0,200}?(?:(?<=\s)-(?:[A-Za-z]{0,2}[ec]|p)\b|--eval\b|--print\b|<<)/i;
+const NET_WRITE = /\[(?:System\.)?IO\.(?:File\]::(?:Write|Append|Create|Copy|Move|Replace|Open(?!Read|Text))|StreamWriter\])/i;
+const CODE_WRITE = /(?<!\b(?:stdout|stderr)\.)\b(?:write|append|copy|rename|link|symlink)[A-Za-z_]*\s*\(|\b(?:createWriteStream|os\.replace|shutil\.\w+)\s*\(|\bopen\b[^\n]{0,400}?(?:,\s*(?:mode\s*=\s*)?["'`](?:[wax][bt]?\+?|r[bt]?\+)["'`]|["'`]\s*\+?>)/i;
 const HINT = /^(?:feedback|user)(?:[-_.]|$)/i; // Claude Code's own names for these notes
 const MAX = 1024 * 1024;
 const readRule = (p) => { try { return statSync(p).size <= MAX && isRule(readFileSync(p, 'utf8')); } catch { return false; } };
@@ -157,6 +162,10 @@ export async function shell(input) {
       for (const m of seg.matchAll(REDIRECT)) { const p = noteIn(unquote(m[1]), cwd); if (p) written.push(p); }
       if (COPY.test(seg)) { const p = noteIn(words.filter((w) => !w.startsWith('-')).at(-1) ?? '', cwd); if (p) written.push(p); }
       if (WRITER.test(seg) || ALIAS.test(seg)) written.push(...here);
+    }
+    if ((INLINE.test(command) && CODE_WRITE.test(command)) || NET_WRITE.test(command)) for (const piece of command.split(/\\?["'`]/)) {
+      const p = /\.md\s*$/i.test(piece) && piece.length < 1000 ? noteIn(piece.replace(/^\s*\+?>{1,2}\s*/, '').trim(), cwd) : '';
+      if (p) written.push(p);
     }
   } catch { return null; }
   if (!written.length) return null;

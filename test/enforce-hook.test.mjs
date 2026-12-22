@@ -347,6 +347,16 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
   quiet(run(sh(`sed -i 's/a/b/' ${join(home, 'repo2', 'feedback-x.md')}`)), 'sed -i on a file that is not in a memory folder');
   quiet(run(sh(`cat ${f('feedback-y.md')}`)), 'cat of a feedback note'); quiet(run(sh(`cat ${f('feedback-y.md')} > ${join(home, 'copy.txt')}`)), 'a feedback note read into another file');
   quiet(run(sh(`echo "x" > ${f('proj-x.md')}`)), 'echo > a project note');
+  // 1.9.4 B76: code given to an interpreter on the line, and PowerShell's .NET writers; the path stands inside the code's own quotes.
+  const jp = f('feedback_js.md').replace(/\\/g, '/');
+  for (const [c, tool_name] of [[`node -e "require('fs').writeFileSync('${jp}', '---\\ntype: feedback\\n---\\nx\\n')"`], [`node -e 'require("fs").appendFileSync("${jp}", "x")'`], [`node --input-type=module -e "import fs from 'fs'; fs.writeFileSync(\\"${jp}\\", 'x')"`],
+    [`python -c "open('${jp}','w').write('---\\ntype: feedback\\n---\\nx')"`], [`python3 - <<'PY'\nfrom pathlib import Path\nPath("${jp}").write_text("x")\nPY`], [`perl -e "open(F, '>${jp}'); print F 'x'"`],
+    [`[IO.File]::WriteAllText('${jp}', "---\ntype: feedback\n---\nx")`, 'PowerShell'], [`[System.IO.File]::AppendAllText("${jp}", 'x')`, 'PowerShell']])
+    refused(run(sh(c, none, tool_name ?? 'Bash')), `inline code that writes a rule note: ${c.slice(0, 40)}`);
+  quiet(run(sh(`node -e "require('fs').writeFileSync('${jp}', 'x')"`, tr(U('make it a rule')))), 'inline code that writes a rule note, the user asked');
+  for (const [c, tool_name] of [[`node -e "console.log(require('fs').readFileSync('${jp}', 'utf8').replace('a', 'b'))"`], [`python -c "print(open('${jp}').read())"`], [`node -e "process.stdout.write(require('fs').readFileSync('${jp}', 'utf8'))"`],
+    [`node -e "require('fs').writeFileSync('${join(home, 'repo2', 'feedback_js.md').replace(/\\/g, '/')}', 'x')"`], [`node -e "require('fs').writeFileSync('${f('proj-js.md').replace(/\\/g, '/')}', 'x')"`], [`[IO.File]::ReadAllText('${jp}')`, 'PowerShell']])
+    quiet(run(sh(c, none, tool_name ?? 'Bash')), `inline code that writes no rule note: ${c.slice(0, 60)}`);
   // Item 6: the home folder as the shell writes it.
   const underHome = relative(home, f('feedback-h.md')).replace(/\\/g, '/');
   for (const [what, tool_name, ref] of [['~', 'Bash', '~'], ['$HOME', 'Bash', '$HOME'], ['$env:USERPROFILE', 'PowerShell', '$env:USERPROFILE'], ['%USERPROFILE%', 'PowerShell', '%USERPROFILE%']])
