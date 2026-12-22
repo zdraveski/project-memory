@@ -21,20 +21,22 @@ permissions:
 jobs:
   # The matrix runs on every pull request out of draft, a group pull request into patch-X.Y.Z too, and on the push to master;
   # a draft skips it (dco still checks it). A group pull request runs it so a failure shows on the step that caused it, not
-  # only at the release pull request: 1.9.0's release run found three, one of them macOS-only (2026-12-06).
+  # only at the release pull request: 1.9.0's release run found three (2026-12-06). macOS runs only for master (a pull request
+  # into it, or the push): GitHub had no macOS runner 9 times in 1.9.4, 15 minutes each, so a macOS-only fault shows at the
+  # release pull request. tools/pretested.mjs reads a passed macOS job as proof that the run was against master: keep both in step.
   test:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Each system once on a different Node; Ubuntu covers 22, the oldest the README promises.
-          - { os: ubuntu-latest, node: 22 }
-          - { os: windows-latest, node: 24 }
-          # A pinned label: macos-latest moves on its own, and its runners were not acquired 3 times in 2 days (1.9.2). macos-15 is the macOS 15 image GitHub documents as GA (and what macos-latest pointed to).
-          - { os: macos-15, node: 26 }
-          # The runners are all UTC, where a test of local midnight once checked nothing: every suite once more in New York.
-          - { os: ubuntu-latest, node: 22, tz: America/New_York }
+        # Two lists, for master and for any other base; the second leaves out macOS (a row cannot have a condition of its own).
+        # Each system once on a different Node; Ubuntu covers 22, the oldest the README promises.
+        # A pinned label: macos-latest moves on its own, and its runners were not acquired 3 times in 2 days (1.9.2). macos-15 is the macOS 15 image GitHub documents as GA (and what macos-latest pointed to).
+        # The runners are all UTC, where a test of local midnight once checked nothing: every suite once more in New York.
+        include: >-
+          ${{ fromJSON((github.event_name == 'push' || github.base_ref == 'master')
+          && '[{"os":"ubuntu-latest","node":22},{"os":"windows-latest","node":24},{"os":"macos-15","node":26},{"os":"ubuntu-latest","node":22,"tz":"America/New_York"}]'
+          || '[{"os":"ubuntu-latest","node":22},{"os":"windows-latest","node":24},{"os":"ubuntu-latest","node":22,"tz":"America/New_York"}]') }}
     runs-on: ${{ matrix.os }}
     # Windows holds a file another program opened here; the memory-tier test must prove it.
     env:
@@ -71,8 +73,8 @@ jobs:
 
   # May this push publish before its own test run? Only a merge whose tree a pull request run of this repository
   # already passed whole (tools/pretested.mjs); a fork, a squash, a moved master or a red run: no, and the
-  # publish below, after the master run, is the path as before. Off until the repository variable PUBLISH_EARLY is
-  # 'true' (the maintainer's yes to publishing before the master matrix): skipped, publish-early is skipped too.
+  # publish below, after the master run, is the path as before. On while the repository variable PUBLISH_EARLY is
+  # 'true' (the maintainer's yes to publishing before the master matrix, given 2026-12-22); else publish-early is skipped too.
   pretested:
     if: github.event_name == 'push' && vars.PUBLISH_EARLY == 'true'
     runs-on: ubuntu-latest
