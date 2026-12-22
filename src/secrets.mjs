@@ -398,7 +398,8 @@ const SECRETS = [
   [/(\bredis-cli\b(?:(?!\bredis-cli(?![\w.-]))[^\n|;&]){0,200}?\s-a(?:[ \t]+|(?=[^\s-]))["']?)((?<=")[^"\n]{1,2000}(?=")|(?<=')[^'\n]{1,2000}(?=')|[^\s"']+)/g, (m, pre, v) => (argQ(v, pre.endsWith("'")) ? m : pre + '[redacted]')],
   // The curl rule first: the header rule reads to the next quote, which may be the one that opens a -b value.
   [/(\bcurl\b(?:(?!\bcurl\b)[^\n|;&]){0,300}?\s(?:-b|--cookie)[ =]+["']?)((?<=")[^"\n]{1,2000}(?=")|(?<=')[^'\n]{1,2000}(?=')|[^\s"']+)/g, (m, pre, v) => (v.includes('=') ? `${pre}[redacted]` : m)],
-  [/((?:^|[\s'"])(?:set-)?cookie["']?[ \t]*:[ \t]*["']?)[\w.%!#$&*+^~-]{1,100}=[^\s;'"]*(?:;[ \t]*[\w.%!#$&*+^~-]{1,100}=[^\s;'"]*)*/gim,
+  [/((?:^|[\s'"`(])(?:set-)?cookie["']?[ \t]*:[ \t]*["']?)[\w.%!#$&*+^~-]{1,100}=(?:[^\s;'"`]|`(?=\w))*(?:;[ \t]*[\w.%!#$&*+^~-]{1,100}=(?:[^\s;'"`]|`(?=\w))*)*/gim,
+    // 1.9.4 B37: the header may stand after a backtick or a bracket, as in Markdown; a closing backtick is not part of the value.
     // Only a session-like pair (a name that says so, or a long value with a letter and a digit) goes; `theme=dark; lang=en` stays.
     (m, pre) => (m.slice(pre.length).split(';').some((x) => { const [n, ...r] = x.trim().split('='), v = r.join('='); return !/^(?:path|domain|max-age|expires|samesite|secure|httponly)$/i.test(n) && (/sess|(?:^|[_.-])sid(?:$|[_.-])|auth|tok|jwt|login|key|secret|pass|csrf|xsrf|remember|user/i.test(n) || (v.length >= 12 && /\d/.test(v) && /[A-Za-z]/.test(v))); }) ? `${pre}[redacted]` : m)],
   // Docker's config.json: "auth" is base64 of user:password.

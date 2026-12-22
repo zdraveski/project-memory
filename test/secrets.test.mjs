@@ -337,5 +337,9 @@ for (const [t, w] of [[`secrets:\n  # production values\n  db: ${V}\n  api: Zx9k
   [`secrets:\n  "db": ${V}`, 'secrets:\n  "db": [redacted]'], [`secrets:\r\n  # c\r\n\r\n  'db': ${V}\r\n`, "secrets:\r\n  # c\r\n\r\n  'db': [redacted]\r\n"]]) { exact(t, w); holds(t); }
 for (const t of ['secrets: # from CI\n  token: ${{ secrets.TOKEN }}\n\nruns-on: ubuntu-22.04', 'secrets:\n  # db first\n  db: production\n\nname: app-v1.2.3']) stays(t);
 { const t0 = Date.now(); same('secrets:\n' + '  # x\n'.repeat(20000)); same('secrets:\n' + '\n'.repeat(50000)); ok(Date.now() - t0 < 5000, 'a long block of comments or blank lines is read in one pass'); }
+// 1.9.4 B37: a Cookie header in backticks or brackets, as chat shows one, was kept whole.
+for (const [t, w] of [['Use `Cookie: session=eyJ1c2VyIjoxfQ.ZxYw.abcDEF123ghi` to log in', 'Use `Cookie: [redacted]` to log in'], ['`Cookie: auth=abcd1234efgh5678ijkl`', '`Cookie: [redacted]`'],
+  ['`Set-Cookie: session=abcd1234efgh5678ijkl; Path=/`', '`Set-Cookie: [redacted]`']]) { exact(t, w); holds(t); }
+cut('(Cookie: session=abcd1234efgh5678ijkl)', 'abcd1234'); stays('`Cookie: theme=dark; lang=en`');
 
 console.log(`secrets.test.mjs:${checks} checks passed`);
