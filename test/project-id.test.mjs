@@ -44,6 +44,16 @@ eq(projectId(repo(null, '\ufeff[REMOTE "origin"]\r\n\tURL="https://github.com/a/
 eq(projectId(repo(null, '[remote "origin"]\n\t# url = https://x.example/no\n\turl = https://github.com/a/b ; main\n')), GH, 'a commented url is skipped, an inline comment dropped');
 // A local path: backslashes are slashes, the case as the disk folds it.
 eq(projectId(repo('C:\\Srv\\Repos\\Proj.git')), projectId(repo('C:/Srv/Repos/Proj.git')), 'a local path with backslashes');
+// As git writes one (B54): each backslash escaped, in quotes or not; `#` in quotes is part of the value.
+eq(remoteOf(repo('C:\\\\Srv\\\\Repos\\\\Proj.git')), normalizeRemote('C:/Srv/Repos/Proj'), 'git\'s own escaping is undone');
+eq(remoteOf(repo('"C:\\\\Srv\\\\a # b" ; note')), normalizeRemote('C:/Srv/a # b'), 'in quotes too');
+// A path relative to the repository (B53): resolved, so the same words in two folders are two repositories, and the path it leads to is one.
+{
+  const [a, b] = ['clientA', 'clientB'].map((c) => { const d = join(at(c), 'app'); mkdirSync(join(d, '.git'), { recursive: true }); writeFileSync(join(d, '.git', 'config'), config('../backup.git')); return d; });
+  ok(ID.test(projectId(a)) && projectId(a) !== projectId(b), 'the same relative remote in two folders gives two ids');
+  eq(projectId(a), projectId(repo(join(base, 'clientA', 'backup.git').replaceAll('\\', '/'))), 'and the id of the path it leads to');
+  eq(projectId(repo('gh:a/b')), projectId(repo('git@gh:a/b.git')), 'a host and a path is no relative path');
+}
 // A remote past the read cap of a large config is not looked for.
 eq(projectId(repo(null, `${'#'.repeat(300000)}\n[remote "origin"]\n\turl = https://github.com/a/b\n`)), null, 'a remote past the read cap gives null');
 

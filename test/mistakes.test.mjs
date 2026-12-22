@@ -98,6 +98,7 @@ const first = readFileSync(file, 'utf8'), built = JSON.parse(first);
 ok(built.window.entries === 2 && !first.includes('ancient'), 'the last 90 days only');
 eq(readMistakes(store), built, 'read back');
 ok(!mistakesOwed(store, NOW + 3600e3) && mistakesOwed(store, NOW + 36 * 3600e3), 'owed again the next local day');
+ok(mistakesOwed(store, NOW - 80 * 86400e3), 'owed when the stamp is of a later day: a clock once set ahead (B57)');
 if (process.platform !== 'win32') ok((statSync(file).mode & 0o777) === 0o600, 'the file is 0600');
 ok(await buildMistakes(store, NOW) === false && !readdirSync(store).some((f) => f.includes('.tmp')), 'no change, no write, no temp file');
 writeFileSync(`${file}.tmp4242`, first);

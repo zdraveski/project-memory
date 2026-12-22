@@ -1,10 +1,10 @@
 // Self-check for memory.mjs, the memory CLI: search, status, history and restore from real snapshots, promote, adopt, rescan,
 // the session's store, lessons, preview, audit and ruling. The CLI runs in this process (main()), a process only where the test
 // needs its own cwd or PATH. Run: node memory-cli.test.mjs
-import fs, { mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync, utimesSync, rmSync, symlinkSync, readdirSync, renameSync, statSync, appendFileSync } from 'node:fs';
+import fs, { mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync, utimesSync, rmSync, symlinkSync, readdirSync, renameSync, statSync, appendFileSync, realpathSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { spawnSync } from 'node:child_process';
-import { join, dirname } from 'node:path';
+import { join, dirname, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert';
 import { tool, tempHome, capture, fastClock } from './harness.mjs';
@@ -452,6 +452,13 @@ ok(r.stdout.includes(dir), 'the CLI run through a symlinked folder still runs');
   // Refusals.
   ok((await run(['adopt', src, '--yes', '--store', src])).status === 1, 'a store into itself is refused');
   ok((await run(['adopt', src, '--yes', '--shared'])).status === 1, 'the shared store is never adopted into');
+  // B55: under another spelling too: a link, and the long form of an 8.3 name (the temp folder's own, on Windows).
+  writeFileSync(join(shared, 'g.md'), 'a shared lesson\n');
+  const linked = join(root, 'C--linked-shared'); symlinkSync(dirname(shared), linked, 'junction');
+  const long = realpathSync.native(root), none = join(root, 'C--adopt-dst17', 'memory');
+  for (const [f, t, why] of [[join(linked, 'memory'), none, /shared/], [join(long, '_shared', 'memory'), none, /shared/], [src, join(long, '_shared', 'memory'), /shared/], [src, join(long, basename(dirname(src)), 'memory'), /same store/]])
+    ok(why.test(adopt(f, t, { merge: true, io: { snapshot: null } }).why) && !existsSync(none), `${f} into ${t} is refused`);
+  unlinkSync(join(shared, 'g.md')); unlinkSync(linked);
   const repo = join(root, 'C--plain-repo'); mkdirSync(repo, { recursive: true }); writeFileSync(join(repo, 'README.md'), 'hi');
   r = await run(['adopt', repo, '--yes', '--store', join(root, 'C--adopt-dst12', 'memory')]);
   ok(r.status === 1 && /not a memory store/.test(r.stdout) && !existsSync(join(root, 'C--adopt-dst12')), 'a plain repo folder is refused');

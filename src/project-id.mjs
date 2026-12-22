@@ -2,10 +2,10 @@
 // normalized `origin` URL, so a re-clone or a moved folder can find the store of the old one. Read from the main repository's config,
 // with no git process (a Stop runs this), and from no more than the first 64 KB of it. A worktree's `.git` is a file: the main
 // repository comes from repoRoot, which goes through worktreeMain (store.mjs), never a raw `.git/config`.
-import { openSync, readSync, closeSync, readdirSync, renameSync, writeFileSync, unlinkSync, statSync, readFileSync, existsSync, mkdirSync, linkSync, realpathSync } from 'node:fs';
-import { join, dirname, resolve, isAbsolute } from 'node:path';
+import { openSync, readSync, closeSync, readdirSync, renameSync, writeFileSync, unlinkSync, statSync, readFileSync, existsSync, mkdirSync, linkSync } from 'node:fs';
+import { join, dirname, basename, resolve, isAbsolute } from 'node:path';
 import { createHash } from 'node:crypto';
-import { repoRoot, projectsRoot, foldCase, withLock, namedStore, isShared, same, startCwd, pathKey, raw, listOf, reason, replaceIfUnchanged, isIndex, isNoteFile, POINTER, ARCHIVE, MISTAKES } from './store.mjs';
+import { repoRoot, projectsRoot, foldCase, withLock, namedStore, isShared, sharedStore, realPath, same, startCwd, pathKey, raw, listOf, reason, replaceIfUnchanged, isIndex, isNoteFile, POINTER, ARCHIVE, MISTAKES } from './store.mjs';
 import { QUIET, FORGOTTEN, forgotten, isOff } from './privacy.mjs';
 import { snapshot } from './snapshot.mjs';
 
@@ -32,18 +32,31 @@ function originUrl(text) {
     if (h) { inOrigin = h[1].toLowerCase() === 'remote' && h[2] === 'origin'; continue; }
     if (!inOrigin) continue;
     const kv = line.match(/^\s*url\s*=\s*(.*?)\s*$/i);
-    if (!kv) continue;
-    // As git reads a value: a quoted one ends at its closing quote; an unquoted one at the first `#` or `;`.
-    const q = kv[1].match(/^"((?:[^"\\]|\\.)*)"/);
-    return (q ? q[1] : kv[1].replace(/[#;].*$/, '')).trim() || null;
+    if (kv) return unquoted(kv[1]).trim() || null;
   }
   return null;
 }
+// A config value as git reads it: quotes go, `#` or `;` outside them ends it, and an escape is undone (B54: git writes C:\Repos\Lib as
+// `C:\\Repos\\Lib`). A `\` before any other letter, which git itself refuses, stays: a path typed by hand.
+function unquoted(v) {
+  let out = '', inQuotes = false;
+  for (let i = 0; i < v.length; i++) {
+    const c = v[i];
+    if (c === '\\') { const n = v[++i] ?? ''; out += { '\\': '\\', '"': '"', n: '\n', t: '\t', b: '\b' }[n] ?? c + n; }
+    else if (c === '"') inQuotes = !inQuotes;
+    else if (!inQuotes && (c === '#' || c === ';')) break;
+    else out += c;
+  }
+  return out;
+}
+const SCP = /^(?:[^@/\\]+@)?([^:/\\]+):(.*)$/;   // `git@host:path`; a drive (`C:\`) and a scheme (`https:`) match it too
 
 // Credentials gone; `git@host:owner/repo` and `ssh://` as `host/owner/repo`; scheme, trailing `/` and `.git` dropped; lowercased. A
-// local path is case-folded as the disk folds it and `\` becomes `/`, with the same two endings dropped.
-export function normalizeRemote(url) {
+// local path is case-folded as the disk folds it and `\` becomes `/`, with the same two endings dropped. One relative to the repository
+// (`../backup.git`) is resolved against `root`, as git does: the same words name another repository in another folder (B53).
+export function normalizeRemote(url, root = null) {
   let u = String(url).trim();
+  if (root && !/^[\\/]/.test(u) && !SCP.test(u)) u = resolve(root, u);
   const ends = (s) => { let o; do { o = s; s = s.replace(/\/+$/, '').replace(/\.git$/i, ''); } while (s !== o); return s; };
   if (/^[A-Za-z]:[\\/]/.test(u) || /^[\\/]/.test(u) || /^file:\/\//i.test(u)) return ends(foldCase(u.replace(/^file:\/\/\/?(?=[A-Za-z]:)/i, '').replace(/^file:\/\//i, '').replace(/\\/g, '/')));
   const s = u.match(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/(.*)$/);
@@ -56,7 +69,7 @@ export function normalizeRemote(url) {
     const dflt = { ssh: 22, https: 443, http: 80 }[s[1].toLowerCase()];
     u = dflt ? rest.replace(new RegExp(`^([^/]*):${dflt}(?=/|$)`), '$1') : rest;
   } else {
-    const scp = u.match(/^(?:[^@/\\]+@)?([^:/\\]+):(.*)$/);
+    const scp = u.match(SCP);
     u = scp ? `${scp[1]}/${scp[2].replace(/^\/+/, '')}` : u.replace(/\\/g, '/');
   }
   return ends(u).toLowerCase();
@@ -78,7 +91,7 @@ export function projectId(cwd, { io = {}, want = 'id' } = {}) {
     if (isFile) return null;
     const text = io.read(isDir ? join(root, '.git', 'config') : join(root, 'config'), CAP);
     const url = text && originUrl(text);
-    const norm = url && normalizeRemote(url);
+    const norm = url && normalizeRemote(url, root);
     if (want === 'remote') return norm || null;
     return norm ? `git:${createHash('sha256').update(norm).digest('hex').slice(0, 12)}` : null;
   } catch { return null; }
@@ -154,9 +167,11 @@ export function adopt(from, to, { merge = false, dry = false, io = {} } = {}) {
   const refuse = (why) => ((res.why = why), res);
   let st = null; try { st = statSync(from); } catch {}
   if (!st?.isDirectory()) return refuse(`${from} is not a folder`);
-  if (isShared(to) || isShared(from)) return refuse('the shared store is not adopted from or into');
-  const key = (p) => { try { return pathKey(realpathSync(p)); } catch { return pathKey(resolve(p)); } };
-  if (key(from) === key(to)) return refuse('that is the same store');
+  // By the real folder: an 8.3 name or a link is the store it leads to (B55). One not there yet goes by its nearest folder that is.
+  const key = (p) => { try { return pathKey(realPath(p)); } catch { const up = dirname(p); return up === p ? pathKey(p) : join(key(up), pathKey(basename(p))); } };
+  const fromKey = key(resolve(from)), toKey = key(resolve(to));
+  if ([fromKey, toKey].includes(key(sharedStore()))) return refuse('the shared store is not adopted from or into');
+  if (fromKey === toKey) return refuse('that is the same store');
   if (!existsSync(join(from, 'MEMORY.md')) && !existsSync(join(from, 'journal'))) return refuse(`${from} is not a memory store (no MEMORY.md and no journal folder)`);
   // Conversations marked private in either store stay out of the journal copied; the source's list is joined into the target's.
   let priv; try { priv = new Set([...listOf(raw(join(from, QUIET))), ...listOf(raw(join(to, QUIET)))]); } catch (e) { return refuse(`the private-conversation list could not be read (${reason(e)}); nothing copied`); }

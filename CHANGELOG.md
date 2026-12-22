@@ -45,6 +45,14 @@
 - **An index with Windows line ends and wrapped lines keeps every pointer that fits**: one more than needed was moved to the archive (B58).
 - **A store reached through a link is not committed twice** when its `MEMORY.md` is deleted (B59).
 
+### Which project a memory belongs to
+
+- **Two repositories whose `origin` is a relative path stay two projects**: `../backup.git` counted as the same repository everywhere, so a new project could be given another one's memory (B53).
+- **A Windows path as `origin` is read as git writes it**, so a second clone finds the memory of the first (B54).
+- **`adopt` knows the shared store, and the store itself, under any spelling**: through a link or a short 8.3 name it copied the shared store, or waited on its own lock (B55).
+- **A leftover copy of a note named `.Md` or `.MD` is swept too**; it could hold text that forget had removed (B56).
+- **The table of repeated mistakes is rebuilt after the clock was once set ahead**; it stood still until that date (B57).
+
 ### Release checks
 
 - **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.
