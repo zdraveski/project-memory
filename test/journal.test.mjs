@@ -52,6 +52,12 @@ mkdirSync(join(projects, 'C--proj'), { recursive: true }); writeFileSync(join(pr
   const p = '/home/a  b/.claude/CLAUDE.md', c = 'git -C "/home/a  b/repo" commit -m "a  b"', x = entryOf(turn({ changed: [p], ran: [c], cwd: '/work/proj' }), T);
   ok(x.changed[0] === p && x.ran[0] === c, 'a path or command with two blanks is kept as it is');
 }
+{
+  // B49: a Windows path is one path with either slash; anywhere else a backslash is a letter of the name.
+  const short = (p, cwd) => entryOf(turn({ changed: [p], cwd }), T).changed[0];
+  ok(short('C:/proj/src/a.ts', 'C:\\proj') === 'src/a.ts' && short('C:\\proj\\src\\a.ts', 'C:/proj/') === 'src\\a.ts' && short('//srv/x/a.ts', '\\\\srv\\x') === 'a.ts', `a path reads shorter in either spelling (got ${short('C:/proj/src/a.ts', 'C:\\proj')})`);
+  ok(short('/work/a/b.ts', '/work\\a') === '/work/a/b.ts' && short('C:/project2/a.ts', 'C:\\proj') === 'C:/project2/a.ts', 'another folder stays whole');
+}
 // --- 1.9.2: a short ask (3 words or fewer) carries the question it replies to ---
 {
   const prev = turn({ id: 'u-0', did: 'Tests pass. ' + 'z'.repeat(500) + ' Should I merge the kumquat branch now? Two notes follow.' });
@@ -565,6 +571,55 @@ const small = { segment: 1024, budgetMs: 0 };
   due(d); fill(d); due(d); fill(d);
   const saved = days(d).flatMap((x) => parseDay(readFileSync(dayFile(d, x), 'utf8')).entries).filter((e) => e.asked.startsWith('Subagent'));
   ok(saved.length === 1 && saved[0].answered === 'tapir cache is clean', `a killed helper's handback is saved once by the next look (got ${JSON.stringify(saved)})`);
+}
+{
+  // B34: a helper started while the project was off, or in a turn asked then, is not saved by a later look; one from before the period is.
+  const [r, d] = repo('offhelper'), me = sid('h'), subs = join(projects, slug(r), me, 'subagents');
+  const at = (hm) => `2026-09-01T${hm}:00Z`, side = (type, content, ts) => JSON.stringify({ type, isSidechain: true, uuid: `s${++uuid}`, timestamp: ts, cwd: r, message: { role: type, content } });
+  const main = join(projects, slug(r), `${me}.jsonl`);
+  mkdirSync(subs, { recursive: true });
+  writeFileSync(main, [['07:00', 'the on ask'], ['10:00', 'the off ask']].flatMap(([t, a]) => [rec('user', me, at(t), a, r), rec('assistant', me, at(t), `${a}: done`, r)]).join('\n') + '\n');
+  const helper = (name, hm, more = []) => {
+    const p = join(subs, `agent-${name}.jsonl`);
+    writeFileSync(p, [side('user', `Task ${name}`, at(hm)), ...more, side('assistant', [{ type: 'tool_use', id: `h-${name}`, name: 'SubagentHandback', input: { message: `report ${name}` } }], at(hm))].join('\n') + '\n');
+    writeFileSync(join(subs, `agent-${name}.meta.json`), JSON.stringify({ agentType: 'general-purpose' }));
+    utimesSync(p, ago(5), ago(5));
+  };
+  const edit = (id, p) => side('assistant', [{ type: 'tool_use', id, name: 'Edit', input: { file_path: p } }], at('07:02'));
+  helper('before', '07:01', [edit('e1', 'C:\\q\\a.ts'), edit('e2', 'C:\\q\\b.ts'), side('user', 'once more', at('07:02')), edit('e3', 'C:/q/a.ts')]); helper('during', '10:01'); helper('after', '12:30');
+  utimesSync(main, ago(5), ago(5));
+  writeFileSync(join(d, '.off-periods'), `${Date.parse(at('09:00'))} ${Date.parse(at('12:00'))}\n`);
+  for (let i = 0; i < 4; i++) { due(d); fill(d); }
+  const got = asks(d).join();
+  ok(got === 'Subagent general-purpose: Task before,the on ask', `only the helper of a turn asked while the project was on is saved (got ${got})`);
+  // B49, review: one file edited with each slash, in two of the helper's tasks, is listed once.
+  const files = days(d).flatMap((x) => parseDay(readFileSync(dayFile(d, x), 'utf8')).entries).find((e) => e.asked.startsWith('Subagent')).changed.join();
+  ok(files === 'C:\\q\\b.ts,C:\\q\\a.ts', `a helper's file in two spellings is one (got ${files})`);
+}
+{
+  // B39: a short ask quotes nothing of a turn before it that is itself not saved: asked while the project was off, or scripted.
+  const [, d] = repo('offprev');
+  writeFileSync(join(d, '.off-periods'), '1000 2000\n');
+  const off = turn({ id: 'op-1', ms: 1500, did: 'The takeover is on Friday. Shall I draft it?' }), sdk = turn({ id: 'op-3', ms: 3000, headless: true, did: 'A scripted reply?' }), on = turn({ id: 'op-5', ms: 5000, did: 'A plain reply?' });
+  record(d, T, [off, turn({ id: 'op-2', ms: 2500, ask: 'yes', raw: 'yes', prev: off }), sdk, turn({ id: 'op-4', ms: 3500, ask: 'go', raw: 'go', prev: sdk }), on, turn({ id: 'op-6', ms: 5500, ask: 'ok', raw: 'ok', prev: on })]);
+  const got = parseDay(readFileSync(dayFile(d, '2026-10-28'), 'utf8')).entries.map((e) => `${e.key}:${e.replyTo}`).join();
+  ok(got === 'op-2:,op-4:,op-5:,op-6:A plain reply?', `a short ask quotes only a saved turn (got ${got})`);
+}
+{
+  // B48: a turn read in several segments keeps the pick the user made in its first.
+  const asked = (name, segment) => {
+    const [r, d] = repo(name), P = sid('p'), p = join(projects, slug(r), `${P}.jsonl`);
+    const pick = JSON.stringify({ ...JSON.parse(rec('user', P, '2026-09-01T10:00:20Z', [{ type: 'tool_result', tool_use_id: 'q1', content: 'answered' }], r)), toolUseResult: { answers: { 'Which DB?': 'Postgres', 'Which port?': '5433' } } });
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, [rec('user', P, '2026-09-01T10:00:00Z', 'set up the database', r),
+      JSON.stringify({ ...JSON.parse(rec('assistant', P, '2026-09-01T10:00:10Z', '', r)), message: { role: 'assistant', content: [{ type: 'tool_use', id: 'q1', name: 'AskUserQuestion', input: { questions: [{ question: 'Which DB?' }, { question: 'Which port?' }] } }] } }), pick,
+      ...Array.from({ length: 6 }, (_, i) => rec('assistant', P, `2026-09-01T10:01:0${i}Z`, `step ${i} ${'x'.repeat(300)}`, r)), rec('assistant', P, '2026-09-01T10:02:00Z', 'It is set up.', r)].join('\n') + '\n');
+    utimesSync(p, ago(40), ago(40));
+    for (let i = 0; i < 40 && fill(d, { segment }).left; i++);
+    return asks(d).join();
+  };
+  const whole = asked('pick-whole', 64 << 20), cut = asked('pick-cut', 1200);
+  ok(whole === 'set up the database Picked: Postgres; 5433' && cut === whole, `a pick is kept across segments (got ${whole} / ${cut})`);
 }
 
 console.log(`journal: ${checks} checks passed`);

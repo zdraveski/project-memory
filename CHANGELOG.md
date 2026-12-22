@@ -2,6 +2,14 @@
 
 ## 1.9.4 (2026-12-09)
 
+### What is saved
+
+- **A helper's report from a time memory was off stays out of the journal**: after `memory on`, a later look at old conversations skipped the conversation's own turns from that time but saved the reports of the helpers it had started. A helper's start, and the turn that started it, are now checked against the off periods too.
+- **A short reply no longer quotes what Claude said while memory was off**: a "yes" saved after `memory on` carried up to 200 characters of the unsaved answer before it. A scripted `claude -p` answer is left out the same way.
+- **`<private-session>` with a tab or a line break after the `<` is found in old conversations too**: the live conversation was kept private, but a later look at its transcript missed the mark and saved it.
+- **A very long turn keeps your picks**: in an old conversation read in several parts, an answer you picked from Claude's question ("Picked: Postgres") was lost when the turn ran on past the first part.
+- **A Windows path written with forward slashes is shortened too**: an edit of `C:/proj/src/a.ts` in `C:\proj` showed its full path, and a file edited once with each kind of slash was listed twice.
+
 ### Release checks
 
 - **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.

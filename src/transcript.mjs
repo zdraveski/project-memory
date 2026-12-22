@@ -10,7 +10,7 @@ import { openSync, readSync, closeSync, fstatSync, readdirSync, statSync } from 
 import { join, dirname } from 'node:path';
 import { clip } from './text.mjs';
 import { PRIVATE, PRIVATE_SESSION } from './privacy.mjs';
-import { tag, same, inProjects, local, norm } from './store.mjs';
+import { tag, same, oneSlash, inProjects, local, norm } from './store.mjs';
 import { BARE } from './secrets.mjs';
 
 // ---- Records ----
@@ -69,8 +69,12 @@ export function chunk(fd, pos, seg, size) {
 // The one reading of "the user typed the mark" for the git-rule hook, the compaction gate and the journal: turns().hush, so a mark
 // typed, queued or given as an answer to Claude's question counts, and one only quoted, or in a compaction summary, does not.
 // A cheap text test first; turns() only on a piece that holds the mark. norm costs ~10 ms a MB: only a line with a non-ASCII
-// character can hide the mark from the plain test.
-const holdsMark = (t) => (PRIVATE_SESSION.test(t) || t.split('\n').some((l) => /[^\x00-\x7f]/.test(l) && PRIVATE_SESSION.test(norm(l)))) && turns(t).hush === true;
+// character, or an escape beside the mark's words, can hide the mark from the plain test.
+// The lines are JSON: a tab or a line break after the `<` is the two characters \t or \n there, so they are read back first (B47),
+// in a line that names the mark once norm has read it: reading back every line with an accent made a 34 MB transcript take 1.6 s.
+const ESC = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f' };
+const unescaped = (l) => l.replace(/\\(?:u([0-9a-fA-F]{4})|(.))/g, (_, u, c) => (u ? String.fromCharCode(parseInt(u, 16)) : ESC[c] ?? c));
+const holdsMark = (t) => (PRIVATE_SESSION.test(t) || t.split('\n').some((l) => { const far = /[^\x00-\x7f]/.test(l); return (far || l.includes('\\')) && /private[-_]session/i.test(far ? norm(l) : l) && PRIVATE_SESSION.test(norm(unescaped(l))); })) && turns(t).hush === true;
 
 // Whether a typed mark is in the bytes of `fd` from `pos` (a line's start), read `seg` bytes a piece while `more()`. A line is read
 // whole however many pieces it spans (one string of a 600 MB transcript took 14 s and then threw). { hit, pos }: `pos` is where the
@@ -579,7 +583,7 @@ function walk(recs, seen = null) {
   // A turn with edits or commands but no reply (Escape, an API error) is still saved: what it changed is true.
   // tools: the tool of each ran command, in memory only (the Stop judge reads a PowerShell command as PowerShell; the journal does not keep it).
   // A refused call is nulled in ran/base/ids/tools (indexes stay put for `look`) and filtered out once at the end.
-  const look = new WeakMap(), slot = (p) => look.get(p) ?? look.set(p, { id: new Map(), cmd: new Map() }).get(p);
+  const look = new WeakMap(), slot = (p) => look.get(p) ?? look.set(p, { id: new Map(), cmd: new Map(), file: new Map() }).get(p);
   // `failed`: the turn ended in an API error (1.8.3 G02), so it is kept with its ask though it ran and changed nothing.
   const keep = (p, failed = false) => { if (p && !p.frozen && (failed || p.changed.length || p.ran.some((c) => c !== null)) && out[out.length - 1] !== p) { p.did ||= '[stopped before a reply]'; out.push(p); } };
   // Private here: hush, a frozen turn, or a turn whose words hold <private> (tested once a turn: its words are set when it opens).
@@ -596,14 +600,16 @@ function walk(recs, seen = null) {
         // Frozen: only a forget is kept, so a turn that ran one still says nothing (F14); a quiet turn lists no commands.
         const cmd = ranOf(b);
         if (cmd && (!pending.frozen || FORGETS.test(cmd))) { const m = slot(pending), n = pending.ids.push(b.id) - 1; pending.ran.push(cmd); pending.base.push(cmd); pending.tools.push(b.name); if (!m.id.has(b.id)) m.id.set(b.id, n); (m.cmd.get(cmd) ?? m.cmd.set(cmd, []).get(cmd)).push(n); }
-        const f = pending.frozen ? null : editedFile(b);
-        if (!f) continue;
-        pending.edits.set(b.id, String(f));
+        const path = pending.frozen ? null : editedFile(b);
+        if (!path) continue;
+        // In the spelling it was first edited by: C:/p/a.ts and C:\p\a.ts are one file (B49). Looked up by key: a turn may edit thousands.
+        const names = slot(pending).file, k = oneSlash(String(path)), f = names.get(k) ?? names.set(k, String(path)).get(k);
+        pending.edits.set(b.id, f);
         // The newest edit last, and by path: two index.ts files are two, and
         // a file edited first and last is one of the turn's last.
-        const at = pending.changed.indexOf(String(f));
+        const at = pending.changed.indexOf(f);
         if (at !== -1) pending.changed.splice(at, 1);
-        pending.changed.push(String(f));
+        pending.changed.push(f);
       }
     }
     // A call's result: a refused call never ran, an edit that errored changed nothing, and a command that failed keeps the end of
