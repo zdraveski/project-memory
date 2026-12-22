@@ -349,5 +349,8 @@ for (const t of ['パスワードは8文字以上です', '密码是SHA-256加�
 // 1.9.4 B45: a long dash or an arrow between the word and the password.
 for (const [t, w] of [[`My password — ${V}`, 'My password — [redacted]'], [`password – ${V}`, 'password – [redacted]'], [`password -> ${V}`, 'password -> [redacted]'], [`пароль — ${V}`, 'пароль — [redacted]'], [`Passwort - ${V}`, 'Passwort - [redacted]']]) { exact(t, w); holds(t); }
 for (const t of ['password — required', 'password — SHA-256 hashed', 'password -> read-only', 'reset the password — v1.2.3 fixes it', 'password — 2026-12-10', 'пароль — SHA-256']) stays(t);
+// 1.9.4 B46: a private value that starts with "tag" is a mention only when its next word holds no digit, past a symbol too.
+holds(`Bank: ${O}tag p@ssW0rd!${C}`); holds(`Bank: ${O}tag 4821${C}`); holds(`The ${O}tag is new in 1.4.2${C}`, false);
+{ const t0 = Date.now(); holdsSecret(`${O}tag ${'!'.repeat(1e5)}${C}`); holdsSecret(`${O}tag ${'a@'.repeat(5e4)}${C}`); ok(Date.now() - t0 < 5000, 'a long private value is judged in one pass'); }
 
 console.log(`secrets.test.mjs:${checks} checks passed`);

@@ -853,7 +853,7 @@ const joinCuts = (s, JOIN, u, r0, R, v, rv) => {
 // One "\s*" before the optional "/": two in a row made a "<" before 100,000 spaces take 13 s. A placeholder is short, so a long
 // span is never tested against them.
 const TAG = /<\s*(\/\s*)?private(?![-_\w])([^>]*)>?/gi;
-const mention = (s) => /^\s*tags?\b(?!\W*\w*\d)/i.test(s) ||
+const mention = (s) => /^\s*tags?\b(?!\W*(?:\w\S*)?\d)/i.test(s) ||
   (s.length < 40 && /^(?:\.{3}|…|x|and|or|(?:your|the|a|my)?(?:text|secret|value|key|password)s?)?$/i.test(s.replace(/[\s`'"]/g, '')));
 // 1.7.2 P1: an opener that never closes is a real span only when what follows is no sentence: a note that says "Typing <private> hides
 // the turn." names the tag. Judged by the rest of the opener's own line only (later lines of a real note hold digits, paths and links). A

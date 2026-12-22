@@ -17,6 +17,7 @@
 - **A session cookie shown in backticks or brackets is hidden**, as in `` `Cookie: session=…` ``. Only one after a space, a quote or a line start was (B37).
 - **More ways to type a password in another language are hidden**: `hasło jest …`, `lösenordet är …`, `adgangskoden er …`, `パスワードは…`, `密码是…`, `비밀번호는 …`, `la contraseña es: …`, and a PIN as in `der PIN ist 4821` (B38).
 - **A password after a long dash or an arrow is hidden** (`My password — …`, `password -> …`, `пароль — …`), as one after `-` or `=>` was (B45).
+- **A note with `<private>tag p@ssW0rd!</private>` counts as holding a secret.** It was read as a sentence about the tag, because the digit stands after a symbol (B46).
 
 ### Release checks
 
