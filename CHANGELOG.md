@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.9.4 (2026-12-09)
+## 1.9.4 (2026-12-22): fixes from a bug hunt
+
+A hunt through the whole plugin found these faults, and this release fixes them. The ones that matter most: more shapes of passwords are hidden before anything is saved, text from a time memory was off stays out, and Claude can no longer write a rule on a "yes" you gave to something else. Nothing to do after upgrading. If you keep notes written by PowerShell 5.1, run `/project-memory:memory rescan` once: it looks for a key or password that an older version put in the snapshots, counts first, and removes only with `--apply`.
 
 ### What is saved
 
