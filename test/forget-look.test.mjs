@@ -41,6 +41,17 @@ for (const args of [['--yes', '--all'], ['--yes'], ['--key', 'nosuchkey', '--yes
   r = await forget(...args);
   ok(r.status === 1 && copies() === 'true,true,true' && has(store, 'lk1'), `forget ${args.join(' ')} is refused and leaves the page, session file and mistakes cache (got ${r.status} ${copies()}; ${r.stdout})`);
 }
+{ // A key forgotten before, its card left behind, beside words that match too much: the card goes, so this is no refusal and the copies go too.
+  const { FORGOTTEN } = await import('../src/privacy.mjs'), list = join(store, FORGOTTEN), had = existsSync(list) ? readFileSync(list, 'utf8') : null;
+  const many = Array.from({ length: 260 }, (_, i) => E(`many${i}`, `2020-02-02 ${String(10 + Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}`, 'c0ffee12', 'the same ask'));
+  day(store, '2020-02-02', ...many);
+  writeFileSync(list, `${had ?? ''}gone1\n`); writeRulings(store, { add: [card('late1', '2020-01-02 10:00', 'Which size?')] });
+  writeFileSync(join(store, 'rulings.md'), readFileSync(join(store, 'rulings.md'), 'utf8').replace('Key: late1', 'Key: gone1'));
+  r = await forget('--key', 'gone1', '--key', 'many0', '--same', '--yes');
+  ok(/entries in .* match; narrow it/.test(r.stdout) && !has(store, 'gone1') && copies() === 'false,false,false', `a forget that cleaned up a forgotten key drops the copies (got ${copies()}; ${r.stdout})`);
+  rmSync(join(store, 'journal', '2020-02-02.md')); if (had === null) rmSync(list); else writeFileSync(list, had);
+  mkdirSync(join(session, '..'), { recursive: true }); writeFileSync(pagePath(), '<html>journal text</html>'); writeFileSync(session, `asked ${new Date().toISOString()}\n`); writeFileSync(mistakes, '{}');
+}
 r = await forget(word, '--yes');
 ok(r.status === 0 && /removed 1/.test(r.stdout) && copies() === 'false,false,false', `--yes removes the page, session file and mistakes cache (got ${copies()}; ${r.stdout})`);
 ok(!has(store, 'lk1') && has(store, 'other') && !(existsSync(join(store, 'journal', '2020-01-02.md')) && readFileSync(join(store, 'journal', '2020-01-02.md'), 'utf8').includes(word)), 'the entry and its card go; another card stays');

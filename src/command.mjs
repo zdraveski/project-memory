@@ -9,17 +9,17 @@ const BSL = String.fromCharCode(92);
 // is a body of text, for the PowerShell tool only (`tool`): under bash those lines are commands, and an unnamed tool is read as bash.
 // PowerShell is read as PowerShell: its escape is the backtick, and a backslash is a character (F11: `cd "C:\repo\"; git push` ends the quote).
 export function segments(command, tool = '') {
-  const lines = String(command).split(/\r?\n/), last = new Map(), HD = /<<(-?)[ \t]*(["']?)([A-Za-z_]\w*)\2/y, ps = tool === 'PowerShell', esc = ps ? '`' : BSL;
-  // A heredoc closes at a line that is its word alone, after leading tabs for <<- only (B65). Keyed by the dash and the line, its last place: an unclosed opener costs O(1), not a scan.
-  const noTabs = (l) => l.replace(/^\t+/, '');
-  lines.forEach((l, j) => { last.set(l, j); last.set(`-${noTabs(l)}`, j); });
+  const lines = String(command).split(/\r?\n/), HD = /<<(-?)[ \t]*(["']?)([A-Za-z_]\w*)\2/y, ps = tool === 'PowerShell', esc = ps ? '`' : BSL;
+  // A heredoc closes at a line that is its word alone, after leading tabs for <<- only (B65). With no such line, at one that is the word with blanks round it:
+  // bash reads on to the end there, but a rule must see what follows. Each way keeps a line's last place, so an unclosed opener costs O(1), not a scan.
+  const ways = [(l) => l, (l) => l.replace(/^\t+/, ''), (l) => l.trim()].map((read) => { const last = new Map(); lines.forEach((l, j) => last.set(read(l), j)); return { read, last }; });
   const out = []; let cur = '', q = '';
   const cut = () => { if (cur.trim()) out.push(cur.trim()); cur = ''; };
   const HS = { "'": /^'@/, '"': /^"@/ }, hsLast = { "'": -1, '"': -1 }; // PowerShell here-strings: @' or @" ending a line, closed by a line starting '@ or "@
   if (ps) lines.forEach((l, j) => { if (HS["'"].test(l)) hsLast["'"] = j; if (HS['"'].test(l)) hsLast['"'] = j; });
   let bcLast = -1; if (ps) lines.forEach((l, j) => { if (l.includes('#>')) bcLast = j; });   // PowerShell's block comment, <# to #>, over lines too (B64)
   for (let n = 0; n < lines.length; n++) {
-    const l = lines[n], docs = [], bcEnd = ps ? l.lastIndexOf('#>') : -1; let join = false, m, here = '', dollar = -2, comment = false;
+    const l = lines[n], docs = [], bcEnd = ps ? l.lastIndexOf('#>') : -1; let join = false, m, here = '', dollar = -2, redir = -2, fresh = 0, comment = false;   // the last plain $ and < or >, and where a word starts
     for (let i = 0; i < l.length; i++) {
       const c = l[i];
       if (c === esc && q !== "'") { if (i + 1 < l.length) cur += c + l[++i]; else if (!q) join = true; }
@@ -27,12 +27,13 @@ export function segments(command, tool = '') {
       else if (c === '@' && (l[i + 1] === "'" || l[i + 1] === '"') && !l.slice(i + 2).trim() && (i === 0 || /[\s=(,;|&{]/.test(l[i - 1])) && hsLast[l[i + 1]] > n) { here = l[i + 1]; cur += c; break; }
       else if (c === '"' || c === "'") { q = c === "'" && dollar === i - 1 && !ps ? '$' : c; cur += c; }   // $'...' is bash's own: \' in it closes nothing (B66)
       else if (c === '`' && i + 1 === l.length) join = true;
-      else if (ps && c === '<' && l[i + 1] === '#' && (bcEnd >= i + 2 || bcLast > n)) { cur += ' '; if (bcEnd >= i + 2) i = l.indexOf('#>', i + 2) + 1; else { comment = true; break; } }
-      else if (c === '<' && l[i - 1] !== '<' && l[i + 1] === '<' && l[i + 2] !== '<' && (HD.lastIndex = i, m = HD.exec(l))) { docs.push(m[1] + m[3]); cur += c; }
-      else if (c === '#' && (i === 0 || /[\s;|&]/.test(l[i - 1]))) break; // a comment: its quotes open nothing
-      else if (c === '&' && (l[i - 1] === '>' || l[i - 1] === '<' || (!ps && l[i + 1] === '>'))) cur += c;   // part of a redirect: 2>&1, >&2, &>file (B60)
+      else if (ps && c === '<' && l[i + 1] === '#' && (bcEnd >= i + 2 || bcLast > n)) { cur += ' '; if (bcEnd >= i + 2) { i = l.indexOf('#>', i + 2) + 1; fresh = i + 1; } else { comment = true; break; } }
+      else if (c === '<' && l[i - 1] !== '<' && l[i + 1] === '<' && l[i + 2] !== '<' && (HD.lastIndex = i, m = HD.exec(l))) { docs.push(m); cur += c; }
+      else if (c === '#' && (i === fresh || /[\s;|&]/.test(l[i - 1]))) break; // a comment: its quotes open nothing
+      else if (c === '&' && redir === i - 1) cur += c;   // part of a redirect, 2>&1 or >&2 (B60)
+      else if (c === '&' && !ps && l[i + 1] === '>' && l[i - 1] !== '&') cur += ' &';   // &>file, its own word also when glued to one: --force&>log
       else if (';|{}()&'.includes(c)) cut();
-      else { cur += c; if (c === '$') dollar = i; }
+      else { cur += c; if (c === '$') dollar = dollar === i - 1 ? -2 : i; else if (c === '>' || c === '<') redir = i; }   // $$ is a value of its own
     }
     if (n === lines.length - 1) break;
     if (comment) { let j = n + 1; while (!lines[j].includes('#>')) j++; lines[j] = lines[j].slice(lines[j].indexOf('#>') + 2); n = j - 1; continue; }   // what follows the closer is read
@@ -40,7 +41,7 @@ export function segments(command, tool = '') {
     // The closer is looked for after the opener's line: from line 0 every opener rescanned the lines above it (40,000 here-strings took 2 s).
     const next = (ok) => { for (let k = n + 1; k < lines.length; k++) if (ok(lines[k])) return k; return -1; };
     if (here) { const j = next((x) => HS[here].test(x)); lines[j] = lines[j].slice(2); n = j - 1; continue; } // the body is text; what follows the closer on its line is read
-    if (!q && !join) for (const w of docs) { const j = last.get(w) > n ? next((x) => (w[0] === '-' ? `-${noTabs(x)}` : x) === w) : -1; if (j !== -1) n = j; }
+    if (!q && !join) for (const [, dash, , w] of docs) { const way = [ways[dash ? 1 : 0], ways[2]].find(({ last }) => last.get(w) > n); if (way) n = next((x) => way.read(x) === w); }
   }
   cut();
   return out;
@@ -60,7 +61,7 @@ export function tokens(segment, tool = '') {
     else if (c === "'" && dollar === i - 1 && !ps) { q = '$'; has = true; cur = cur.slice(0, -1); }   // $'...': the $ goes with the quotes
     else if (c === '"' || c === "'") { q = c; has = true; }
     else if (/\s/.test(c)) { if (cur || has) out.push(cur); cur = ''; has = false; }
-    else { cur += c; if (c === '$') dollar = i; }
+    else { cur += c; if (c === '$') dollar = dollar === i - 1 ? -2 : i; }
   }
   if (cur || has) out.push(cur);
   return out;
@@ -152,8 +153,8 @@ function after(prog, t, i) {
   return j < t.length ? j : -1;
 }
 
-// A command's program: its last path part, no .exe, lowercase. No .cmd or .ps1 either for a program on KNOWN: npm's Windows shims (B61: npm.cmd publish).
-const progOf = (w) => { const p = w.replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase(), shim = p.replace(/\.(?:cmd|ps1)$/, ''); return KNOWN.has(shim) ? shim : p; };
+// A command's program: its last path part, no .exe, lowercase. No .cmd or .ps1 either for npm's Windows shims (B61: npm.cmd publish).
+const progOf = (w) => { const p = w.replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase(); return p.replace(/^(npm|npx|pnpm|pnpx|yarn|yarnpkg)\.(?:cmd|ps1)$/, '$1'); };
 
 // The commands of one segment's words, after its wrappers: [{ prog, word, words, seg, tool }]. `word` is the program as written, `words` what
 // follows it. A shell told to run a command line (`bash -c "..."`) gives itself first, then the commands it runs.

@@ -1676,6 +1676,7 @@ function forgetting(here, args, rest, range, conversation, failed) {
   const line = (e) => `${e.at}  conversation ${e.s}  ${e.unsaid ? '[not in the journal yet]' : clip(e.asked, 120)}  (key ${clip(e.key, Infinity)})`;
   // One store: under --all it ran on this one alone, and said "removed 0" of
   // an entry search had just shown in another.
+  let did = false;   // a retry's clean-up below ran: whatever is answered after it, this forget was not refused
   if (rest.includes('--all')) r = refused(`forget works on one store: --store <folder>, the memory folder of the project a search hit names (${join(projectsRoot(), '<project>', 'memory')})`);
   // Not "delete the journal folder": the backfill's lists live in it, and
   // without them it rebuilds the journal from the transcripts, forgotten entries too.
@@ -1686,6 +1687,7 @@ function forgetting(here, args, rest, range, conversation, failed) {
     // A retry after a handoff.md that would not be written finds the keys listed and no day holding them: their exchanges
     // still go from handoff.md, by the conversation and minute the list keeps. Said "already forgotten" alone, they stayed (R73).
     if (yes && before.length) {
+      did = true;
       // Its rulings too: a forget killed after the list but before the cards went leaves them, and the retry is where they are found.
       if (R) try { if (R.dropRulings(here, (c) => before.includes(c.key)) === null) failed.push({ path: join(here, R.FILE), code: 'busy', write: true }); } catch (e) { failed.push({ path: join(here, R.FILE), code: e.code || e.message, write: true }); }
       const at = new Set(listed.filter(([k, t, m]) => t && m && before.includes(k)).map(([, t, m]) => `${tag(basename(t))} ${m}`));
@@ -1709,7 +1711,7 @@ function forgetting(here, args, rest, range, conversation, failed) {
       const none = left ? terms.filter((t) => !all.some((e) => holds(e, t.toLowerCase()))) : [];
       const why = !terms.length || !left ? '' : `: no entry holds ${none.length ? none.map((t) => `"${t}"`).join(', ') : 'every word'}`;
       // Words that match nothing still drop the copies: the retry of a forget whose page would not go. A key this store never had does not.
-      r = { ok: true, refused: lost.length > 0 && !before.length, lines: [`nothing in ${here} matches${why}`] };
+      r = { ok: true, refused: lost.length > 0, lines: [`nothing in ${here} matches${why}`] };
       // The journal no longer holds it (forgotten before) but the snapshots may: the days whose versions held every word go.
       // Plain words only: a key, conversation or date range that matched nothing must not widen into every day holding the words.
       if (yes && terms.length && !named.length && !conversation && !range.since && !range.until && rest.includes('--purge') && isOurs()) {
@@ -1756,6 +1758,7 @@ function forgetting(here, args, rest, range, conversation, failed) {
     r.lines.splice(-1, 0, ...again);
     if (lost.length) { r.lines.splice(-1, 0, ...lost); r.ok = false; }
   } catch (e) { if (!e.code) throw e; r = refused(`${join(here, 'journal')} could not be listed (${e.code}); nothing removed`); }
+  if (did) r.refused = false;
   return r;
 }
 

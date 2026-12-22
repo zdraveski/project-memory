@@ -58,6 +58,16 @@ const TABLE = [
   ['git push 2>&1 | tee log', '', 'git push 2>&1 | tee log'],
   ['npm start & git push', '', 'npm start | git push'],
   ['cat x 2>&1; git push', 'PowerShell', 'cat x 2>&1 | git push'],
+  ['npm publish&>log', '', 'npm publish &>log'],
+  ['true &&>log git push', '', 'true | >log git push'],
+  ['echo \\>&git push', '', 'echo \\> | git push'],
+  ['echo a>&2; git push', '', 'echo a>&2 | git push'],
+  ['foo <# x #>& git push', 'PowerShell', 'foo | git push'],
+  ['foo <# x #># c; git push', 'PowerShell', 'foo'],
+  ["echo $$'\\'; git push", '', 'echo $$\\ | git push'],
+  ['./docker.ps1 push', '', 'docker.ps1 push'],
+  ['cat <<EOF\ngit push\n  EOF\nls', '', 'cat <<EOF | ls'],
+  ['cat <<-A <<B\n\tA\ngit push\nB\nls', '', 'cat <<-A <<B | ls'],
   // B61: npm's Windows shims; a script of the user's keeps its name.
   ['& "C:\\Program Files\\nodejs\\npm.cmd" publish', 'PowerShell', 'npm publish'],
   ['pnpm.cmd publish', '', 'pnpm publish'],
@@ -85,6 +95,12 @@ for (const [line, tool, want] of TABLE) { const got = show(commandsIn(line, tool
 ok(commandsIn('').length === 0 && segments('a && b').join() === 'a,b' && tokens('a "b c"').join() === 'a,b c', 'empty line; segments and tokens');
 ok(tokens('echo "a\\\\b" "\\$x"').join('|') === 'echo|a\\b|$x' && tokens('cd "C:\\repo\\x"').join() === 'cd,C:\\repo\\x', 'in double quotes a backslash escapes only \\ " $ `; a Windows path stays');
 
+{ const all = { on: 'add', has: ['--all'], unless: [] }; ok(['git add --all&>log', 'git add --all &>log', 'git add --all 2>&1'].every((c) => hits(all, c).hit), 'a flag beside a redirect is seen by a rule'); }
+// Openers no line closes cost no scan each, whatever the last line looks like.
+for (const [open, end] of [['<<-EOF', '-EOF'], ['<<EOF', '-EOF'], ['<<-EOF', ' x EOF'], ['<# a', '#'], ["$'", "$$'"]]) for (const tool of ['', 'PowerShell']) {
+  const line = `${open}\n`.repeat(Math.ceil(100_000 / (open.length + 1))) + end, t0 = performance.now(); segments(line, tool);
+  ok(performance.now() - t0 < 1500, `100 KB of ${JSON.stringify(open)} before ${JSON.stringify(end)} (${tool || 'Bash'}) is read in one pass (${Math.round(performance.now() - t0)} ms)`);
+}
 // Three bash -c deep with escaped quotes is still read: the rules and families see the forced push.
 { const forced = { on: 'push', has: ['--force', '-f'], unless: [] }, deep = 'bash -c "bash -c \\"bash -c \\\\\\"git push -f\\\\\\"\\""';
   ok(familyOf(deep).join() === 'push,destroy' && hits(forced, deep).hit, `nested shells (got ${show(commandsIn(deep))})`);
