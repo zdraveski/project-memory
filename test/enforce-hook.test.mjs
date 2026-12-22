@@ -354,6 +354,31 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
     [`[IO.File]::WriteAllText('${jp}', "---\ntype: feedback\n---\nx")`, 'PowerShell'], [`[System.IO.File]::AppendAllText("${jp}", 'x')`, 'PowerShell']])
     refused(run(sh(c, none, tool_name ?? 'Bash')), `inline code that writes a rule note: ${c.slice(0, 40)}`);
   quiet(run(sh(`node -e "require('fs').writeFileSync('${jp}', 'x')"`, tr(U('make it a rule')))), 'inline code that writes a rule note, the user asked');
+  const { shell } = await import('../src/rule-gate.mjs');   // in this process: the hook's own path is shown by the cases above
+  // The review of B76: code that only reads the note (F), copies it elsewhere or writes another file is let through; one that writes it by any of these is not.
+  for (const [want, c, tool_name] of [
+    ["allow","python3 - <<'EOF'\nout=[]\nfor l in open('F'):\n  out.append(l)\nEOF"],
+    ["allow","python3 -c \"d={}; e=d.copy(); print(open('F').read())\""],
+    ["allow","python3 -c \"import sys; sys.stdout.buffer.write(open('F','rb').read())\""],
+    ["allow","node -e \"const fs=require('fs');fs.writeFileSync('out.txt',fs.readFileSync('F','utf8'))\""],
+    ["allow","python3 -c \"import shutil; shutil.copy('F','/tmp/b.md')\""],
+    ["allow","cat \"F\"; node -e \"require('fs').writeFileSync('a.txt','x')\""],
+    ["allow","cat \"F\" | python3 -c \"import sys; open('a.txt','w').write(sys.stdin.read())\""],
+    ["allow","node -e \"require('fs').writeFileSync('a.txt','x')\"; cat \"F\""],
+    ["allow","[IO.File]::WriteAllText('out.txt',[IO.File]::ReadAllText('F'))","PowerShell"],
+    ["allow","Get-Content 'F'; [IO.File]::WriteAllText('out.txt','x')","PowerShell"],
+    ["allow","python3 - <<'EOF'\nfrom pathlib import Path\nt=Path('F').read_text()\nopen('o.txt','w').write(t)\nEOF"],
+    ["deny","python3 -c \"p='F'; open(p,'w').write('x')\""],
+    ["deny","python3 -c \"import shutil; shutil.copy('/tmp/b.md','F')\""],
+    ["deny","node -e \"const fs=require('fs');const p='F';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace('a','b'))\""],
+    ["deny","node -e \"const fs=require('fs');fs.writeFileSync('F',fs.readFileSync('F','utf8').replace('a','b'))\""],
+    ["deny","python3 -c \"f=open('F','r+'); f.write('x')\""],
+    ["deny","python3 -c \"f=open('F', mode='a'); f.write('x')\""],
+    ["deny","python3 - <<'EOF'\nwith open(r'F', 'w', encoding='utf8') as f:\n  f.write('x')\nEOF"],
+    ["deny","node -e \"require('fs').copyFileSync('a.md','F')\""],
+    ["deny","[System.IO.File]::Copy('a.md','F')","PowerShell"],
+    ["deny","$w=[IO.StreamWriter]::new('F'); $w.Write('x')","PowerShell"],
+  ]) ok(((await shell(sh(c.replaceAll("'F'", `'${jp}'`).replaceAll('"F"', `"${jp}"`), none, tool_name ?? 'Bash')))?.deny ? 'deny' : 'allow') === want, `inline code, ${want}: ${c.slice(0, 90)}`);
   for (const [c, tool_name] of [[`node -e "console.log(require('fs').readFileSync('${jp}', 'utf8').replace('a', 'b'))"`], [`python -c "print(open('${jp}').read())"`], [`node -e "process.stdout.write(require('fs').readFileSync('${jp}', 'utf8'))"`],
     [`node -e "require('fs').writeFileSync('${join(home, 'repo2', 'feedback_js.md').replace(/\\/g, '/')}', 'x')"`], [`node -e "require('fs').writeFileSync('${f('proj-js.md').replace(/\\/g, '/')}', 'x')"`], [`[IO.File]::ReadAllText('${jp}')`, 'PowerShell']])
     quiet(run(sh(c, none, tool_name ?? 'Bash')), `inline code that writes no rule note: ${c.slice(0, 60)}`);
