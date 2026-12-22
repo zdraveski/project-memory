@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
 import { srcFiles, suiteFiles, pluginFiles, plan, pool, sourceSuites, testsOf } from './suites.mjs';
-import { decide } from './pretested.mjs';
+import { decide, MAC_JOB } from './pretested.mjs';
 import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter, releaseStart, newerRuns, headingDate, installedMismatch } from './release.mjs';
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -47,8 +47,8 @@ assert.equal(suitesFor(['src/secrets.mjs']).length, ALL.length);   // 1.6.6 item
 assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files with no entry in tools/suites.mjs sourceSuites');
 // Publish before the master run only for a merge whose tree a green pull_request run of this repo already tested.
 {
-  const run = (o) => ({ id: 1, status: 'completed', conclusion: 'success', created_at: '2026-11-27T10:00:00Z', updated_at: '2026-11-27T10:05:00Z', head_repository: { full_name: 'o/r' }, pull_requests: [{ base: { ref: 'master', sha: 'm' } }], ...o });
-  const yes = { parents: ['a', 'b'], ancestor: true, sameTree: true, runs: [run()], repo: 'o/r', inside: (sha) => sha === 'm', now: Date.parse('2026-11-27T12:00:00Z') };
+  const run = (o) => ({ id: 1, status: 'completed', conclusion: 'success', created_at: '2026-11-27T10:00:00Z', updated_at: '2026-11-27T10:05:00Z', head_repository: { full_name: 'o/r' }, pull_requests: [], ...o });
+  const yes = { parents: ['a', 'b'], ancestor: true, sameTree: true, runs: [run()], repo: 'o/r', passed: () => ['test (ubuntu-latest, 22)', MAC_JOB], now: Date.parse('2026-11-27T12:00:00Z') };
   assert.equal(decide(yes).ok, true);
   assert.equal(decide({ ...yes, ancestor: false }).ok, false);   // master moved
   assert.equal(decide({ ...yes, sameTree: false }).ok, false);
@@ -60,12 +60,15 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.equal(decide({ ...yes, runs: [] }).ok, false);
   assert.equal(decide({ ...yes, now: Date.parse('2026-11-28T10:05:01Z') }).ok, false);   // a day old: stale
   assert.equal(decide({ ...yes, runs: [run({ updated_at: undefined })] }).ok, false);
-  assert.equal(decide({ ...yes, runs: [run({ pull_requests: [{ base: { ref: 'master', sha: 'old' } }] })] }).ok, false);   // base not inside the branch
-  assert.equal(decide({ ...yes, runs: [run({ pull_requests: [{ base: { ref: 'parent', sha: 'm' } }] })] }).ok, false);   // a stacked PR's run
-  assert.equal(decide({ ...yes, runs: [run({ pull_requests: [] })] }).ok, false);
+  assert.equal(decide({ ...yes, passed: () => ['test (ubuntu-latest, 22)'] }).ok, false);   // no macOS job: a run against another base
   // The latest run counts: green then red is no; red then green (a rerun of a flake as a new run) is yes.
   assert.equal(decide({ ...yes, runs: [run({ id: 2, conclusion: 'failure', created_at: '2026-11-27T11:00:00Z' }), run()] }).ok, false);
   assert.equal(decide({ ...yes, runs: [run({ conclusion: 'failure' }), run({ id: 2, created_at: '2026-11-27T11:00:00Z' })] }).ok, true);
+  // The proof holds only while test.yml runs that job for master alone: its two matrix lists differ by exactly that row.
+  const yml = readFileSync(join(repo, '.github/workflows/test.yml'), 'utf8'), name = (r) => `test (${Object.values(r).join(', ')})`;
+  const [master, other] = [...yml.matchAll(/'(\[\{"os".*\}\])'/g)].map((m) => JSON.parse(m[1]).map(name));
+  assert.match(yml, /fromJSON\(\(github\.event_name == 'push' \|\| github\.base_ref == 'master'\)\s+&& '\[/);
+  assert.ok(master.includes(MAC_JOB)); assert.deepEqual(master.filter((n) => n !== MAC_JOB), other);
 }
 // release.mjs: the version set, the heading made once, an empty section refused, the release's three files.
 {
