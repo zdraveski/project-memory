@@ -38,6 +38,13 @@
 - **The open lines you wrote in `handoff.md` show even when the last conversation's transcript is gone**, and a "Not read" line says what could not be read (B42).
 - **"Open failures:" no longer stands with nothing under it** when the start's text is cut to fit (B52).
 
+### The index and the snapshots
+
+- **A key or password in a note saved as UTF-16 stays out of the history**, as in any other note: PowerShell 5.1's `>` and `Out-File` write such notes, and they were committed unread. `rescan` now finds and redacts one already there (B43).
+- **The snapshot repository is packed on every git**: before git 2.47 the clean-up after a commit was refused, so its loose files only grew (B44).
+- **An index with Windows line ends and wrapped lines keeps every pointer that fits**: one more than needed was moved to the archive (B58).
+- **A store reached through a link is not committed twice** when its `MEMORY.md` is deleted (B59).
+
 ### Release checks
 
 - **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.

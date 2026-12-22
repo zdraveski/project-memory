@@ -96,6 +96,59 @@ test('a staged non-UTF-8 note name with a key is held, and out of the index', ()
   assert.ok(!execFileSync('git', S.gitArgs('ls-files', '-s'), { encoding: 'latin1' }).includes('bÿ'), 'the odd name is out of the index');
 });
 
+// B43: PowerShell 5.1's `>` and Out-File write UTF-16, its `>>` adds UTF-16 to a note in UTF-8.
+test('a key in a UTF-16 note is held out of the history as in a UTF-8 one, and rescan takes out one already there', () => {
+  fresh('C--wide');
+  const le = (s) => Buffer.from(s, 'utf16le'), be = (s) => le(s).swap16(), d = join(root, 'C--wide', 'memory');
+  const notes = { 'le.md': le('\ufeff' + KEY), 'be.md': be('\ufeff' + KEY), 'bare.md': le(KEY), 'added.md': Buffer.concat([Buffer.from('odd\n'.slice(1)), le(KEY)]) };
+  for (const [f, b] of Object.entries(notes)) writeFileSync(join(d, f), b);
+  writeFileSync(join(d, 'fine.md'), le('\ufeffno secret, čist текст\n'));
+  snapshot();
+  const files = spawnSync('git', ['-C', root, 'ls-files', 'C--wide'], { env, encoding: 'utf8' }).stdout;
+  assert.ok(files.includes('fine.md') && !Object.keys(notes).some((f) => files.includes(f)), 'in the history: ' + files);
+  const { held } = JSON.parse(readFileSync(join(root, '.snapshot-health'), 'utf8'));
+  assert.ok(Object.keys(notes).every((f) => held.some((h) => h.endsWith(f))), 'held: ' + held);
+  // One an older version let in.
+  for (const f of Object.keys(notes)) if (f !== 'added.md') execFileSync('git', S.gitArgs('add', '-f', '--', `C--wide/memory/${f}`));
+  execFileSync('git', S.gitArgs('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'as 1.9.3 did'));
+  const scrub = (t) => (t.includes('sk-ant-api03') ? [t.replace(/sk-ant-\S+/g, '[redacted]'), 1] : [t, 0]);
+  assert.equal(S.scanHistory(scrub).hits, 3, 'rescan finds the three');
+  S.scrubHistory(scrub);
+  const blob = (f) => execFileSync('git', S.gitArgs('cat-file', 'blob', `HEAD:C--wide/memory/${f}`));
+  assert.ok(blob('le.md').equals(le('\ufeffapi key: [redacted]\n')) && blob('be.md').equals(be('\ufeffapi key: [redacted]\n')) && blob('bare.md').equals(le('api key: [redacted]\n')), 'scrubbed, each in its own encoding');
+  assert.ok(blob('fine.md').equals(readFileSync(join(d, 'fine.md'))), 'a clean UTF-16 note untouched');
+});
+
+// B44: the option `--no-detach` is git 2.47's; the setting is in every git. The real git runs, but one option it does not know stands for the old git's refusal.
+test('the clean-up after a commit uses no option an older git refuses, and packs', () => {
+  const d = fresh('C--gc'), seen = [];
+  S.useGit((file, args, opts) => {
+    const at = args.indexOf('gc');
+    if (at === -1) return execFileSync(file, args, opts);
+    seen.push(args.slice(at).join(' '));
+    return execFileSync(file, args.map((a) => (a === '--no-detach' ? '--no-such-option' : a === 'gc.auto=6700' ? 'gc.auto=1' : a)), opts);
+  });
+  try {
+    // git reads the count off one folder of 256, objects/17: enough loose objects that it holds some.
+    for (let i = 0; i < 700; i++) writeFileSync(join(d, `n${i}.md`), `note ${i}\n`);
+    assert.equal(snapshot(), 'committed');
+  } finally { S.useGit(); }
+  assert.deepEqual(seen, ['gc --auto']);
+  const count = execFileSync('git', S.gitArgs('count-objects', '-v'), { encoding: 'utf8' });
+  assert.ok(Number(/^packs: (\d+)/m.exec(count)[1]) >= 1 && Number(/^count: (\d+)/m.exec(count)[1]) < 100, 'packed: ' + count);
+});
+
+// B59
+test('a store whose index was deleted is still in the history once when a link leads to it', () => {
+  const d = fresh('C--zown'); mkdirSync(join(root, 'C--alink'));
+  symlinkSync(d, join(root, 'C--alink', 'memory'), 'junction');
+  writeFileSync(join(d, 'x.md'), 'two\n'); snapshot();
+  rmSync(join(d, 'MEMORY.md')); writeFileSync(join(d, 'x.md'), 'three\n'); snapshot();
+  const files = spawnSync('git', ['-C', root, 'ls-files'], { env, encoding: 'utf8' }).stdout.split('\n').filter((f) => /C--(zown|alink)/.test(f));
+  assert.deepEqual(files, ['C--zown/memory/x.md']);
+  assert.equal(show('C--zown', 'x.md'), 'three\n');
+});
+
 test('a store reached by a junction spelt with an 8.3 name is in the history once, and not missed', { skip: process.platform !== 'win32' }, () => {
   const own = join(root, 'C--z83real', 'memory'); mkdirSync(own, { recursive: true });
   writeFileSync(join(own, 'MEMORY.md'), '- [n](n.md) — n\n'); writeFileSync(join(own, 'n.md'), 'one copy\n');
