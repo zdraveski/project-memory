@@ -32,6 +32,12 @@
 - **A handoff section is archived whole**: a `## ` line inside a code block cut it in two, and half of a section still open could move to the archive (B50).
 - **`compact-gate --state` hides a password typed alone** in every field it prints; one field still showed it (B51).
 
+### The start of a conversation
+
+- **Work left open in a worktree or a subfolder shows at the next start**: its tasks, its open question and its failed commands were missing, since the start looked only in the repository's own transcript folder (B41).
+- **The open lines you wrote in `handoff.md` show even when the last conversation's transcript is gone**, and a "Not read" line says what could not be read (B42).
+- **"Open failures:" no longer stands with nothing under it** when the start's text is cut to fit (B52).
+
 ### Release checks
 
 - **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.
