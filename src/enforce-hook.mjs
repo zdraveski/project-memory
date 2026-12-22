@@ -114,7 +114,16 @@ async function barrier(input) {
     const { content, old_string: old, new_string: now, replace_all: all } = input.tool_input;
     if (kind === 'Write') after = content;
     else if (typeof old !== 'string' || typeof now !== 'string') return null;
-    else { const i = old ? before.indexOf(old) : -1; after = i === -1 ? now : all === true ? before.split(old).join(now) : before.slice(0, i) + now + before.slice(i + old.length); } // literal: `$&` in new_string is text
+    else {
+      // 1.9.4 B73: Claude Code finds an old_string with LF ends in a CRLF note, and one with straight quotes where the note has curly ones. Looked for the same
+      // way when it is not there as typed (`flat` keeps the length, so its places are those of `before`), or the gate would judge new_string alone.
+      const flat = (t) => t.replace(/[‘’]/g, "'").replace(/[“”]/g, '"'), lf = (t) => t.replace(/\r\n/g, '\n');
+      let from = before, find = old;
+      if (old && !before.includes(old)) { before = lf(before); from = flat(before); find = flat(lf(old)); }
+      const at = []; if (find) for (let i = from.indexOf(find); i !== -1; i = all === true ? from.indexOf(find, i + find.length) : -1) at.push(i);
+      let end = 0; const parts = []; for (const i of at) { parts.push(before.slice(end, i), now); end = i + find.length; } // literal: `$&` in new_string is text
+      after = at.length ? parts.join('') + before.slice(end) : now;
+    }
     if (typeof after !== 'string') return null;
     if (after.length > MAX) return big();
     // 1.9.3 R (rule-gate.mjs): a note that is a rule is written only on the user's yes. This half fails CLOSED for a write that looks like a rule (MARK): a gate

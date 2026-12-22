@@ -23,6 +23,7 @@
 
 - **An ask about a lint rule or a feedback button is no ask for a memory rule**: "fix the eslint rule", "make the feedback button blue" and "change the ruler width" let Claude write a rule. "Make it a rule", "add a new rule about commits" and "update the rule about tabs" still do (B74).
 - **Your "yes" to another question no longer counts as a yes to a rule**, as after "The lint rule `no-unused-vars` fails. Should I fix it?" or "Should I add the lint rule fix to README.md?". "Should I add this to memory as a rule?" now counts as a proposal, so your yes to it works (B75).
+- **An edit of a rule in a note with Windows line ends or curly quotes needs your yes too**: Claude Code finds the text to replace there all the same, but the check did not, so the edit passed (B73).
 
 ### Release checks
 

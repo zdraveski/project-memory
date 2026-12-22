@@ -307,6 +307,13 @@ const KEY = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_'), PASS = ['
     const got = (await allowed({ transcript_path: tr(...(c.claude ? [U('fix the test'), A(c.claude)] : []), U(c.prompt)) })) ? 'allow' : 'deny';
     ok(got === c.want, `rule-gate-cases.json: ${JSON.stringify(c.prompt)}${c.claude ? ` after ${JSON.stringify(c.claude)}` : ''} is ${c.want}${c.gap ? ' (known gap)' : ''} (got ${got})`);
   }
+  // 1.9.4 B73: Claude Code applies an old_string with LF ends to a CRLF note, and one with straight quotes to curly ones; the gate judged only the new piece then.
+  const go = tr(U('go on')), CR = (t) => t.replace(/\n/g, '\r\n');
+  writeFileSync(f('fb-crlf.md'), CR(`${FB()}Always.\n`)); refused(run(edit(f('fb-crlf.md'), 'Stage files by name.\nAlways.', 'Stage files by hand.\nNever.', go)), 'an LF old_string on a CRLF feedback note');
+  writeFileSync(f('fb-curly.md'), `${FB()}Don’t use -A.\n`); refused(run(edit(f('fb-curly.md'), "Don't use -A.", 'Use -A.', go)), 'a straight quote for a curly one');
+  writeFileSync(f('p-curly.md'), note('project').replace('name: n', 'name: the “n” note')); refused(run(edit(f('p-curly.md'), 'name: the "n" note\ndescription: d\ntype: project', 'name: n\ndescription: d\ntype: feedback', go)), 'a project note with curly quotes turned into a feedback note');
+  writeFileSync(f('p-crlf.md'), CR(note('project'))); quiet(run(edit(f('p-crlf.md'), 'body\n', 'other\nbody\n', go)), 'an LF edit of a CRLF project note');
+  { const o = edit(f('fb-crlf.md'), 'by name.\n', 'by hand.\n', go); o.tool_input.replace_all = true; refused(run(o), 'replace_all with LF ends on a CRLF feedback note'); }
   // Seam 3: what must not be blocked.
   const none = tr(U('go on'));
   quiet(run(write(f('proj.md'), note('project'), none)), 'a project note'); quiet(run(write(f('ref.md'), note('reference'), none)), 'a reference note');
