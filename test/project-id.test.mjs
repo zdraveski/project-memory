@@ -1,12 +1,13 @@
 // Self-check for project-id.mjs: the project id read from a repository's config, and the stores that share one.
 // Run: node test/project-id.test.mjs
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import assert from 'node:assert';
 import { tempDir, tempHome } from './harness.mjs';
 
 const { home } = tempHome('projid-');
-const { projectId, sameProject, normalizeRemote, stampMarker, remoteOf } = await import('../src/project-id.mjs');
+const { projectId, sameProject, normalizeRemote, stampMarker, remoteOf, adoptAtStart } = await import('../src/project-id.mjs');
 let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
 const eq = (got, want, msg) => { assert.deepStrictEqual(got, want, msg); checks++; };
@@ -100,6 +101,17 @@ eq(projectId(repo(null, `${'#'.repeat(300000)}\n[remote "origin"]\n\turl = https
   eq(sameProject(GH).sort(), [a, b].sort(), 'the stores that hold the id');
   eq(sameProject(null), [], 'no id, no stores');
   delete process.env.CLAUDE_CONFIG_DIR;
+}
+
+// B54's upgrade: a store marked by 1.9.3, which hashed a Windows path with git's escapes in it, is found by a new clone; one of a relative path is not (B53).
+{
+  const was = (raw) => `git:${createHash('sha256').update(normalizeRemote(raw.replaceAll('\\', '/'))).digest('hex').slice(0, 12)}`;
+  const mem = (name, id) => { const d = join(home, '.claude', 'projects', name, 'memory'); mkdirSync(d, { recursive: true }); if (id) { writeFileSync(join(d, '.project-id'), `${id}\nC:/old\n`); writeFileSync(join(d, 'MEMORY.md'), '# Memory Index\n- [A](a.md) — a\n'); writeFileSync(join(d, 'a.md'), 'a\n'); } return d; };
+  mem('C--win-old', was('C:\\\\Srv\\\\Win\\\\Lib.git'));
+  const to = mem('C--win-new'), said = adoptAtStart(repo('C:\\\\Srv\\\\Win\\\\Lib.git'), to);
+  ok(/^Memory copied from .*C--win-old/.test(said[0]) && existsSync(join(to, 'a.md')), `the store 1.9.3 marked is copied (${said})`);
+  mem('C--rel-old', was('../backup.git'));
+  eq(adoptAtStart(repo('../backup.git'), mem('C--rel-new')), [], 'one of a relative path is not');
 }
 
 // stampMarker: a .project-id that is a folder is skipped; a store without one gets it written.

@@ -173,20 +173,29 @@ const CODE_WRITE = new RegExp(String.raw`(?<!\b(?:stdout|stderr)(?:\.buffer)?\.)
 const READS = /(?:\bread\w*|::(?:Open)?Read\w*|\bcreateReadStream|\b(?:exists|stat|access)\w*|\bcopyFile\w*|\bcp(?:Sync)?|\bshutil\.copy\w*|::Copy)\s*\(\s*r?$|(?<![\w.-])(?:cat|head|tail|less|wc|grep|rg|type|gc|get-content)\s[^|;&\n]*$/i;
 const OPENS = /\bopen\s*\(\s*r?$/i, WRITES_AFTER = new RegExp(`^[^)]*?${OPEN_W}`, 'i');
 const PATHS = /\bPath\s*\(\s*r?$/, READS_AFTER = /^\s*\)\s*\.\s*(?:read_\w+|exists|is_file|stat|open)\s*\(\s*(?:["']r[bt]?["']\s*)?(?:\)|(?=encoding))/;
-// The notes that code writes: from where the interpreter (or the .NET call) starts, so a `cat "note"; ` before it is no write.
+const onlyRead = (before, after) => READS.test(before) || (OPENS.test(before) && !WRITES_AFTER.test(after)) || (PATHS.test(before) && READS_AFTER.test(after));
+// A path kept in a variable (`p = 'note.md'`, `$p='note.md'`) is what every later use of the name makes of it: read only when each one reads.
+const KEPT = /(?:^|[\n;{}"'`]|\b(?:const|let|var)\s)\s*(\$?[A-Za-z_]\w*)\s*=\s*r?$/;
+// The notes that code writes: from where the interpreter (or the .NET call) starts, so a `cat "note"; ` before it is no write. Before a .NET call only a
+// path in a variable that the call, or what follows it, uses.
 function inCode(command, cwd) {
   const got = [], net = NET_WRITE.exec(command), code = INLINE.exec(command);
   const from = Math.min(net ? net.index : Infinity, code && CODE_WRITE.test(command.slice(code.index)) ? code.index : Infinity);
   if (from === Infinity) return got;
-  const text = command.slice(from);
   let at = 0;
-  for (const piece of text.split(/(\\?["'`])/)) {
+  for (const piece of command.split(/(\\?["'`])/)) {
     const start = at; at += piece.length;
-    if (piece.length >= 1000 || !/\.md\s*$/i.test(piece)) continue;
+    if ((start < from && !net) || piece.length >= 1000 || !/\.md\s*$/i.test(piece)) continue;
     const p = noteIn(piece.replace(/^\s*\+?>{1,2}\s*/, '').trim(), cwd);
     if (!p) continue;
-    const before = text.slice(Math.max(0, start - 200), start).replace(/\\?["'`]$/, ''), after = text.slice(at, at + 300).replace(/^\\?["'`]/, '');
-    if (READS.test(before) || (OPENS.test(before) && !WRITES_AFTER.test(after)) || (PATHS.test(before) && READS_AFTER.test(after))) continue;
+    const around = (a, b) => [command.slice(Math.max(0, a - 200), a), command.slice(b, b + 300)];
+    const [b, a] = around(start, at), before = b.replace(/\\?["'`]$/, ''), kept = KEPT.exec(before)?.[1];
+    if (start < from && !kept?.startsWith('$')) continue;
+    if (onlyRead(before, a.replace(/^\\?["'`]/, ''))) continue;
+    if (kept) {
+      const uses = [...command.slice(at).matchAll(new RegExp(`(?<![\\w$])${kept.replace('$', '\\$')}(?!\\w)`, 'gi'))].map((m) => at + m.index).filter((i) => start >= from || i >= from);
+      if (uses.length ? uses.every((i) => onlyRead(...around(i, i + kept.length))) : start < from) continue;
+    }
     got.push(p);
   }
   return got;
@@ -200,6 +209,7 @@ export async function shell(input) {
   const command = input?.tool_input?.command, cwd = typeof input?.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
   if (typeof command !== 'string') return null;
   const written = [];
+  let byCode = false;
   try {
     for (const seg of command.split(/[;&|\n]+/)) {
       const words = (seg.match(WORDS) ?? []).map(unquote), here = words.map((w) => noteIn(w, cwd)).filter(Boolean);
@@ -208,6 +218,7 @@ export async function shell(input) {
       if (COPY.test(seg)) { const p = noteIn(words.filter((w) => !w.startsWith('-')).at(-1) ?? '', cwd); if (p) written.push(p); }
       if (WRITER.test(seg) || ALIAS.test(seg)) written.push(...here);
     }
+    byCode = !written.length;
     written.push(...inCode(command, cwd));
   } catch { return null; }
   if (!written.length) return null;
@@ -222,7 +233,7 @@ export async function shell(input) {
     const rule = MARK.test(command) || written.some((p) => HINT.test(basename(p)) || readRule(p))
       || (command.match(WORDS) ?? []).some((w) => /\.md$/i.test(unquote(w)) && existsSync(resolve(cwd, unquote(w))) && readRule(resolve(cwd, unquote(w))));
     if (!rule || await allowed(input)) return null;
-    const why = WHY(basename(written[0]));
+    const why = WHY(basename(written[0])) + (byCode ? ' If this code only reads that note, give its path straight to the call that reads it, and run it again.' : '');
     return mode === 'deny' ? { deny: why } : { say: why.replace(': not written.', ':') };
   } catch { return { deny: `project-memory: not written. The hook could not check this command that writes into a memory folder (an error inside project-memory). Try again; if it fails again, tell the user.` }; }
 }

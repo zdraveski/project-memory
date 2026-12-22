@@ -91,7 +91,9 @@ export function projectId(cwd, { io = {}, want = 'id' } = {}) {
     if (isFile) return null;
     const text = io.read(isDir ? join(root, '.git', 'config') : join(root, 'config'), CAP);
     const url = text && originUrl(text);
-    const norm = url && normalizeRemote(url, root);
+    // 'before': the id that 1.9.3 and older gave a Windows path, hashed with git's escapes left in (`C:\\Repos`); null for any other origin, whose id did not change.
+    if (want === 'before' && !/^(?:[A-Za-z]:)?\\/.test(url ?? '')) return null;
+    const norm = url && normalizeRemote(want === 'before' ? url.replaceAll('\\', '\\\\') : url, root);
     if (want === 'remote') return norm || null;
     return norm ? `git:${createHash('sha256').update(norm).digest('hex').slice(0, 12)}` : null;
   } catch { return null; }
@@ -278,7 +280,9 @@ export function adoptAtStart(cwd, store, { io = {} } = {}) {
     if (typeof cwd !== 'string' || !cwd || isShared(store)) return [];
     const id = projectId(cwd, { io });
     if (!id || !isEmptyStore(store)) return [];
-    const from = sameProject(id, { io }).filter((s) => !same(s, store) && !isOff(s) && (existsSync(join(s, 'MEMORY.md')) || existsSync(join(s, 'journal'))));
+    const holding = (i) => sameProject(i, { io }).filter((s) => !same(s, store) && !isOff(s) && (existsSync(join(s, 'MEMORY.md')) || existsSync(join(s, 'journal'))));
+    // A store no Stop of 1.9.4 has written to still has its old marker (B54).
+    let from = holding(id); if (!from.length) from = holding(projectId(cwd, { io, want: 'before' }));
     if (!from.length) return [];
     const remote = remoteOf(cwd, { io }) ?? id;
     if (from.length > 1) return [`This folder's memory store is empty, and ${from.length} other stores belong to the same repository (${remote}): ${from.join(', ')}. Nothing was copied; to copy one: memory adopt <folder> --yes`];
