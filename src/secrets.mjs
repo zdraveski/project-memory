@@ -583,6 +583,8 @@ const SECRETS = [
     // One word of letters and a closing `!*+` is prose only when the word is (`is expired!`, `is wrong!`); `is letmein!` is a password.
     (m, pre, v, at, all) => (!sfxOk(pre, v) || (/\s(?:is|was):?\s+$/i.test(pre) ? isProse(v) : linkProse(v)) || counted(/[A-Za-z0-9_]{0,40}$/.exec(all.slice(Math.max(0, at - 40), at))[0] + pre.replace(/\s[^]*$/, ''), v) || /^\d{1,3}[A-Za-z]{0,3}-\p{L}+$/u.test(v) || /^[A-Za-z]+[!*+]+$/.test(v) && ((w) => FUNC.has(w) || /^(?:wrong|out|valid|bad|empty|missing|weak|short|correct|ok|set|none)$/.test(w))(v.replace(/[!*+]+$/, '').toLowerCase()) ? m : `${pre}[redacted]`)],
   [/\b((?:password|passwd)\s{1,3}(?:(?:=>|-)\s{1,3}["']?)?)(?=[^\s"',;]{0,200}\d)(?=[^\s"',;]{0,200}[A-Za-z])[^\s"',;:]{6,}/gi, '$1[redacted]'],
+  // 1.9.4 B45: the same after an em dash, an en dash or `->`, which a phone or an editor makes of `-`; there an algorithm's name, a version and a hyphen word are prose.
+  [/\b((?:password|passwd)\s{1,3}(?:->|[–—])\s{1,3}["']?)(?=[^\s"',;]{0,200}\d)(?=[^\s"',;]{0,200}[A-Za-z])([^\s"',;:]{6,})/gi, (m, pre, v) => (arg(v) || code(v) || linkProse(v) ? m : pre + '[redacted]')],
   // 1.4.1 H: prose and chat (redaction-corpus-39, secret-paths-7). Each value has a digit or a symbol, as a password has.
   // "set the password to X", "change my pw to X", "the PIN is X".
   // Round 2 (3c): the word may carry a suffix (`pin_number is 4821`), read by sfxOk (`pin_attempts is 10000` is a setting).
@@ -619,7 +621,7 @@ const SECRETS = [
   [new RegExp(String.raw`(\b(?:password|passwd|passphrase|passcode|pw)(?:\s{1,5}(?:for|of)\s{1,5}[^.,;:\n]{1,40}?)?\s{1,5}${IS_ADV}\s{1,5}["']?)([a-z]{2,40}(?: [a-z]{2,20}){0,5})(?=["']?[ \t]*(?:[,.;:!?]|$))`, 'gim'),
     (m, pre, v) => { const w = v.split(' '); return (w.length === 2 || (w.length === 1 && (w[0].length < 5 || w[0].endsWith('ed') || STATE.test(w[0]))) || w.some((x) => FUNC.has(x))) ? m : pre + '[redacted]'; }],
   // Other languages in prose: "Passwort ist X", "mot de passe est X", "пароль X".
-  [/((?<![\p{L}\d])(?:passwort|kennwort|mot de passe|contrase[nñ]a|senha|wachtwoord|l[öo]senord(?:et)?|adgangskoden?|kodeord(?:et)?|heslo|salasana|jelsz[oó]|[sş]ifre|has[lł]o|пароль)(?:[ \t]{1,5}(?:ist|lautet|est|es|[eé]|is|[äa]r|er|jest|je|on|to):?)?[ \t]{1,5}["']?)(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{5,200}[^\s"',;.])/giu, (m, pre, v) => (arg(v) || code(v) ? m : pre + '[redacted]')],
+  [/((?<![\p{L}\d])(?:passwort|kennwort|mot de passe|contrase[nñ]a|senha|wachtwoord|l[öo]senord(?:et)?|adgangskoden?|kodeord(?:et)?|heslo|salasana|jelsz[oó]|[sş]ifre|has[lł]o|пароль)(?:[ \t]{1,5}(?:(?:ist|lautet|est|es|[eé]|is|[äa]r|er|jest|je|on|to):?|=>|->|[-–—]))?[ \t]{1,5}["']?)(?=[^\s"',;]{0,200}[\d!@#$%^&*])([^\s"',;]{5,200}[^\s"',;.])/giu, (m, pre, v) => (arg(v) || code(v) || (/[-–—>][ \t]+["']?$/.test(pre) && linkProse(v)) ? m : pre + '[redacted]')],
   // 1.9.4 B38: Japanese, Chinese and Korean, with the particle that means "is" (`パスワードは X`, `密码是X`, `비밀번호는 X`) or a blank; the value is plain ASCII, so the sentence may go on right after it.
   [/((?:パスワード|密码|密碼|비밀번호)(?:[ \t]{0,3}(?:は|是|为|為|는|은)[ \t]{0,3}[:：]?)?[ \t]{0,3}["'「『“]?)(?<=[^\p{L}]|は|是|为|為|는|은)(?=[!-~]{0,200}[\d!@#$%^&*])((?:(?!["',;])[!-~]){5,200}(?!["',;.])[!-~])/gu, (m, pre, v) => (arg(v) || code(v) || linkProse(v) ? m : pre + '[redacted]')],
   // "der PIN ist 4821", "o PIN é 4821": 4 to 8 digits, as after `is`. The Polish `to` counts only after a capital `PIN` (`pin to 2024` is English).

@@ -346,5 +346,8 @@ for (const [t, w] of [[`hasło jest ${V}`, 'hasło jest [redacted]'], [`moje has
   [`パスワードは ${V}`, 'パスワードは [redacted]'], [`パスワードは「${V}」です`, 'パスワードは「[redacted]」です'], [`密码是${V}`, '密码是[redacted]'], [`我的密码是${V}，谢谢`, '我的密码是[redacted]，谢谢'], [`비밀번호는 ${V}`, '비밀번호는 [redacted]'],
   [`la contraseña es: ${V}`, 'la contraseña es: [redacted]'], ['der PIN ist 4821', 'der PIN ist [redacted]'], ['o PIN é 4821', 'o PIN é [redacted]'], ['mój PIN to 4821', 'mój PIN to [redacted]']]) { exact(t, w); holds(t); }
 for (const t of ['パスワードは8文字以上です', '密码是SHA-256加密的', '密码是 bcrypt 哈希', 'hasło to sekret', 'pin to 2024', 'PIN ist falsch', 'das Passwort ist falsch']) stays(t);
+// 1.9.4 B45: a long dash or an arrow between the word and the password.
+for (const [t, w] of [[`My password — ${V}`, 'My password — [redacted]'], [`password – ${V}`, 'password – [redacted]'], [`password -> ${V}`, 'password -> [redacted]'], [`пароль — ${V}`, 'пароль — [redacted]'], [`Passwort - ${V}`, 'Passwort - [redacted]']]) { exact(t, w); holds(t); }
+for (const t of ['password — required', 'password — SHA-256 hashed', 'password -> read-only', 'reset the password — v1.2.3 fixes it', 'password — 2026-12-10', 'пароль — SHA-256']) stays(t);
 
 console.log(`secrets.test.mjs:${checks} checks passed`);
