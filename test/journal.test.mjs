@@ -595,5 +595,21 @@ const small = { segment: 1024, budgetMs: 0 };
   const got = parseDay(readFileSync(dayFile(d, '2026-10-28'), 'utf8')).entries.map((e) => `${e.key}:${e.replyTo}`).join();
   ok(got === 'op-2:,op-4:,op-5:,op-6:A plain reply?', `a short ask quotes only a saved turn (got ${got})`);
 }
+{
+  // B48: a turn read in several segments keeps the pick the user made in its first.
+  const asked = (name, segment) => {
+    const [r, d] = repo(name), P = sid('p'), p = join(projects, slug(r), `${P}.jsonl`);
+    const pick = JSON.stringify({ ...JSON.parse(rec('user', P, '2026-09-01T10:00:20Z', [{ type: 'tool_result', tool_use_id: 'q1', content: 'answered' }], r)), toolUseResult: { answers: { 'Which DB?': 'Postgres', 'Which port?': '5433' } } });
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, [rec('user', P, '2026-09-01T10:00:00Z', 'set up the database', r),
+      JSON.stringify({ ...JSON.parse(rec('assistant', P, '2026-09-01T10:00:10Z', '', r)), message: { role: 'assistant', content: [{ type: 'tool_use', id: 'q1', name: 'AskUserQuestion', input: { questions: [{ question: 'Which DB?' }, { question: 'Which port?' }] } }] } }), pick,
+      ...Array.from({ length: 6 }, (_, i) => rec('assistant', P, `2026-09-01T10:01:0${i}Z`, `step ${i} ${'x'.repeat(300)}`, r)), rec('assistant', P, '2026-09-01T10:02:00Z', 'It is set up.', r)].join('\n') + '\n');
+    utimesSync(p, ago(40), ago(40));
+    for (let i = 0; i < 40 && fill(d, { segment }).left; i++);
+    return asks(d).join();
+  };
+  const whole = asked('pick-whole', 64 << 20), cut = asked('pick-cut', 1200);
+  ok(whole === 'set up the database Picked: Postgres; 5433' && cut === whole, `a pick is kept across segments (got ${whole} / ${cut})`);
+}
 
 console.log(`journal: ${checks} checks passed`);

@@ -836,8 +836,11 @@ const ours = (dir, p) => same(storeOf({ transcript_path: p }), dir);
 // end (its rest unread), and only a transcript of 64 MB has two segments.
 // The open turn carried into the next segment, as records turns() reads: a PowerShell command as PowerShell (F12), any other (Bash,
 // context-mode's ctx_execute or ctx_batch, whose code ranOf reads under another key) as Bash, in memory only; the journal's format
-// is the same. Exported for its test.
-export const carriedOver = (t) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [
+// is the same. Its picks go first, each as a question with its answer: read after the reply, a question would be the last thing said.
+// Exported for its test.
+export const carriedOver = (t) => (t.picks ?? []).map(({ q, a }, k) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: `pick-${k}`, name: 'AskUserQuestion', input: { questions: [{ question: q }] } }] } }) + '\n'
+  + JSON.stringify({ type: 'user', toolUseResult: { answers: { [q]: a } }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `pick-${k}`, content: '' }] } }) + '\n').join('')
+  + JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [
   ...t.ran.map((command, k) => ({ type: 'tool_use', name: t.tools?.[k] === 'PowerShell' ? 'PowerShell' : 'Bash', input: { command } })),
   ...t.changed.map((file_path) => ({ type: 'tool_use', name: 'Edit', input: { file_path } })), { type: 'text', text: t.said || t.did }] } }) + '\n'
   // Its freeze (a private message queued meanwhile, or a nudge's memory update) too, or the reply to it is journaled (F17, R40).
