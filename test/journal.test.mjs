@@ -585,12 +585,16 @@ const small = { segment: 1024, budgetMs: 0 };
     writeFileSync(join(subs, `agent-${name}.meta.json`), JSON.stringify({ agentType: 'general-purpose' }));
     utimesSync(p, ago(5), ago(5));
   };
-  helper('before', '07:01'); helper('during', '10:01'); helper('after', '12:30');
+  const edit = (id, p) => side('assistant', [{ type: 'tool_use', id, name: 'Edit', input: { file_path: p } }], at('07:02'));
+  helper('before', '07:01', [edit('e1', 'C:\\q\\a.ts'), edit('e2', 'C:\\q\\b.ts'), side('user', 'once more', at('07:02')), edit('e3', 'C:/q/a.ts')]); helper('during', '10:01'); helper('after', '12:30');
   utimesSync(main, ago(5), ago(5));
   writeFileSync(join(d, '.off-periods'), `${Date.parse(at('09:00'))} ${Date.parse(at('12:00'))}\n`);
   for (let i = 0; i < 4; i++) { due(d); fill(d); }
   const got = asks(d).join();
   ok(got === 'Subagent general-purpose: Task before,the on ask', `only the helper of a turn asked while the project was on is saved (got ${got})`);
+  // B49, review: one file edited with each slash, in two of the helper's tasks, is listed once.
+  const files = days(d).flatMap((x) => parseDay(readFileSync(dayFile(d, x), 'utf8')).entries).find((e) => e.asked.startsWith('Subagent')).changed.join();
+  ok(files === 'C:\\q\\b.ts,C:\\q\\a.ts', `a helper's file in two spellings is one (got ${files})`);
 }
 {
   // B39: a short ask quotes nothing of a turn before it that is itself not saved: asked while the project was off, or scripted.
