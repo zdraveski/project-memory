@@ -42,6 +42,9 @@ const work = (id) => a([txt('working'), use(id, 'Bash', { command: 'echo hi' })]
     a([use('b4', 'Bash', { command: 'git status' })], 'tool_use'),
     u([res('b4', 'The user doesn\'t want to proceed with this tool use. The tool use was rejected', true)], { toolUseResult: 'User rejected tool use' }),
     a('ok, no docs'))}{"type":"user","message":\n`);
+  // B49: on Windows one file edited with each slash is one change, the newest last, and a failed edit of it does not drop the other.
+  const edits = (err) => turns(text(u('fix it'), a([use('w1', 'Edit', { file_path: 'C:\\p\\a.ts' }), use('w2', 'Edit', { file_path: 'C:\\p\\b.ts' }), use('w3', 'Edit', { file_path: 'C:/p/a.ts' })], 'tool_use'), u([res('w1', 'ok'), res('w2', 'ok'), res('w3', 'x', err)]), a('Fixed.')))[0].changed;
+  if (process.platform === 'win32') ok([false, true].every((e) => same(edits(e), ['C:\\p\\b.ts', 'C:\\p\\a.ts'])), `one file, two spellings (got ${edits(false)} / ${edits(true)})`);
   const [t, d] = all;
   ok(all.length === 2 && t.ask === 'add a retry to the zanzibar fetch' && t.did === 'Done: the retry is in.' && t.ended === true, `the turn's ask and answer (got ${JSON.stringify(t)})`);
   ok(same(t.changed, ['src/a.mjs', 'src/b.mjs']), `an edit that errored is not a change (got ${t.changed})`);

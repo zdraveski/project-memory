@@ -599,14 +599,16 @@ function walk(recs, seen = null) {
         // Frozen: only a forget is kept, so a turn that ran one still says nothing (F14); a quiet turn lists no commands.
         const cmd = ranOf(b);
         if (cmd && (!pending.frozen || FORGETS.test(cmd))) { const m = slot(pending), n = pending.ids.push(b.id) - 1; pending.ran.push(cmd); pending.base.push(cmd); pending.tools.push(b.name); if (!m.id.has(b.id)) m.id.set(b.id, n); (m.cmd.get(cmd) ?? m.cmd.set(cmd, []).get(cmd)).push(n); }
-        const f = pending.frozen ? null : editedFile(b);
-        if (!f) continue;
-        pending.edits.set(b.id, String(f));
+        const path = pending.frozen ? null : editedFile(b);
+        if (!path) continue;
+        // In the spelling it was first edited by: C:/p/a.ts and C:\p\a.ts are one file (B49).
+        const f = pending.changed.find((x) => x === String(path) || same(x, String(path))) ?? String(path);
+        pending.edits.set(b.id, f);
         // The newest edit last, and by path: two index.ts files are two, and
         // a file edited first and last is one of the turn's last.
-        const at = pending.changed.indexOf(String(f));
+        const at = pending.changed.indexOf(f);
         if (at !== -1) pending.changed.splice(at, 1);
-        pending.changed.push(String(f));
+        pending.changed.push(f);
       }
     }
     // A call's result: a refused call never ran, an edit that errored changed nothing, and a command that failed keeps the end of

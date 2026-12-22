@@ -61,9 +61,11 @@ function each(ds, fn) {
 // A path inside the turn's folder reads shorter relative to it. In any case
 // only where the disk ignores case (Windows, macOS): on Linux /home/USER is
 // not /home/user (final review).
+// A Windows path (a drive, a share) is one path with either slash: an Edit's C:/proj/a.ts lies in the cwd C:\proj (B49).
+const oneSlash = (p) => foldCase(/^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(p) ? p.replaceAll('/', '\\') : p);
 export const rel = (p, cwd) => {
   const c = cwd ? cwd.replace(/[\\/]+$/, '') : '';
-  return c && p.length > c.length + 1 && /[\\/]/.test(p[c.length]) && foldCase(p.slice(0, c.length)) === foldCase(c) ? p.slice(c.length + 1) : p;
+  return c && p.length > c.length + 1 && /[\\/]/.test(p[c.length]) && oneSlash(p.slice(0, c.length + 1)).slice(0, -1) === oneSlash(c + p[c.length]).slice(0, -1) ? p.slice(c.length + 1) : p;
 };
 
 // The first `h` and the last `t` chars, the cut counted exactly (the blanks at a cut edge go with the middle, as clip trims them anyway).

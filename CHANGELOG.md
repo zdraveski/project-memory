@@ -8,6 +8,7 @@
 - **A short reply no longer quotes what Claude said while memory was off**: a "yes" saved after `memory on` carried up to 200 characters of the unsaved answer before it. A scripted `claude -p` answer is left out the same way.
 - **`<private-session>` with a tab or a line break after the `<` is found in old conversations too**: the live conversation was kept private, but a later look at its transcript missed the mark and saved it.
 - **A very long turn keeps your picks**: in an old conversation read in several parts, an answer you picked from Claude's question ("Picked: Postgres") was lost when the turn ran on past the first part.
+- **A Windows path written with forward slashes is shortened too**: an edit of `C:/proj/src/a.ts` in `C:\proj` showed its full path, and a file edited once with each kind of slash was listed twice.
 
 ### Release checks
 

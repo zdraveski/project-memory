@@ -52,6 +52,12 @@ mkdirSync(join(projects, 'C--proj'), { recursive: true }); writeFileSync(join(pr
   const p = '/home/a  b/.claude/CLAUDE.md', c = 'git -C "/home/a  b/repo" commit -m "a  b"', x = entryOf(turn({ changed: [p], ran: [c], cwd: '/work/proj' }), T);
   ok(x.changed[0] === p && x.ran[0] === c, 'a path or command with two blanks is kept as it is');
 }
+{
+  // B49: a Windows path is one path with either slash; anywhere else a backslash is a letter of the name.
+  const short = (p, cwd) => entryOf(turn({ changed: [p], cwd }), T).changed[0];
+  ok(short('C:/proj/src/a.ts', 'C:\\proj') === 'src/a.ts' && short('C:\\proj\\src\\a.ts', 'C:/proj/') === 'src\\a.ts' && short('//srv/x/a.ts', '\\\\srv\\x') === 'a.ts', `a path reads shorter in either spelling (got ${short('C:/proj/src/a.ts', 'C:\\proj')})`);
+  ok(short('/work/a/b.ts', '/work\\a') === '/work/a/b.ts' && short('C:/project2/a.ts', 'C:\\proj') === 'C:/project2/a.ts', 'another folder stays whole');
+}
 // --- 1.9.2: a short ask (3 words or fewer) carries the question it replies to ---
 {
   const prev = turn({ id: 'u-0', did: 'Tests pass. ' + 'z'.repeat(500) + ' Should I merge the kumquat branch now? Two notes follow.' });
