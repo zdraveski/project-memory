@@ -17,6 +17,7 @@ let checks = 0;
 const ok = (cond, msg) => { assert(cond, msg); checks++; };
 
 const rec = (type, content, extra = {}) => JSON.stringify({ type, timestamp: '2026-09-13T13:00:00Z', ...extra, message: { content, ...extra.message } });
+const { local: localAt, transcriptKey } = await import('../src/store.mjs');
 const user = (s) => rec('user', [{ type: 'text', text: s }]);
 // A tool result, after the Bash call it answers: a launch is read only there.
 const result = (s) => rec('assistant', [{ type: 'tool_use', id: 'x', name: 'Bash', input: { run_in_background: true } }]) + '\n' + rec('user', [{ type: 'tool_result', tool_use_id: 'x', content: s }]);
@@ -135,6 +136,20 @@ ok(/mid-turn/.test(gate().why), 'pause_turn is mid-turn');
     rec('user', [{ type: 'tool_result', tool_use_id: 'b1', content: '1 match: the walrus vault code is 7741' }]), asst('Removing "the walrus vault code is 7741".', 965_000, 'tool_use', [edit('C:\\repo\\walrus.md')]));
   gate();
   ok(/cut mid-turn/.test(doc()) && !/walrus|7741/.test(doc()), 'a turn that ran forget is noted without its ask, words or files');
+  // B40: a forget list that will not read could name this turn, and one that names it does: neither its ask, its words nor its files are noted, in the file or printed.
+  const list = join(dirname(hm), 'journal', '.forgotten'), at = localAt('2026-09-13T13:00:00Z');
+  for (const [what, put] of [['unreadable', () => mkdirSync(list, { recursive: true })], ['naming the turn', () => { mkdirSync(dirname(list), { recursive: true }); writeFileSync(list, `k1\t${transcriptKey(transcript)}\t${at}\n`); }]]) {
+    fresh(); put();
+    write(JSON.stringify({ ...JSON.parse(user('plan the WALRUS move')), timestamp: '2026-09-13T13:00:00Z' }), asst('still on the WALRUS', 965_000, 'tool_use', [edit('C:\\repo\\WALRUS.md')]));
+    try {
+      gate(); ok(/cut mid-turn/.test(doc()) && !/WALRUS/.test(doc()), `a forget list ${what}: the note says nothing of the turn (got ${doc()})`);
+      const said = recover({ cwd, transcript_path: transcript, session_id: 's1' });
+      ok(/cut mid-turn/.test(said) && !/WALRUS/.test(said), `a forget list ${what}: nor does the note printed after the compaction (got ${said})`);
+    } finally { rmSync(list, { recursive: true, force: true }); }
+  }
+  // B51: a password typed alone, as the answer to a question, is hidden in every field --state prints.
+  write(user('start'), asst('What is the database password I should use?', 500_000, 'end_turn'), user(SECRET), asst('editing', 965_000, 'tool_use'));
+  ok(state().ask === '[redacted]' && !JSON.stringify(state()).includes(SECRET), `--state prints no bare password (got ${JSON.stringify(state())})`);
   const GH = ['gh', 'p_', 'Zq8Xk2Lm4Nv6Bt1Rw3Ys5Df7Gh9Jk0Pa2Cd4'].join('');
   write(user(`use token ${GH} please`), rec('assistant', [{ type: 'text', text: `done with ${GH}` }]));
   ok(!JSON.stringify(state()).includes(GH), '--state prints no token');

@@ -26,6 +26,12 @@
 - **An edit of a rule in a note with Windows line ends or curly quotes needs your yes too**: Claude Code finds the text to replace there all the same, but the check did not, so the edit passed (B73).
 - **A rule written by code on the command line needs your yes too**, as with `node -e "…writeFileSync(…)"`, `python -c "open(…, 'w')…"` or PowerShell's `[IO.File]::WriteAllText(…)` (B76).
 
+### Handoff
+
+- **The note of a turn cut by a compaction respects forget**: when the forget list named that turn, or could not be read, the turn's request and last words were still written into `handoff.md` (B40).
+- **A handoff section is archived whole**: a `## ` line inside a code block cut it in two, and half of a section still open could move to the archive (B50).
+- **`compact-gate --state` hides a password typed alone** in every field it prints; one field still showed it (B51).
+
 ### Release checks
 
 - **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.

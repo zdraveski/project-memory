@@ -10,7 +10,7 @@ import { handoff, tag, answer, newest, norm, ASK, handWritten } from './handoff-
 import { goesOn, readTail, records, typedMark, text, prompt, userText, unwrap, unquote, queuedText, editedFile, FORGETS, toolAnswers, turns, turnStates, turnBefore, TAIL as READ } from './transcript.mjs';
 import { BARE } from './secrets.mjs';
 import { isQuiet, PRIVATE, PRIVATE_SESSION, NOTE_HIDES, forgottenIn } from './privacy.mjs';
-import { storeOf, local } from './store.mjs';
+import { storeOf, local, pathKey, transcriptKey } from './store.mjs';
 import { todosOf, openTasks } from './todos.mjs';
 
 // The first read of the transcript's end, grown 4× until it holds what is
@@ -72,8 +72,10 @@ export function walk(raw, agent = null) {
       // after a private ask it was shown under the next one.
       let ask = prompt(r, t);
       if (ask && PRIVATE.test(norm(ask))) ask = norm(ask);   // any private tag in any spelling: with a plain one too, a fullwidth one was saved
-      if (ask && BARE(ask, s.said)) ask = '[redacted]';   // a password typed alone as the answer: handoff-log's turns() does the same
-      if (ask) { s.ask = ask; s.raw = unwrap(norm(t)); s.at = local(r.timestamp); s.said = ''; s.hidden = false; s.forgot = false; s.midTurn = false; s.edited.clear(); s.editIds.clear(); }
+      const bare = !!ask && BARE(ask, s.said);
+      if (bare) ask = '[redacted]';   // a password typed alone as the answer: handoff-log's turns() does the same
+      // The words as typed go too (B51: --state printed them), but for a private tag in them, which still hides the turn.
+      if (ask) { const typed = unwrap(norm(t)); s.ask = ask; s.raw = bare && !NOTE_HIDES.test(typed) ? ask : typed; s.at = local(r.timestamp); s.said = ''; s.hidden = false; s.forgot = false; s.midTurn = false; s.edited.clear(); s.editIds.clear(); }
       // Not in what the harness quotes: an agent's report quoting the tag hid
       // the last words said. Nor in a compaction summary, a recap: one that
       // named the tag hid them, and the nudge, for the rest of the turn.
@@ -140,6 +142,14 @@ export function note(payload, s) {
     `  **last said:** ${s.hidden || s.forgot ? '[private]' : answer(userText(s), s.said, 400) || '(nothing yet: the turn was running tools)'}\n  **still running (each output file holds its result; a rerun repeats the work):** ${running}\n  **edited this turn:** ${edited}`;
 }
 
+// The cut turn, quiet when forget took it out: listed by its transcript and minute, as handoff() reads it. A list that will not read could
+// name it, so it counts as named (B40: the note held the ask and the last words, while the entries and the keep list left them out).
+function unlisted(payload, s) {
+  const { listed, shut } = forgottenIn(storeOf(payload)), me = pathKey(transcriptKey(payload.transcript_path));
+  if (shut || listed.some(([, t, at]) => t && at === s.at && pathKey(t) === me)) s.forgot = true;
+  return s;
+}
+
 /** SessionStart after a compaction: the note for a turn the compaction cut,
  *  whether or not the gate was asked. SessionStart runs before any new
  *  assistant message, so the last one is the turn that was cut. A note the
@@ -154,7 +164,7 @@ export function recover(input) {
   const s = state(t);
   // None for a private conversation, as the gate writes none.
   if (!s.midTurn || secret(input, s)) return '';
-  return note(input, s);
+  return note(input, unlisted(input, s));
 }
 
 // A conversation marked private, or this turn's private ask: the gate, the
@@ -196,7 +206,7 @@ export function beforeCompact(payload, { io = {}, kept = null, window = 1_000_00
   // Unknown (the list won't read) is private here: a note only adds (F12).
   const hidden = marked(payload);
   let h;
-  try { h = (io.handoff ?? handoff)(payload, null, kept, hidden ? null : note(payload, s)); } catch (e) { h = e; }
+  try { h = (io.handoff ?? handoff)(payload, null, kept, hidden ? null : note(payload, unlisted(payload, s))); } catch (e) { h = e; }
   if (hidden || h === 'private') return { wrote: false, why: `mid-turn at ${pct}%: a private conversation, nothing written` };
   const failed = h instanceof Error ? h.message
     : h === 'busy' ? 'another hook held the store past the lock wait'
