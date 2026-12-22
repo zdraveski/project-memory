@@ -31,6 +31,8 @@
 - **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.
 - **An edited test always runs in the local check**: 7 of the 46 test files were on no source file's list, so the check passed without running them.
 - **The check reads files with a non-English name**: git quotes such a name, so a broken `café.mjs` or `.json` passed unread.
+- **`after` no longer calls a failed `pretested` job a red test**: that job only decides whether to publish early, so with every test green the release goes on (B84).
+- **`start` asks for the last release's retrospective** (`--retro`), and `after` ends by naming the next one, so what went wrong is read before the next release is planned.
 
 ## 1.9.3 (2026-12-09): rules on your yes
 
