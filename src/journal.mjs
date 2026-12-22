@@ -196,8 +196,8 @@ export function record(dir, transcriptPath, turns, when) {
     if (off(t) || t.headless) continue;
     const e = entryOf(t, transcriptPath, when), d = day(e.at);
     if (gone.has(e.key)) continue;
-    // Nothing from a forgotten turn before: the transcript still holds it.
-    if (e.replyTo && gone.has(keyOf(t.prev, e.s))) e.replyTo = '';
+    // Nothing from a turn before that is not saved itself (forgotten, asked while the project was off, scripted): the transcript still holds it.
+    if (e.replyTo && (gone.has(keyOf(t.prev, e.s)) || off(t.prev) || t.prev.headless)) e.replyTo = '';
     byDay.set(d, [...(byDay.get(d) || []), e]);
   }
   let n = 0;

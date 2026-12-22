@@ -5,6 +5,7 @@
 ### What is saved
 
 - **A helper's report from a time memory was off stays out of the journal**: after `memory on`, a later look at old conversations skipped the conversation's own turns from that time but saved the reports of the helpers it had started. A helper's start, and the turn that started it, are now checked against the off periods too.
+- **A short reply no longer quotes what Claude said while memory was off**: a "yes" saved after `memory on` carried up to 200 characters of the unsaved answer before it. A scripted `claude -p` answer is left out the same way.
 
 ### Release checks
 

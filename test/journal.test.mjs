@@ -586,5 +586,14 @@ const small = { segment: 1024, budgetMs: 0 };
   const got = asks(d).join();
   ok(got === 'Subagent general-purpose: Task before,the on ask', `only the helper of a turn asked while the project was on is saved (got ${got})`);
 }
+{
+  // B39: a short ask quotes nothing of a turn before it that is itself not saved: asked while the project was off, or scripted.
+  const [, d] = repo('offprev');
+  writeFileSync(join(d, '.off-periods'), '1000 2000\n');
+  const off = turn({ id: 'op-1', ms: 1500, did: 'The takeover is on Friday. Shall I draft it?' }), sdk = turn({ id: 'op-3', ms: 3000, headless: true, did: 'A scripted reply?' }), on = turn({ id: 'op-5', ms: 5000, did: 'A plain reply?' });
+  record(d, T, [off, turn({ id: 'op-2', ms: 2500, ask: 'yes', raw: 'yes', prev: off }), sdk, turn({ id: 'op-4', ms: 3500, ask: 'go', raw: 'go', prev: sdk }), on, turn({ id: 'op-6', ms: 5500, ask: 'ok', raw: 'ok', prev: on })]);
+  const got = parseDay(readFileSync(dayFile(d, '2026-10-28'), 'utf8')).entries.map((e) => `${e.key}:${e.replyTo}`).join();
+  ok(got === 'op-2:,op-4:,op-5:,op-6:A plain reply?', `a short ask quotes only a saved turn (got ${got})`);
+}
 
 console.log(`journal: ${checks} checks passed`);
