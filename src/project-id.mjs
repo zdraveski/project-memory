@@ -91,8 +91,8 @@ export function projectId(cwd, { io = {}, want = 'id' } = {}) {
     if (isFile) return null;
     const text = io.read(isDir ? join(root, '.git', 'config') : join(root, 'config'), CAP);
     const url = text && originUrl(text);
-    // 'before': the id that 1.9.3 and older gave a Windows path, hashed with git's escapes left in (`C:\\Repos`); null for any other origin, whose id did not change.
-    if (want === 'before' && !/^(?:[A-Za-z]:)?\\/.test(url ?? '')) return null;
+    // 'before': the id that 1.9.3 and older gave a Windows path with a `\` in it, hashed with git's escapes left in (`C:\\Repos`); null for any other origin.
+    if (want === 'before' && !/^(?:\\|[A-Za-z]:.*\\)/.test(url ?? '')) return null;
     const norm = url && normalizeRemote(want === 'before' ? url.replaceAll('\\', '\\\\') : url, root);
     if (want === 'remote') return norm || null;
     return norm ? `git:${createHash('sha256').update(norm).digest('hex').slice(0, 12)}` : null;
