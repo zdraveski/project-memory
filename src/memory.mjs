@@ -571,17 +571,19 @@ const rescan = (stores, apply, yes) => {
       try { bytes = readFileSync(f); } catch { continue; }   // a folder named x.md, or a file that cannot be read
       const text = bytes.toString('utf8'), [to, c] = scrub(text);
       if (c) found.push({ dir, f, text, to, c });
-      else if (bytes.includes(0) && scrubBytes(bytes, scrub)[1]) wide.push(relative(root, f).replace(/\\/g, '/'));
+      // What the rewrite would leave, or cannot read as UTF-8: `>>` of PowerShell 5.1 adds UTF-16 to a note that has a UTF-8 secret of its own.
+      if ((bytes.includes(0) || text.includes('\uFFFD')) && scrubBytes(c ? Buffer.from(to) : bytes, scrub)[1]) wide.push(relative(root, f).replace(/\\/g, '/'));
     }
   }
   let hist = null, kept = [];
   if (!unsnapped()) try { hist = scanHistory(scrub); kept = keptCopies(scrub); }
   catch (e) { return no(`the snapshots could not be read (${reason(e.stderr ? { message: String(e.stderr).trim() } : e)}); nothing changed`); }
   const nf = found.reduce((a, x) => a + x.c, 0), nh = (hist?.hits ?? 0) + kept.reduce((a, x) => a + x.c, 0), s = (n) => (n === 1 ? '' : 's');
+  // Only a UTF-8 file is rewritten here; the snapshots hold these out until then. Said by the look and by the run that redacts the rest.
+  const byHand = wide.length ? [`${wide.length} file${s(wide.length)} hold${wide.length === 1 ? 's' : ''} a secret that is not in UTF-8 (UTF-16, say), which will not be rewritten: remove it by hand, or save the file as UTF-8 and run this again: ${more(wide, 20)}`] : [];
   const lines = [`files now: ${nf} secret${s(nf)} in ${found.length} file${s(found.length)}${found.length ? `: ${more(found.map((x) => `${relative(root, x.f).replace(/\\/g, '/')} (${x.c})`), 20)}` : ''}`,
     hist ? `snapshots: ${nh} secret${s(nh)} in ${hist.blobs} saved version${s(hist.blobs)} of ${hist.files.size} file${s(hist.files.size)}, in ${hist.commits} snapshot${s(hist.commits)}${kept.length ? `, and ${kept.length} kept copies of replaced notes` : ""}${hist.files.size ? `: ${more([...hist.files], 20)}` : ''}` : 'snapshots: none to scan',
-    // Only a UTF-8 file is rewritten here; the snapshots hold these out until then.
-    ...(wide.length ? [`${wide.length} file${s(wide.length)} in UTF-16 hold${wide.length === 1 ? 's' : ''} a secret and will not be rewritten: remove it by hand, or save the file as UTF-8 and run this again: ${more(wide, 20)}`] : [])];
+    ...byHand];
   if (!nf && !nh) return { ok: !wide.length, lines: [...lines, wide.length ? 'nothing changed' : 'nothing found; nothing changed'] };
   if (!apply) return { ok: true, lines: [...lines, 'nothing has been changed (dry run); rescan --apply --yes redacts them'] };
   const backup = join(configDir(), `project-memory-rescan-backup-${new Date().toISOString().replace(/[:.]/g, '-')}`);
@@ -596,7 +598,7 @@ const rescan = (stores, apply, yes) => {
   if (hist) git('bundle', 'create', join(backup, 'snapshots.bundle'), '--all');
   for (const x of found) { const to = join(backup, 'files', relative(root, x.f)); mkdirSync(dirname(to), { recursive: true }); writeFileSync(to, x.text, { mode: 0o600 }); }
   kept.forEach((x) => writeFileSync(join(backup, 'files', `kept-${basename(x.ref)}.md`), x.text, { mode: 0o600 }));
-  const out = [];
+  const out = [...byHand];
   let left = wide.length;
   // Files first: a snapshot taken while the history is rewritten then commits redacted text.
   for (const dir of new Set(found.map((x) => x.dir))) {
@@ -1676,7 +1678,7 @@ function forgetting(here, args, rest, range, conversation, failed) {
   const line = (e) => `${e.at}  conversation ${e.s}  ${e.unsaid ? '[not in the journal yet]' : clip(e.asked, 120)}  (key ${clip(e.key, Infinity)})`;
   // One store: under --all it ran on this one alone, and said "removed 0" of
   // an entry search had just shown in another.
-  let did = false;   // a retry's clean-up below ran: whatever is answered after it, this forget was not refused
+  let did = false;   // a retry's clean-up below went through: whatever is answered after it, this forget was not refused
   if (rest.includes('--all')) r = refused(`forget works on one store: --store <folder>, the memory folder of the project a search hit names (${join(projectsRoot(), '<project>', 'memory')})`);
   // Not "delete the journal folder": the backfill's lists live in it, and
   // without them it rebuilds the journal from the transcripts, forgotten entries too.
@@ -1687,12 +1689,12 @@ function forgetting(here, args, rest, range, conversation, failed) {
     // A retry after a handoff.md that would not be written finds the keys listed and no day holding them: their exchanges
     // still go from handoff.md, by the conversation and minute the list keeps. Said "already forgotten" alone, they stayed (R73).
     if (yes && before.length) {
-      did = true;
       // Its rulings too: a forget killed after the list but before the cards went leaves them, and the retry is where they are found.
-      if (R) try { if (R.dropRulings(here, (c) => before.includes(c.key)) === null) failed.push({ path: join(here, R.FILE), code: 'busy', write: true }); } catch (e) { failed.push({ path: join(here, R.FILE), code: e.code || e.message, write: true }); }
+      if (R) try { if (R.dropRulings(here, (c) => before.includes(c.key)) === null) failed.push({ path: join(here, R.FILE), code: 'busy', write: true }); else did = true; } catch (e) { failed.push({ path: join(here, R.FILE), code: e.code || e.message, write: true }); }
       const at = new Set(listed.filter(([k, t, m]) => t && m && before.includes(k)).map(([, t, m]) => `${tag(basename(t))} ${m}`));
       try {
         const w = withLock(here, () => unsay(here, (t) => at.has(`${t.s} ${t.at}`)));
+        if (w !== null) did = true;
         if (w === null) failed.push({ path: join(here, 'handoff.md'), code: 'busy', write: true });
         // The retry did something: said, not "nothing to remove" alone.
         // Said once: which of several keys still had an exchange there is not known here.

@@ -66,16 +66,24 @@ const stores = (root) => readdirSync(root).map((p) => join(root, p, 'memory')).f
 // A note's bytes as text, each way they can be read. UTF-16 (PowerShell 5.1's `>` and Out-File) has a NUL in every ASCII character, so read as UTF-8 a
 // key in it was seen by no pattern and went into the history for good (B43). Without the NULs too: `>>` adds UTF-16 to a UTF-8 note.
 const swapped = (b) => Buffer.from(b.subarray(0, b.length & ~1)).swap16();
-const readings = (b) => [b.toString('utf8'), ...(b.includes(0) ? [b.toString('utf8').replaceAll('\0', ''), b.toString('utf16le'), swapped(b).toString('utf16le')] : [])];
-// Bytes put through `scrub` (text -> [text, hits]): [bytes, hits], the same buffer when nothing was found. Read as UTF-8 first (as latin1 when it is not
-// valid, which keeps every byte), then, when a NUL is in it, as UTF-16 in both byte orders from the first and the second byte: a whole UTF-16 note, or a
-// UTF-16 end that `>>` added to a UTF-8 one. No guess at the encoding: a UTF-8 note padded with NULs was taken for UTF-16 and its key left in.
+const readings = (b) => [b.toString('utf8'), ...(valid(b) ? [] : [b.toString('latin1')]), ...(b.includes(0) ? [b.toString('utf8').replaceAll('\0', ''), b.toString('utf16le'), swapped(b).toString('utf16le')] : [])];
 const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const valid = (b) => { try { UTF8.decode(b); return true; } catch { return false; } };
+// UTF-8 with a byte here and there that is none (PowerShell 5.1's Add-Content adds the PC's own code page): each such byte is a lone surrogate, which no
+// UTF-8 decodes to, so the text goes back to the same bytes. Read as latin1 whole, one such byte hid every key named in another script ("пароль: …").
+const RUNS = /((?:[\x00-\x7f]|[\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]{2}|\xed[\x80-\x9f][\x80-\xbf]|\xf0[\x90-\xbf][\x80-\xbf]{2}|[\xf1-\xf3][\x80-\xbf]{3}|\xf4[\x80-\x8f][\x80-\xbf]{2}){1,4096})|[\x80-\xff]/g;
+const loose = (b) => b.toString('latin1').replace(RUNS, (m, ok) => (ok ? Buffer.from(m, 'latin1').toString('utf8') : String.fromCharCode(0xdc00 + m.charCodeAt(0))));
+const bytesOf = (s) => Buffer.concat(s.split(/([\udc80-\udcff])/u).map((p, i) => (i % 2 ? Buffer.from([p.charCodeAt(0) - 0xdc00]) : Buffer.from(p))));
+// Bytes put through `scrub` (text -> [text, hits]): [bytes, hits], the same buffer when nothing was found. Read as UTF-8 first, and as latin1 too when it is
+// not valid; then, when a NUL is in it, as UTF-16 in both byte orders from the first and the second byte: a whole UTF-16 note, or a
+// UTF-16 end that `>>` added to a UTF-8 one. No guess at the encoding: a UTF-8 note padded with NULs was taken for UTF-16 and its key left in.
 export function scrubBytes(b, scrub) {
-  let to = b, hits = 0, text, as = 'utf8';
-  try { text = UTF8.decode(b); } catch { text = b.toString('latin1'); as = 'latin1'; }
-  const [s, c] = scrub(text);
-  if (c) { to = Buffer.from(s, as); hits = c; }
+  const whole = valid(b);
+  let to = b, hits = 0;
+  for (const [read, write] of whole ? [[(x) => x.toString('utf8'), (s) => Buffer.from(s)]] : [[loose, bytesOf], [(x) => x.toString('latin1'), (s) => Buffer.from(s, 'latin1')]]) {
+    const [s, c] = scrub(read(to));
+    if (c) { to = write(s); hits += c; }
+  }
   if (to.includes(0)) for (const from of [0, 1]) for (const be of [false, true]) {
     const end = to.length - (to.length - from) % 2, part = to.subarray(from, end), [t, n] = scrub((be ? swapped(part) : part).toString('utf16le'));
     if (!n) continue;

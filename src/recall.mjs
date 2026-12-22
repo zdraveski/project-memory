@@ -72,7 +72,8 @@ const pieces = (t) => (t.match(RUN) ?? []).flatMap((r) => {
 // searches them rather than nothing. Without it, only words that say which memory (a date range alone lists the days).
 export const words = (q, any = false) => {
   // A contraction is its words: "isn't" is dropped like "is not" and "we've" is "we", not the fragments isn and ve (curly quote too).
-  const n = q.normalize('NFC').toLowerCase().replace(/\p{L}+n['’]t(?!\p{L})/gu, ' ').replace(/(?<=\p{L})['’](?:s|d|m|re|ve|ll)(?!\p{L})/gu, ' ');
+  // Looked for from a word's first letter only: from each letter, one run of 16,000 with no space took 3.6 s of the prompt hook's 5.
+  const n = q.normalize('NFC').toLowerCase().replace(/(?<!\p{L})\p{L}+n['’]t(?!\p{L})/gu, ' ').replace(/(?<=\p{L})['’](?:s|d|m|re|ve|ll)(?!\p{L})/gu, ' ');
   const all = [...[...n.matchAll(VERSION)].map((m) => m[1]), ...n.replace(VERSION, ' ').split(/[^\p{L}\p{M}\p{N}]+/u).flatMap(pieces).filter((t) => t.length >= 2 || CJK.test(t))];
   const kept = all.filter((t) => !STOP.has(t)), as = new Map();
   for (const t of kept.length || !any ? kept : all) if (!as.has(stem(t))) as.set(stem(t), t);

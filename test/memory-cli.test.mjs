@@ -311,6 +311,11 @@ ok(r.stdout.includes(dir), 'the CLI run through a symlinked folder still runs');
   r = await run(['rescan', '--apply', '--yes']);
   ok(!readFileSync(join(mine, 'b.md'), 'utf8').includes(key) && !r.stderr, `--apply --yes redacts a note after a non-UTF-8 one (got ${r.stdout}${r.stderr})`);
   ok(!existsSync(cache(mine)) && !existsSync(cache(two)), "and deletes every project's mistakes cache");
+  // A note with a UTF-8 secret and a UTF-16 one behind it: the first is redacted, the second named, and the run is not ok while it stands.
+  writeFileSync(join(two, 'mixed.md'), Buffer.concat([Buffer.from(`token ${key}\n`), Buffer.from(`token ${key}\r\n`, 'utf16le')]));
+  r = await run(['rescan', '--apply', '--yes']);
+  ok(r.status === 1 && /hold[s]? a secret that is not in UTF-8.*C--mist-cli-two\/memory\/mixed\.md/.test(r.stdout) && !readFileSync(join(two, 'mixed.md'), 'utf8').includes(key), `the UTF-16 end of a mixed note is named (got ${r.status} ${r.stdout})`);
+  rmSync(join(two, 'mixed.md'));
   put();
   await run(['off', '--store', mine]);
   ok(!existsSync(cache(mine)) && existsSync(cache(two)), "off deletes that project's mistakes cache, no other");

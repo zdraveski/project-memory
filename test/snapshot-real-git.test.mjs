@@ -127,6 +127,19 @@ test('a key in a UTF-16 note is held out of the history as in a UTF-8 one, and r
   assert.ok(blob('fine.md').equals(readFileSync(join(d, 'fine.md'))), 'a clean UTF-16 note untouched');
 });
 
+// A byte that is no UTF-8 (PowerShell 5.1's Add-Content) hides neither a key named in another script nor one in the PC's own code page, and stays as it is.
+test('scrubBytes reads a note with a stray byte as UTF-8 and as latin1, and changes only the secret', () => {
+  const swap = (word) => (t) => (t.includes(word) ? [t.replaceAll(new RegExp(`(?<=${word} )\\S+`, 'g'), '[redacted]'), 1] : [t, 0]);
+  const E9 = Buffer.from([0xe9, 0xff, 0xc3]), all = (...x) => Buffer.concat(x.map((p) => (typeof p === 'string' ? Buffer.from(p) : p)));
+  const [to, n] = S.scrubBytes(all('\ufeffпароль: s3cr3t99\n', E9, ' čaj 😀\n', E9), swap('пароль:'));
+  assert.ok(n === 1 && to.equals(all('\ufeffпароль: [redacted]\n', E9, ' čaj 😀\n', E9)), `UTF-8 round a stray byte (${n}, ${to})`);
+  const old = (s) => Buffer.from(s, 'latin1'), [to2, n2] = S.scrubBytes(all('чай\n', old('contraseña: s3cr3t99\n')), swap('contraseña:'));
+  assert.ok(n2 === 1 && to2.equals(all('чай\n', old('contraseña: [redacted]\n'))), `the code page of the PC (${n2})`);
+  const clean = all('čaj', E9); assert.equal(S.scrubBytes(clean, swap('nothing'))[0], clean, 'a clean note is the same buffer');
+  const every = Buffer.from(Array.from({ length: 20_000 }, (_, i) => (i * 7919 + (i >> 3)) & 255)), [back] = S.scrubBytes(all('key: s3cr3t ', every), swap('key:'));
+  assert.ok(back.subarray(-every.length + 1000).equals(every.subarray(1000)), 'any bytes go back as they came');
+});
+
 // B44: the option `--no-detach` is git 2.47's; the setting is in every git. The real git runs, but one option it does not know stands for the old git's refusal.
 test('the clean-up after a commit uses no option an older git refuses, and packs', () => {
   const d = fresh('C--gc'), seen = [];

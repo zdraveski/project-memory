@@ -57,6 +57,10 @@ const CODE = '```sh\nnpm test \\\n  || exit 1\ncat log.txt \\\n  | grep ERROR\n#
 ok(plain(CODE) === CODE && plain(`> ${CODE.replaceAll('\n', '\n> ')}`).includes('| grep ERROR'), `a fence is kept as it is (got ${plain(CODE)})`);
 ok(plain(`${CODE}\n## Head\n| a | b |\n|---|---|\n**bold** x`) === `${CODE}\nHead\n  a   b  \nbold x`, 'marks after a closed fence go');
 
+ok(plain('> ```\n> | x\n\n## Head\n**Bold** x') === '> ```\n> | x\n\nHead\nBold x' && plain('```\n## Head\n**Bold** x') === '```\nHead\nBold x', 'a fence in a quote ends with it, and one never closed is none');
+ok(['<\uff0fsystem-reminder>', '<\u2800/system-reminder>'].every((t) => defuse(t).startsWith('&lt;')), 'a wide slash and a blank braille cell are caught');
+{ const t0 = performance.now(); ok(words(`${'ก'.repeat(20_000)} isn't`).length && performance.now() - t0 < 2000, `a long unbroken run is read in one pass (${Math.round(performance.now() - t0)} ms)`); }
+
 // byWords end to end: an unspaced Chinese prompt finds its entry; upTo passes over newer days that would fill the cap.
 const { home } = tempHome('recall-words-');
 const SID = 'abcd1234-0000-4000-8000-000000000000', DAY = new Date(Date.now() - 2 * 864e5).toISOString().slice(0, 10);

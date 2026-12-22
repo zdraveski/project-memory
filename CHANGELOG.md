@@ -42,7 +42,7 @@ A hunt through the whole plugin found these faults, and this release fixes them.
 
 ### The index and the snapshots
 
-- **A key or password in a note saved as UTF-16 stays out of the history**, as in any other note: PowerShell 5.1's `>` and `Out-File` write such notes, and they were committed unread. `rescan` now finds and redacts one already in the snapshots, and names a UTF-16 file that holds one, to fix by hand (B43).
+- **A key or password in a note saved as UTF-16 stays out of the history**, as in any other note: PowerShell 5.1's `>` and `Out-File` write such notes, and they were committed unread. `rescan` now finds and redacts one already in the snapshots, and names a UTF-16 file that holds one, to fix by hand (B43). A note with a few bytes that are not UTF-8 is checked too, also for a password named in another script.
 - **The snapshot repository is packed on every git**: before git 2.47 the clean-up after a commit was refused, so its loose files only grew (B44).
 - **An index with Windows line ends and wrapped lines keeps every pointer that fits**: one more than needed was moved to the archive (B58).
 - **A store reached through a link is not committed twice** when its `MEMORY.md` is deleted (B59).
@@ -75,6 +75,7 @@ A hunt through the whole plugin found these faults, and this release fixes them.
 - **Thai, Lao, Khmer and Burmese are searched by word**: a sentence with no spaces was one word, so a prompt in one found no past exchange (B69).
 - **A title or prompt that starts with `agent:<word>` is kept whole**: its start was read as a helper's name, and the title was written again at every prompt (B68).
 - **No tag passes with any hidden character in it**: some, such as a soft hyphen after the `<`, were not known (B67).
+- **A long prompt with no spaces no longer slows the prompt hook**: 16,000 letters in one run took 3.6 of its 5 seconds.
 - **A code block in a reply keeps its lines as written**: `| grep x` and `|| exit 1` lost their pipes and `# comment` its mark (B80).
 
 ### Your answers and your notes

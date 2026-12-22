@@ -16,7 +16,7 @@ import { redact } from './secrets.mjs';
 // posed as one.
 // Never half an emoji, and no lone surrogate: one is written as U+FFFD, the
 // entry read back no longer matched its turn, and the turn was added again every Stop.
-export const defuse = (s) => s.replace(/[<\uFF1C\uFE64](?=[\p{DI}\p{Cf}\0-\x08\x0E-\x1F\x7F-\x84\x86-\x9F]*[A-Za-z!?]|[\s\p{DI}\p{Cf}\0-\x1F\x7F-\x9F]*\/)/gu, '&lt;')
+export const defuse = (s) => s.replace(/[<\uFF1C\uFE64](?=[\p{DI}\p{Cf}\u2800\0-\x08\x0E-\x1F\x7F-\x84\x86-\x9F]*[A-Za-z!?]|[\s\p{DI}\p{Cf}\u2800\0-\x1F\x7F-\x9F]*[/\uFF0F])/gu, '&lt;')
   .replace(/\r(?!\n)|[\u2028\u2029\u0085]/g, ' ');
 // Cut until a cut changes nothing, so an entry as written (clipped again by render) is the turn as read, to latest() and to forget, and
 // what the journal stores (clipped once) is what handoff.md shows (F15, F19, R36, R44). One more cut was not enough: a cut can leave a
@@ -71,6 +71,25 @@ const cut = (s, n, extra = 0) => {
   return k + tail(k);
 };
 
+// Which lines are in a code fence, its two marks with them. A fence closes at a line of its own mark, as long or longer, with nothing
+// after it: "```js" inside one opens nothing. One never closed is no fence; one in a quote ends with the quote.
+const MARK = /^[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*(`{3,}|~{3,})(.*)$/, QUOTED = /^[ \t]*>/;
+export function fenced(lines) {
+  const at = lines.map((l) => { const text = l.trimEnd(); return { m: MARK.exec(text), quoted: QUOTED.test(text) }; }), code = lines.map(() => false);
+  const open = { '`': Infinity, '~': Infinity };   // the shortest mark no later line closes, so many unclosed ones cost one look each, not a scan
+  for (let i = 0; i < at.length; i++) {
+    const { m, quoted } = at[i];
+    if (!m || (m[1][0] === '`' && m[2].includes('`')) || (!quoted && m[1].length >= open[m[1][0]])) continue;
+    const closes = (l) => l.m && !l.m[2] && l.m[1].startsWith(m[1]) && l.quoted === quoted;
+    let k = i + 1;
+    while (k < at.length && (!quoted || at[k].quoted) && !closes(at[k])) k++;
+    const closed = k < at.length && closes(at[k]);
+    if (!closed && !quoted) { open[m[1][0]] = m[1].length; continue; }
+    code.fill(true, i, closed ? k + 1 : k); i = closed ? k : k - 1;
+  }
+  return code;
+}
+
 // An answer is markdown, and its marks carry no words: heading hashes, bold,
 // table rules and pipes cost characters a 400-character entry cannot spare
 // ("## What a surety agent is **The 3 parties in a bond:** ...", 2026-10-26).
@@ -82,11 +101,9 @@ const cut = (s, n, extra = 0) => {
 // A code fence's lines stay as they are: `| grep x` and `|| exit 1` there are
 // a command's next line, no table row, and `# rm x` is a comment.
 export const plain = (s) => {
-  let fence = '';
-  return s.split('\n').flatMap((l) => {
-    const m = /^[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*(`{3,}|~{3,})(.*)$/.exec(l);
-    if (fence) { if (m && m[1].startsWith(fence) && !m[2].trim()) fence = ''; return [l]; }
-    if (m && !(m[1][0] === '`' && m[2].includes('`'))) { fence = m[1]; return [l]; }
+  const lines = s.split('\n'), code = fenced(lines);
+  return lines.flatMap((l, i) => {
+    if (code[i]) return [l];
     if (l.includes('-') && /^[ \t|:-]*$/.test(l)) return [];   // a table rule, or a horizontal one
     return [(l.trimStart().startsWith('|') ? l.replace(/\|/g, ' ') : l).replace(/^#{1,6}[ \t]+/, '')
       .replace(/(^|[ \t(])\*\*(?=[^\s*])([^*]*?[^\s*])\*\*(?=$|[\s).,:;!?])/g, '$1$2')];
