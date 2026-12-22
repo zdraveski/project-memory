@@ -70,10 +70,11 @@ export function chunk(fd, pos, seg, size) {
 // typed, queued or given as an answer to Claude's question counts, and one only quoted, or in a compaction summary, does not.
 // A cheap text test first; turns() only on a piece that holds the mark. norm costs ~10 ms a MB: only a line with a non-ASCII
 // character, or an escape beside the mark's words, can hide the mark from the plain test.
-// The lines are JSON: a tab or a line break after the `<` is the two characters \t or \n there, so they are read back first (B47).
+// The lines are JSON: a tab or a line break after the `<` is the two characters \t or \n there, so they are read back first (B47),
+// in a line that names the mark once norm has read it: reading back every line with an accent made a 34 MB transcript take 1.6 s.
 const ESC = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f' };
 const unescaped = (l) => l.replace(/\\(?:u([0-9a-fA-F]{4})|(.))/g, (_, u, c) => (u ? String.fromCharCode(parseInt(u, 16)) : ESC[c] ?? c));
-const holdsMark = (t) => (PRIVATE_SESSION.test(t) || t.split('\n').some((l) => (/[^\x00-\x7f]/.test(l) || (/private[-_]session/i.test(l) && l.includes('\\'))) && PRIVATE_SESSION.test(norm(unescaped(l))))) && turns(t).hush === true;
+const holdsMark = (t) => (PRIVATE_SESSION.test(t) || t.split('\n').some((l) => { const far = /[^\x00-\x7f]/.test(l); return (far || l.includes('\\')) && /private[-_]session/i.test(far ? norm(l) : l) && PRIVATE_SESSION.test(norm(unescaped(l))); })) && turns(t).hush === true;
 
 // Whether a typed mark is in the bytes of `fd` from `pos` (a line's start), read `seg` bytes a piece while `more()`. A line is read
 // whole however many pieces it spans (one string of a 600 MB transcript took 14 s and then threw). { hit, pos }: `pos` is where the
