@@ -39,7 +39,7 @@ export const sourceSuites = {
   'src/memory-tier.mjs': ['test/memory-tier.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
   'src/project-id.mjs': ['test/project-id.test.mjs', 'test/memory-tier.test.mjs', 'test/briefing.test.mjs', 'test/memory-doctor.test.mjs', 'test/memory-cli.test.mjs', 'test/upgrade-1.8.8.test.mjs'],
   'src/memory.mjs': [...MEMORY, 'test/sessions.test.mjs', 'test/measure.test.mjs'],
-  'hooks/hooks.json': MEMORY,
+  'hooks/hooks.json': [...MEMORY, 'test/enforce-hook.test.mjs'],
   'src/journal.mjs': 'test/journal.test.mjs',
   'src/recall.mjs': ['test/recall.test.mjs', 'test/recall-hook.test.mjs', 'test/recall-compact.test.mjs', 'test/sessions.test.mjs'],
   'src/sessions.mjs': ['test/recall-hook.test.mjs', 'test/sessions.test.mjs'],
