@@ -331,5 +331,11 @@ for (const [t, w] of [[`db_password: str = "${V}"`, 'db_password: str = "[redact
   [`password: Optional[str] = "${V}"`, 'password: Optional[str] = "[redacted]"'], [`password: str | None = '${V}'`, "password: str | None = '[redacted]'"],
   [`private password?: string = '${V}'`, "private password?: string = '[redacted]'"], ['token: str = "abcd1234efgh5678ijkl"', 'token: str = "[redacted]"']]) { exact(t, w); holds(t); }
 for (const t of ['password: string', 'password: string;\n  name: string = "Robert99"', 'password: string = process.env.DB_PASSWORD', 'password: str = Field(min_length=8)', 'tokenType: string = "Bearer"', 'password: string = "Enter your password"', 'session_id: str = "", transcript: str = "") -> dict:\n  mode = read("mode")', 'token: str = "", other: str = "abc12345"']) stays(t);
+// 1.9.4 B36: a comment, a blank line or a quoted name ended a YAML secrets block, and the entries after it were kept.
+for (const [t, w] of [[`secrets:\n  # production values\n  db: ${V}\n  api: Zx9kLm2pQrStUvWx3y\n`, 'secrets:\n  # production values\n  db: [redacted]\n  api: [redacted]\n'],
+  [`secrets:  # keep out of git\n  db: ${V}`, 'secrets:  # keep out of git\n  db: [redacted]'], [`secrets:\n  db: ${V}\n\n  api: Zx9!kLm2pQ`, 'secrets:\n  db: [redacted]\n\n  api: [redacted]'],
+  [`secrets:\n  "db": ${V}`, 'secrets:\n  "db": [redacted]'], [`secrets:\r\n  # c\r\n\r\n  'db': ${V}\r\n`, "secrets:\r\n  # c\r\n\r\n  'db': [redacted]\r\n"]]) { exact(t, w); holds(t); }
+for (const t of ['secrets: # from CI\n  token: ${{ secrets.TOKEN }}\n\nruns-on: ubuntu-22.04', 'secrets:\n  # db first\n  db: production\n\nname: app-v1.2.3']) stays(t);
+{ const t0 = Date.now(); same('secrets:\n' + '  # x\n'.repeat(20000)); same('secrets:\n' + '\n'.repeat(50000)); ok(Date.now() - t0 < 5000, 'a long block of comments or blank lines is read in one pass'); }
 
 console.log(`secrets.test.mjs:${checks} checks passed`);

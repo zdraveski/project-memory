@@ -644,8 +644,9 @@ const SECRETS = [
   // secret (yamlSecret): read on to any indented line, the siblings after it were cut (GitHub Actions' runs-on, Helm's username),
   // and so were names and settings under it (OpenAPI's `type: apiKey`, design tokens) (review, 2026-11-01). A child a line, each
   // line read once: linear.
-  [/^([ \t]*)((?:password|passwd|passphrase|secret|(token)|(?:api|account|private|secret)[ _-]?key|access[ _-]key)s?[ \t]*:[ \t]*\r?\n)((?:\1[ \t]+[\w.-]{1,40}[ \t]*:[^\n]{0,500}(?:\n|$))+)/gim,
-    (m, ind, head, tok, block) => ind + head + block.replace(/^([ \t]+[\w.-]{1,40}[ \t]*:[ \t]*["']?)([^\s"',;]{6,})/gm, (x, pre, v) => (yamlSecret(v, tok) && !code(v) && !arg(v) ? `${pre}[redacted]` : x))],
+  // 1.9.4 B36: a comment (after the parent, or on a line of its own), a blank line and a quoted child name do not end the block.
+  [/^([ \t]*)((?:password|passwd|passphrase|secret|(token)|(?:api|account|private|secret)[ _-]?key|access[ _-]key)s?[ \t]*:[ \t]*(?:#[^\n]*|\r?)\n)((?:\1[ \t]+(?:["']?[\w.-]{1,40}["']?[ \t]*:[^\n]{0,500}|#[^\n]*)(?:\n|$(?!\n))|[ \t]*\r?\n)+)/gim,
+    (m, ind, head, tok, block) => ind + head + block.replace(/^([ \t]+["']?[\w.-]{1,40}["']?[ \t]*:[ \t]*["']?)([^\s"',;]{6,})/gm, (x, pre, v) => (yamlSecret(v, tok) && !code(v) && !arg(v) ? `${pre}[redacted]` : x))],
   // The same in JSON: each string in an object under a key that names a secret (`"secrets": {"db": "…"}`), judged as a YAML child
   // is (review, 2026-11-01). An object of one level only, read to its first `}`, bounded.
   [/("(?:password|passwd|passphrase|secret|(token)|(?:api|account|private|secret)[ _-]?key|access[ _-]key)s?"[ \t]*:[ \t]*\{)([^{}]{0,2000})\}/gi,

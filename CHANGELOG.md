@@ -13,6 +13,7 @@
 ### Hidden secrets
 
 - **A password in a typed assignment is hidden**: `db_password: str = "…"` (Python), `const dbPassword: string = "…"` (TypeScript) and `val password: String = "…"` (Kotlin) were saved as typed, because the type stands between the name and the value. The type on its own stays (B35).
+- **Every entry under `secrets:` or `passwords:` is hidden** in a YAML file, also after a comment, a blank line or a name in quotes. Each of those ended the block, and the values after it were saved as typed (B36).
 
 ### Release checks
 
