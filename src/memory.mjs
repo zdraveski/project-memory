@@ -82,7 +82,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { storeOf, sharedStore, isShared, projectsRoot, opener, withLock, replaceIfUnchanged, utf8Only, budgetOf, POINTER, ARCHIVE, isIndex, isNoteFile, frontEnd, pointerLine, eolOf, wraps, unmark, overflowWaiting, staleLock, raw, reason, front, allStores, pathKey, same, configDir, autoMemory, local, startCwd, offSince, transcriptKey, writePage, dropPage, dropMistakes, MISTAKES, claimPage, appendCapped } from './store.mjs';
 import { readText, readJson, plugins, healthOf, lostHandoff, unsaved, stopRan, stopRuns, deployed, deployedCommit, edited, DEPLOYED, moved, movedText } from './run-records.mjs';
-import { snapshot, busy, BUSY, packOrphans, gitWhy, git, gitBytes, real, tracked, ever, unsnapped, missing, gitInstalled, verdict, isOurs, versionsOf, changedLately, dropDays, daysHolding, scanHistory, scrubHistory, keptCopies, keepReplaced, leftoverPurges } from './snapshot.mjs';
+import { snapshot, busy, BUSY, packOrphans, gitWhy, git, gitBytes, real, tracked, ever, unsnapped, missing, gitInstalled, verdict, isOurs, versionsOf, changedLately, dropDays, daysHolding, scanHistory, scrubHistory, keptCopies, keepReplaced, leftoverPurges, scrubBytes } from './snapshot.mjs';
 import { gate, PRIVATE, PRIVATE_SESSION, isOff, switchOff, switchOn, hushed, isHushed, QUIET, forgotten, FORGOTTEN } from './privacy.mjs';
 import { pageHtml, addDays } from './page.mjs';
 import { adopt, doctorLines as projectLines } from "./project-id.mjs";
@@ -192,6 +192,8 @@ export const pluginRoot = () => installPath() && (marketplace()?.source === 'dir
 const target = (line) => (line.replace(/^\uFEFF/, '').match(POINTER) || [])[1];
 const targets = (text) => (text ?? '').split(/\r?\n/).map(target).filter((t) => t && t !== ARCHIVE);
 const no = (why) => ({ ok: false, lines: [why] });
+// A forget that was refused, or could not begin: nothing went, so finish() leaves the page, the session files and the mistakes cache too (B62).
+const refused = (why) => ({ ...no(why), refused: true });
 // A memory by the name it has on disk: on Windows `ALPHA` opens alpha.md (and
 // `memory~1` an index), and moved under the typed name, alpha.md's index line
 // was left pointing at nothing. The disk says which file a name opens, and
@@ -561,23 +563,28 @@ const scrub = (s) => {
   return n > 0 ? [t, n] : [s, 0];
 };
 const rescan = (stores, apply, yes) => {
-  const root = projectsRoot(), found = [];
+  const root = projectsRoot(), found = [], wide = [];
   for (const dir of stores) for (const sub of ['', 'journal']) {
     let names = []; try { names = readdirSync(join(dir, sub)); } catch {}
     for (const n of names.filter((x) => isNoteFile(x) || (!sub && x === 'handoff.md.prev'))) {
-      const f = join(dir, sub, n); let text;
-      try { text = readFileSync(f, 'utf8'); } catch { continue; }   // a folder named x.md, or a file that cannot be read
-      const [to, c] = scrub(text);
+      const f = join(dir, sub, n); let bytes;
+      try { bytes = readFileSync(f); } catch { continue; }   // a folder named x.md, or a file that cannot be read
+      const text = bytes.toString('utf8'), [to, c] = scrub(text);
       if (c) found.push({ dir, f, text, to, c });
+      // What the rewrite would leave, or cannot read as UTF-8: `>>` of PowerShell 5.1 adds UTF-16 to a note that has a UTF-8 secret of its own.
+      if ((bytes.includes(0) || text.includes('\uFFFD')) && scrubBytes(c ? Buffer.from(to) : bytes, scrub)[1]) wide.push(relative(root, f).replace(/\\/g, '/'));
     }
   }
   let hist = null, kept = [];
   if (!unsnapped()) try { hist = scanHistory(scrub); kept = keptCopies(scrub); }
   catch (e) { return no(`the snapshots could not be read (${reason(e.stderr ? { message: String(e.stderr).trim() } : e)}); nothing changed`); }
   const nf = found.reduce((a, x) => a + x.c, 0), nh = (hist?.hits ?? 0) + kept.reduce((a, x) => a + x.c, 0), s = (n) => (n === 1 ? '' : 's');
+  // Only a UTF-8 file is rewritten here; the snapshots hold these out until then. Said by the look and by the run that redacts the rest.
+  const byHand = wide.length ? [`${wide.length} file${s(wide.length)} hold${wide.length === 1 ? 's' : ''} a secret that is not in UTF-8 (UTF-16, say), which will not be rewritten: remove it by hand, or save the file as UTF-8 and run this again: ${more(wide, 20)}`] : [];
   const lines = [`files now: ${nf} secret${s(nf)} in ${found.length} file${s(found.length)}${found.length ? `: ${more(found.map((x) => `${relative(root, x.f).replace(/\\/g, '/')} (${x.c})`), 20)}` : ''}`,
-    hist ? `snapshots: ${nh} secret${s(nh)} in ${hist.blobs} saved version${s(hist.blobs)} of ${hist.files.size} file${s(hist.files.size)}, in ${hist.commits} snapshot${s(hist.commits)}${kept.length ? `, and ${kept.length} kept copies of replaced notes` : ""}${hist.files.size ? `: ${more([...hist.files], 20)}` : ''}` : 'snapshots: none to scan'];
-  if (!nf && !nh) return { ok: true, lines: [...lines, 'nothing found; nothing changed'] };
+    hist ? `snapshots: ${nh} secret${s(nh)} in ${hist.blobs} saved version${s(hist.blobs)} of ${hist.files.size} file${s(hist.files.size)}, in ${hist.commits} snapshot${s(hist.commits)}${kept.length ? `, and ${kept.length} kept copies of replaced notes` : ""}${hist.files.size ? `: ${more([...hist.files], 20)}` : ''}` : 'snapshots: none to scan',
+    ...byHand];
+  if (!nf && !nh) return { ok: !wide.length, lines: [...lines, wide.length ? 'nothing changed' : 'nothing found; nothing changed'] };
   if (!apply) return { ok: true, lines: [...lines, 'nothing has been changed (dry run); rescan --apply --yes redacts them'] };
   const backup = join(configDir(), `project-memory-rescan-backup-${new Date().toISOString().replace(/[:.]/g, '-')}`);
   const warn = ['Before you go on, revoke or rotate each secret with the service that issued it. Rewriting does not take back a copy made elsewhere.',
@@ -591,8 +598,8 @@ const rescan = (stores, apply, yes) => {
   if (hist) git('bundle', 'create', join(backup, 'snapshots.bundle'), '--all');
   for (const x of found) { const to = join(backup, 'files', relative(root, x.f)); mkdirSync(dirname(to), { recursive: true }); writeFileSync(to, x.text, { mode: 0o600 }); }
   kept.forEach((x) => writeFileSync(join(backup, 'files', `kept-${basename(x.ref)}.md`), x.text, { mode: 0o600 }));
-  const out = [];
-  let left = 0;
+  const out = [...byHand];
+  let left = wide.length;
   // Files first: a snapshot taken while the history is rewritten then commits redacted text.
   for (const dir of new Set(found.map((x) => x.dir))) {
     // A note that will not read back as UTF-8 throws: report it as left, go on, so the other notes and the history are still redacted.
@@ -1586,7 +1593,7 @@ export function main(given) {
     // drop the project's (forget only under --yes: a look changes nothing), rescan every project's; incognito drops its conversation's through the journal's takeBack.
     // rescan only when it rewrites (--apply --yes): without --yes it changes nothing.
     const rewrites = cmd === 'rescan' && rest.includes('--apply') && rest.includes('--yes');
-    const copies = cmd === 'incognito' ? ['page'] : cmd === 'forget' && rest.includes('--yes') || cmd === 'off' || rewrites ? ['page', 'sessions'] : [];
+    const copies = cmd === 'incognito' ? ['page'] : cmd === 'forget' && rest.includes('--yes') && !r.refused || cmd === 'off' || rewrites ? ['page', 'sessions'] : [];
     if (copies.includes('page')) {
       const bad = dropPage();
       if (bad instanceof Error) { r.lines.push(`could not delete the page: ${reason(bad)}; it still holds journal text`); r.ok = false; }
@@ -1640,7 +1647,7 @@ function auditCommand(stores, strict, named, everyStore) {
 // `range` select; --purge also drops their days from the snapshots. The page and the session files go in main(), after the failure lines.
 function forgetting(here, args, rest, range, conversation, failed) {
   // A forget list that won't read can't say what was forgotten: the look found a forgotten exchange in its conversation again.
-  if (readText(join(here, FORGOTTEN)) === null && existsSync(join(here, FORGOTTEN))) return { ok: false, lines: [`the forget list ${join(here, FORGOTTEN)} could not be read; nothing was looked up or removed`] };
+  if (readText(join(here, FORGOTTEN)) === null && existsSync(join(here, FORGOTTEN))) return refused(`the forget list ${join(here, FORGOTTEN)} could not be read; nothing was looked up or removed`);
   let r;
   // A blank term is in every entry: `forget "" --yes` would empty the journal.
   const yes = rest.includes('--yes'), terms = args.filter((a) => a.trim());
@@ -1671,10 +1678,11 @@ function forgetting(here, args, rest, range, conversation, failed) {
   const line = (e) => `${e.at}  conversation ${e.s}  ${e.unsaid ? '[not in the journal yet]' : clip(e.asked, 120)}  (key ${clip(e.key, Infinity)})`;
   // One store: under --all it ran on this one alone, and said "removed 0" of
   // an entry search had just shown in another.
-  if (rest.includes('--all')) r = no(`forget works on one store: --store <folder>, the memory folder of the project a search hit names (${join(projectsRoot(), '<project>', 'memory')})`);
+  let did = false;   // a retry's clean-up below went through: whatever is answered after it, this forget was not refused
+  if (rest.includes('--all')) r = refused(`forget works on one store: --store <folder>, the memory folder of the project a search hit names (${join(projectsRoot(), '<project>', 'memory')})`);
   // Not "delete the journal folder": the backfill's lists live in it, and
   // without them it rebuilds the journal from the transcripts, forgotten entries too.
-  else if (!terms.length && !range.since && !range.until && !conversation && !named.length) r = no('forget needs words, a date range, --conversation or --key; to forget the whole journal, use --since 1970-01-01 --yes (deleting the journal folder rebuilds it from the conversations still on disk)');
+  else if (!terms.length && !range.since && !range.until && !conversation && !named.length) r = refused('forget needs words, a date range, --conversation or --key; to forget the whole journal, use --since 1970-01-01 --yes (deleting the journal folder rebuilds it from the conversations still on disk)');
   // forget() lists the journal strictly: one that will not list read as empty, "nothing matches" with exit 0, and the entry stayed
   // (F20, R45). Named, as a refused restore is, and alone: the --key lookup above read the same failure as "no entry has the key".
   else try {
@@ -1682,10 +1690,11 @@ function forgetting(here, args, rest, range, conversation, failed) {
     // still go from handoff.md, by the conversation and minute the list keeps. Said "already forgotten" alone, they stayed (R73).
     if (yes && before.length) {
       // Its rulings too: a forget killed after the list but before the cards went leaves them, and the retry is where they are found.
-      if (R) try { if (R.dropRulings(here, (c) => before.includes(c.key)) === null) failed.push({ path: join(here, R.FILE), code: 'busy', write: true }); } catch (e) { failed.push({ path: join(here, R.FILE), code: e.code || e.message, write: true }); }
+      if (R) try { if (R.dropRulings(here, (c) => before.includes(c.key)) === null) failed.push({ path: join(here, R.FILE), code: 'busy', write: true }); else did = true; } catch (e) { failed.push({ path: join(here, R.FILE), code: e.code || e.message, write: true }); }
       const at = new Set(listed.filter(([k, t, m]) => t && m && before.includes(k)).map(([, t, m]) => `${tag(basename(t))} ${m}`));
       try {
         const w = withLock(here, () => unsay(here, (t) => at.has(`${t.s} ${t.at}`)));
+        if (w !== null) did = true;
         if (w === null) failed.push({ path: join(here, 'handoff.md'), code: 'busy', write: true });
         // The retry did something: said, not "nothing to remove" alone.
         // Said once: which of several keys still had an exchange there is not known here.
@@ -1695,7 +1704,7 @@ function forgetting(here, args, rest, range, conversation, failed) {
     }
     const look = forget(here, terms, o), m = look.matched, cards = look.rulings ?? [], byRange = !terms.length && !named.length && !conversation;
     const ds = m.map((e) => e.day).sort(), shown = byRange ? m.slice(0, RANGE_SHOWN) : m;
-    if (m.length > LOOK && !byRange) r = { ok: !yes, lines: [`${m.length} entries in ${here} match; narrow it: a look lists ${LOOK} at most${yes ? ', and --yes removes only what a look can list: nothing removed' : ''}`] };
+    if (m.length > LOOK && !byRange) r = { ok: !yes, refused: true, lines: [`${m.length} entries in ${here} match; narrow it: a look lists ${LOOK} at most${yes ? ', and --yes removes only what a look can list: nothing removed' : ''}`] };
     else if (!m.length && !cards.length) {
       // The words of a sentence ("the password I pasted yesterday"): the ones no entry holds are why nothing matched.
       // Not when the keys left no entry to hold them: the words were blamed for a key of another store.
@@ -1703,7 +1712,8 @@ function forgetting(here, args, rest, range, conversation, failed) {
       const all = forget(here, [], { ...o, failed: [] }).matched, left = !named.length || all.length > 0;
       const none = left ? terms.filter((t) => !all.some((e) => holds(e, t.toLowerCase()))) : [];
       const why = !terms.length || !left ? '' : `: no entry holds ${none.length ? none.map((t) => `"${t}"`).join(', ') : 'every word'}`;
-      r = { ok: true, lines: [`nothing in ${here} matches${why}`] };
+      // Words that match nothing still drop the copies: the retry of a forget whose page would not go. A key this store never had does not.
+      r = { ok: true, refused: lost.length > 0, lines: [`nothing in ${here} matches${why}`] };
       // The journal no longer holds it (forgotten before) but the snapshots may: the days whose versions held every word go.
       // Plain words only: a key, conversation or date range that matched nothing must not widen into every day holding the words.
       if (yes && terms.length && !named.length && !conversation && !range.since && !range.until && rest.includes('--purge') && isOurs()) {
@@ -1740,7 +1750,7 @@ function forgetting(here, args, rest, range, conversation, failed) {
         try { dropDays(here, [...new Set(tried.map((e) => e.day))], ['rulings.md', 'rulings-archive.md']); purged = 'purged from the snapshots too'; }
         catch (e) { purged = `the snapshots could not be purged (${reason(e.stderr ? { message: String(e.stderr).trim() } : e)}); the old snapshots still hold the text: run the same forget command again with --purge`; }
       }
-      r = !got ? no(`${here} is busy (another hook holds it); try again`)
+      r = !got ? refused(`${here} is busy (another hook holds it); try again`)
         // Past LOOK (a range's), the count, not every line.
         : { ok: true, lines: [...(gone.length > LOOK ? [] : gone.map(line)), ...(old.length && purged === null ? [`the snapshots still hold the journal of ${more(old, 6)}: forget --purge removes it from them, or deleting ${join(projectsRoot(), '.git')} removes them, and every older version of every memory with them`] : []),
           // As PRIVACY.md says it: forget empties project-memory's files, and said nothing of Claude Code's own (audit C-6).
@@ -1749,7 +1759,8 @@ function forgetting(here, args, rest, range, conversation, failed) {
     }
     r.lines.splice(-1, 0, ...again);
     if (lost.length) { r.lines.splice(-1, 0, ...lost); r.ok = false; }
-  } catch (e) { if (!e.code) throw e; r = no(`${join(here, 'journal')} could not be listed (${e.code}); nothing removed`); }
+  } catch (e) { if (!e.code) throw e; r = refused(`${join(here, 'journal')} could not be listed (${e.code}); nothing removed`); }
+  if (did) r.refused = false;
   return r;
 }
 

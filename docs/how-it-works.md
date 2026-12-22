@@ -786,7 +786,10 @@ stopped mid-task; the next task; up to 5 open tasks, replayed from the session's
 task lists; the question Claude asked that no prompt answered; up to 3 commands
 that failed and were not run again with success; CI when a run of HEAD's
 commit (a red one first) is not green; the commits made since you left; and a line that
-names what could not be read (`Not checked: CI (gh not found)`). It is built
+names what could not be read (`Not checked: CI (gh not found)`, or `Not read:` when
+the session's transcript is gone; the open lines you wrote in `handoff.md` still
+show). A session that ran in a worktree or a subfolder is read from the folder its
+transcript is in. It is built
 from files the Stop wrote, so a start runs no `gh`, and runs `git log` only when
 HEAD is not where `.left` says it was. After a compaction the same block holds
 only the open tasks.

@@ -8,7 +8,7 @@ import { turns } from '../src/transcript.mjs';
 import { carriedOver } from '../src/journal.mjs';
 import { atStop, readCounters, lessonLine } from '../src/lessons.mjs';
 import { sessionsOf, sessionLine } from '../src/sessions.mjs';
-import { tempHome, tempDir, storeFor } from './harness.mjs';
+import { tempHome, tempDir, storeFor, quick } from './harness.mjs';
 import { mkdirSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -52,19 +52,63 @@ const TABLE = [
   ['cd "C:\\repo\\"; git push --force', 'PowerShell', 'cd C:\\repo\\ | git push --force'],
   ['git push `\n--force', 'PowerShell', 'git push --force'],
   ['cd "C:\\repo\\"; git push', '', 'cd C:\\repo"; git push'],
+  // B60: the & of a redirect ends no command; a lone & does.
+  ['cd app >/dev/null 2>&1 && npm test', '', 'cd app >/dev/null 2>&1 | npm test'],
+  ['cd app &>/dev/null && pytest -q', '', 'cd app &>/dev/null | pytest -q'],
+  ['git push 2>&1 | tee log', '', 'git push 2>&1 | tee log'],
+  ['npm start & git push', '', 'npm start | git push'],
+  ['cat x 2>&1; git push', 'PowerShell', 'cat x 2>&1 | git push'],
+  ['npm publish&>log', '', 'npm publish &>log'],
+  ['true &&>log git push', '', 'true | >log git push'],
+  ['echo \\>&git push', '', 'echo \\> | git push'],
+  ['echo a>&2; git push', '', 'echo a>&2 | git push'],
+  ['foo <# x #>& git push', 'PowerShell', 'foo | git push'],
+  ['foo <# x #># c; git push', 'PowerShell', 'foo'],
+  ["echo $$'\\'; git push", '', 'echo $$\\ | git push'],
+  ['./docker.ps1 push', '', 'docker.ps1 push'],
+  ['cat <<EOF\ngit push\n  EOF\nls', '', 'cat <<EOF | ls'],
+  ['cat <<-A <<B\n\tA\ngit push\nB\nls', '', 'cat <<-A <<B | ls'],
+  // B61: npm's Windows shims; a script of the user's keeps its name.
+  ['& "C:\\Program Files\\nodejs\\npm.cmd" publish', 'PowerShell', 'npm publish'],
+  ['pnpm.cmd publish', '', 'pnpm publish'],
+  ['.\\deploy.cmd prod', 'PowerShell', 'deploy.cmd prod'],
+  // B63: a lookup runs nothing.
+  ['command -v npm >/dev/null && npm test', '', 'command -v npm >/dev/null | npm test'],
+  ['command -p git push', '', 'git push'],
+  // B64: a PowerShell block comment, on one line or over several; under bash it is none, and one never closed hides nothing.
+  ['Write-Host a <# one; two #>; git push', 'PowerShell', 'write-host a | git push'],
+  ['git <# a\nrm x\n#> push\ngit status', 'PowerShell', 'git push | git status'],
+  ['Write-Host "<#"; git push', 'PowerShell', 'write-host <# | git push'],
+  ['Write-Host <# a; git push', 'PowerShell', 'write-host <# a | git push'],
+  // B65: a plain heredoc closes at its word alone, <<- after tabs too.
+  ['cat <<EOF\nplan:\n  EOF\ngit push --force\nEOF\nls', '', 'cat <<EOF | ls'],
+  ['cat <<-EOF\n\tplan\n\tEOF\ngit push', '', 'cat <<-EOF | git push'],
+  ['cat <<EOF\n\tEOF\ngit push\nEOF', '', 'cat <<EOF'],
+  // B66: bash's $'...' takes \' as a quote in it; after an escaped $, and under PowerShell, it is a plain quote.
+  ["echo $'it\\'s done'; git push", '', "echo it's done | git push"],
+  ["git push $'--force'", '', 'git push --force'],
+  ["echo \\$'a\\'; git push", '', 'echo $a\\ | git push'],
+  ["echo $'a\\'; git push", 'PowerShell', 'echo $a\\ | git push'],
 ];
 for (const [line, tool, want] of TABLE) { const got = show(commandsIn(line, tool)); ok(got === want, `${tool || 'Bash'}: ${JSON.stringify(line)} reads as [${want}] (got [${got}])`); }
 { const [c] = commandsIn('"C:\\Program Files\\Git\\bin\\GIT.EXE" push'); ok(c.prog === 'git' && c.word === 'C:\\Program Files\\Git\\bin\\GIT.EXE', 'prog is the basename, lowercase, no .exe; word stays as written'); }
 ok(commandsIn('').length === 0 && segments('a && b').join() === 'a,b' && tokens('a "b c"').join() === 'a,b c', 'empty line; segments and tokens');
 ok(tokens('echo "a\\\\b" "\\$x"').join('|') === 'echo|a\\b|$x' && tokens('cd "C:\\repo\\x"').join() === 'cd,C:\\repo\\x', 'in double quotes a backslash escapes only \\ " $ `; a Windows path stays');
 
+{ const all = { on: 'add', has: ['--all'], unless: [] }; ok(['git add --all&>log', 'git add --all &>log', 'git add --all 2>&1'].every((c) => hits(all, c).hit), 'a flag beside a redirect is seen by a rule'); }
+// Openers no line closes cost no scan each, whatever the last line looks like.
+for (const [open, end] of [['<<-EOF', '-EOF'], ['<<EOF', '-EOF'], ['<<-EOF', ' x EOF'], ['<# a', '#'], ["$'", "$$'"]]) for (const tool of ['', 'PowerShell']) {
+  const line = `${open}\n`.repeat(Math.ceil(100_000 / (open.length + 1))) + end;
+  ok(quick(() => segments(line, tool), 1500), `100 KB of ${JSON.stringify(open)} before ${JSON.stringify(end)} (${tool || 'Bash'}) is read in one pass`);
+}
 // Three bash -c deep with escaped quotes is still read: the rules and families see the forced push.
 { const forced = { on: 'push', has: ['--force', '-f'], unless: [] }, deep = 'bash -c "bash -c \\"bash -c \\\\\\"git push -f\\\\\\"\\""';
   ok(familyOf(deep).join() === 'push,destroy' && hits(forced, deep).hit, `nested shells (got ${show(commandsIn(deep))})`);
   ok(hits(forced, `pwsh -c 'git commit -m "a b"; git push -f'`, 'Bash').hit, 'the words after pwsh -c are one command line, its ; a break'); }
 
 // targetOf (the failure target) goes through the same reader.
-for (const [c, want] of [['if npm test; then echo ok; fi', 'npm test'], ['cmd /c npm test', 'npm test'], ["$env:NODE_ENV = 'test'; npm test", 'npm test'], ['while true; do npm test; done', 'npm test']])
+for (const [c, want] of [['if npm test; then echo ok; fi', 'npm test'], ['cmd /c npm test', 'npm test'], ["$env:NODE_ENV = 'test'; npm test", 'npm test'], ['while true; do npm test; done', 'npm test'],
+  ['cd app >/dev/null 2>&1 && npm test', 'npm test'], ['cd app &>/dev/null && pytest -q', 'pytest'], ['command -v npm >/dev/null && npm test', 'npm test'], ['command -V git && git status', 'git status'], ['npm.cmd publish', 'npm publish']])
   ok(targetOf(c) === want, `targetOf(${JSON.stringify(c)}) is ${want} (got ${targetOf(c)})`);
 
 // F12: the Stop judge reads each command under the tool that ran it, so a PowerShell here-string that only quotes a force push is no force push.

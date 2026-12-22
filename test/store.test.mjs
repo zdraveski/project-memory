@@ -176,7 +176,7 @@ ok(replaceIfUnchanged(join(dir, 'new.md'), null, 'fresh') === true && replaceIfU
   mkdirSync(j, { recursive: true });
   const gone = spawnSync(process.execPath, ['-e', '']).pid;
   const put = (p) => { writeFileSync(p, 'the vault word'); return p; };
-  const dead = [put(join(j, `2026-11-01.md.tmp${gone}`)), put(join(d, `handoff.md.tmp${gone}`)), put(join(j, `.forgotten.tmp${gone}`))];
+  const dead = [put(join(j, `2026-11-01.md.tmp${gone}`)), put(join(d, `handoff.md.tmp${gone}`)), put(join(j, `.forgotten.tmp${gone}`)), put(join(d, `Notes.Md.tmp${gone}`))];   // a .Md note's too (B56)
   const kept = [put(join(d, `MEMORY.md.tmp${process.pid}`)), put(join(d, 'tmp123.md')), put(join(d, `x.tmp${gone}`))];
   sweepTemps(d);
   ok(dead.every((p) => !existsSync(p)) && kept.every((p) => existsSync(p)), 'a dead writer\'s temp copies are swept; a live one\'s, a note and a user\'s x.tmp5 stay');

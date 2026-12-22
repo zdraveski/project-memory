@@ -837,6 +837,22 @@ ok(Buffer.byteLength(readFileSync(join(sixD, 'MEMORY.md'), 'utf8')) > 3000, 'a p
 }
 rmSync(home, { recursive: true, force: true });
 
+// B58: hooks wrapped over lines, sized so that one eviction fits the index: one goes, whatever the file's line ends.
+for (const eol of ['\n', '\r\n']) {
+  const { home } = tempHome('tier-wrapped-'), store = join(home, '.claude', 'projects', 'p', 'memory'), now = Date.now();
+  const { archiveLine, BUDGET } = await import('../src/store.mjs'), wrapped = Array(20).fill('  w'), head = ['# Memory Index', ''];
+  mkdirSync(store, { recursive: true });
+  for (let i = 0; i < 8; i++) {
+    writeFileSync(join(store, `note${i}.md`), `---\nname: n${i}\ndescription: d\ntype: project\nmodified: ${new Date(now - 5 * 86400000 + i * 60000).toISOString()}\n---\nbody\n`);
+    head.push(`- [n${i}](note${i}.md) — hook`, ...wrapped);
+  }
+  const build = (pad) => [head[0], 'x'.repeat(pad), ...head.slice(1), archiveLine(0)].join(eol) + eol, size = Buffer.byteLength;
+  const one = size(['- [n0](note0.md) — hook', ...wrapped].join(eol) + eol) - size(archiveLine(1)) + size(archiveLine(0));
+  writeFileSync(join(store, 'MEMORY.md'), build(BUDGET - 5 + one - size(build(0))));
+  await capture(() => tierMain(['--dir', store]));
+  const gone = (readFileSync(join(store, 'MEMORY-archive.md'), 'utf8').match(/overflow/g) ?? []).length;
+  ok(gone === 1 && statSync(join(store, 'MEMORY.md')).size === BUDGET - 5, `${JSON.stringify(eol)}: one eviction is enough (${gone} evicted, ${statSync(join(store, 'MEMORY.md')).size} B)`);
+}
 // The CI check's ten minutes count per checkout: A's attempt leaves B due (1.9.3).
 {
   const { ciDue, touchCi, recFile } = await import(pathToFileURL(TOOL).href), store = tempDir('ci-per-co-'), now = Date.now();

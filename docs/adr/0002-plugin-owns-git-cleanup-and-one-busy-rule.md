@@ -26,7 +26,7 @@ covered this with a retry.
 ## Decision
 
 1. Every git call the plugin makes sets `gc.auto=0`. The snapshot runs
-   `gc --auto --no-detach` itself after it commits, with `-c gc.auto=6700`
+   `gc --auto` itself after it commits, with `-c gc.autoDetach=false -c gc.auto=6700`
    (git's default) after the zero, because `gc.auto=0` turns `gc --auto` into a
    no-op. The clean-up then happens inside a writer the plugin knows about, and
    git's `gc.pid` is there while it runs.

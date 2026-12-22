@@ -1,5 +1,97 @@
 # Changelog
 
+## 1.9.4 (2026-12-22): fixes from a bug hunt
+
+A hunt through the whole plugin found these faults, and this release fixes them. The ones that matter most: more shapes of passwords are hidden before anything is saved, text from a time memory was off stays out, and Claude can no longer write a rule on a "yes" you gave to something else. Nothing to do after upgrading. If you keep notes written by PowerShell 5.1, run `/project-memory:memory rescan` once: it looks for a key or password that an older version put in the snapshots, counts first, and removes only with `--apply`.
+
+### What is saved
+
+- **A helper's report from a time memory was off stays out of the journal**: after `memory on`, a later look at old conversations skipped the conversation's own turns from that time but saved the reports of the helpers it had started. A helper's start, and the turn that started it, are now checked against the off periods too.
+- **A short reply no longer quotes what Claude said while memory was off**: a "yes" saved after `memory on` carried up to 200 characters of the unsaved answer before it. A scripted `claude -p` answer is left out the same way.
+- **`<private-session>` with a tab or a line break after the `<` is found in old conversations too**: the live conversation was kept private, but a later look at its transcript missed the mark and saved it.
+- **A very long turn keeps your picks**: in an old conversation read in several parts, an answer you picked from Claude's question ("Picked: Postgres") was lost when the turn ran on past the first part.
+- **A Windows path written with forward slashes is shortened too**: an edit of `C:/proj/src/a.ts` in `C:\proj` showed its full path, and a file edited once with each kind of slash was listed twice.
+
+### Hidden secrets
+
+- **A password in a typed assignment is hidden**: `db_password: str = "…"` (Python), `const dbPassword: string = "…"` (TypeScript) and `val password: String = "…"` (Kotlin) were saved as typed, because the type stands between the name and the value. The type on its own stays (B35).
+- **Every entry under `secrets:` or `passwords:` is hidden** in a YAML file, also after a comment, a blank line or a name in quotes. Each of those ended the block, and the values after it were saved as typed (B36).
+- **A session cookie shown in backticks or brackets is hidden**, as in `` `Cookie: session=…` ``. Only one after a space, a quote or a line start was (B37).
+- **More ways to type a password in another language are hidden**: `hasło jest …`, `lösenordet är …`, `adgangskoden er …`, `パスワードは…`, `密码是…`, `비밀번호는 …`, `la contraseña es: …`, and a PIN as in `der PIN ist 4821` (B38).
+- **A password after a long dash or an arrow is hidden** (`My password — …`, `password -> …`, `пароль — …`), as one after `-` or `=>` was (B45).
+- **A note with `<private>tag p@ssW0rd!</private>` counts as holding a secret.** It was read as a sentence about the tag, because the digit stands after a symbol (B46).
+
+### Rules on your yes
+
+- **An ask about a lint rule or a feedback button is no ask for a memory rule**: "fix the eslint rule", "make the feedback button blue" and "change the ruler width" let Claude write a rule. "Make it a rule", "add a new rule about commits" and "update the rule about tabs" still do (B74).
+- **Your "yes" to another question no longer counts as a yes to a rule**, as after "The lint rule `no-unused-vars` fails. Should I fix it?" or "Should I add the lint rule fix to README.md?". "Should I add this to memory as a rule?" now counts as a proposal, so your yes to it works (B75).
+- **An edit of a rule in a note with Windows line ends or curly quotes needs your yes too**: Claude Code finds the text to replace there all the same, but the check did not, so the edit passed (B73).
+- **A rule written by code on the command line needs your yes too**, as with `node -e "…writeFileSync(…)"`, `python -c "open(…, 'w')…"` or PowerShell's `[IO.File]::WriteAllText(…)` (B76).
+
+### Handoff
+
+- **The note of a turn cut by a compaction respects forget**: when the forget list named that turn, or could not be read, the turn's request and last words were still written into `handoff.md` (B40).
+- **A handoff section is archived whole**: a `## ` line inside a code block cut it in two, and half of a section still open could move to the archive (B50).
+- **`compact-gate --state` hides a password typed alone** in every field it prints; one field still showed it (B51).
+
+### The start of a conversation
+
+- **Work left open in a worktree or a subfolder shows at the next start**: its tasks, its open question and its failed commands were missing, since the start looked only in the repository's own transcript folder (B41).
+- **The open lines you wrote in `handoff.md` show even when the last conversation's transcript is gone**, and a "Not read" line says what could not be read (B42).
+- **"Open failures:" no longer stands with nothing under it** when the start's text is cut to fit (B52).
+
+### The index and the snapshots
+
+- **A key or password in a note saved as UTF-16 stays out of the history**, as in any other note: PowerShell 5.1's `>` and `Out-File` write such notes, and they were committed unread. `rescan` now finds and redacts one already in the snapshots, and names a UTF-16 file that holds one, to fix by hand (B43). A note with a few bytes that are not UTF-8 is checked too, also for a password named in another script.
+- **The snapshot repository is packed on every git**: before git 2.47 the clean-up after a commit was refused, so its loose files only grew (B44).
+- **An index with Windows line ends and wrapped lines keeps every pointer that fits**: one more than needed was moved to the archive (B58).
+- **A store reached through a link is not committed twice** when its `MEMORY.md` is deleted (B59).
+
+### Which project a memory belongs to
+
+- **Two repositories whose `origin` is a relative path stay two projects**: `../backup.git` counted as the same repository everywhere, so a new project could be given another one's memory (B53).
+- **A Windows path as `origin` is read as git writes it**, so a second clone finds the memory of the first (B54).
+- **`adopt` knows the shared store, and the store itself, under any spelling**: through a link or a short 8.3 name it copied the shared store, or waited on its own lock (B55).
+- **A leftover copy of a note named `.Md` or `.MD` is swept too**; it could hold text that forget had removed (B56).
+- **The table of repeated mistakes is rebuilt after the clock was once set ahead**; it stood still until that date (B57).
+
+### Commands and forget
+
+- **A `forget --yes` that is refused removes nothing**: it still deleted the page, the session files and the table of repeated mistakes (B62).
+- **A failing command after a redirect is recognised**: the `&` in `2>&1` and `&>` was read as the end of a command, so its failure was counted under no name or a wrong one (B60).
+- **`npm.cmd`, `pnpm.cmd` and `yarn.cmd` are read as the programs they start**, so a rule about publishing holds for them (B61).
+- **`command -v x` is no longer counted as running `x`** (B63).
+- **A command after a PowerShell block comment is seen** (B64), and so is one after bash's `$'it\'s'` quotes (B66).
+- **The text of a heredoc stays text when an indented line holds its closing word**; what followed was read as commands (B65).
+
+### Repeated failures
+
+- **The value of an option is no longer taken for the script**: `node -r dotenv/config server.js` counted as `node dotenv/config`, so different scripts shared one count (B70).
+- **More options that take a value are known**, for `npm`, `git`, `pip`, `pnpm`, `yarn` and others: `npm --loglevel silent test` counted as `npm silent` (B71).
+- **A script counts as a test run only when `test` or `spec` is a word of its path**: `fetch-latest.mjs` and `inspect-db.mjs` counted too (B72).
+
+### Search and pointers
+
+- **Thai, Lao, Khmer and Burmese are searched by word**: a sentence with no spaces was one word, so a prompt in one found no past exchange (B69).
+- **A title or prompt that starts with `agent:<word>` is kept whole**: its start was read as a helper's name, and the title was written again at every prompt (B68).
+- **No tag passes with any hidden character in it**: some, such as a soft hyphen after the `<`, were not known (B67).
+- **A long prompt with no spaces no longer slows the prompt hook**: 16,000 letters in one run took 3.6 of its 5 seconds.
+- **A code block in a reply keeps its lines as written**: `| grep x` and `|| exit 1` lost their pipes and `# comment` its mark (B80).
+
+### Your answers and your notes
+
+- **An answer with an unusual line break in it is saved once and whole**: it was cut there, and written again after every reply (B77).
+- **A `#` comment after `enforce:` is dropped as YAML drops it**: the rule was reported as wrong and never held (B78).
+- **A long run of encoded text in a `description: >` block is found by the audit and stopped at the write**, as on one line (B79).
+
+### Release checks
+
+- **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.
+- **An edited test always runs in the local check**: 7 of the 46 test files were on no source file's list, so the check passed without running them.
+- **The check reads files with a non-English name**: git quotes such a name, so a broken `café.mjs` or `.json` passed unread.
+- **`after` no longer calls a failed `pretested` job a red test**: that job only decides whether to publish early, so with every test green the release goes on (B84).
+- **`start` asks for the last release's retrospective** (`--retro`), and `after` ends by naming the next one, so what went wrong is read before the next release is planned.
+
 ## 1.9.3 (2026-12-09): rules on your yes
 
 Claude now writes a rule only when you ask for one or say yes to its proposal, the "CI red" and "Since you left" lines work again in parallel worktrees, and the release tools catch four faults of the 1.9.2 release.

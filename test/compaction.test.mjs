@@ -85,6 +85,12 @@ assert.throws(() => keep({}, { quiet: () => { throw new Error('list unreadable')
     user('second turn work', at('07')), asst('b', 42_000, 'tool_use', [sh('g', 'echo KEPTCMD')], at('07')), back('g', 'ok'), asst('e', 43_000, 'end_turn', [], at('07')));
   const k = keep();
   ok(!/FORGOT/.test(k) && k.includes('echo KEPTCMD'), `a forgotten exchange stays out, the next one shows (got ${k})`);
+  // By the prompt's id when it has one: listed under another zone's minute it stays out, and another turn of the minute it is listed under shows.
+  writeFileSync(join(dir, 'journal', '.forgotten'), `k1\tproj/s1\t${local('2026-09-13T13:07:00Z')}\n`);
+  write(user('FORGOTWORD plan', { ...at('01'), uuid: 'k1' }), asst('a', 40_000, 'tool_use', [sh('f', 'echo FORGOTCMD')], at('01')), back('f', 'ok'), asst('d', 41_000, 'end_turn', [], at('01')),
+    user('second turn work', { ...at('07'), uuid: 'k2' }), asst('b', 42_000, 'tool_use', [sh('g', 'echo KEPTCMD')], at('07')), back('g', 'ok'), asst('e', 43_000, 'end_turn', [], at('07')));
+  const ki = keep();
+  ok(!/FORGOT/.test(ki) && ki.includes('echo KEPTCMD') && ki.includes('ASK: second turn work'), `a forgotten exchange stays out by its id (got ${ki})`);
   rmSync(join(dir, 'journal', '.forgotten'));
   write(user('refactor the parser'), asst('plan', 40_000, 'tool_use', [todos(['SECRETTODO rewrite', 'pending']), sh('q', 'echo QCMDBEFORE')]), back('q', 'ok'), queued('<private>QPRIVWORD</private>'),
     asst('b', 41_000, 'tool_use', [sh('r', 'echo QCMDAFTER')]), back('r', 'ok'), asst('c', 42_000, 'end_turn'), user('now run the suites'), asst('d', 43_000, 'tool_use'));

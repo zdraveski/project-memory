@@ -44,7 +44,7 @@ export function ruleOf(text) {
   if (end === -1) return null;
   const lines = t.slice(0, end).split('\n'), at = lines.findIndex((l) => /^enforce:/.test(l));
   if (at === -1) return keysOnly(lines).some((l) => /^[ 	]+enforce:/.test(l)) ? { bad: 'write `enforce:` at the start of a line, not under metadata:' } : null;
-  if (!/^enforce:[ \t]*$/.test(lines[at])) return { bad: 'write `enforce:` alone on its line, with on:, has: indented below it' };
+  if (!/^enforce:(?:[ \t]+#.*|[ \t]*)$/.test(lines[at])) return { bad: 'write `enforce:` alone on its line, with on:, has: indented below it' };
   const got = {};
   for (const l of lines.slice(at + 1)) {
     if (!/\S/.test(l) || /^[ \t]*#/.test(l)) continue; // a blank line, or a comment line of its own

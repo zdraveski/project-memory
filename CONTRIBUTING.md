@@ -251,7 +251,8 @@ reviews them instead.
 
 A release, patch or minor or major, is one pull request, and merging it is the release:
 
-1. `node tools/release.mjs start X.Y.Z` makes the branch `patch-X.Y.Z` from `master` with
+1. `node tools/release.mjs start X.Y.Z --retro "<path to retro-<last release>.md>"` (the last release's
+   retrospective, read before this one is planned; without it nothing is made) makes the branch `patch-X.Y.Z` from `master` with
    `version` bumped in `.claude-plugin/plugin.json` and `## Unreleased` in
    `CHANGELOG.md` turned into `## X.Y.Z (date)` (or that heading added), and
    opens it as a draft pull request (CI's test matrix skips a draft; only `dco` runs) while the fixes
@@ -293,7 +294,8 @@ A release, patch or minor or major, is one pull request, and merging it is the r
    if it never starts, the command is printed. If the run is
    red, it re-runs only a failed `publish` or `assets` job (re-running finds the
    tag already made and skips it) and names any failed test or lint job, which
-   is fixed, never re-run; either way it stops with no deploy line. If it is
+   is fixed, never re-run; either way it stops with no deploy line. A failed `pretested` job alone is passed over: it only decides
+   whether to publish early. If it is
    green, it checks the release has its three files and prints the deploy command.
 
 Tests check behavior only: one case per behavior that matters, no wall-clock

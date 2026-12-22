@@ -9,7 +9,7 @@ import { clip, keep } from './text.mjs';
 import { tag, unsay } from './handoff-log.mjs';
 import { text, readTail, readHead, openFile, records, chunk, markFrom, userText, FORGETS, turns, TAIL, NUDGE_TAG, promptBefore, BLOCK } from './transcript.mjs';
 import { PRIVATE, hushed, isHushed, isQuiet, QUIET, FORGOTTEN, forgotten, forgottenIn, listForgotten, OFF, unreadable, wasOff } from './privacy.mjs';
-import { keyed, replaceIfUnchanged, raw, listOf, local, storeOf, projectsRoot, same, pathKey, transcriptKey, inProjects, withLock, lockBudget, sleep, sweepTemps, utf8Only, foldCase, dropPage, dropMistakes } from './store.mjs';
+import { keyed, replaceIfUnchanged, raw, listOf, local, storeOf, projectsRoot, same, pathKey, transcriptKey, oneSlash, inProjects, withLock, lockBudget, sleep, sweepTemps, utf8Only, dropPage, dropMistakes } from './store.mjs';
 import { fault, failures, clear } from './run-records.mjs';
 import * as T from './timing.mjs';
 import { dropSessions, ACTIVE } from './sessions.mjs';
@@ -63,7 +63,7 @@ function each(ds, fn) {
 // not /home/user (final review).
 export const rel = (p, cwd) => {
   const c = cwd ? cwd.replace(/[\\/]+$/, '') : '';
-  return c && p.length > c.length + 1 && /[\\/]/.test(p[c.length]) && foldCase(p.slice(0, c.length)) === foldCase(c) ? p.slice(c.length + 1) : p;
+  return c && p.length > c.length + 1 && /[\\/]/.test(p[c.length]) && oneSlash(p.slice(0, c.length + 1)).slice(0, -1) === oneSlash(c + p[c.length]).slice(0, -1) ? p.slice(c.length + 1) : p;
 };
 
 // The first `h` and the last `t` chars, the cut counted exactly (the blanks at a cut edge go with the middle, as clip trims them anyway).
@@ -196,8 +196,8 @@ export function record(dir, transcriptPath, turns, when) {
     if (off(t) || t.headless) continue;
     const e = entryOf(t, transcriptPath, when), d = day(e.at);
     if (gone.has(e.key)) continue;
-    // Nothing from a forgotten turn before: the transcript still holds it.
-    if (e.replyTo && gone.has(keyOf(t.prev, e.s))) e.replyTo = '';
+    // Nothing from a turn before that is not saved itself (forgotten, asked while the project was off, scripted): the transcript still holds it.
+    if (e.replyTo && (gone.has(keyOf(t.prev, e.s)) || off(t.prev) || t.prev.headless)) e.replyTo = '';
     byDay.set(d, [...(byDay.get(d) || []), e]);
   }
   let n = 0;
@@ -275,7 +275,9 @@ const taskLine = (path) => {
 // starts: when each of its tasks came, the first and every resume's (a message sent to it later, in its own file too), oldest first.
 const helperFiles = (path) => {
   const opened = turns(readTail(path, 32_000_000).text, { sidechain: true }).opened, all = opened.flatMap((t) => t.changed);
-  return { changed: all.filter((f, i) => all.lastIndexOf(f) === i), starts: opened.map((t) => t.ms).filter(Number.isFinite) };
+  // One file in two spellings, over two tasks, is one file: the last edit's place, the first spelling (B49).
+  const last = new Map(); for (const f of all) { const k = oneSlash(f), name = last.get(k) ?? f; last.delete(k); last.set(k, name); }
+  return { changed: [...last.values()], starts: opened.map((t) => t.ms).filter(Number.isFinite) };
 };
 // 1.8.3 G38: what a helper last said, for one killed before it sent a handback: its newest text, its own records only.
 const lastText = (path) => {
@@ -328,10 +330,14 @@ export function subagent(input, { held = false, at: when } = {}) {
       if (isQuiet(dir, s)) return false;
       // The parent's open turn is private: so is its subagent's report. So is a scripted `claude -p` turn's (1.8.3 G42).
       if (hush || lost || ts.some((x) => x.frozen === true || x.headless === true || PRIVATE.test(userText(x)))) return false;
+      // Started, or sent a later message, while the project was off, or by a turn asked then: not saved, as that turn is not. When no
+      // time is known, NaN keeps it out of a project that was ever off (wasOff).
+      const off = wasOff(dir), at = [start, ...starts, ...ts.map((x) => x.ms)].filter(Number.isFinite), ms = at[0] ?? NaN;
+      if ([ms, ...at].some((x) => off({ ms: x }))) return false;
       // Past the cap of a reply, the start and the end stay: the end usually holds the result. 30,000 + 19,900 + the mark stay under J_TEXT.
       const all = clip(report, Infinity), rep = all.length <= J_TEXT ? all : headTail(all, 30000, 19900);
       const n = record(dir, tp, [{ at: when ?? local(), id: `subagent-${String(id ?? '').replace(/[^\w-]/g, '').slice(0, 64) || keyed(rep, 12)}`, ask: `Subagent ${clip(type, 80)}: ${clip(ask, 500)}`.replace(/: $/, ''),
-        raw: rep, said: rep, did: rep, changed, ran: [], cwd: input.cwd, report: true }]);
+        raw: rep, said: rep, did: rep, changed, ran: [], cwd: input.cwd, report: true, ms }]);
       T.mark('write');
       return n > 0;
     };
@@ -707,6 +713,15 @@ const near = (dir, f) => { const me = pathKey(basename(dirname(dir))); return pa
 const folders = (dir) => listOf(raw(join(dir, JOURNAL, FOLDERS)));
 // The project folders that may hold the store's conversations: its own, its subfolders' and those noted. Throws when the projects folder won't list.
 const looked = (dir) => { const noted = new Set(folders(dir).map(pathKey)); return readdirSync(projectsRoot()).filter((f) => f !== '_shared' && (near(dir, f) || noted.has(pathKey(f)))); };
+// Conversation `s`'s transcript as transcripts() lists one, from any of those folders, the newest if two hold it; undefined: none does. For a conversation
+// known to be this store's (its handoff names it), so no folder's other transcripts are taken for the project's.
+export function transcriptIn(dir, s) {
+  const got = [];
+  for (const f of looked(dir)) {
+    try { for (const n of readdirSync(join(projectsRoot(), f))) if (n.endsWith('.jsonl') && tag(n) === s) { const p = join(projectsRoot(), f, n); got.push({ s, p, m: statSync(p).mtimeMs }); } } catch {}
+  }
+  return got.sort((x, y) => y.m - x.m)[0];
+}
 // The list as `edit` makes it of the one there; given back the same, no write.
 function refold(dir, edit) {
   const file = join(dir, JOURNAL, FOLDERS);
@@ -832,8 +847,11 @@ const ours = (dir, p) => same(storeOf({ transcript_path: p }), dir);
 // end (its rest unread), and only a transcript of 64 MB has two segments.
 // The open turn carried into the next segment, as records turns() reads: a PowerShell command as PowerShell (F12), any other (Bash,
 // context-mode's ctx_execute or ctx_batch, whose code ranOf reads under another key) as Bash, in memory only; the journal's format
-// is the same. Exported for its test.
-export const carriedOver = (t) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [
+// is the same. Its picks go first, each as a question with its answer: read after the reply, a question would be the last thing said.
+// Exported for its test.
+export const carriedOver = (t) => (t.picks ?? []).map(({ q, a }, k) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: `pick-${k}`, name: 'AskUserQuestion', input: { questions: [{ question: q }] } }] } }) + '\n'
+  + JSON.stringify({ type: 'user', toolUseResult: { answers: { [q]: a } }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `pick-${k}`, content: '' }] } }) + '\n').join('')
+  + JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [
   ...t.ran.map((command, k) => ({ type: 'tool_use', name: t.tools?.[k] === 'PowerShell' ? 'PowerShell' : 'Bash', input: { command } })),
   ...t.changed.map((file_path) => ({ type: 'tool_use', name: 'Edit', input: { file_path } })), { type: 'text', text: t.said || t.did }] } }) + '\n'
   // Its freeze (a private message queued meanwhile, or a nudge's memory update) too, or the reply to it is journaled (F17, R40).

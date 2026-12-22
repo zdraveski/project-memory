@@ -173,7 +173,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   if (i !== -1) {
     const s = state(process.argv[i + 1]);
     // clip() scrubs each text; a secret in what was asked or run was printed whole.
-    console.log(JSON.stringify({ ...s, running: [...s.running], edited: [...s.edited] }, (k, v) => (typeof v === 'string' ? clip(v, Infinity) : v), 1));
+    // asks holds a queued message as typed, for matching only: clip() knows no bare password, so it is not printed.
+    console.log(JSON.stringify({ ...s, asks: undefined, running: [...s.running], edited: [...s.edited] }, (k, v) => (typeof v === 'string' ? clip(v, Infinity) : v), 1));
     process.exit(0);
   }
   // A payload it cannot read, or a gate that throws, lets the compaction run:

@@ -1,31 +1,34 @@
 // The Open block's reader (H1a, spec section 3): what is still open from the session the last start should pick up. Pure over what
 // `io` reads; it prints nothing and writes nothing. openWork({ store, cwd, now, io, skip }) -> { lines, missing }.
 //   lines    in the spec's order, each left out when empty: Gap, Next, Open tasks (a header and "- " items), Unanswered, Open failures
-//            (a header and "- " items). CI, Since you left and Missing (H1b) follow.
-//   missing  what could not be read, in words ("open tasks, question and failures (transcript gone)").
+//            (a header and "- " items). CI, Since you left and Missing (H1b) follow. A header and its first item are one line (under), so
+//            a budget that cuts lines never leaves a header alone (B52).
+//   missing  what could not be read, in words ("todo list, question and failures (transcript gone)"); each has its "Not read" or "Not checked" line too.
 // Which session: the newest with SUBSTANTIAL exchanges or a file change, else the newest (handoff-log.mjs, as the briefing picks its
 // last session), never one in `skip` (the session starting). Privacy: a conversation that is quiet gives nothing; a private turn
 // (transcript.mjs privacyStates: <private>, <private-session>, a forget) adds nothing; every text is redacted by `clip` and cut.
-// io: { entries(store) -> handoff entries oldest first, transcripts(store) -> [{ s, p, m }], read(path) -> the transcript's tail as
+// io: { entries(store) -> handoff entries oldest first, transcripts(store) -> [{ s, p, m }], elsewhere(store, s) -> the transcript of a session that ran in
+// a worktree or a subfolder, whose project folder is another (asked only when transcripts() has none), read(path) -> the transcript's tail as
 // text, handoff(store) -> handoff.md's hand-written text, quiet(store, s) -> boolean, head(cwd) -> { sha, branch } | null (from .git files),
 // left(store) -> the .left record | null, ci(store) -> the .ci record | null, log(cwd, fromSha) -> commit subjects, newest first (the only
 // process openWork starts, and only when HEAD is not .left's) }. Each is optional (the real one is the default)
 // and each may throw: that costs its lines, never the call.
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join, basename } from 'node:path';
+import { join } from 'node:path';
 import { clip } from './text.mjs';
 import { PRIVATE, PRIVATE_SESSION, isQuiet } from './privacy.mjs';
 import { records, turns, transcripts, readTail, turnBefore, text, prompt, queuedText, turnStates, userText, goesOn, FORGETS, TAIL } from './transcript.mjs';
-import { forgottenIn } from './privacy.mjs';
-import { tag } from './store.mjs';
+import { forgottenIn, takenOut } from './privacy.mjs';
 import { parse, sectionOf, START, SUBSTANTIAL, handWritten } from './handoff-log.mjs';
 import { openTasks } from './todos.mjs';
 import { failuresOf, targetOf } from './mistakes.mjs';
 import { headOf, recFile } from './memory-tier.mjs';
+import { transcriptIn } from './journal.mjs';
 
 const TASKS = 5, TASK_MAX = 120, ASK_MAX = 200, FAILS = 3, FAIL_MAX = 150;
-const MISSING = 'open tasks, question and failures (transcript gone)';
+const MISSING = 'todo list, question and failures (transcript gone)';
+const under = (header, [first, ...more]) => [`${header}\n- ${first}`, ...more.map((l) => `- ${l}`)];
 const TYPES = ['user', 'assistant', 'attachment'];
 // How far back, in megabytes, the start of the turn a tail cuts is looked for. A megabyte read back costs about 1.3 ms (a 60 MB turn
 // took 74-87 ms with the old 256 MB reach, 1-5 ms without a look back), so 16 MB is at most about 20 ms on each start, and a turn
@@ -40,6 +43,7 @@ const record = (store, name) => { try { const r = JSON.parse(readFileSync(join(s
 const real = {
   entries: (store) => { const doc = readFileSync(join(store, 'handoff.md'), 'utf8'), { a, b } = sectionOf(doc); return a === -1 ? [] : parse(doc.slice(a + START.length, b)); },
   transcripts: (store) => transcripts(store, '', undefined),
+  elsewhere: (store, s) => transcriptIn(store, s),
   // A tail that is not the whole file comes with what turnBefore() says walk() needs before it: the prompt that opened the turn the cut
   // falls in, and each record since that opens, freezes or forgets a turn (a queued message, a queued <private>), so the tail's
   // records are private and keyed by minute as the whole file reads them. Not found within LOOK_BACK: the whole tail is private.
@@ -135,12 +139,12 @@ function from(cmd, target) {
   }
   return cmd;
 }
-function failures(tail, gone = new Set(), s = '') {
+function failures(tail, gone = () => false) {
   const t = turns(tail), all = [...t, ...(t.open && !t.includes(t.open) ? [t.open] : [])];
   if (t.hush === true) return [];
   const open = new Map();   // target -> the failure line
   for (const turn of all) {
-    if (turn.frozen || gone.has(`${s} ${turn.at}`) || hidden(userText(turn)) || turn.ran.some((c) => typeof c === 'string' && FORGETS.test(c))) continue;
+    if (turn.frozen || gone(turn) || hidden(userText(turn)) || turn.ran.some((c) => typeof c === 'string' && FORGETS.test(c))) continue;
     const bad = new Map(failuresOf(turn).map((f) => [f.i, f]));
     turn.ran.forEach((c, i) => {
       if (typeof c !== 'string') return;
@@ -164,19 +168,20 @@ export function openWork({ store, cwd, now = Date.now(), io = {}, skip = [] } = 
   if (!pickedAt) return out;
   const { s } = pickedAt;
   if (tryOr(() => x.quiet(store, s), true)) return out;
-  const file = files.find((f) => f.s === s);
+  const file = files.find((f) => f.s === s) ?? tryOr(() => x.elsewhere(store, s), undefined);
   let tailText = null;
   if (file) tailText = tryOr(() => x.read(file.p), null);
   const recs = tailText === null ? [] : tryOr(() => [...records(tailText, { types: TYPES })], []);
   if (tailText === null) out.missing.push(MISSING);
-  // Forgotten exchanges, by conversation and minute as briefing.mjs keys them (F20). A list that will not read could name any: none shows.
-  const { listed, shut } = forgottenIn(store), gone = new Set(listed.filter(([, t]) => t).map(([, t, at]) => `${tag(basename(t))} ${at}`));
-  // One flag a record, read once for every reader below: private (privacy.mjs's rules), or in a turn forget took out. The turn's
-  // minute is turns()'s own (turnStates), the key failures() and the journal use: a queued message's turn by its minute.
-  const { quiet, at } = turnStates(recs);
-  const flags = quiet.map((q, k) => q || (at[k] !== '' && gone.has(`${s} ${at[k]}`)));
+  // Forgotten exchanges, by the prompt's id, else its minute (privacy.mjs takenOut). A list that will not read could name any: none shows.
+  const { listed, shut } = forgottenIn(store), gone = takenOut(listed, s);
+  // One flag a record, read once for every reader below: private (privacy.mjs's rules), or in a turn forget took out. The turn is
+  // turns()'s own (turnStates), as failures() and the journal read it: a queued message's turn is its own.
+  const { quiet, at, id } = turnStates(recs);
+  const flags = quiet.map((q, k) => q || gone({ id: id[k], at: at[k] }));
   const handoff = tryOr(() => x.handoff(store), '');
-  const tasks = tailText === null || shut ? [] : openTasks({ records: recs, flags, handoff }).filter((t) => !hidden(t.text));
+  // The handoff's hand-written lines are the user's own and need no transcript (B42).
+  const tasks = shut ? [] : openTasks({ records: recs, flags, handoff }).filter((t) => !hidden(t.text));
   const todos = tasks.filter((t) => t.source === 'todo');
   const stamp = recs.findLast((r) => (r.type === 'user' || r.type === 'assistant') && Number.isFinite(Date.parse(r.timestamp)))?.timestamp;
   const ended = Number.isFinite(Date.parse(stamp)) ? Date.parse(stamp) : Number.isFinite(pickedAt.at) ? pickedAt.at : file?.m;
@@ -186,13 +191,14 @@ export function openWork({ store, cwd, now = Date.now(), io = {}, skip = [] } = 
   // The in-progress todo, else the first pending one, else the first open line a helper or the handoff gave.
   const next = todos.find((t) => t.status === 'in_progress') ?? todos.find((t) => t.status === 'pending') ?? tasks[0];
   if (next) out.lines.push(`Next: ${clip(next.text, TASK_MAX)}`);
-  if (tasks.length) out.lines.push('Open tasks:', ...tasks.slice(0, TASKS).map((t) => `- ${clip(t.text, TASK_MAX)}`), ...(tasks.length > TASKS ? [`- and ${tasks.length - TASKS} more`] : []));
+  if (tasks.length) out.lines.push(...under('Open tasks:', [...tasks.slice(0, TASKS).map((t) => clip(t.text, TASK_MAX)), ...(tasks.length > TASKS ? [`and ${tasks.length - TASKS} more`] : [])]));
   if (tailText !== null && !shut) {
     const q = unanswered(recs, flags);
     if (q) out.lines.push(`Unanswered: ${q}`);
-    const bad = tryOr(() => failures(tailText, gone, s), []);
-    if (bad.length) out.lines.push('Open failures:', ...bad.map((l) => `- ${l}`));
+    const bad = tryOr(() => failures(tailText, gone), []);
+    if (bad.length) out.lines.push(...under('Open failures:', bad));
   }
+  if (tailText === null) out.lines.push(`Not read: ${MISSING}`);
   repo(out, { store, cwd, now, x });
   return out;
 }
@@ -218,7 +224,7 @@ function repo(out, { store, cwd, now, x }) {
     if (typeof left.branch === 'string' && left.branch && head.branch && left.branch !== head.branch) out.lines.push(`Since you left: branch changed from ${clip(left.branch, 60)}`);
     if (left.sha !== head.sha) {
       const subjects = tryOr(() => x.log(cwd, left.sha), []) ?? [], n = subjects.length;
-      if (n) out.lines.push(`${n >= 100 ? '100+' : n} commit${n === 1 ? '' : 's'} since you left:`, ...subjects.slice(0, 3).map((s) => `- ${clip(String(s), 100)}`));
+      if (n) out.lines.push(...under(`${n >= 100 ? '100+' : n} commit${n === 1 ? '' : 's'} since you left:`, subjects.slice(0, 3).map((s) => clip(String(s), 100))));
     }
   }
   if (ci && typeof ci.why === 'string' && /^gh [a-z ]+$/.test(ci.why)) { out.missing.push(`CI (${ci.why})`); out.lines.push(`Not checked: CI (${ci.why})`); }

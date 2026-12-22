@@ -20,7 +20,7 @@ import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert';
 import { SHARED } from './deploy.mjs';
-import { srcFiles, pluginFiles, plan, pool, sourceSuites, testsOf } from './suites.mjs';
+import { srcFiles, suiteFiles, pluginFiles, plan, pool, sourceSuites, testsOf } from './suites.mjs';
 import { decide } from './pretested.mjs';
 import { bump, heading, section, unedited, isPatch, isVersion, title, options, missingAssets, toRerun, notAcquired, annotationsOr, pickRun, groupMerge, releaseReady, releaseAfter, releaseStart, newerRuns, headingDate, installedMismatch } from './release.mjs';
 
@@ -28,7 +28,7 @@ const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
 // What every suite stands on (SHARED): changed, every suite runs. The list is deploy.mjs's own, so the quick check and the deploy agree
 // (audit #16); handoff-log.mjs is left out on purpose: store.mjs and memory-tier.mjs do not import it, so it is not under every suite.
-const ALL = [...new Set(Object.values(sourceSuites).flatMap(testsOf))];
+const ALL = suiteFiles().map((f) => `test/${f}`);
 
 // The suites a set of changed files needs: a source's own, a suite itself,
 // or all of them after a change to what they share. A builder runs this same set: --own skipped the shared case and hid two
@@ -38,7 +38,9 @@ export const suitesFor = (changed) => (changed.some((f) => SHARED.includes(f)) ?
   : [...new Set(changed.flatMap((f) => (ALL.includes(f) ? [f] : suiteOf[f] ?? [])))]);
 assert.deepEqual(suitesFor(['README.md']), []);
 assert.deepEqual(suitesFor(['src/journal.mjs', 'test/memory-cli.test.mjs']), ['test/journal.test.mjs', 'test/memory-cli.test.mjs']);
-assert.equal(suitesFor(['test/harness.mjs']).length, ALL.length);
+// B82: ALL once held only the suites a source names, so 7 of 46 never ran here, not even when edited.
+assert.deepEqual(suitesFor(['test/isolation.test.mjs']), ['test/isolation.test.mjs']);
+assert.deepEqual([...suitesFor(['test/harness.mjs'])].sort(), suiteFiles().map((f) => `test/${f}`));
 assert.equal(suitesFor(['src/store.mjs']).length, ALL.length);
 assert.equal(suitesFor(['src/secrets.mjs']).length, ALL.length);   // 1.6.6 item 31: memory-switch and handoff-log broke on it
 // The one list kept by hand: a new src/ module needs its tests named in suites.mjs's sourceSuites, or its changes run nothing.
@@ -108,11 +110,15 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.throws(() => title('1.8.0', cl), /no headline/);
   assert.throws(() => heading(cl, '1.8.0', '2026-12-03', 'two\nlines'), /one line/);
   // The command line: a missing headline never takes the next flag.
-  assert.deepEqual(options(['start', '1.8.0', '--headline', 'Notes you can trust']), { cmd: 'start', v: '1.8.0', headline: 'Notes you can trust' });
-  assert.deepEqual(options(['start', '1.7.4']), { cmd: 'start', v: '1.7.4', headline: '' });
-  assert.deepEqual(options(['ready', '1.8.0', '--validated']), { cmd: 'ready', v: '1.8.0', headline: '' });
-  for (const bad of [['start', '1.8.0', '--headline', '--validated'], ['start', '1.8.0', '--headline'], ['start', '1.8.0', '--headline', ' '],
-    ['start', '1.8.0'], ['start', '1.7.4', '--headline', 'x'], ['start', '1.8.0', '--headline', 'a\nb'], ['ready', '1.8.0', '--headline', 'x'],
+  const R = ['--retro', 'notes/retro-1.7.3.md'];
+  assert.deepEqual(options(['start', '1.8.0', '--headline', 'Notes you can trust', ...R]), { cmd: 'start', v: '1.8.0', headline: 'Notes you can trust', retro: R[1] });
+  assert.deepEqual(options(['start', '1.7.4', ...R]), { cmd: 'start', v: '1.7.4', headline: '', retro: R[1] });
+  assert.deepEqual(options(['ready', '1.8.0', '--validated']), { cmd: 'ready', v: '1.8.0', headline: '', retro: '' });
+  // --retro is needed by start, and by nothing else.
+  assert.match(options(['start', '1.7.4']).error, /--retro/);
+  for (const bad of [['start', '1.8.0', '--headline', '--validated', ...R], ['start', '1.8.0', ...R, '--headline'], ['start', '1.8.0', '--headline', ' ', ...R],
+    ['start', '1.8.0', ...R], ['start', '1.7.4', '--headline', 'x', ...R], ['start', '1.8.0', '--headline', 'a\nb', ...R], ['ready', '1.8.0', '--headline', 'x'],
+    ['start', '1.7.4', '--retro'], ['start', '1.7.4', '--retro', ' '], ['start', '1.8.0', '--retro', '--headline', 'x'], ['after', '1.7.4', ...R],
     ['start', '1.8'], ['publish', '1.8.0'], []]) assert.ok(options(bad).error, `refused: ${JSON.stringify(bad)}`);
   assert.deepEqual(missingAssets(['project-memory-v1.6.6.zip', 'SHA256SUMS'], 'v1.6.6'), ['project-memory-v1.6.6.tar.gz']);
   assert.deepEqual(missingAssets(['project-memory-v1.6.6.tar.gz', 'project-memory-v1.6.6.zip', 'SHA256SUMS'], 'v1.6.6'), []);
@@ -233,7 +239,7 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
     [/^gh run view 7 --json jobs/, jobsOf({ name: 'test (ubuntu-latest, 22)', conclusion: 'failure', databaseId: 5 })], [/^gh api .*annotations/, '[]']]);
   assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
   assert.match(f.outs.join('|'), /has its three files/);
-  assert.match(f.outs.join('|'), /plugin marketplace update project-memory, claude plugin update project-memory@project-memory, then: node tools\/release\.mjs after 1\.8\.9 --installed$/, 'the deploy line names no sha: --installed compares with the tag\'s commit');
+  assert.match(f.outs.join('|'), /plugin marketplace update project-memory, claude plugin update project-memory@project-memory, then: node tools\/release\.mjs after 1\.8\.9 --installed, then \/retro 1\.8\.9$/, 'the deploy line names no sha: --installed compares with the tag\'s commit');
   assert.doesNotMatch(f.outs.join('|'), /m2/);
   assert.ok(!f.calls.some((c) => /rerun/.test(c)));
   // G118: the old run's tests were green but its publish job failed: a newer green run does not hide that; the job is re-run.
@@ -300,13 +306,24 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   const greenMaster = [...base, master([{ databaseId: 7, conclusion: 'success', headSha: sha }]), watched(7, ['']), tagSha];
   f = fake(greenMaster); f.io.installed = () => installedJson('m1');
   assert.equal(releaseAfter('1.8.9', f.io, { installed: true }), 0, f.errs.join('|'));
-  assert.match(f.outs.join('|'), /installed commit m1 is the tag's/);
+  assert.match(f.outs.join('|'), /installed commit m1 is the tag's.*then \/retro 1\.8\.9$/);
   f = fake(greenMaster); f.io.installed = () => installedJson('afefd12');
   assert.equal(releaseAfter('1.8.9', f.io, { installed: true }), 1);
   assert.match(f.errs.join('|'), /installed afefd12, not the tag's m1/);
   f = fake(greenMaster); f.io.installed = () => { throw new Error('ENOENT'); };
   assert.equal(releaseAfter('1.8.9', f.io, { installed: true }), 1);
   assert.match(f.errs.join('|'), /could not read/);
+  // B84: pretested only decides whether to publish early. Failed alone, it is no red test and the release stands; with a failed publish job, that one is re-run.
+  const pre = { name: 'pretested', conclusion: 'failure', databaseId: 40 }, okTest = { name: 'test (ubuntu-latest, 22)', conclusion: 'success', databaseId: 5 };
+  assert.deepEqual(toRerun([pre, okTest]), { rerun: [], red: [], lost: [] });
+  const preRun = (...j) => [...base, master([{ databaseId: 7, conclusion: 'failure', headSha: sha }]), watched(7, [red]), [/^gh run view 7 --json jobs/, jobsOf(pre, okTest, ...j)], [/^gh run rerun --job 30/, '']];
+  f = fake(preRun({ name: 'publish / publish', conclusion: 'success', databaseId: 30 }));
+  assert.equal(releaseAfter('1.8.9', f.io), 0, f.errs.join('|'));
+  assert.match(f.outs.join('|'), /has its three files/);
+  assert.ok(!f.calls.some((c) => /rerun/.test(c)));
+  f = fake(preRun({ name: 'publish / publish', conclusion: 'failure', databaseId: 30 }));
+  assert.equal(releaseAfter('1.8.9', f.io), 1);
+  assert.ok(f.calls.includes('gh run rerun --job 30') && !/pretested/.test(f.errs.join('|')), f.errs.join('|'));
   // R2: no master run, but the pull request head's run is green and master's tree is the head's tree: accepted.
   const noMaster = [...base, master([], [{ databaseId: 3, conclusion: 'success' }])];
   const tree = (m, h) => [/^gh api repos\/\{owner\}\/\{repo\}\/commits\/(m1|h1) --jq/, (l) => (/commits\/m1/.test(l) ? m : h)];
@@ -328,42 +345,50 @@ assert.deepEqual(srcFiles().filter((f) => !sourceSuites[f]), [], 'src/ files wit
   assert.equal(releaseAfter('1.8.9', f.io), 1);
   assert.match(f.errs.join('|'), /not merged yet/);
   // start: a new branch from master, bumped, pushed, opened as a draft.
-  const files = (pj, cl) => { const m = { 'plugin.json': pj, 'CHANGELOG.md': cl }; return { m, read: (p) => m[p.replace(/^.*[\\/]/, '')], write: (p, t) => { m[p.replace(/^.*[\\/]/, '')] = t; } }; };
+  const files = (pj, cl) => { const m = { 'plugin.json': pj, 'CHANGELOG.md': cl, 'retro-1.8.8.md': 'x' }; return { m, read: (p) => { const k = p.replace(/^.*[\\/]/, ''); if (!(k in m)) throw new Error('ENOENT'); return m[k]; }, write: (p, t) => { m[p.replace(/^.*[\\/]/, '')] = t; } }; };
   const PJ = '{\n  "version": "1.8.8"\n}\n', CL = '# Changelog\n\n## Unreleased\n\n- **One fix.** It works now.\n\n## 1.8.8 (2026-12-04)\n\nold\n';
-  let dirty = '';
+  const RETRO = 'notes/retro-1.8.8.md'; let dirty = '';
   const startRoutes = (remote, pr = '') => [
     [/^git status --porcelain/, () => dirty], [/^git (fetch|add|commit|merge|push)/, ''], [/^git show origin\/master:CHANGELOG\.md/, CL],
     [/^git ls-remote --heads origin refs\/heads\/patch-1\.8\.9$/, remote ? 'abc\trefs/heads/patch-1.8.9' : ''], [/^git rev-parse --verify -q refs\/heads\/patch-1\.8\.9/, new Error('none')],
     [/^git switch/, () => { dirty = 'x'; return ''; }], [/^gh pr list --head patch-1\.8\.9/, pr], [/^gh pr create/, ''],
   ];
   let fs1 = files(PJ, CL); dirty = ''; f = fake(startRoutes(false));
-  assert.equal(releaseStart('1.8.9', '', f.io, fs1), 0, f.errs.join('|'));
+  assert.equal(releaseStart('1.8.9', '', RETRO, f.io, fs1), 0, f.errs.join('|'));
   assert.ok(f.calls.includes('git switch -c patch-1.8.9 origin/master') && f.calls.some((c) => /^git commit -s -m release: 1\.8\.9/.test(c)) && f.calls.some((c) => /^gh pr create --draft --base master --head patch-1\.8\.9/.test(c)), f.calls.join('|'));
   assert.match(fs1.m['plugin.json'], /"version": "1\.8\.9"/); assert.match(fs1.m['CHANGELOG.md'], /^## 1\.8\.9 \(\d{4}-\d\d-\d\d\)$/m);
   // start on a patch branch made by hand (1.9.1 was made with gh api): taken over, not refused; its open pull request is kept.
   fs1 = files(PJ, CL); dirty = ''; f = fake(startRoutes(true, '512'));
-  assert.equal(releaseStart('1.8.9', '', f.io, fs1), 0, f.errs.join('|'));
+  assert.equal(releaseStart('1.8.9', '', RETRO, f.io, fs1), 0, f.errs.join('|'));
   assert.ok(f.calls.includes('git switch -c patch-1.8.9 origin/patch-1.8.9') && !f.calls.some((c) => /^gh pr create/.test(c)) && f.calls.some((c) => /^git push -u origin patch-1\.8\.9/.test(c)), f.calls.join('|'));
   assert.match(f.outs.join('|'), /#512/);
   // ... with no pull request yet: one is opened as a draft.
   fs1 = files(PJ, CL); dirty = ''; f = fake(startRoutes(true, ''));
-  assert.equal(releaseStart('1.8.9', '', f.io, fs1), 0, f.errs.join('|'));
+  assert.equal(releaseStart('1.8.9', '', RETRO, f.io, fs1), 0, f.errs.join('|'));
   assert.ok(f.calls.some((c) => /^gh pr create --draft/.test(c)), f.calls.join('|'));
   // ... already bumped: twice is once, no empty commit.
   fs1 = files('{\n  "version": "1.8.9"\n}\n', heading(CL, '1.8.9', '2026-12-06')); dirty = ''; f = fake([...startRoutes(true, '512').filter(([re]) => !re.test('git switch')), [/^git switch/, '']]);
-  assert.equal(releaseStart('1.8.9', '', f.io, fs1), 0, f.errs.join('|'));
+  assert.equal(releaseStart('1.8.9', '', RETRO, f.io, fs1), 0, f.errs.join('|'));
   assert.ok(!f.calls.some((c) => /^git commit/.test(c)), f.calls.join('|'));
+  // 1.9.4 (retro 1.9.3): start names the last release's retrospective, so its lessons are read before the next one is planned.
+  // Another release's, or one that is not there: refused before anything is made.
+  for (const [retro, why] of [['notes/retro-1.8.7.md', /retro-1\.8\.8\.md/], ['notes/retro-1.8.8.md', /could not read/]]) {
+    const none = files(PJ, CL); delete none.m['retro-1.8.8.md']; dirty = ''; f = fake(startRoutes(false));
+    assert.equal(releaseStart('1.8.9', '', retro, f.io, none), 1);
+    assert.match(f.errs.join('|'), why);
+    assert.ok(!f.calls.some((c) => /^git (switch|commit|push)/.test(c)), f.calls.join('|'));
+  }
   // a working tree with changes: refused before anything is made.
   dirty = ' M x'; f = fake(startRoutes(false));
-  assert.equal(releaseStart('1.8.9', '', f.io, files(PJ, CL)), 1);
+  assert.equal(releaseStart('1.8.9', '', RETRO, f.io, files(PJ, CL)), 1);
   assert.ok(!f.calls.some((c) => /^git switch/.test(c)));
   // Release review 1.9.1: a local copy of the branch fast-forwards to origin's; one that went its own way stops, said plainly.
   const localRoutes = (merge) => [[/^git rev-parse --verify -q refs\/heads\/patch-1\.8\.9/, 'abc'], [/^git merge --ff-only/, merge], ...startRoutes(true, '512')];
   fs1 = files(PJ, CL); dirty = ''; f = fake(localRoutes(''));
-  assert.equal(releaseStart('1.8.9', '', f.io, fs1), 0, f.errs.join('|'));
+  assert.equal(releaseStart('1.8.9', '', RETRO, f.io, fs1), 0, f.errs.join('|'));
   assert.ok(f.calls.includes('git switch patch-1.8.9') && f.calls.includes('git merge --ff-only origin/patch-1.8.9') && !f.calls.some((c) => /^git switch -c/.test(c)), f.calls.join('|'));
   dirty = ''; f = fake(localRoutes(new Error('not possible to fast-forward')));
-  assert.equal(releaseStart('1.8.9', '', f.io, files(PJ, CL)), 1);
+  assert.equal(releaseStart('1.8.9', '', RETRO, f.io, files(PJ, CL)), 1);
   assert.match(f.errs.join('|'), /local patch-1\.8\.9 has diverged from origin/);
   assert.ok(!f.calls.some((c) => /^git (commit|push)/.test(c)));
   // only the branch itself counts on origin, not foo/patch-1.8.9: the full ref is asked for.
@@ -402,7 +427,14 @@ export const baseOf = (argv) => {
   return ref;
 };
 // What changed from `base` to the working tree, as a Map of new path -> the path it had at base. -M pairs a rename, so a moved file counts only its real edits.
-export const changesOf = (git, base) => new Map(git('diff', '-M', '--name-status', base).split('\n').filter(Boolean).map((l) => { const [st, a, b] = l.split('\t'); return st[0] === 'R' ? [b, a] : [a, a]; }));
+// -z: a status, its path and, for a rename, the new path, each ended by a NUL.
+export const changesOf = (git, base) => {
+  const out = new Map(), f = git('diff', '-M', '--name-status', '-z', base).split('\0').filter(Boolean);
+  for (let i = 0; i < f.length; i += 2) { const a = f[i + 1]; if (f[i][0] === 'R') i++; out.set(f[i + 1], a); }
+  return out;
+};
+// The paths `git ls-files` lists, as they are on disk: -z keeps git from quoting a non-ASCII one.
+export const listed = (git, ...args) => git('ls-files', '-z', ...args).split('\0').filter(Boolean);
 // The 1-based lines of a text that start a merge-conflict marker (<<<<<<<, >>>>>>>, diff3's |||||||), CRLF or not.
 export const markersOf = (text) => text.split('\n').flatMap((l, i) => (/^(?:<{7}|>{7}|\|{7})(?: |\r?$)/.test(l) ? [i + 1] : []));
 assert.equal(baseOf(['--full']), 'HEAD');
@@ -426,6 +458,11 @@ assert.deepEqual(markersOf('a\r\n<<<<<<< HEAD\r\nm\r\n=======\r\n>>>>>>> b\r\n||
     g('init', '-q'); writeFileSync(join(d, 'a.mjs'), 'one\ntwo\nthree\nfour\nfive\nsix\n'); g('add', 'a.mjs'); g('commit', '-qm', 'a'); g('tag', 'base');
     mkdirSync(join(d, 'sub')); g('mv', 'a.mjs', 'sub/b.mjs'); writeFileSync(join(d, 'sub', 'b.mjs'), 'one\ntwo\nTHREE\nfour\nfive\nsix\n'); g('add', '-A'); g('commit', '-qm', 'b');
     assert.deepEqual([...changesOf(g, 'base')], [['sub/b.mjs', 'a.mjs']]);
+    // B83: git quotes a non-ASCII path ("caf\303\251.mjs") unless asked for -z; the quoted name was no file on disk, so it was skipped unread.
+    writeFileSync(join(d, 'café.mjs'), 'x\n');
+    assert.deepEqual(listed(g, '-o', '--exclude-standard'), ['café.mjs']);
+    g('add', 'café.mjs'); g('mv', 'sub/b.mjs', 'sub/é b.mjs');
+    assert.deepEqual([...changesOf(g, 'base')].sort(), [['café.mjs', 'café.mjs'], ['sub/é b.mjs', 'a.mjs']]);
   } finally { rmSync(d, { recursive: true, force: true }); }
 }
 // The release .tar.gz/.zip leave out what .gitattributes marks export-ignore; what the plugin runs must stay in:
@@ -478,8 +515,8 @@ const WIDTH = plan([], availableParallelism()).width;
 
 // A tracked file deleted but not staged is still listed: skip it, or it reads as a FAIL.
 const present = (f) => f && existsSync(join(repo, f));
-const files = git('ls-files', '-co', '--exclude-standard', '*.mjs').split('\n').filter(present);
-const untracked = git('ls-files', '-o', '--exclude-standard').split('\n').filter(Boolean);
+const files = listed(git, '-co', '--exclude-standard', '*.mjs').filter(present);
+const untracked = listed(git, '-o', '--exclude-standard');
 let base;
 try { base = baseOf(process.argv); } catch (e) { console.error(e.message); process.exit(2); }
 if (base !== 'HEAD') { try { base = git('merge-base', base, 'HEAD').trim(); } catch { console.error(`--base ${base}: not a commit in this repo`); process.exit(2); } }
@@ -489,8 +526,8 @@ console.log(`changed since ${base === 'HEAD' ? 'the last commit' : base}: ${chan
 
 // 0. No conflict marker left in any file of the tree, not only the changed ones, so CI's run (where nothing has
 // changed) catches a merge committed with its markers. A file that is gone or not text (a NUL byte) is skipped.
-// A fixture or doc that needs a marker at a line's start builds it, e.g. '<'.repeat(7). -z keeps non-ASCII paths unquoted.
-step('no conflict markers in the tree', git('ls-files', '-z', '-co', '--exclude-standard').split('\0').filter(Boolean).flatMap((f) => {
+// A fixture or doc that needs a marker at a line's start builds it, e.g. '<'.repeat(7).
+step('no conflict markers in the tree', listed(git, '-co', '--exclude-standard').flatMap((f) => {
   let b; try { b = readFileSync(join(repo, f)); } catch { return []; }
   return b.includes(0) ? [] : markersOf(b.toString('utf8')).map((n) => `${f}:${n}`);
 }));
@@ -498,7 +535,7 @@ step('no conflict markers in the tree', git('ls-files', '-z', '-co', '--exclude-
 // 1. Every file parses.
 step('every .mjs parses', (await pool(files, WIDTH, (f) => new Promise((done) => execFile(process.execPath, ['--check', join(repo, f)], (e, _o, err) => done(e ? `${f}: ${String(err).trim().split('\n').slice(0, 4).join(' | ')}` : null))))).filter(Boolean));
 // 1b. Every .json parses: a broken hooks.json turns the plugin off without a word.
-step('every .json parses', git('ls-files', '-co', '--exclude-standard', '*.json').split('\n').filter(present).flatMap((f) => {
+step('every .json parses', listed(git, '-co', '--exclude-standard', '*.json').filter(present).flatMap((f) => {
   try { JSON.parse(readFileSync(join(repo, f), 'utf8')); return []; } catch (e) { return [`${f}: ${e.message}`]; }
 }));
 

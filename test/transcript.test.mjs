@@ -42,6 +42,11 @@ const work = (id) => a([txt('working'), use(id, 'Bash', { command: 'echo hi' })]
     a([use('b4', 'Bash', { command: 'git status' })], 'tool_use'),
     u([res('b4', 'The user doesn\'t want to proceed with this tool use. The tool use was rejected', true)], { toolUseResult: 'User rejected tool use' }),
     a('ok, no docs'))}{"type":"user","message":\n`);
+  // B49: one Windows file edited with each slash is one change, the newest last, and a failed edit of it does not drop the other.
+  const edits = (err) => turns(text(u('fix it'), a([use('w1', 'Edit', { file_path: 'C:\\p\\a.ts' }), use('w2', 'Edit', { file_path: 'C:\\p\\b.ts' }), use('w3', 'Edit', { file_path: 'C:/p/a.ts' })], 'tool_use'), u([res('w1', 'ok'), res('w2', 'ok'), res('w3', 'x', err)]), a('Fixed.')))[0].changed;
+  ok([false, true].every((e) => same(edits(e), ['C:\\p\\b.ts', 'C:\\p\\a.ts'])), `one file, two spellings (got ${edits(false)} / ${edits(true)})`);
+  // Review: each edit was compared with every file of the turn, so 1000 files took 6 s.
+  { const n = 3000, t0 = Date.now(), t = turns(text(u('generate'), a(Array.from({ length: n }, (_, i) => use(`g${i}`, 'Write', { file_path: `C:/gen/f${i}.ts` })), 'tool_use'), a('Generated.')))[0]; ok(t.changed.length === n && Date.now() - t0 < 5000, `${n} files in one turn: ${Date.now() - t0} ms`); }
   const [t, d] = all;
   ok(all.length === 2 && t.ask === 'add a retry to the zanzibar fetch' && t.did === 'Done: the retry is in.' && t.ended === true, `the turn's ask and answer (got ${JSON.stringify(t)})`);
   ok(same(t.changed, ['src/a.mjs', 'src/b.mjs']), `an edit that errored is not a change (got ${t.changed})`);
@@ -185,6 +190,9 @@ const work = (id) => a([txt('working'), use(id, 'Bash', { command: 'echo hi' })]
   ok(typedMark(put(u('work'), a('working', 'tool_use'), queued(`and ${P}`))) === true, 'a mark queued while Claude worked');
   ok(typedMark(put(u('<private​-session>'))) === true, 'a mark with a hidden character');
   ok(typedMark(put(u([res('t1', `the log says ${P}`)]), a(P), u(`x ${P}`, { isSidechain: true }))) === false, "a tool's output, Claude's words and a helper's record do not mark");
+  // B47: a tab or a line break after the `<` is written as an escape in the transcript's line; a backslash typed there is no blank.
+  ok(['<\tprivate-session>', '<\nprivate-session>', '<\r\n private_session x>'].every((m) => typedMark(put(u(`${m} my pay`))) === true), 'a mark with a tab or a line break after the <');
+  ok(typedMark(put(u('<\\tprivate-session> my pay'))) === false, 'a typed backslash is no blank');
   ok(typedMark(join(home, 'gone.jsonl')) === true, 'an unreadable transcript counts as marked');
   put(u('one'), u('two'), u(`three ${P}`));
   const fd = openSync(f, 'r'), size = statSync(f).size;

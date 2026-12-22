@@ -214,9 +214,9 @@ ok(readSession(p.session()).filter((l) => l.kind === 'asked').length === 2, 'and
 // A budget.mjs that will not load: the prompt hook exits 0, names the failure on stderr, and says nothing.
 {
   const copy = join(home, 'broken-src'); cpSync(tool('src'), copy, { recursive: true }); writeFileSync(join(copy, 'budget.mjs'), "throw new Error('budget is broken');\n");
-  p = project();
-  p.day('2026-11-17', [...Array.from({ length: 9 }, (_, i) => other(p, i)), other(p, 9, { asked: 'which port should the dev server use', changed: ['vite.config.js'] })]);
-  const b = spawnSync(process.execPath, [join(copy, 'recall-hook.mjs')], { input: JSON.stringify(ask(p, 'what port does the dev server use now')), encoding: 'utf8' });
+  // The nudge asks for the allowance, not a pointer: the look-up of a pointer stops at a deadline, and on a busy machine there was nothing to allow.
+  p = project(); mkdirSync(sessionsOf(p.store), { recursive: true }); writeFileSync(p.session(), sessionLine('asked', 'an earlier request'));
+  const b = spawnSync(process.execPath, [join(copy, 'recall-hook.mjs')], { input: JSON.stringify(ask(p, 'no, I said always stage by name')), encoding: 'utf8', env: { ...process.env, PROJECT_MEMORY_LESSONS: 'nudge' } });
   ok(b.status === 0 && /hint allowance would not load \(budget is broken\)/.test(b.stderr) && b.stdout === '', `a failing allow: exit 0, the failure on stderr (got ${b.status} ${b.stderr})`);
 }
 

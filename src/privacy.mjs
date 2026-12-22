@@ -55,8 +55,8 @@ export const OFF_PERIODS = '.off-periods';
 export function wasOff(dir) {
   // A read error throws: the Stop records it and writes nothing.
   const periods = listOf(raw(join(dir, OFF_PERIODS))).map((l) => l.split(' ').map(Number));
-  // A turn of unknown time (NaN: its record had no timestamp) is placed in none, so it is kept out once the project has been off.
-  return (t) => Number.isNaN(t.ms) ? periods.length > 0 : periods.some(([from, to]) => t.ms >= from && t.ms <= to);
+  // A turn of unknown time (NaN: its record had no timestamp; or none given) is placed in none, so it is kept out once the project has been off.
+  return (t) => !Number.isFinite(t.ms) ? periods.length > 0 : periods.some(([from, to]) => t.ms >= from && t.ms <= to);
 }
 
 // The conversations marked private, by tag: one per line. Kept as .memory-off's are (off() below): a tag whose transcript is still on
@@ -158,6 +158,12 @@ export const forgotten = (text) => listOf(text).map((l) => l.split('\t'));
 // caller keeps every one of its exchanges out and records the failure (`code`), as the Stop does. A list that is not there names none.
 export function forgottenIn(dir) {
   try { return { listed: forgotten(readFileSync(join(dir, FORGOTTEN), 'utf8')), shut: false }; } catch (e) { return e.code === 'ENOENT' ? { listed: [], shut: false } : { listed: [], shut: true, code: e.code || e.message }; }
+}
+// Whether a turn ({ id, at }) is one of `listed`, by one rule for every reader: by its key, the prompt's id, alone when it has one, for the minute it was
+// listed under, in another zone's clock, can be another turn's minute here (fuzz, 2026-10-30); else by its minute in conversation `s`.
+export function takenOut(listed, s) {
+  const keys = new Set(listed.map(([k]) => k)), minutes = new Set(listed.filter(([, t]) => t && tag(basename(t)) === s).map(([, , at]) => at));
+  return ({ id, at }) => (id ? keys.has(id) : !!at && minutes.has(at));
 }
 // Adds the exchanges ({key, t, at}) to the forget list, under the store's lock, which the caller holds. Listed only while its
 // transcript is on disk: one gone is never read again, so nothing brings its entry back, and forgetting everything listed every

@@ -361,12 +361,15 @@ function tier(dir, now, seen = null, { dry = false, pause = 0 } = {}) {
   // 44 % and 21 rules at their 50 % left two lines for where the work
   // stands (2026-09-13, the owner's call).
   const over = [], budget = budgetOf(dir);
-  const pinnedBytes = hot.filter((p) => !p.f || p.f.tier === 'hot').reduce((n, p) => n + Buffer.byteLength(p.line) + 1, 0);
+  // A pointer's bytes as render() writes them: a wrapped hook is held with \n inside, and in a CRLF index each is two bytes. Counted as one, the
+  // file read as larger than it was after each eviction, and one pointer more went (B58).
+  const bytes = (s) => Buffer.byteLength(s), sizeOf = (p) => bytes(p.line.replace(/\r?\n/g, eol)) + eol.length;
+  const pinnedBytes = hot.filter((p) => !p.f || p.f.tier === 'hot').reduce((n, p) => n + sizeOf(p), 0);
   const share = Math.max(0, budget - pinnedBytes) * RULE_SHARE;
-  let ruleBytes = rules.reduce((n, p) => n + Buffer.byteLength(p.line) + 1, 0);
+  let ruleBytes = rules.reduce((n, p) => n + sizeOf(p), 0);
   while (ruleBytes > share && rules.length) {
     const p = rules.shift();
-    ruleBytes -= Buffer.byteLength(p.line) + 1;
+    ruleBytes -= sizeOf(p);
     over.push(p);
   }
   const queue = [...over, ...rest, ...rules];
@@ -375,7 +378,6 @@ function tier(dir, now, seen = null, { dry = false, pause = 0 } = {}) {
   // wrong unit enforces a number that does not exist, and the gap grows with
   // every arrow someone adds. Counted once and kept up to date: a render per
   // eviction was quadratic, 24 s for a store of 10,000 notes.
-  const bytes = (s) => Buffer.byteLength(s);
   let size = bytes(render());
   // And lines: Claude Code loads the first 200, and 7 KB of short lines is more.
   // A pointer with its wrapped hook is several lines.
@@ -385,7 +387,7 @@ function tier(dir, now, seen = null, { dry = false, pause = 0 } = {}) {
   for (let q = 0; (size > budget || count > LINES) && q < queue.length; q++) {
     const victim = queue[q];
     count -= lines(victim);
-    size -= bytes(victim.line) + eol.length + bytes(archiveLine(cold.length)) - bytes(archiveLine(cold.length + 1));
+    size -= sizeOf(victim) + bytes(archiveLine(cold.length)) - bytes(archiveLine(cold.length + 1));
     evicted.add(victim);
     victim.line = mark(victim.line);
     cold.push(victim);
