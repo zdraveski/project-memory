@@ -10,6 +10,10 @@
 - **A very long turn keeps your picks**: in an old conversation read in several parts, an answer you picked from Claude's question ("Picked: Postgres") was lost when the turn ran on past the first part.
 - **A Windows path written with forward slashes is shortened too**: an edit of `C:/proj/src/a.ts` in `C:\proj` showed its full path, and a file edited once with each kind of slash was listed twice.
 
+### Hidden secrets
+
+- **A password in a typed assignment is hidden**: `db_password: str = "…"` (Python), `const dbPassword: string = "…"` (TypeScript) and `val password: String = "…"` (Kotlin) were saved as typed, because the type stands between the name and the value. The type on its own stays (B35).
+
 ### Release checks
 
 - **A change to `hooks.json` runs the test of the hooks it wires**: the rule and git-rule hooks read their filters from that file, and the local check left their test out.

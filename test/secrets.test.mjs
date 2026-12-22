@@ -325,5 +325,11 @@ for (const t of ['log in `reports/hunt_dir-1.6.4`', 'log in `a_b/c_d.e-2.0.1`', 
 for (const t of ['tokens: input, ' + 'a'.repeat(60) + '1~', 'tokens: input, 1' + 'a'.repeat(60) + '~']) exact(t, 'tokens: input, [redacted]');
 // Its neighbours: a word with a short number is still no secret.
 for (const t of ['tokens: input, ab-cd.ef2-gh', 'tokens: input, v1.2.3', 'tokens: input, build-12-final', 'tokens: input, -ab1']) same(t);
+// 1.9.4 B35: a type between the name and the `=` hid the value from every rule. The type alone, and a reference after it, stay.
+for (const [t, w] of [[`db_password: str = "${V}"`, 'db_password: str = "[redacted]"'], [`const dbPassword: string = "${V}";`, 'const dbPassword: string = "[redacted]";'],
+  ['api_key: str = "abcd1234efgh5678ijkl9012"', 'api_key: str = "[redacted]"'], [`val password: String = "${V}"`, 'val password: String = "[redacted]"'],
+  [`password: Optional[str] = "${V}"`, 'password: Optional[str] = "[redacted]"'], [`password: str | None = '${V}'`, "password: str | None = '[redacted]'"],
+  [`private password?: string = '${V}'`, "private password?: string = '[redacted]'"], ['token: str = "abcd1234efgh5678ijkl"', 'token: str = "[redacted]"']]) { exact(t, w); holds(t); }
+for (const t of ['password: string', 'password: string;\n  name: string = "Robert99"', 'password: string = process.env.DB_PASSWORD', 'password: str = Field(min_length=8)', 'tokenType: string = "Bearer"', 'password: string = "Enter your password"', 'session_id: str = "", transcript: str = "") -> dict:\n  mode = read("mode")', 'token: str = "", other: str = "abc12345"']) stays(t);
 
 console.log(`secrets.test.mjs:${checks} checks passed`);
