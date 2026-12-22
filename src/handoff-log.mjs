@@ -21,7 +21,7 @@ import { readFileSync, existsSync, openSync, closeSync, statSync, statfsSync, mk
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as T from './timing.mjs';
-import { clip, plain } from './text.mjs';
+import { clip, plain, fenced } from './text.mjs';
 import { readTail, turns, promptBefore, TAIL, FORGETS, userText, tailOf, joined, lastTurn } from './transcript.mjs';
 import { PRIVATE, QUIET, OFF, wasOff, hushed, unreadable, forgottenIn, takenOut } from './privacy.mjs';
 import { tag, storeOf, withLock, replaceIfUnchanged, projectsRoot, local, same, transcriptKey, raw, inProjects, norm } from './store.mjs';
@@ -467,26 +467,11 @@ const closedAndOld = (text, now) => {
   return days.length > 0 && days.every((t) => now - t >= OLD);
 };
 // Where the text's `## ` lines start, but for those inside a code fence (B50: a template's `## ` line cut the section in two, and half of an open one was
-// archived). A fence closes at a line of its own mark, as long or longer, with nothing after it: "```js" inside one opens nothing. One never closed is no fence;
-// one in a quote ends with the quote.
-const MARK = /^[ \t]*(?:(?:>|[*+-]|\d+[.)])[ \t]*)*(`{3,}|~{3,})(.*)$/, QUOTED = /^[ \t]*>/;
+// archived).
 function headings(doc) {
-  const lines = [...doc.matchAll(/[^\n]*(?:\n|$)/g)].map((m) => ({ at: m.index, text: m[0].trimEnd(), m: MARK.exec(m[0].trimEnd()) }));
-  const at = [], open = { '`': Infinity, '~': Infinity };   // open: the shortest mark no later line closes, so many unclosed ones cost one look each, not a scan
-  for (let i = 0; i < lines.length; i++) {
-    const { m, text } = lines[i];
-    if (m && !(m[1][0] === '`' && m[2].includes('`'))) {
-      const quoted = QUOTED.test(text), closes = (l) => l.m && !l.m[2] && l.m[1].startsWith(m[1]) && QUOTED.test(l.text) === quoted;
-      let k = i + 1;
-      if (quoted) { while (k < lines.length && QUOTED.test(lines[k].text) && !closes(lines[k])) k++; i = k < lines.length && closes(lines[k]) ? k : k - 1; continue; }
-      if (m[1].length < open[m[1][0]]) {
-        while (k < lines.length && !closes(lines[k])) k++;
-        if (k < lines.length) { i = k; continue; }
-        open[m[1][0]] = m[1].length;
-      }
-    }
-    if (/^## /.test(`${text} `)) at.push(lines[i].at);
-  }
+  const lines = doc.split('\n'), code = fenced(lines), at = [];
+  let from = 0;
+  lines.forEach((l, i) => { if (!code[i] && /^## /.test(`${l.trimEnd()} `)) at.push(from); from += l.length + 1; });
   return at;
 }
 // Returns how many sections moved, null when the store stayed busy, 'changed' when another write landed first (nothing moved).

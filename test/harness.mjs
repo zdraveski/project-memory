@@ -80,6 +80,10 @@ export function largestStore() {
   return best ? realpathSync(best) : null;
 }
 
+// Whether `run` is no scan of a scan: its fastest of up to three runs, since one alone read 37 ms as 3.3 s on a busy machine. Give it input that takes a
+// quadratic reader several times `ms`.
+export const quick = (run, ms) => { for (let i = 0; i < 3; i++) { const t0 = performance.now(); run(); if (performance.now() - t0 < ms) return true; } return false; };
+
 // Pointer targets of an index, minus the archive line.
 export const pointers = (text) => [...text.matchAll(/^- \[[^\]]*\]\(([^)]+)\)/gm)].map((m) => m[1]).filter((x) => x !== 'MEMORY-archive.md');
 

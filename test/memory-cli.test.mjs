@@ -1,10 +1,10 @@
 // Self-check for memory.mjs, the memory CLI: search, status, history and restore from real snapshots, promote, adopt, rescan,
 // the session's store, lessons, preview, audit and ruling. The CLI runs in this process (main()), a process only where the test
 // needs its own cwd or PATH. Run: node memory-cli.test.mjs
-import fs, { mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync, utimesSync, rmSync, symlinkSync, readdirSync, renameSync, statSync, appendFileSync } from 'node:fs';
+import fs, { mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync, utimesSync, rmSync, symlinkSync, readdirSync, renameSync, statSync, appendFileSync, realpathSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { spawnSync } from 'node:child_process';
-import { join, dirname } from 'node:path';
+import { join, dirname, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert';
 import { tool, tempHome, capture, fastClock } from './harness.mjs';
@@ -311,6 +311,11 @@ ok(r.stdout.includes(dir), 'the CLI run through a symlinked folder still runs');
   r = await run(['rescan', '--apply', '--yes']);
   ok(!readFileSync(join(mine, 'b.md'), 'utf8').includes(key) && !r.stderr, `--apply --yes redacts a note after a non-UTF-8 one (got ${r.stdout}${r.stderr})`);
   ok(!existsSync(cache(mine)) && !existsSync(cache(two)), "and deletes every project's mistakes cache");
+  // A note with a UTF-8 secret and a UTF-16 one behind it: the first is redacted, the second named, and the run is not ok while it stands.
+  writeFileSync(join(two, 'mixed.md'), Buffer.concat([Buffer.from(`token ${key}\n`), Buffer.from(`token ${key}\r\n`, 'utf16le')]));
+  r = await run(['rescan', '--apply', '--yes']);
+  ok(r.status === 1 && /hold[s]? a secret that is not in UTF-8.*C--mist-cli-two\/memory\/mixed\.md/.test(r.stdout) && !readFileSync(join(two, 'mixed.md'), 'utf8').includes(key), `the UTF-16 end of a mixed note is named (got ${r.status} ${r.stdout})`);
+  rmSync(join(two, 'mixed.md'));
   put();
   await run(['off', '--store', mine]);
   ok(!existsSync(cache(mine)) && existsSync(cache(two)), "off deletes that project's mistakes cache, no other");
@@ -452,6 +457,13 @@ ok(r.stdout.includes(dir), 'the CLI run through a symlinked folder still runs');
   // Refusals.
   ok((await run(['adopt', src, '--yes', '--store', src])).status === 1, 'a store into itself is refused');
   ok((await run(['adopt', src, '--yes', '--shared'])).status === 1, 'the shared store is never adopted into');
+  // B55: under another spelling too: a link, and the long form of an 8.3 name (the temp folder's own, on Windows).
+  writeFileSync(join(shared, 'g.md'), 'a shared lesson\n');
+  const linked = join(root, 'C--linked-shared'); symlinkSync(dirname(shared), linked, 'junction');
+  const long = realpathSync.native(root), none = join(root, 'C--adopt-dst17', 'memory');
+  for (const [f, t, why] of [[join(linked, 'memory'), none, /shared/], [join(long, '_shared', 'memory'), none, /shared/], [src, join(long, '_shared', 'memory'), /shared/], [src, join(long, basename(dirname(src)), 'memory'), /same store/]])
+    ok(why.test(adopt(f, t, { merge: true, io: { snapshot: null } }).why) && !existsSync(none), `${f} into ${t} is refused`);
+  unlinkSync(join(shared, 'g.md')); unlinkSync(linked);
   const repo = join(root, 'C--plain-repo'); mkdirSync(repo, { recursive: true }); writeFileSync(join(repo, 'README.md'), 'hi');
   r = await run(['adopt', repo, '--yes', '--store', join(root, 'C--adopt-dst12', 'memory')]);
   ok(r.status === 1 && /not a memory store/.test(r.stdout) && !existsSync(join(root, 'C--adopt-dst12')), 'a plain repo folder is refused');

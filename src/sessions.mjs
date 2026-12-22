@@ -14,11 +14,18 @@ import { isHushed, QUIET } from './privacy.mjs';
 export const SESSIONS = '.sessions';
 export const sessionsOf = (store) => join(projectsRoot(), SESSIONS, basename(dirname(store)));
 const LINE = /^(\S+) (\S+)(?: agent:([\w-]{1,64}))?(?: (.*))?$/;
+// The user's own words, always written without an agent: one that starts with `agent:x ` is no helper's line (B68).
+const TYPED = new Set(['asked', 'title']);
 // The lines, oldest first; [] when there is no file, null when one is there and will not read: it may hold a private turn's mark.
 export function readSession(file) {
   let text;
   try { text = readFileSync(file, 'utf8'); } catch (e) { return e.code === 'ENOENT' ? [] : null; }
-  return text.split('\n').flatMap((l) => { const m = LINE.exec(l); return m ? [{ kind: m[1], at: m[2], by: m[3] ?? '', rest: m[4] ?? '' }] : []; });
+  return text.split('\n').flatMap((l) => {
+    const m = LINE.exec(l);
+    if (!m) return [];
+    const [, kind, at, by = '', rest = ''] = m;
+    return [by && TYPED.has(kind) ? { kind, at, by: '', rest: l.slice(kind.length + at.length + 2) } : { kind, at, by, rest }];
+  });
 }
 export const sessionLine = (kind, rest = '', by = '', at = new Date().toISOString()) => `${kind} ${at}${by ? ` agent:${by}` : ''}${rest ? ` ${rest}` : ''}\n`;
 // ADR 0008. The `hint` line of a shown hint, written after the turn's `asked` line (never trailing fields on `told`: 1.8.8's readers

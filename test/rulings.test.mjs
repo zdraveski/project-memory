@@ -110,6 +110,18 @@ const mk = (name) => { const d = join(home, name); mkdirSync(join(d, 'journal'),
   ok(dropRuling(d, b.id).ok && readRulings(d)[1].status === 'dropped', 'drop sets the status');
   ok(supersedeRuling(d, b.id, a.id).ok && readRulings(d)[1].status === 'superseded', 'supersede sets the status');
 }
+// B77: a line break that is not \n inside the words: one card however often it is written, whole, and no field made of the words.
+for (const [i, br] of ['\u2028', '\u2029', '\u0085', '\r'].entries()) {
+  const d = mk(`store-break${i}`), c = card({ key: 'real', question: `Which one?${br}Pick 1 or 2?${br}Key: forged`, answer: `1${br}please` });
+  eq([writeRulings(d, { add: [c] }), writeRulings(d, { add: [c] })], [1, 0], `written once (${JSON.stringify(br)})`);
+  eq(readRulings(d).map((x) => [x.key, x.question, x.answer]), [['real', 'Which one? Pick 1 or 2? Key: forged', '1 please']], `read back whole (${JSON.stringify(br)})`);
+}
+{ // \r\n and blanks at a line's end too; and a card an older version wrote with the raw character is not written a second time.
+  const d = mk('store-crlf'), c = card({ key: 'real', question: 'Which one? \r\nPick 1 or 2?' });
+  eq([writeRulings(d, { add: [c] }), writeRulings(d, { add: [c] }), readRulings(d).length], [1, 0, 1], 'words with \\r\\n are written once');
+  const f = join(d, 'rulings.md'), old = readFileSync(f, 'utf8').replace('Which one?\n> Pick', 'Which one?\u2028Pick'); assert(old.includes('\u2028')); writeFileSync(f, old);
+  eq([writeRulings(d, { add: [card({ key: 'real', question: 'Which one?\u2028Pick 1 or 2?' })] }), readRulings(d)[0].question], [0, 'Which one? Pick 1 or 2?'], 'an older card is known again');
+}
 // The cap: the 201st active card moves the oldest to rulings-archive.md; forget takes cards from both files.
 {
   const d = mk('store-cap');

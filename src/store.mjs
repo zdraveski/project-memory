@@ -79,7 +79,8 @@ export function dropLessonTags(store, s) {
 // each Stop, no JSON; it lives here so the Stop need not load mistakes.mjs.
 export const MISTAKES_TRIED = `${MISTAKES}.tried`;
 export function mistakesOwed(store, now) {
-  try { return (raw(join(store, MISTAKES_TRIED)) ?? '').trim() < local(now).slice(0, 10); } catch { return false; }   // unreadable: not tried every Stop
+  // Any other day, a later one too: a clock once set ahead held the rebuild until that date (B57).
+  try { return (raw(join(store, MISTAKES_TRIED)) ?? '').trim() !== local(now).slice(0, 10); } catch { return false; }   // unreadable: not tried every Stop
 }
 // A keyed fingerprint of raw text for dedup keys and proof-of-life lines: an unsalted hash of a short prompt that is just a
 // password falls to a dictionary run. The salt is a random per-machine file in the projects folder (never snapshotted, 0600);
@@ -562,7 +563,7 @@ export function sweepTemps(dir, only) {
       if (only && !only.some((n) => f.startsWith(`${n}.tmp`))) continue;
       // A stale lock renamed away by withLock whose waiter died before deleting it.
       if (d === dir && f.startsWith('.lock.dead.')) { try { rmSync(join(d, f), { recursive: true, force: true }); } catch {} continue; }
-      const pid = Number((/^(?:.+\.md|\.[^.]+(?:\.json)?)\.tmp(\d+)$/.exec(f) || [])[1]);
+      const pid = Number((/^(?:.+\.md|\.[^.]+(?:\.json)?)\.tmp(\d+)$/i.exec(f) || [])[1]);
       if (!pid) continue;
       // Signal 0 sends nothing: it asks whether the process is there.
       let gone = false; try { process.kill(pid, 0); } catch (e) { gone = e.code === 'ESRCH'; }

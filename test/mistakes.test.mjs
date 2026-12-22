@@ -98,6 +98,16 @@ const first = readFileSync(file, 'utf8'), built = JSON.parse(first);
 ok(built.window.entries === 2 && !first.includes('ancient'), 'the last 90 days only');
 eq(readMistakes(store), built, 'read back');
 ok(!mistakesOwed(store, NOW + 3600e3) && mistakesOwed(store, NOW + 36 * 3600e3), 'owed again the next local day');
+// B70, B71: an option's value is no script and no subcommand; inline code after one is still inline.
+for (const [c, want] of [['node -r dotenv/config server.js', 'node server.js'], ['node --import tsx --test test/a.test.ts', 'node test/a.test.ts'], ['python -X utf8 build.py', 'python build.py'], ['python -W ignore -c "print(1)"', null],
+  ['bash -euo pipefail run.sh', 'bash run.sh'], ['powershell -ExecutionPolicy Bypass -File x.ps1', 'powershell x.ps1'], ['node -r dotenv/config', 'node'], ['python -m pytest -q', 'python pytest'],
+  ['npm --loglevel silent run build', 'npm run build'], ['npm --loglevel silent test', 'npm test'], ['git --git-dir ../x/.git --work-tree .. log', 'git log'], ['pip --timeout 60 install requests', 'pip install']])
+  ok(targetOf(c) === want, `targetOf(${JSON.stringify(c)}) is ${want} (got ${targetOf(c)})`);
+// B72: a script is a test run by a word of its path, not by letters inside one.
+for (const [c, test] of [['node scripts/fetch-latest.mjs', false], ['node tools/inspect-db.mjs', false], ['python special.py', false], ['node testimonials.js', false], ['node scripts/run-tests.mjs', true], ['node test/a.mjs', true], ['python -m pytest', true],
+  ['python tests/x.py', true], ['node runTests.js', true], ['node a.spec.ts', true], ['node e2etest.mjs', true], ['deno test', true], ['node TEST_ALL.js', true]])
+  ok((claimed('Done. All tests pass.', ['npm test', `${c} → failed: Error: ECONNREFUSED`])?.kind === 'test') === test, `${c} is ${test ? 'a' : 'no'} test run`);
+ok(mistakesOwed(store, NOW - 80 * 86400e3), 'owed when the stamp is of a later day: a clock once set ahead (B57)');
 if (process.platform !== 'win32') ok((statSync(file).mode & 0o777) === 0o600, 'the file is 0600');
 ok(await buildMistakes(store, NOW) === false && !readdirSync(store).some((f) => f.includes('.tmp')), 'no change, no write, no temp file');
 writeFileSync(`${file}.tmp4242`, first);

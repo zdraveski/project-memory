@@ -21,6 +21,7 @@ ok(r.rule?.on === 'add' && r.rule.has.join() === '-A,--all,.' && r.rule.unless.j
 ok(ruleOf('\uFEFF' + note(ADD).replace(/\n/g, '\r\n')).rule?.on === 'add', 'a BOM and CRLF');
 ok(ruleOf(note('')) === null && ruleOf(`---\nname: x\n---\n\n${ADD}`) === null, 'no block, or a block in the body: no rule');
 ok(ruleOf(note('enforce:\n  # never stage all\n  on: git commit # when committing\n  has: --no-verify # skip\n')).rule?.has.join() === '--no-verify', 'comment lines and trailing comments are skipped');
+ok(ruleOf(note('enforce:   # stage by name\n  on: git commit\n  has: --no-verify\n')).rule?.on === 'commit' && ruleOf(note('enforce: x # y\n  on: git commit\n')).bad && ruleOf(note('enforce:#x\n  on: git commit\n')).bad, 'a comment after enforce: is dropped, a value there is not (B78)');
 ok(ruleOf('---\nname: s\ndescription: |\n  The hook reads\n  enforce: blocks in notes\ntype: feedback\n---\nbody\n') === null, 'enforce: inside a description block is text');
 const bad = (text, re, msg) => { const b = ruleOf(text); ok(b?.bad && re.test(b.bad), `${msg} (got ${JSON.stringify(b)})`); };
 bad(note('enforce:\n  on: npm install\n  has: [-g]\n'), /git/, 'on must be git');

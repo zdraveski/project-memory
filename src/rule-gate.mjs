@@ -166,27 +166,48 @@ const MARK = /(?:^|\n|\\n|["'`]|\b(?:echo|printf|write-output)\s+(?:-\w+\s+)*)[ 
 // the code is cut at every quote; only code that writes counts (`fs.writeFileSync(`, `open(p, 'w')`), not one that prints.
 const INLINE = /\b(?:node|deno|bun|python[\d.]*|py|perl|ruby)(?:\.exe)?["']?\s[^|;&\n]{0,200}?(?:(?<=\s)-(?:[A-Za-z]{0,2}[ec]|p)\b|--eval\b|--print\b|<<)/i;
 const NET_WRITE = /\[(?:System\.)?IO\.(?:File\]::(?:Write|Append|Create|Copy|Move|Replace|Open(?!Read|Text))|StreamWriter\])/i;
-const OPEN_W = String.raw`(?:,\s*(?:mode\s*=\s*)?["'\x60](?:[wax][bt]?\+?|r[bt]?\+)["'\x60])`;
+const OPEN_W = String.raw`(?:,\s*(?:mode\s*=\s*)?\\?["'\x60](?:[wax][bt]?\+?[bt]?|r[bt]?\+[bt]?)\\?["'\x60])`;
 const CODE_WRITE = new RegExp(String.raw`(?<!\b(?:stdout|stderr)(?:\.buffer)?\.)\b(?:write\w*|append(?:File|All)\w*|copyFile\w*|cp(?:Sync)?|(?:rename|link|symlink)\w*|createWriteStream|os\.replace|shutil\.\w+)\s*\(|\bopen\b[^\n]{0,400}?(?:${OPEN_W}|["'\x60]\s*\+?>)`, 'i');
 // The path is only read there: the argument of a reader, of an `open(` with no writing mode in it, of a `Path(` that a reader follows at once (one kept in
 // a variable may be written later), the source of a copy, or a word of `cat`.
 const READS = /(?:\bread\w*|::(?:Open)?Read\w*|\bcreateReadStream|\b(?:exists|stat|access)\w*|\bcopyFile\w*|\bcp(?:Sync)?|\bshutil\.copy\w*|::Copy)\s*\(\s*r?$|(?<![\w.-])(?:cat|head|tail|less|wc|grep|rg|type|gc|get-content)\s[^|;&\n]*$/i;
 const OPENS = /\bopen\s*\(\s*r?$/i, WRITES_AFTER = new RegExp(`^[^)]*?${OPEN_W}`, 'i');
 const PATHS = /\bPath\s*\(\s*r?$/, READS_AFTER = /^\s*\)\s*\.\s*(?:read_\w+|exists|is_file|stat|open)\s*\(\s*(?:["']r[bt]?["']\s*)?(?:\)|(?=encoding))/;
-// The notes that code writes: from where the interpreter (or the .NET call) starts, so a `cat "note"; ` before it is no write.
+const onlyRead = (before, after) => READS.test(before) || (OPENS.test(before) && !WRITES_AFTER.test(after)) || (PATHS.test(before) && READS_AFTER.test(after));
+// A path kept in a variable (`p = 'note.md'`, `$p='note.md'`) is what every later use of the name makes of it: read only when each one reads.
+const KEPT = /(?:^|[\n;{}"'`]|\b(?:const|let|var)\s)\s*(\$?[A-Za-z_]\w*)\s*=\s*r?$/;
+// Of a variable only the plain forms count as a read, so that no write is taken for one (`open(p, mode)`, `read_and_fix(p)`): a known reader, an `open(` whose
+// every argument is a reading one, a `Path(p)` read at once, and for a `$p` the words that print or look.
+const V_CALL = /(?:\breadFile(?:Sync)?|::(?:Open)?Read\w*|\bcreateReadStream|\b(?:exists|l?stat|access|isfile|getsize)(?:Sync)?|\bcopyFile(?:Sync)?|\bcp(?:Sync)?|\bshutil\.copy\w*|::Copy)\s*\(\s*$/i;
+const V_WORD = /(?<![\w.$-])(?:cat|head|tail|less|wc|grep|rg|type|gc|get-content|test-path|get-item|gi|select-string|sls|get-filehash|write-host|write-output)\s[^|;&\n(>]*$/i;
+const V_OPEN = /^\s*(?:,\s*(?:(?:mode\s*=\s*)?\\?["']r[bt]?\\?["']|(?:encoding|errors|newline)\s*=\s*\\?["'][\w-]*\\?["'])\s*)*\)/, V_PATH = /^\s*\)\s*\.\s*(?:read_(?:text|bytes)|exists|is_file|stat)\s*\(/;
+const readsVar = (name, before, after) => V_CALL.test(before) || (name[0] === '$' && V_WORD.test(before)) || (/(?<!\bos\.)\bopen\s*\(\s*$/.test(before) && V_OPEN.test(after)) || (PATHS.test(before) && V_PATH.test(after));
+// A `$p` set before a .NET call is written only as the file that call writes: its first argument, or any of a copy or a move; not `"$p.bak"`.
+const NET_ARG = /\[(?:System\.)?IO\.(?:File\]::(?:(?:Write|Append|Create|Open(?!Read|Text))\w*\s*\(\s*[^,;\n]*|(?:Copy|Move|Replace)\s*\(\s*[^;\n]*(?:,[ \t\r]*\n[^;\n]*)*)|StreamWriter\]::new\s*\(\s*[^,;\n]*)$/i;
+const writesNet = (name, before, after) => NET_ARG.test(before) && !readsVar(name, before, after) && !/^(?:\.\w+["']|\s*\+\s*["'])/.test(after);
+// The notes that code writes: from where the interpreter (or the .NET call) starts, so a `cat "note"; ` before it is no write. Before a .NET call only a
+// path in a variable that the call, or what follows it, uses.
 function inCode(command, cwd) {
   const got = [], net = NET_WRITE.exec(command), code = INLINE.exec(command);
   const from = Math.min(net ? net.index : Infinity, code && CODE_WRITE.test(command.slice(code.index)) ? code.index : Infinity);
   if (from === Infinity) return got;
-  const text = command.slice(from);
   let at = 0;
-  for (const piece of text.split(/(\\?["'`])/)) {
+  for (const piece of command.split(/(\\?["'`])/)) {
     const start = at; at += piece.length;
-    if (piece.length >= 1000 || !/\.md\s*$/i.test(piece)) continue;
+    if ((start < from && !net) || piece.length >= 1000 || !/\.md\s*$/i.test(piece)) continue;
     const p = noteIn(piece.replace(/^\s*\+?>{1,2}\s*/, '').trim(), cwd);
     if (!p) continue;
-    const before = text.slice(Math.max(0, start - 200), start).replace(/\\?["'`]$/, ''), after = text.slice(at, at + 300).replace(/^\\?["'`]/, '');
-    if (READS.test(before) || (OPENS.test(before) && !WRITES_AFTER.test(after)) || (PATHS.test(before) && READS_AFTER.test(after))) continue;
+    const around = (a, b) => [command.slice(Math.max(0, a - 200), a), command.slice(b, b + 300)];
+    const [b, a] = around(start, at), before = b.replace(/\\?["'`]$/, ''), kept = KEPT.exec(before)?.[1];
+    if (start < from && !kept?.startsWith('$')) continue;
+    if (onlyRead(before, a.replace(/^\\?["'`]/, ''))) continue;
+    if (kept) {
+      const uses = [...command.slice(at).matchAll(new RegExp(`(?<![\\w$])${kept.replaceAll('$', '\\$')}(?!\\w)`, 'gi'))].map((m) => around(at + m.index, at + m.index + kept.length));
+      if (start < from) {
+        const again = uses.findIndex(([, after]) => /^\s*=(?!=)/.test(after));   // the name given another value
+        if (!(again === -1 ? uses : uses.slice(0, again)).some((u) => writesNet(kept, ...u))) continue;
+      } else if (uses.length && uses.every((u) => readsVar(kept, ...u))) continue;
+    }
     got.push(p);
   }
   return got;
@@ -200,6 +221,7 @@ export async function shell(input) {
   const command = input?.tool_input?.command, cwd = typeof input?.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
   if (typeof command !== 'string') return null;
   const written = [];
+  let byCode = false;
   try {
     for (const seg of command.split(/[;&|\n]+/)) {
       const words = (seg.match(WORDS) ?? []).map(unquote), here = words.map((w) => noteIn(w, cwd)).filter(Boolean);
@@ -208,6 +230,7 @@ export async function shell(input) {
       if (COPY.test(seg)) { const p = noteIn(words.filter((w) => !w.startsWith('-')).at(-1) ?? '', cwd); if (p) written.push(p); }
       if (WRITER.test(seg) || ALIAS.test(seg)) written.push(...here);
     }
+    byCode = !written.length;
     written.push(...inCode(command, cwd));
   } catch { return null; }
   if (!written.length) return null;
@@ -222,7 +245,7 @@ export async function shell(input) {
     const rule = MARK.test(command) || written.some((p) => HINT.test(basename(p)) || readRule(p))
       || (command.match(WORDS) ?? []).some((w) => /\.md$/i.test(unquote(w)) && existsSync(resolve(cwd, unquote(w))) && readRule(resolve(cwd, unquote(w))));
     if (!rule || await allowed(input)) return null;
-    const why = WHY(basename(written[0]));
+    const why = WHY(basename(written[0])) + (byCode ? ' If this code only reads that note, give its path straight to the call that reads it, and run it again.' : '');
     return mode === 'deny' ? { deny: why } : { say: why.replace(': not written.', ':') };
   } catch { return { deny: `project-memory: not written. The hook could not check this command that writes into a memory folder (an error inside project-memory). Try again; if it fails again, tell the user.` }; }
 }

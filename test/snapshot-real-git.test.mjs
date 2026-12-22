@@ -11,6 +11,7 @@ import { tool, tempHome, capture } from './harness.mjs';
 const { home, env } = tempHome('snapshot-real-');
 const root = join(home, '.claude', 'projects');
 const { switchOff } = await import('../src/privacy.mjs');
+const { redact } = await import('../src/secrets.mjs');
 const S = await import('../src/snapshot.mjs');
 const { snapshot, owed, verdict } = S;
 const { main } = await import(pathToFileURL(tool('src/memory.mjs')).href);
@@ -125,6 +126,25 @@ test('a key in a UTF-16 note is held out of the history as in a UTF-8 one, and r
     && blob('padded.md').equals(Buffer.concat([Buffer.from(RED), Buffer.alloc(401)])) && blob('latin.md').equals(Buffer.concat([Buffer.from([0xe9, 10]), Buffer.from(RED)])), 'and no other byte changed');
   assert.equal(S.scanHistory(scrub).hits, 0, 'nothing left');
   assert.ok(blob('fine.md').equals(readFileSync(join(d, 'fine.md'))), 'a clean UTF-16 note untouched');
+});
+
+// A byte that is no UTF-8 (PowerShell 5.1's Add-Content) hides neither a key named in another script nor one in the PC's own code page, and stays as it is.
+test('scrubBytes reads a note with a stray byte as UTF-8 and as latin1, and changes only the secret', () => {
+  const swap = (word) => (t) => (t.includes(word) ? [t.replaceAll(new RegExp(`(?<=${word} )\\S+`, 'g'), '[redacted]'), 1] : [t, 0]);
+  const E9 = Buffer.from([0xe9, 0xff, 0xc3]), all = (...x) => Buffer.concat(x.map((p) => (typeof p === 'string' ? Buffer.from(p) : p)));
+  const [to, n] = S.scrubBytes(all('\ufeffпароль: s3cr3t99\n', E9, ' čaj 😀\n', E9), swap('пароль:'));
+  assert.ok(n === 1 && to.equals(all('\ufeffпароль: [redacted]\n', E9, ' čaj 😀\n', E9)), `UTF-8 round a stray byte (${n}, ${to})`);
+  const old = (s) => Buffer.from(s, 'latin1'), [to2, n2] = S.scrubBytes(all('чай\n', old('contraseña: s3cr3t99\n')), swap('contraseña:'));
+  assert.ok(n2 === 1 && to2.equals(all('чай\n', old('contraseña: [redacted]\n'))), `the code page of the PC (${n2})`);
+  // A foreign word after an English key is no secret: read as latin1 it has the signs of one, and the note was held out of every snapshot.
+  const key = ['pass', 'word'].join(''), words = all(`| ${key} | лозинка |\nThe ${key} is одговор на прашање\n`, old('caf\xe9 closed\n'));
+  assert.equal(S.scrubBytes(words, (t) => [redact(t), redact(t) === t ? 0 : 1])[0], words, 'a foreign word beside a stray byte is left');
+  note('C--stray', 'words.md', words); note('C--stray', 'key.md', old(`caf\xe9 ${key}: Zq9xK2wLpT\n`)); snapshot();
+  const kept = execFileSync('git', S.gitArgs('ls-files'), { encoding: 'utf8' });
+  assert.ok(kept.includes('C--stray/memory/words.md') && !kept.includes('C--stray/memory/key.md'), `a note of foreign words is kept, one with a key is not (${kept})`);
+  const clean = all('čaj', E9); assert.equal(S.scrubBytes(clean, swap('nothing'))[0], clean, 'a clean note is the same buffer');
+  const every = Buffer.from(Array.from({ length: 20_000 }, (_, i) => (i * 7919 + (i >> 3)) & 255)), [back] = S.scrubBytes(all('key: s3cr3t ', every), swap('key:'));
+  assert.ok(back.subarray(-every.length + 1000).equals(every.subarray(1000)), 'any bytes go back as they came');
 });
 
 // B44: the option `--no-detach` is git 2.47's; the setting is in every git. The real git runs, but one option it does not know stands for the old git's refusal.

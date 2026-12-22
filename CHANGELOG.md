@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.9.4 (2026-12-09)
+## 1.9.4 (2026-12-22): fixes from a bug hunt
+
+A hunt through the whole plugin found these faults, and this release fixes them. The ones that matter most: more shapes of passwords are hidden before anything is saved, text from a time memory was off stays out, and Claude can no longer write a rule on a "yes" you gave to something else. Nothing to do after upgrading. If you keep notes written by PowerShell 5.1, run `/project-memory:memory rescan` once: it looks for a key or password that an older version put in the snapshots, counts first, and removes only with `--apply`.
 
 ### What is saved
 
@@ -40,10 +42,47 @@
 
 ### The index and the snapshots
 
-- **A key or password in a note saved as UTF-16 stays out of the history**, as in any other note: PowerShell 5.1's `>` and `Out-File` write such notes, and they were committed unread. `rescan` now finds and redacts one already in the snapshots, and names a UTF-16 file that holds one, to fix by hand (B43).
+- **A key or password in a note saved as UTF-16 stays out of the history**, as in any other note: PowerShell 5.1's `>` and `Out-File` write such notes, and they were committed unread. `rescan` now finds and redacts one already in the snapshots, and names a UTF-16 file that holds one, to fix by hand (B43). A note with a few bytes that are not UTF-8 is checked too, also for a password named in another script.
 - **The snapshot repository is packed on every git**: before git 2.47 the clean-up after a commit was refused, so its loose files only grew (B44).
 - **An index with Windows line ends and wrapped lines keeps every pointer that fits**: one more than needed was moved to the archive (B58).
 - **A store reached through a link is not committed twice** when its `MEMORY.md` is deleted (B59).
+
+### Which project a memory belongs to
+
+- **Two repositories whose `origin` is a relative path stay two projects**: `../backup.git` counted as the same repository everywhere, so a new project could be given another one's memory (B53).
+- **A Windows path as `origin` is read as git writes it**, so a second clone finds the memory of the first (B54).
+- **`adopt` knows the shared store, and the store itself, under any spelling**: through a link or a short 8.3 name it copied the shared store, or waited on its own lock (B55).
+- **A leftover copy of a note named `.Md` or `.MD` is swept too**; it could hold text that forget had removed (B56).
+- **The table of repeated mistakes is rebuilt after the clock was once set ahead**; it stood still until that date (B57).
+
+### Commands and forget
+
+- **A `forget --yes` that is refused removes nothing**: it still deleted the page, the session files and the table of repeated mistakes (B62).
+- **A failing command after a redirect is recognised**: the `&` in `2>&1` and `&>` was read as the end of a command, so its failure was counted under no name or a wrong one (B60).
+- **`npm.cmd`, `pnpm.cmd` and `yarn.cmd` are read as the programs they start**, so a rule about publishing holds for them (B61).
+- **`command -v x` is no longer counted as running `x`** (B63).
+- **A command after a PowerShell block comment is seen** (B64), and so is one after bash's `$'it\'s'` quotes (B66).
+- **The text of a heredoc stays text when an indented line holds its closing word**; what followed was read as commands (B65).
+
+### Repeated failures
+
+- **The value of an option is no longer taken for the script**: `node -r dotenv/config server.js` counted as `node dotenv/config`, so different scripts shared one count (B70).
+- **More options that take a value are known**, for `npm`, `git`, `pip`, `pnpm`, `yarn` and others: `npm --loglevel silent test` counted as `npm silent` (B71).
+- **A script counts as a test run only when `test` or `spec` is a word of its path**: `fetch-latest.mjs` and `inspect-db.mjs` counted too (B72).
+
+### Search and pointers
+
+- **Thai, Lao, Khmer and Burmese are searched by word**: a sentence with no spaces was one word, so a prompt in one found no past exchange (B69).
+- **A title or prompt that starts with `agent:<word>` is kept whole**: its start was read as a helper's name, and the title was written again at every prompt (B68).
+- **No tag passes with any hidden character in it**: some, such as a soft hyphen after the `<`, were not known (B67).
+- **A long prompt with no spaces no longer slows the prompt hook**: 16,000 letters in one run took 3.6 of its 5 seconds.
+- **A code block in a reply keeps its lines as written**: `| grep x` and `|| exit 1` lost their pipes and `# comment` its mark (B80).
+
+### Your answers and your notes
+
+- **An answer with an unusual line break in it is saved once and whole**: it was cut there, and written again after every reply (B77).
+- **A `#` comment after `enforce:` is dropped as YAML drops it**: the rule was reported as wrong and never held (B78).
+- **A long run of encoded text in a `description: >` block is found by the audit and stopped at the write**, as on one line (B79).
 
 ### Release checks
 

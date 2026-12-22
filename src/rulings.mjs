@@ -187,12 +187,15 @@ export function rulingsOf(list, { session = '', from = 0, skip = () => false } =
 // The words are quoted line by line (`> `), so nothing a user wrote can look like a heading or a field.
 export const FILE = 'rulings.md', ARCHIVE = 'rulings-archive.md';
 const HEAD = (tier, what) => `---\nname: ${what}\ndescription: What the user decided when Claude asked, in their own words, with the question (project-memory rulings)\ntier: ${tier}\n---\n`;
-const quote = (s) => s.split('\n').map((l) => `> ${l}`.trimEnd()).join('\n');
+// A line break that is not \n (U+2028, U+2029, U+0085, a lone \r) is a space, on the way in and out: inside a quoted line it ended the words read back, so the
+// card was written again at every Stop, and what followed it could pose as a field (B77).
+const oneBreak = (s) => String(s).replace(/\r\n/g, '\n').replace(/[\r\u2028\u2029\u0085]/g, ' ');
+const quote = (s) => oneBreak(s).split('\n').map((l) => `> ${l}`.trimEnd()).join('\n');
 const render = (c) => [`## ${c.id} · ${c.status}`, '', 'Question:', quote(c.question), '', 'Answer:', quote(c.answer), '', `Time: ${c.at}`, `Key: ${c.key}`, `Source: ${c.source}`, ...(c.supersedes ? [`Supersedes: ${c.supersedes}`] : [])].join('\n');
-// The cards of a file's text, line ends of either kind. A block that does not read (no question, no answer, no key) is skipped, not guessed.
+// The cards of a file's text, its lines ended by \n or \r\n. A block that does not read (no question, no answer, no key) is skipped, not guessed.
 export function parseRulings(text) {
   const out = [];
-  for (const block of String(text ?? '').replace(/\r\n?/g, '\n').split(/^(?=## R-\d{8}-[0-9a-f]{4} · )/m)) {
+  for (const block of oneBreak(text ?? '').split(/^(?=## R-\d{8}-[0-9a-f]{4} · )/m)) {
     const head = /^## (R-\d{8}-[0-9a-f]{4}) · (\w+)\n/.exec(block);
     if (!head) continue;
     const words = (label) => {
@@ -211,7 +214,9 @@ export function parseRulings(text) {
 export function readRulings(store, { archive = false } = {}) {
   try { return [...parseRulings(raw(join(store, FILE))), ...(archive ? parseRulings(raw(join(store, ARCHIVE))) : [])]; } catch { return []; }
 }
-const sig = (c) => `${c.key}\u0000${c.answer}\u0000${c.question}`;
+// Which card it is: its key and its words as a card holds them, so words not yet written compare equal to the same words read back.
+const held = (s) => oneBreak(s).split('\n').map((l) => l.trimEnd()).join('\n');
+const sig = (c) => `${c.key}\u0000${held(c.answer)}\u0000${held(c.question)}`;
 // A card's id: the day, then four hex digits of its words' hash, the next one when taken (ids are never reused).
 const mint = (card, ids, today) => {
   let n = parseInt(createHash('sha1').update(sig(card)).digest('hex').slice(0, 4), 16);
